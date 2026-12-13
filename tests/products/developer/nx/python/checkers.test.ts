@@ -76,7 +76,13 @@ describe('checker targets', () => {
 
         const passed = await check({ graph, project: 'uv-tutorial', target: 'check--python' });
 
-        const installed = new Set([...workspace.files('.venv')].filter((file) => /^tmp\/environments\/uv-tutorial\/[^/]+\/dev\/.*\.dist-info\/METADATA$/u.test(file)).map((file) => posix.basename(posix.dirname(file)).replace(/-[^-]+\.dist-info$/u, '')));
+        const installed = new Set(
+            workspace
+                .files('.venv')
+                .values()
+                .filter((file) => /^tmp\/environments\/uv-tutorial\/[^/]+\/dev\/.*\.dist-info\/METADATA$/u.test(file))
+                .map((file) => posix.basename(posix.dirname(file)).replace(/-[^-]+\.dist-info$/u, '')),
+        );
 
         expect([passed, installed.has('ty'), installed.has('iniconfig')]).toStrictEqual([true, true, false]);
     });

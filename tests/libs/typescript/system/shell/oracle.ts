@@ -93,6 +93,7 @@ class Oracle extends Context.Service<Oracle>()('@rasm/test-shell/oracle', {
             zshenv,
             unmatched: (recorded: readonly Recorded[], walked: { readonly candidates: readonly Invocation[]; readonly leaves: readonly Invocation[]; readonly files: ReadonlyMap<string, string> }) =>
                 recorded
+                    .values()
                     .filter(
                         (record) =>
                             !walked.candidates.some(
@@ -120,7 +121,8 @@ class Oracle extends Context.Service<Oracle>()('@rasm/test-shell/oracle', {
                                     ),
                             ),
                     )
-                    .map(({ cwd, program, args, input }) => [cwd, program, ...args, input]),
+                    .map(({ cwd, program, args, input }) => [cwd, program, ...args, input])
+                    .toArray(),
         };
     }),
 }) {

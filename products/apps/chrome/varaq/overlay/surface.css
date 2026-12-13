@@ -42,8 +42,9 @@
                 color-scheme: dark;
             }
 
-            &[inert] {
-                visibility: hidden;
+            &[inert],
+            &[inert]::backdrop {
+                pointer-events: none;
             }
 
             &:popover-open:not([inert]) {

@@ -93,7 +93,7 @@ const Lightbox = Html.component({
                     view: (viewport) => {
                         const slideKeys = (allowArrows: boolean) =>
                             HtmlKeyboard.shortcuts(
-                                [...(allowArrows ? Record.collect(arrows[Messages.direction(h.reads)], (key, by) => ({ key, at: target(by) })) : []), { key: 'Home', at: 0 }, { key: 'End', at: items.length - 1 }].filter(({ at }) => at !== index).map(({ key, at }) => ({ key, message: Message.Moved({ index: at }) })),
+                                [...(allowArrows ? Record.collect(arrows[Messages.direction(h.reads)], (key, by) => ({ key, at: target(by) })) : []), { key: 'Home', at: 0 }, { key: 'End', at: items.length - 1 }].flatMap(({ key, at }) => (at === index ? [] : [{ key, message: Message.Moved({ index: at }) }])),
                             );
                         const keys = slideKeys(viewport.scale <= zoom.bounds.minimum);
                         const filmstripKeys = slideKeys(true);

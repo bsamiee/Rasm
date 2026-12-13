@@ -36,6 +36,7 @@ mod perf;
 mod rusage;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
+
 pub use alloc::alloc;
 
 pub use allocation::{CountingAlloc, Reallocation, Tally};

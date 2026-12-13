@@ -32,7 +32,6 @@ from rasm.testing.bench import BenchmarkFixture
 pytestmark = pytest.mark.usefixtures("release_benchmark_data")
 
 _EXPOSURE = 1.0
-_WARNING = 17
 _QUEUES = (pytest.param(4, 64, 64, id="frames=4-size=64x64"), pytest.param(8, 1920, 1080, id="frames=8-size=1920x1080"))
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -57,33 +56,6 @@ def _sent(dispatcher: Dispatcher, /) -> Sent:
     return sent.value
 
 
-def _plane(scene: bpy.types.Scene, ramp: tuple[float, ...], /) -> None:
-    """Frames an emissive plane under an orthographic camera, its emission keyed to the ramp value of each frame."""
-    camera = scene.camera
-    assert camera is not None
-    assert isinstance(camera.data, bpy.types.Camera)
-    camera.location = (0.0, 0.0, 16.0)
-    camera.data.type, camera.data.ortho_scale = "ORTHO", 16.0
-    mesh = bpy.data.meshes.new("BenchQueuePlane")
-    mesh.from_pydata(((-4.0, -4.0, 0.0), (4.0, -4.0, 0.0), (4.0, 4.0, 0.0), (-4.0, 4.0, 0.0)), (), ((0, 1, 2, 3),))
-    scene.collection.objects.link(bpy.data.objects.new("BenchQueuePlane", mesh))
-    material = bpy.data.materials.new("BenchQueueEmission")
-    tree = material.node_tree
-    assert tree is not None
-    tree.nodes.clear()
-    emission = tree.nodes.new(bpy.types.ShaderNodeEmission.__name__)
-    tree.links.new(emission.outputs["Emission"], tree.nodes.new(bpy.types.ShaderNodeOutputMaterial.__name__).inputs["Surface"])
-    mesh.materials.append(material)
-    color = emission.inputs["Color"]
-    assert isinstance(color, bpy.types.NodeSocketColor)
-
-    def keyframed(frame: int, value: float) -> None:
-        color.default_value = (value, value, value, 1.0)
-        assert color.keyframe_insert(data_path="default_value", frame=frame)
-
-    deque(starmap(keyframed, enumerate(ramp, start=1)), maxlen=0)
-
-
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
@@ -106,7 +78,29 @@ def test_queue_pipeline(
     camera_scene.compositor_effects.clear()
     camera_scene.frame_end = frames
     ramp = tuple((index + 2) / (frames + 6) for index in range(frames))
-    _plane(camera_scene, ramp)
+    camera = camera_scene.camera
+    assert camera is not None
+    assert isinstance(camera.data, bpy.types.Camera)
+    camera.location = (0.0, 0.0, 16.0)
+    camera.data.type, camera.data.ortho_scale = "ORTHO", 16.0
+    mesh = bpy.data.meshes.new("BenchQueuePlane")
+    mesh.from_pydata(((-4.0, -4.0, 0.0), (4.0, -4.0, 0.0), (4.0, 4.0, 0.0), (-4.0, 4.0, 0.0)), (), ((0, 1, 2, 3),))
+    camera_scene.collection.objects.link(bpy.data.objects.new("BenchQueuePlane", mesh))
+    material = bpy.data.materials.new("BenchQueueEmission")
+    tree = material.node_tree
+    assert tree is not None
+    tree.nodes.clear()
+    emission = tree.nodes.new(bpy.types.ShaderNodeEmission.__name__)
+    tree.links.new(emission.outputs["Emission"], tree.nodes.new(bpy.types.ShaderNodeOutputMaterial.__name__).inputs["Surface"])
+    mesh.materials.append(material)
+    color = emission.inputs["Color"]
+    assert isinstance(color, bpy.types.NodeSocketColor)
+
+    def keyframed(frame: int, value: float) -> None:
+        color.default_value = (value, value, value, 1.0)
+        assert color.keyframe_insert(data_path="default_value", frame=frame)
+
+    deque(starmap(keyframed, enumerate(ramp, start=1)), maxlen=0)
     darkroom.place(camera_scene, darkroom.catalog.exposure, values={darkroom.catalog.STOPS.key: _EXPOSURE})
     settings = settled(darkroom.temporal.temporal_denoise.settings.bound(darkroom.identity)).struct(camera_scene)
     settings.enabled, settings.value = True, 1.0
@@ -189,6 +183,6 @@ def test_queue_pipeline(
                 pass
     with render_log.open("rb") as stream:
         stream.seek(logged)
-        assert all(entry.severity_number < _WARNING for entry in msgspec.json.Decoder(_LogEntry).decode_lines(stream.read()))
+        assert all(entry.severity_number < 17 for entry in msgspec.json.Decoder(_LogEntry).decode_lines(stream.read()))
     assert len(set(digests)) == 1
     benchmark.extra_info["digest"] = digests[0]

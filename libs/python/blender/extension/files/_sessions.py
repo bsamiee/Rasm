@@ -14,7 +14,7 @@ from blender_asset_tracer.file_usage import Options
 from blender_asset_tracer.pack import BATPacker, BATPackReporter
 from blender_asset_tracer.path_rewriting_process import BackgroundProcessNotRunningError
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Result, Some
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -178,8 +178,9 @@ class Packing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def advanced(self) -> Outcome[Option[Self]]:
         """Runs one pack step, keeping the pack queued while steps remain, else finishing with the pack, or aborting and finishing with the refusal."""
-        match _bat_called(self.packer.step).map_error(partial(Fault.of, Reason.UNREADABLE, self.packer.project_root)):
-            case Ok(True):
+        stepped: Result[bool, Exception] = _bat_called(self.packer.step)
+        match stepped.map_error(partial(Fault.of, Reason.UNREADABLE, self.packer.project_root)):
+            case Ok(pending) if pending:
                 return Ok(Some(self))
             case Ok():
                 self.release.pop_all()
@@ -245,12 +246,16 @@ def _released[T](release: ExitStack, faults: Faults) -> Outcome[T]:
     return Error(faults)
 
 
-@catch(exception=OSError)
-@catch(exception=BlendFileError)
-@catch(exception=BackgroundProcessNotRunningError)
-def _bat_called[T](step: Callable[[], T]) -> T:
-    """Runs one blender-asset-tracer call, which raises for an unreadable file, an unparsable blend file, and a stopped rewrite process."""
-    return step()
+def _bat_called[T](step: Callable[[], T]) -> Result[T, OSError | BlendFileError | BackgroundProcessNotRunningError]:
+    """Runs a packer operation, retaining file, blend format, and rewrite process failures."""
+    result: Result[T, Exception] = catch(step, exception=Exception)()
+    match result:
+        case Ok(value):
+            return Ok(value)
+        case Error((OSError() | BlendFileError() | BackgroundProcessNotRunningError()) as error):
+            return Error(error)
+        case Error(error):
+            raise error
 
 
 # --- [PROJECTS]

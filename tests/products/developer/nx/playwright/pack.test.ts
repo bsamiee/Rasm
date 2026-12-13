@@ -38,7 +38,11 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
             packDependsOnTest: graph.nodes['e2e']?.data.targets?.['pack']?.dependsOn?.includes('test') ?? false,
             packExcludesSpec: graph.nodes['e2e']?.data.targets?.['pack']?.inputs?.includes('!{workspaceRoot}/apps/e2e/smoke.spec.js') ?? false,
             testExcludesMedia: graph.nodes['e2e']?.data.targets?.['test']?.inputs?.includes('!{workspaceRoot}/apps/e2e/store.media.js') ?? false,
-            imagedByTest: [...before].filter((file) => file.endsWith('.png')).map((file) => file.split('/').slice(0, 4).join('/')),
+            imagedByTest: before
+                .values()
+                .filter((file) => file.endsWith('.png'))
+                .map((file) => file.split('/').slice(0, 4).join('/'))
+                .toArray(),
             imagedByPack: [...written].filter((file) => file.endsWith('.png')),
             cachedByPack: [...workspace.cached({ graph, project: 'e2e', target: 'pack' })].filter((file) => file.endsWith('.png')),
             cachedByTest: [...workspace.cached({ graph, project: 'e2e', target: 'test' })].filter((file) => file.endsWith('tile.png')),
@@ -74,7 +78,13 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
             written: [tested.size > 0, packed.size > 0],
             shared: [...packed].filter((file) => workspace.cached({ graph, project: 'e2e', target: 'test' }).has(file)),
             undeclared: [...workspace.files('node_modules', 'tmp').difference(before)].filter((file) => !packed.has(file)),
-            changed: [...tested].filter(([file, text]) => !existsSync(join(workspace.root, file)) || readFileSync(join(workspace.root, file), 'utf-8') !== text).map(([file]) => file),
+            changed: tested
+                .entries()
+                .flatMap(([file, text]) => {
+                    const path = join(workspace.root, file);
+                    return !existsSync(path) || readFileSync(path, 'utf-8') !== text ? [file] : [];
+                })
+                .toArray(),
         }).toStrictEqual({ succeeded: [true, true], written: [true, true], shared: [], undeclared: [], changed: [] });
     });
 
@@ -105,9 +115,12 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         const afterTest = phases();
         const after = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'pack' });
 
-        const artifacts = [...workspace.cached({ graph, project: 'e2e', target: 'pack' })]
+        const artifacts = workspace
+            .cached({ graph, project: 'e2e', target: 'pack' })
+            .values()
             .filter((file) => file.endsWith('.png'))
             .map((file) => dirname(dirname(file)))
+            .toArray()
             .sort();
 
         expect({ before: before.success, after: after.success, afterTest, afterPack: phases(), artifacts }).toStrictEqual({
@@ -157,7 +170,12 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         expect({
             targets: Record.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:test|pack)$/u.test(name)),
             success,
-            imaged: [...workspace.files('node_modules', 'tmp')].filter((file) => file.endsWith('tile.png')).map((file) => file.split('/').slice(0, 4).join('/')),
+            imaged: workspace
+                .files('node_modules', 'tmp')
+                .values()
+                .filter((file) => file.endsWith('tile.png'))
+                .map((file) => file.split('/').slice(0, 4).join('/'))
+                .toArray(),
         }).toStrictEqual({ targets: ['pack'], success: true, imaged: ['.artifacts/playwright/e2e/media'] });
     });
 });

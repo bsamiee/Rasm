@@ -104,7 +104,7 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
                 });
                 const { address, labels } = machine.route(name, PORT, {
                     [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: readiness.path,
-                    ...(app.access === undefined ? {} : { [`traefik.http.routers.${name}.middlewares`]: Machine.guard }),
+                    ...(app.access !== undefined && { [`traefik.http.routers.${name}.middlewares`]: Machine.guard }),
                 });
                 const { cpus, memory } = app.limits ?? { cpus: 1, memory: ByteSize.mebibytes(512) };
                 const serving = machine.runContainer(

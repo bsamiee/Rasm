@@ -17,7 +17,7 @@ import { Deferred, Duration, Effect, Exit, Fiber, Option, Record, Result, Schema
 import { KeyValueStore } from 'effect/persistence';
 import { AtomRegistry } from 'effect/reactivity';
 import { TestClock, TestSchema } from 'effect/testing';
-import { type AtRule, type ChildNode, type Declaration, parse, type Rule } from 'postcss';
+import { type AtRule, type ChildNode, type Declaration, parse } from 'postcss';
 import { build } from 'vite';
 import { describe } from 'vitest';
 
@@ -65,9 +65,15 @@ const rect = (left: number, top: number) => ({ left, top, right: left + 10, bott
 
 const rules = (nodes: readonly ChildNode[], name: string) => nodes.filter((node): node is AtRule => node.type === 'atrule' && node.name === name);
 
-const declarations = (nodes: readonly ChildNode[]) => Record.fromEntries(nodes.filter((node): node is Declaration => node.type === 'decl').map(({ prop, value }) => [prop, value] as const));
+const declarations = (nodes: readonly ChildNode[]) =>
+    Record.fromEntries(
+        nodes
+            .values()
+            .filter((node) => node.type === 'decl')
+            .map(({ prop, value }) => [prop, value] as const),
+    );
 
-const rootTokens = (nodes: readonly ChildNode[], selector = ':root') => declarations(nodes.filter((node): node is Rule => node.type === 'rule' && node.selector === selector).flatMap((node) => node.nodes));
+const rootTokens = (nodes: readonly ChildNode[], selector = ':root') => declarations(nodes.flatMap((node) => (node.type === 'rule' && node.selector === selector ? node.nodes : [])));
 
 const token = (tokens: Readonly<Record<string, string>>, name: string) => Option.getOrThrow(Record.get(tokens, name));
 
@@ -202,16 +208,18 @@ describe('theme contract', () => {
             });
         });
         assert.isNotEmpty([...directDecls]);
-        assert.deepStrictEqual(
-            [...allDecls].filter((decl) => decl.prop.startsWith('--glass-')).map((decl) => decl.prop),
-            [],
-        );
-        const direct = Record.fromEntries([...directDecls].map(({ prop, value }) => [prop, value] as const));
+        assert.isFalse(allDecls.values().some(({ prop }) => prop.startsWith('--glass-')));
+        const direct = Record.fromEntries(directDecls.values().map(({ prop, value }) => [prop, value] as const));
         assert.include(token(direct, 'color'), 'var(--glass-ink,');
         assert.include(token(direct, 'border'), 'var(--glass-hairline,');
         assert.include(token(direct, 'box-shadow'), 'var(--glass-specular,');
         assert.include(token(direct, 'background'), 'var(--glass-start,');
-        assert.isTrue([...allDecls].filter((decl) => decl.prop === 'background').some((decl) => decl.value.includes('var(--glass-opaque,')));
+        assert.isTrue(
+            allDecls
+                .values()
+                .filter(({ prop }) => prop === 'background')
+                .some(({ value }) => value.includes('var(--glass-opaque,')),
+        );
     });
 
     it('geometrically spaces motion durations and removes only spatial motion under reduced motion', () => {

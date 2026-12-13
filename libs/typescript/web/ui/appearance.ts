@@ -55,7 +55,7 @@ const cookies = Layer.effect(
                 Option.map(Option.fromNullishOr(globalThis.document), (document) => {
                     const jar = (method: string) => Effect.try({ try: () => Cookies.parseHeader(document.cookie), catch: failed({ method }) });
                     const keys = Effect.map(jar('keys'), Record.keys);
-                    const unavailable = (method: string, key?: string) => Effect.fail(failed({ method, ...(key === undefined ? {} : { key }) })('CookieStore unavailable in this context'));
+                    const unavailable = (method: string, key?: string) => Effect.fail(failed({ method, ...(key !== undefined && { key }) })('CookieStore unavailable in this context'));
                     return make({
                         get: (key) => Effect.map(jar('get'), (held) => Option.getOrUndefined(Record.get(held, key))),
                         set: (key) => unavailable('set', key),

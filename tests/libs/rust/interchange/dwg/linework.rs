@@ -135,7 +135,7 @@ fn pdmode_and_pdsize_render_point_markers(#[case] mode: i16, #[case] expected: R
             Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
         })
         .collect::<Vec<_>>();
-    let [path] = paths.as_slice().as_array().ok_or(Failure::Missing(Missing::PointMarker))?;
+    let [path] = paths.as_array().ok_or(Failure::Missing(Missing::PointMarker))?;
     assert_abs_diff_eq!(path.bounding_box().x0, expected.x0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(path.bounding_box().x1, expected.x1, epsilon = 1.0e-6);
     assert_abs_diff_eq!(path.bounding_box().y0, expected.y0, epsilon = 1.0e-6);

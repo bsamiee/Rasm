@@ -30,7 +30,9 @@ enum Missing {
     RssMetric,
     RssSum,
     SelfRss,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     ThreadMetric,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     ThreadCountSum,
     DiskIoMetric,
     DiskIoCounter,

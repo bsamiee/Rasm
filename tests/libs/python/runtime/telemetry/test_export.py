@@ -1,10 +1,10 @@
 """Spans held by `telemetry.export.ManualSpanProcessor` until a flush exports them, and the resource of `telemetry.export.provider`."""
 
-from collections import deque
 from collections.abc import Sequence
 import os
 from typing import override
 
+from expression.collections import seq
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExportResult
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -56,7 +56,7 @@ def test_flush_exports_only_sampled_spans_within_capacity(capacity: int, spans: 
     """Drop unsampled spans and the oldest entries exceeding capacity."""
     exporter = InMemorySpanExporter()
     processor = ManualSpanProcessor(exporter, held=capacity)
-    deque((processor.on_end(_ended(name, sampled=sampled)) for name, sampled in spans), maxlen=0)
+    seq.iter(lambda span: processor.on_end(_ended(span[0], sampled=span[1])))(spans)
     assert not _names(exporter)
     assert processor.force_flush()
     assert _names(exporter) == expected

@@ -37,7 +37,7 @@ const HostCall = {
         invoke<A, HarnessError>(
             request,
             (cause) => (isHarnessError(cause) ? cause : HarnessError.of({ _tag: 'Failed', event }, subject, cause)),
-            (detail, answer) => HarnessError.of({ _tag: 'Refused', event, ...(detail === '' ? {} : { detail }) }, subject, answer),
+            (detail, answer) => HarnessError.of({ _tag: 'Refused', event, ...(detail !== '' && { detail }) }, subject, answer),
         ),
 } as const;
 

@@ -15,8 +15,6 @@ use uom::si::time::second;
 
 #[derive(Debug, Clone, Copy)]
 enum Missing {
-    InvalidSettingsError,
-    FloatingComponentError,
     ValidScenarioBetweenRejectedDesignColumns,
     ExplicitMethodRefusalThroughMaster,
     CompatibleConversion,

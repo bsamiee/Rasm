@@ -1,5 +1,5 @@
 import { WhatsAppChat, type WhatsAppUpdate } from '@effect/chat-whatsapp';
-import { DateTime, Duration, Effect, Match, Option, Predicate, Schema } from 'effect';
+import { DateTime, Duration, Effect, Match, Option, Schema } from 'effect';
 import { Chat, type ChatAdapter, type ChatError, ChatThread } from 'effect/chat';
 import { ChatDispatchError } from '#/errors';
 import { BackingStore } from '#/platforms/backing-store';
@@ -83,7 +83,7 @@ const WhatsApp = {
                                 WhatsAppChat.parts(changed.thread).pipe(
                                     Option.map(({ phoneNumberId }) =>
                                         Effect.forEach(
-                                            [changed.thread, ...[changed.previousUserId, changed.previousPhone].filter(Predicate.isNotUndefined).map((user) => WhatsAppChat.thread({ phoneNumberId, user }))],
+                                            [changed.thread, ...[changed.previousUserId, changed.previousPhone].flatMap((user) => (user === undefined ? [] : [WhatsAppChat.thread({ phoneNumberId, user })]))],
                                             (keyed) => store.set(ChatThread.toString(keyed), { phone: changed.phone, userId: changed.userId, canonicalThread: changed.thread }),
                                             { discard: true },
                                         ),

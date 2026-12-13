@@ -1,11 +1,11 @@
 """Overlay drawing of `rasm.blender.ui` per redraw of a 3D View in `-c viewport`: framed labels a registered overlay draws through its region callback."""
 
-from collections import deque
 from collections.abc import Generator
 import math
 
 import bpy
 from expression import Ok, Some
+from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
 import pytest
@@ -20,7 +20,6 @@ from rasm.testing.bench import BenchmarkFixture
 
 pytestmark = (pytest.mark.usefixtures("release_benchmark_data"), pytest.mark.blender_ui)
 
-_ROUNDS = 30
 _STYLE = FontStyle(size=12.0)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -38,7 +37,7 @@ def _painted(labels: int, canvas: Canvas, /) -> None:
         canvas.frame(box, (0.1, 0.1, 0.1, 0.8), (0.9, 0.9, 0.9, 1.0), 4.0)
         canvas.label(f"label {index:03d}", (box.x + 4.0, box.y + 4.0), (1.0, 1.0, 1.0, 1.0), _STYLE)
 
-    deque(map(paint, range(labels)), maxlen=0)
+    seq.iter(paint)(range(labels))
 
 
 def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump, labels: int, /) -> Generator[float]:
@@ -69,7 +68,7 @@ def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump,
     registered((Overlay(drawing=Drawing(area=AreaQuery(space=bpy.types.SpaceView3D), part=DrawingPart(read=lambda _: Ok(Some(labels)), drawn=_painted)), respect_overlays=False),))
     yield from ui_pump.step(2)
     before = datablock_counts()
-    assert benchmark.pedantic(redrawn, rounds=_ROUNDS, warmup_rounds=3) == {"FINISHED"}
+    assert benchmark.pedantic(redrawn, rounds=30, warmup_rounds=3) == {"FINISHED"}
     sampled()
     blank, drawn = planes
     assert drawn.shape == blank.shape

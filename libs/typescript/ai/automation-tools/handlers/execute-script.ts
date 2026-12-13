@@ -19,7 +19,7 @@ const Script = Context.Reference<{
             const { script, command } = yield* server.dictionary({ url: row.url });
             yield* Effect.fromOption(script, () => SearchError.of({ subject: `script command in the dictionary of ${row.name}`, candidates: command.map(Struct.get('name')) }));
             const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: { direct: code } });
-            return { result: Option.some(reply), written, ...(released === undefined ? {} : { released }) };
+            return { result: Option.some(reply), written, ...(released !== undefined && { released }) };
         }),
     }),
 });

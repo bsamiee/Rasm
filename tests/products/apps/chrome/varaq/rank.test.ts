@@ -46,7 +46,7 @@ const makeTab = (id: number, overrides: Partial<Omit<typeof Rank.Tab.Type, 'id' 
         active: overrides.active ?? false,
         groupId: overrides.groupId ?? Rank.TAB_GROUP_ID_NONE,
         groupTitle: overrides.groupTitle ?? '',
-        ...(overrides.groupColor === undefined ? {} : { groupColor: overrides.groupColor }),
+        ...(overrides.groupColor !== undefined && { groupColor: overrides.groupColor }),
         splitViewId: overrides.splitViewId ?? Rank.SPLIT_VIEW_ID_NONE,
         lastAccessed: overrides.lastAccessed ?? id * 100,
     });

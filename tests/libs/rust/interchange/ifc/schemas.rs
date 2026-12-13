@@ -63,11 +63,15 @@ fn all_14_si_quantity_kinds_and_aliases_decode_to_typed_quantities(#[case] kind_
     });
     let model = composed(read(&serde_json::to_vec(&raw)?, None)?)?;
     let val = model.get(&path("n")?)?.attributes.get("test::q").ok_or(Failure::Missing(Missing::Quantity))?;
-    let Value::Quantity(quantity) = **val else { return Err(Failure::Missing(Missing::ValueQuantity)) };
+    let quantity = match **val {
+        Value::Quantity(value) => Ok(value),
+        _ => Err(Failure::Missing(Missing::ValueQuantity)),
+    }?;
     assert_eq!(QuantityKind::from(quantity), expected);
     assert_abs_diff_eq!(f64::from(quantity), numeric, epsilon = 1.0e-12);
-    if let Quantity::PlaneAngle(angle) = quantity {
-        assert_abs_diff_eq!(angle.get::<uom::si::angle::radian>(), numeric.to_radians(), epsilon = 1.0e-12);
+    match quantity {
+        Quantity::PlaneAngle(angle) => assert_abs_diff_eq!(angle.get::<uom::si::angle::radian>(), numeric.to_radians(), epsilon = 1.0e-12),
+        _ => (),
     }
     Ok(())
 }
@@ -130,7 +134,7 @@ fn schema_diamond_inheritance_and_constraints_validate_and_refuse_conflicts() ->
     let mut incompatible = Node::new(path("bad_inheritance")?);
     incompatible.attributes.insert("incompatible".into(), Some(json!(true)));
     let result = rasm_ifc::composition::compose(nonempty_collections::nev![layer("incompatible", definitions.clone(), vec![incompatible])]);
-    assert_matches!(result, Err(errors) if matches!(errors.first(), IfcError::Invalid { node: location, attribute, .. } if location.to_string() == "bad_inheritance" && &**attribute == "incompatible"));
+    assert_matches!(result, Err(errors) if matches!(errors.first(), IfcError::Invalid { node, attribute, .. } if node.to_string() == "bad_inheritance" && &**attribute == "incompatible"));
 
     let mut undeclared = Node::new(path("u")?);
     undeclared.attributes.insert("missing::attr".into(), Some(json!(1)));

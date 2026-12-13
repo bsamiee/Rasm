@@ -41,8 +41,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     let subtrait = trait_owner.to_def_id();
                     let method_id = method.to_def_id();
                     let raw = tcx.fn_sig(method).instantiate_identity().skip_normalization();
-                    let signature = raw.skip_binder();
-                    (matches!(signature.inputs(), [_]) && matches!(pointee(cx, signature.output()).kind(), ty::Dynamic(..) | ty::Alias(..))).then_some(())?;
+                    let resolved = raw.skip_binder();
+                    (matches!(resolved.inputs(), [_]) && matches!(pointee(cx, resolved.output()).kind(), ty::Dynamic(..) | ty::Alias(..))).then_some(())?;
                     let mut bodies = tcx
                         .local_trait_impls(subtrait)
                         .iter()
@@ -84,10 +84,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         tcx.is_dyn_compatible(subtrait).then_some(())?;
                         let principal = ty::TraitRef::identity(tcx, subtrait);
                         let projections = supertraits(tcx, ty::Binder::dummy(principal))
-                            .flat_map(|bound| tcx.associated_items(bound.def_id()).in_definition_order().map(move |item| (bound, item)))
-                            .filter(|(_, item)| item.can_have_equality_constraint(tcx) && !item.is_impl_trait_in_trait() && !tcx.generics_require_sized_self(item.def_id))
-                            .map(|(bound, item)| {
-                                let kind = if item.is_type() { ty::AliasTermKind::ProjectionTy { def_id: item.def_id } } else { ty::AliasTermKind::ProjectionConst { def_id: item.def_id } };
+                            .flat_map(|bound| tcx.associated_items(bound.def_id()).in_definition_order().map(move |member| (bound, member)))
+                            .filter(|(_, member)| member.can_have_equality_constraint(tcx) && !member.is_impl_trait_in_trait() && !tcx.generics_require_sized_self(member.def_id))
+                            .map(|(bound, member)| {
+                                let kind = if member.is_type() { ty::AliasTermKind::ProjectionTy { def_id: member.def_id } } else { ty::AliasTermKind::ProjectionConst { def_id: member.def_id } };
                                 let alias = ty::AliasTerm::new_from_args(tcx, kind, bound.skip_binder().args);
                                 bound.rebind(ty::ExistentialPredicate::Projection(ty::ExistentialProjection::erase_self_ty(
                                     tcx,

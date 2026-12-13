@@ -222,8 +222,8 @@ const optionsOf = (master: Master, { theme, fonts, dpi }: Inputs, path: Path.Pat
         Option.map((sourcePath) => ({ resourcesDir: path.dirname(sourcePath) })),
         Option.getOrUndefined,
     ),
-    ...(theme === undefined ? {} : { styleSheet: theme.toCss() }),
-    ...(dpi === undefined ? {} : { dpi }),
+    ...(theme !== undefined && { styleSheet: theme.toCss() }),
+    ...(dpi !== undefined && { dpi }),
 });
 
 const accept = ({ tree, pendingImages, pendingFonts }: Parsed, subject: string): Result.Result<usvg.Tree, IconographyError> => Array.match([...pendingImages, ...pendingFonts], { onEmpty: () => Result.succeed(tree), onNonEmpty: (names) => Result.fail(IconographyError.of({ _tag: 'Missing', names }, subject)) });

@@ -112,7 +112,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                 label: { text: 'tool' },
                 selected: 'attribute',
                 value: { _tag: 'text', value: tools === undefined ? tool.id : tool.label },
-                ...UndefinedOr.map(tools, (every) => ({ options: Array.map(every, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id ? Struct.omit(tool, ['id']) : {}), locator: toolAt(id) })) })),
+                ...UndefinedOr.map(tools, (every) => ({ options: Array.map(every, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id && Struct.omit(tool, ['id'])), locator: toolAt(id) })) })),
             };
             const region = Option.map(view, ({ frame }): Control => ({ locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame }));
             return InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [choice, ...settings, ...Option.toArray(region)] }], pointer: read });

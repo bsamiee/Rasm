@@ -51,23 +51,23 @@ class Batch(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def entry(index: int, /, *, shuffled: bool, seed: int) -> Entry:
-    """Returns one seeded entry, its tags inserted in rotated order where `shuffled` holds."""
-    tags = tuple((f"k{slot}", (index + slot) % 97) for slot in range(6))
-    turn = index % len(tags) if shuffled else 0
-    return Entry(
-        id=UUID(int=fixture_word(seed, index * 4) << 96 | fixture_word(seed, index * 4 + 1) << 64 | fixture_word(seed, index * 4 + 2) << 32 | fixture_word(seed, index * 4 + 3)),
-        name=f"entry-{index:05d}",
-        submitted=_EPOCH + timedelta(seconds=index * 17),
-        samples=index % 64 + 1,
-        weights=tuple(fixture_word(seed + slot, index) % 10_000 / 10_000.0 for slot in range(6)),
-        tags=frozendict((*tags[turn:], *tags[:turn])),
-    )
-
-
 def record_batch(records: int, /, *, shuffled: bool = False, seed: int) -> Batch:
     """Returns a batch of seeded entries at revision zero."""
-    return Batch(revision=0, entries=tuple(entry(index, shuffled=shuffled, seed=seed) for index in range(records)))
+
+    def entry(index: int, /) -> Entry:
+        """Returns one seeded entry, its tags inserted in rotated order where `shuffled` holds."""
+        tags = tuple((f"k{slot}", (index + slot) % 97) for slot in range(6))
+        turn = index % len(tags) if shuffled else 0
+        return Entry(
+            id=UUID(int=fixture_word(seed, index * 4) << 96 | fixture_word(seed, index * 4 + 1) << 64 | fixture_word(seed, index * 4 + 2) << 32 | fixture_word(seed, index * 4 + 3)),
+            name=f"entry-{index:05d}",
+            submitted=_EPOCH + timedelta(seconds=index * 17),
+            samples=index % 64 + 1,
+            weights=tuple(fixture_word(seed + slot, index) % 10_000 / 10_000.0 for slot in range(6)),
+            tags=frozendict((*tags[turn:], *tags[:turn])),
+        )
+
+    return Batch(revision=0, entries=tuple(map(entry, range(records))))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -122,7 +122,7 @@ def test_content_hash(benchmark: BenchmarkFixture, records: int, *, shuffled: bo
 
 @pytest.mark.parametrize("size", _SIZES)
 @pytest.mark.parametrize("width", _WIDTHS)
-def test_content_hash_arrays(benchmark: BenchmarkFixture, size: tuple[int, int], width: type[numpy.floating]) -> None:
+def test_content_hash_arrays(benchmark: BenchmarkFixture, size: tuple[int, int], width: type[numpy.float16] | type[numpy.float32]) -> None:
     """Framed BLAKE2b hash of one image plane widened to `float64` chunk by chunk in C order, one digest across element widths and memory layouts."""
     held = numpy.random.default_rng(seed=42).random(size, dtype=numpy.float32).astype(width)
     hashed = benchmark(content_hash, numpy.ndarray, arrays=(held,))

@@ -394,7 +394,12 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
         colorSpaces: Array.dedupe(Array.getSomes([...paints.map(({ space }) => space), ...placed.map(({ facts }) => facts.colorSpace)])),
         transparency: {
             softMask: marks.some(Mark.$is('Mask')),
-            blendModes: new Set(groups.map(({ blend }) => blend).filter((blend) => blend !== mupdf.Device.BLEND_NORMAL)),
+            blendModes: new Set(
+                groups
+                    .values()
+                    .map(({ blend }) => blend)
+                    .filter((blend) => blend !== mupdf.Device.BLEND_NORMAL),
+            ),
             alpha: Array.min([1, ...[...paints, ...placed, ...groups].map(({ alpha }) => alpha)], Order.Number),
             groups: Array.dedupe(groups.map((group) => Struct.pick(group, Struct.keys(TransparencyGroup.fields)))),
         },

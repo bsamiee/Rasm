@@ -47,19 +47,15 @@ const it = FixtureServer.test.extend<{
         use(async (page, trigger = 'command') => {
             await (trigger === 'action' ? extension.act(page) : extension.command('cycle-forward', page));
             const frame = await waitOverlay(page);
-            await expect.poll(() => frame.evaluate(() => document.hasFocus())).toBe(true);
+            await expect(frame.locator('.query-input')).toBeFocused();
             return frame;
         }),
     waitClosed: ({}, use) => use((page) => expect(page.locator('varaq-switcher')).toHaveCount(0)),
-    dismissOverlay: ({ waitClosed }, use) =>
+    dismissOverlay: ({ waitOverlay, waitClosed }, use) =>
         use(async (page) => {
-            await expect(page.locator('varaq-switcher')).toBeAttached();
-            const closed = waitClosed(page);
-            try {
-                await Promise.race([closed, page.keyboard.down('Escape').then(() => closed)]);
-            } finally {
-                await page.keyboard.up('Escape');
-            }
+            const panel = await waitOverlay(page);
+            await panel.locator('.query-input').dispatchEvent('keydown', { key: 'Escape' });
+            await waitClosed(page);
         }),
     activeTabUrl: ({ extension }, use) =>
         use(async () => {

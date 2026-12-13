@@ -10,7 +10,9 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::runtime::Builder;
 use tokio::time::timeout;
 
-use crate::{BOUND, BUFFER, Failure, GRACE, Missing, peer};
+#[cfg(unix)]
+use crate::Missing;
+use crate::{BOUND, BUFFER, Failure, GRACE, peer};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

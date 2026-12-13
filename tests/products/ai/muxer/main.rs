@@ -36,7 +36,9 @@ use validated::Validated;
 enum Missing {
     ExpectedCallCount,
     UrlPathSegments,
+    #[cfg(unix)]
     EffectiveUser,
+    #[cfg(unix)]
     ServerProcess,
     ErrorData,
     ExpectedStartupRefusal,

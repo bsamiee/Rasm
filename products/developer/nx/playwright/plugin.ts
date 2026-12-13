@@ -115,8 +115,10 @@ const plugin = Plugin({
                               description: `Writes files of Playwright projects ${packed.map(({ name }) => name).join(', ')} into their outputDir, which playwright test empties first, with the projects each depends on and its teardown`,
                           },
                       ]
+                          .values()
                           .filter(({ chosen }) => chosen.length > 0)
-                          .map((row) => ({ ...row, files: new Set(reach(row.chosen).flatMap(Struct.get('files'))) }));
+                          .map((row) => ({ ...row, files: new Set(reach(row.chosen).flatMap(Struct.get('files'))) }))
+                          .toArray();
                       const targets = rows.map(({ verb, merge, chosen, flags, options: configured, inputs, outputs, description, files }) => ({
                           verb,
                           merge,

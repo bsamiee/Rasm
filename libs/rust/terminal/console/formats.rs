@@ -131,7 +131,7 @@ where
         let complete = scratch.iter().rposition(|byte| *byte == b'\n');
         complete.map_or(Ok(()), |end| out.write_all(scratch.drain(..=end).as_slice()).and_then(|()| out.flush()))
     };
-    let (mut scratch, mut failures) = (Vec::new(), Vec::new());
+    let (mut opening, mut failures) = (Vec::new(), Vec::new());
     let mut sink = match (format, terminal) {
         (Some(Format::Grid), _) | (None, true) => {
             let mut table = Box::new(Table::new());
@@ -141,12 +141,12 @@ where
         (Some(Format::Csv), _) => Sink::Csv { writer: Box::new(csv::Writer::from_writer(Vec::new())), columns: Columns::default(), width: None },
         (Some(Format::Json), _) => {
             let mut formatter = PrettyFormatter::new();
-            formatter.begin_array(&mut scratch).map_err(failed)?;
+            formatter.begin_array(&mut opening).map_err(failed)?;
             Sink::Json { formatter, first: true }
         }
         (Some(Format::Jsonl), _) | (None, false) => Sink::Jsonl,
     };
-    let flow = executor::block_on_stream(items.by_ref().enumerate().ready_chunks(BATCH)).try_fold(scratch, |mut scratch, batch| {
+    let flow = executor::block_on_stream(items.by_ref().enumerate().ready_chunks(BATCH)).try_fold(opening, |mut scratch, batch| {
         batch.into_iter().try_for_each(|(row, item)| {
             let mark = scratch.len();
             appended(&mut sink, &mut scratch, row, item).unwrap_or_else(|failure| {
@@ -155,11 +155,11 @@ where
                 Ok(())
             })
         })?;
-        let mut scratch = match &mut sink {
+        let mut encoded = match &mut sink {
             Sink::Csv { writer, .. } => mem::replace(&mut **writer, csv::Writer::from_writer(scratch)).into_inner().map_err(IntoInnerError::into_error)?,
             Sink::Jsonl | Sink::Json { .. } | Sink::Grid { .. } => scratch,
         };
-        delivered(&mut scratch).map(|()| scratch)
+        delivered(&mut encoded).map(|()| encoded)
     });
     let stopped = items.take_result().is_some();
     drop(items);

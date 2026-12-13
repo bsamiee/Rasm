@@ -1,10 +1,10 @@
 """Render engines from native callbacks, replayed multilayer passes, and sample settings."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
-from itertools import accumulate, islice, starmap, takewhile
+from itertools import accumulate, islice, takewhile
 from types import MappingProxyType
 from typing import ClassVar, Final, Literal, Self, TYPE_CHECKING
 
@@ -116,6 +116,41 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
     def built(self, identity: Identity) -> type[bpy.types.RenderEngine]:
         """Builds `RenderEngine` subclass from callback bodies."""
 
+        def write_tiles(engine: bpy.types.RenderEngine, layer: str, tiles: Iterable[Outcome[Tile]]) -> tuple[Fault, ...]:
+            absent = Fault.of(Reason.ABSENT, engine, member=bpy.types.RenderResult)
+
+            def scanned(final: bpy.types.RenderResult) -> tuple[Fault, ...]:
+                def wrote(tile: Tile) -> Outcome[int]:
+                    seq.iter(lambda field: final.stamp_data_add_field(field[0], field[1]))(tile.stamps)
+                    height, width = tile.planes[0][1].shape[:2]
+                    match engine.begin_result(tile.x, tile.y, width, height, layer=layer, view=tile.view):
+                        case None:
+                            return Error(absent)
+                        case result:
+                            with ExitStack() as scope:
+                                scope.callback(lambda: engine.end_result(result, cancel=engine.test_break()))
+                                return accumulated(
+                                    Error(Fault.of(Reason.ABSENT, result, member=pass_.name))
+                                    if found is None
+                                    else catch(found.rect.foreach_set, exception=TypeError)(plane[-result.resolution_y :, : result.resolution_x][::-1].ravel()).map_error(
+                                        partial(Fault.of, Reason.INVALID, pass_.name)
+                                    )
+                                    for pass_, plane in tile.planes
+                                    for found in (result.layers[0].passes.find_by_name(pass_.name, tile.view),)
+                                ).map(lambda _: result.resolution_x * result.resolution_y)
+
+                def advanced(area: Outcome[int], answer: Outcome[Tile]) -> Outcome[int]:
+                    def reported(total: int) -> int:
+                        engine.update_progress(total / (engine.resolution_x * engine.resolution_y))
+                        return total
+
+                    return area.bind(lambda prior: answer.bind(wrote).map(lambda covered: reported(prior + covered)))
+
+                totals: Iterable[Outcome[int]] = accumulate(takewhile(lambda _: not engine.test_break(), tiles), advanced, initial=Ok(0))
+                return next((outcome.error for outcome in totals if isinstance(outcome, Error)), ())
+
+            return option.of_optional(engine.get_result()).map(scanned).default_value(absent)
+
         def update_render_passes(engine: bpy.types.RenderEngine, scene: bpy.types.Scene, renderlayer: bpy.types.ViewLayer) -> None:
             """Registers Combined, then engine passes."""
             seq.iter(lambda pass_: engine.register_pass(scene, renderlayer, pass_.name, len(pass_.chanid), pass_.chanid, pass_.kind))((
@@ -128,7 +163,7 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
             """Writes body tiles into the render depsgraph's view layer, reporting each fault at ERROR level."""
             scene, layer = depsgraph.scene, depsgraph.view_layer
             failed = (
-                _written(engine, layer.name, self.render(scene, layer))
+                write_tiles(engine, layer.name, self.render(scene, layer))
                 if isinstance(scene, bpy.types.Scene) and isinstance(layer, bpy.types.ViewLayer)
                 else Fault.of(Reason.ABSENT, depsgraph, member=bpy.types.ViewLayer)
             )
@@ -202,42 +237,6 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _written(engine: bpy.types.RenderEngine, layer: str, tiles: Iterable[Outcome[Tile]]) -> tuple[Fault, ...]:
-    """Writes tiles into a view layer's results until cancellation or first fault, planes top row first into their registered pass and view, returning the faults that stopped it."""
-    absent = Fault.of(Reason.ABSENT, engine, member=bpy.types.RenderResult)
-
-    def scanned(final: bpy.types.RenderResult) -> tuple[Fault, ...]:
-        def wrote(tile: Tile) -> Outcome[int]:
-            deque(starmap(final.stamp_data_add_field, tile.stamps), maxlen=0)
-            height, width = tile.planes[0][1].shape[:2]
-            match engine.begin_result(tile.x, tile.y, width, height, layer=layer, view=tile.view):
-                case None:
-                    return Error(absent)
-                case result:
-                    with ExitStack() as scope:
-                        scope.callback(lambda: engine.end_result(result, cancel=engine.test_break()))
-                        return accumulated(
-                            Error(Fault.of(Reason.ABSENT, result, member=pass_.name))
-                            if found is None
-                            else catch(found.rect.foreach_set, exception=TypeError)(plane[-result.resolution_y :, : result.resolution_x][::-1].ravel()).map_error(
-                                partial(Fault.of, Reason.INVALID, pass_.name)
-                            )
-                            for pass_, plane in tile.planes
-                            for found in (result.layers[0].passes.find_by_name(pass_.name, tile.view),)
-                        ).map(lambda _: result.resolution_x * result.resolution_y)
-
-        def advanced(area: Outcome[int], answer: Outcome[Tile]) -> Outcome[int]:
-            def reported(total: int) -> int:
-                engine.update_progress(total / (engine.resolution_x * engine.resolution_y))
-                return total
-
-            return area.bind(lambda prior: answer.bind(wrote).map(lambda covered: reported(prior + covered)))
-
-        return next((outcome.error for outcome in accumulate(takewhile(lambda _: not engine.test_break(), tiles), advanced, initial=Ok(0)) if isinstance(outcome, Error)), ())
-
-    return option.of_optional(engine.get_result()).map(scanned).default_value(absent)
 
 
 def samples(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Option[int]:

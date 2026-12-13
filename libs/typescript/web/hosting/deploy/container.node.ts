@@ -1,10 +1,10 @@
+import { createRequire } from 'node:module';
 import { join } from 'node:path/posix';
 import process from 'node:process';
 import { Config, Duration, Effect, Match, Predicate, Record, Result, Schema, SemVer, String } from 'effect';
 import { HttpStatus } from 'effect/http';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
-import manifest from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -17,6 +17,7 @@ const decodePort = Schema.decodeEffect(Schema.Port.check(Schema.isGreaterThan(0)
 const decodeChecksum = Schema.decodeEffect(Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/u)));
 const decodeVersion = Schema.decodeEffect(Schema.SemVerFromString);
 const decodeUrl = Schema.decodeEffect(Schema.URLFromString);
+const image = Schema.decodeUnknownSync(Schema.Struct({ nx: Schema.Struct({ metadata: Schema.Struct({ docker: Schema.Struct({ images: Schema.Struct({ debian: Schema.NonEmptyString }) }) }) }) }))(createRequire(import.meta.url)('#/package.json')).nx.metadata.docker.images.debian;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -82,7 +83,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
                 '# syntax=docker/dockerfile:1',
                 ...archives,
                 'FROM ${TARGETARCH} AS release',
-                `FROM ${manifest.nx.metadata.docker.images.debian}`,
+                `FROM ${image}`,
                 'RUN apt-get update && apt-get install --yes --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/* && useradd --uid 1000 --user-group node',
                 `RUN install -d -o node -g node ${[MOUNT, ...volumes.map(({ target }) => target)].join(' ')}`,
                 `COPY --from=release /${release}-*/bin/node /usr/local/bin/`,

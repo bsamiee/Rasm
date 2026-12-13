@@ -27,13 +27,6 @@
         <RhinoApplication>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\McNeel\Rhinoceros\$(RhinoSdkMajor).0\Install', 'CoreDllPath', '', RegistryView.Registry64))</RhinoApplication>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino Runtime Assets" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSPlatform(`Linux`))">
-        <_WindowsDesktopRuntimeId>win-x64</_WindowsDesktopRuntimeId>
-        <_WindowsDesktopRuntimePackage>Microsoft.WindowsDesktop.App.Runtime.$(_WindowsDesktopRuntimeId)</_WindowsDesktopRuntimePackage>
-        <_WindowsDesktopRuntimeVersion>$(DotNetRuntimeLine.TrimStart(`[`).Split(`,`)[0])</_WindowsDesktopRuntimeVersion>
-        <_WindowsDesktopRuntimeDirectory>$([MSBuild]::NormalizeDirectory('$(NuGetPackageRoot)', '$(_WindowsDesktopRuntimePackage.ToLowerInvariant())', '$(_WindowsDesktopRuntimeVersion)', 'runtimes', '$(_WindowsDesktopRuntimeId)', 'lib', '$(RepoTargetFramework)'))</_WindowsDesktopRuntimeDirectory>
-    </PropertyGroup>
-
     <PropertyGroup Label="Configurations" Condition="'$(RhinoInProcess)' == 'true'">
         <RhinoHost>true</RhinoHost>
         <Configurations>Interface;Headless;Debug</Configurations>
@@ -63,9 +56,8 @@
         <Reference Include="$(_RhinoResources)System.Windows.Forms.dll" Private="true" /> <!-- LanguageExt reflects over RhinoCommon, including metadata for Windows-only types -->
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Runtime Assets" Condition="'$(_WindowsDesktopRuntimePackage)' != ''">
-        <PackageDownload Include="$(_WindowsDesktopRuntimePackage)" Version="[$(_WindowsDesktopRuntimeVersion)]" />
-        <Reference Include="$(_WindowsDesktopRuntimeDirectory)System.Windows.Forms.dll;$(_WindowsDesktopRuntimeDirectory)System.Windows.Forms.Primitives.dll;$(_WindowsDesktopRuntimeDirectory)Accessibility.dll" Private="true" />
+    <ItemGroup Label="Rhino Runtime Assets" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and '$(MonoGac)' != ''">
+        <Reference Include="$(MonoGac)/System.Windows.Forms/*/System.Windows.Forms.dll" Private="true" />
     </ItemGroup>
 
     <ItemGroup Label="Background Library" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''"> <!-- The outer build of a multi-targeting project imports this file and no RhinoHost.targets, and Nx reads native dependencies from that build -->

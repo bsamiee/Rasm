@@ -6,5 +6,5 @@ import { vitestConfig } from '@rasm/testing/vitest';
 
 export default vitestConfig.workspace(import.meta.dirname, {
     benchmark: '**/package.json',
-    ...(platform === 'darwin' && { provider: fileURLToPath(new URL('./libraries/macos/provider.ts', import.meta.url)) }),
+    ...(platform === 'darwin' && { provider: fileURLToPath(new URL('./libraries/macos/provider.config.ts', import.meta.url)) }),
 });

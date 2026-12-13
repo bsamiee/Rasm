@@ -29,7 +29,13 @@ const waitPaint = (target: Page | Frame) =>
     Effect.promise(() =>
         target.evaluate(() =>
             document.fonts.ready
-                .then(() => Promise.all([...document.images].filter((image) => image.currentSrc !== '').map((image) => image.decode())))
+                .then(() =>
+                    Promise.all(
+                        Iterator.from(document.images)
+                            .filter((image) => image.currentSrc !== '')
+                            .map((image) => image.decode()),
+                    ),
+                )
                 .then(() => {
                     const { promise, resolve } = Promise.withResolvers<void>();
                     requestAnimationFrame(() => {

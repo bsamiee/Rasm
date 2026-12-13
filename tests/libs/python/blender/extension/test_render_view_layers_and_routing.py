@@ -1,11 +1,11 @@
 """View layer operations (`view_layer_split` with `.blend` persistence, cyclic `view_layer_rename`, `view_layer_solo`, `view_layer_override`, `collection_state`), pass flags & `RoutingRow` reconciliation, Cryptomatte ID validation, and `freestyle_copy`."""
 
-from collections import deque
 import datetime
 from pathlib import Path
 
 import bpy
 from expression import Some
+from expression.collections import seq
 import pytest
 
 from rasm.blender import render
@@ -22,7 +22,7 @@ def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persi
     """`view_layer_split` creates one isolated view layer per top-level collection, stays idempotent on repeat, and survives `.blend` save/reopen."""
     active = registered((render.LAYERS,))
     names = ("Hero", "Props", "Env")
-    deque(map(scene.collection.children.link, map(bpy.data.collections.new, names)), maxlen=0)
+    seq.iter(scene.collection.children.link)(map(bpy.data.collections.new, names))
 
     settled(call_op(active, render.view_layer_split.key, {"others": "indirect_only"}))
     assert set(names) <= {layer.name for layer in scene.view_layers}
@@ -111,7 +111,7 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     tree = routing.held(scene)
     assert tree.is_some()
     assert len([node for node in tree.value.nodes if isinstance(node, bpy.types.CompositorNodeRLayers)]) == 1
-    assert len([node for node in tree.value.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile)]) >= 1
+    assert any(isinstance(node, bpy.types.CompositorNodeOutputFile) for node in tree.value.nodes)
     assert layer.use_pass_z
     assert layer.use_pass_diffuse_direct
 

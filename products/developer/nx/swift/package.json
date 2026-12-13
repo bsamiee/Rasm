@@ -49,20 +49,5 @@
         "nx": "catalog:peers"
     },
     "executors": "./executors.json",
-    "generators": "./generators.json",
-    "nx": {
-        "targets": {
-            "pack": {
-                "dependsOn": [
-                    "...",
-                    {
-                        "projects": [
-                            "NxSwift"
-                        ],
-                        "target": "build"
-                    }
-                ]
-            }
-        }
-    }
+    "generators": "./generators.json"
 }

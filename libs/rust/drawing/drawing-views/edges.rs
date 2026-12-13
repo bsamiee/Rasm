@@ -1,21 +1,16 @@
 use core::cmp::Reverse;
-use core::iter;
 
 use enum_map::EnumMap;
 use itertools::Itertools as _;
 use kurbo::{Line, PathEl, PathSeg, Point};
-use nalgebra::{Point3, Vector3, Vector4, distance_squared};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
-use parry3d_f64::math::Vector;
-use parry3d_f64::shape::TopoHalfEdge;
-use rasm_drawing::{Class, Deflection, Edge, EdgeKind, Element, Linetype, Path, Pen, cleanup};
-use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
+use rasm_drawing::{Class, Edge, EdgeKind, Element, Linetype, Path, Pen, cleanup};
+use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
 use typed_floats::tf64::StrictlyPositiveFinite;
-use uom::si::angle::radian;
 use validated::Validated;
 
 use crate::visibility::{Lines, Piece};
-use crate::{Feature, Frame, Operation, Prepared, View, ViewsError};
+use crate::{Operation, View, ViewsError};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -71,56 +66,4 @@ pub fn strokes(edges: impl IntoIterator<Item = Edge>, styles: &EnumMap<Class, (P
     cleanup::coincident(ranked, |_| (), tolerance)
         .map(|kept| kept.into_iter().rev().collect())
         .map_err(|errors| errors.into_nonempty_iter().map(|source| ViewsError::Linework { operation: Operation::Cleanup, source }).collect())
-}
-
-pub(super) fn features(frame: &Frame, prepared: &Prepared, crease: Deflection) -> Vec<Feature> {
-    let Prepared { mesh, sources, .. } = prepared;
-    let viewpoint = frame.inverse * Vector4::new(0.0, 0.0, -1.0, 0.0);
-    let noise = f64::EPSILON.sqrt();
-    let point = |vertex: u32| Point3::from(mesh.vertices()[vertex.strict_cast::<usize>()]);
-    let facet = |face: u32| {
-        let triangle = mesh.triangle(face);
-        let scaled = triangle.robust_scaled_normal();
-        let [first, second, third] = triangle.edges_scaled_directions().map(Vector::length_squared);
-        (sources[face.strict_cast::<usize>()], scaled.try_normalize().filter(|_| scaled.length() > noise * first.max(second).max(third)).map(Vector3::from))
-    };
-    mesh.topology().map_or_default(|topology| {
-        let half_edges = &topology.half_edges;
-        let span = |half: &TopoHalfEdge| [point(half.vertex), point(half_edges[half.next.strict_cast::<usize>()].vertex)];
-        let side = |half: &TopoHalfEdge| {
-            let own = facet(half.face);
-            match own {
-                (_, Some(_)) => own,
-                (_, None) => iter::successors(Some(half), |turn| Some(&half_edges[turn.next.strict_cast::<usize>()]))
-                    .take(3)
-                    .map(|turn| {
-                        let [start, end] = span(turn);
-                        (turn, distance_squared(&start, &end))
-                    })
-                    .max_by(|(_, left), (_, right)| left.total_cmp(right))
-                    .and_then(|(longest, _)| half_edges.get(longest.twin.strict_cast::<usize>()).map(|partner| facet(partner.face)))
-                    .unwrap_or(own),
-            }
-        };
-        half_edges
-            .par_iter()
-            .enumerate()
-            .filter_map(|(index, half)| {
-                let twin = half.twin.strict_cast::<usize>();
-                let ends @ [start, _] = (index < twin).then(|| span(half))?;
-                half_edges.get(twin).map_or(Some(Feature { ends, kind: Some(EdgeKind::Boundary) }), |partner| {
-                    let toward = viewpoint.xyz() - start.coords.scale(viewpoint.w);
-                    let facing = |normal: &Vector3<f64>| normal.dot(&toward) > noise * toward.norm();
-                    let kind = match [side(half), side(partner)] {
-                        [(None, _), (None, _)] => None,
-                        [(None, _), (Some(_), _)] | [(Some(_), _), (None, _)] => Some(Some(EdgeKind::Cut)),
-                        [(Some(_), Some(left)), (Some(_), Some(right))] if facing(&left) != facing(&right) => Some(Some(EdgeKind::Silhouette)),
-                        [(Some(_), Some(left)), (Some(_), Some(right))] if left.angle(&right) > crease.into_inner().get::<radian>() => Some(Some(EdgeKind::Crease)),
-                        [(Some(left), _), (Some(right), _)] => (left != right).then_some(None),
-                    }?;
-                    Some(Feature { ends, kind })
-                })
-            })
-            .collect()
-    })
 }

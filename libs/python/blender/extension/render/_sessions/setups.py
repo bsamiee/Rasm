@@ -158,7 +158,7 @@ class _Locking[K](msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 )
 
             layout.context_pointer_set(name, holder)
-            seq.iter(lambda found: shown(*found))(_held(holder).to_list())
+            _held(holder).map(lambda found: shown(*found))
 
         return partial(toggle, identity.identifier(self.owner), self.stored(identity))
 

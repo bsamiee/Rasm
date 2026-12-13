@@ -299,7 +299,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                             onUndefined: () => ({}),
                             onDefined: (held) => ({ modules: held.filter(({ name }) => !lost.has(name)).map((module) => (module.contentFile === undefined ? module : { ...module, contentFile: path.join(staged.modules, module.name) })) }),
                         }),
-                        ...(properties.assets?.directory === undefined ? {} : { assets: { ...properties.assets, directory: staged.assets } }),
+                        ...(properties.assets?.directory !== undefined && { assets: { ...properties.assets, directory: staged.assets } }),
                     });
                     const migrated = { ...version, inputs: relocate(version.inputs), outputs: lost.size === 0 ? relocate(version.outputs) : Record.remove(relocate(version.outputs), '__pulumi_raw_state_delta') };
                     yield* migrated.inputs.assets?.directory === undefined ? Effect.void : fs.makeDirectory(migrated.inputs.assets.directory, { recursive: true }).pipe(Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, staged.assets)));

@@ -367,7 +367,12 @@ class Overlay extends Context.Service<Overlay>()('@rasm/tui/overlay', { make }) 
                                             top: 0,
                                             left: 0,
                                             ...bounds,
-                                            ...(paint ? (Option.contains(first, index) ? theme.scrim() : Option.none()).pipe(Option.match({ onNone: () => ({}), onSome: (backgroundColor) => ({ backgroundColor }) })) : {}),
+                                            ...(paint &&
+                                                Option.contains(first, index) &&
+                                                theme.scrim().pipe(
+                                                    Option.map((backgroundColor) => ({ backgroundColor })),
+                                                    Option.getOrUndefined,
+                                                )),
                                         })
                                         .on('mousedown', () => Message.Dismissed({ id: entry.id }), { preventDefault: true });
                                 return Kind.match(entry.kind, {

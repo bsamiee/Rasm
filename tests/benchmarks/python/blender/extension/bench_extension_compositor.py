@@ -1,11 +1,11 @@
 """Compositor stacks of `rasm.blender.render`: a layer stack of 1 or 32 layers read from and written into its node group, and an offered grade placed at its rank among a scene's entries."""
 
-from collections import deque
 from functools import partial
 from typing import override
 
 import bpy
 from expression import Ok
+from expression.collections import seq
 import pytest
 
 from rasm.blender import render
@@ -110,7 +110,11 @@ def test_offered_effects_placed(benchmark: BenchmarkFixture, registered: Registe
     before = datablock_counts()
 
     def emptied() -> None:
-        deque((settled(offered.removed(active, scene, name)) for item in offered.owned(active, scene) if (name := item.entry.name) not in retained), maxlen=0)
+
+        def remove(name: str, /) -> None:
+            settled(offered.removed(active, scene, name))
+
+        seq.iter(remove)(item.entry.name for item in offered.owned(active, scene) if item.entry.name not in retained)
 
     placed = benchmark.pedantic(lambda: settled(offered.placed(active, scene, grade, render.Entry(record=_Grade(gain=0.5)))).name, setup=emptied, rounds=_ROUNDS, warmup_rounds=1)
     names = tuple(item.entry.name for item in offered.owned(active, scene))

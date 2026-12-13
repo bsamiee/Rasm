@@ -48,7 +48,7 @@ jobs:
                     - name: TypeScript · Linux
                       system: x86_64-linux
                       env: ci-ts
-                      deps: [pnpm]
+                      deps: [pnpm, ast-grep, vcpkg]
                       hk: typescript
                       checks: true
                       projects:
@@ -95,8 +95,7 @@ jobs:
                   fallback-sha: bde4476c4da23e9e1955b4fae4322dccd1211fd4
             - name: Scope Metal checks to the comparison base
               run: printf 'NX_METAL_BASE=%s\n' "${NX_BASE}" >> "${GITHUB_ENV}"
-            - id: apple
-              name: Set up Xcode
+            - name: Set up Xcode
               if: ${{ runner.os == 'macOS' }}
               uses: $/.github/actions/apple-toolchain
               with:
@@ -179,8 +178,8 @@ jobs:
               uses: actions/cache/restore@v6.1.0
               with:
                   path: &vcpkg-archives .cache/vcpkg/archives
-                  key: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-${{ hashFiles('flake.lock', 'vcpkg.json', 'CMakePresets.json', '.config/cmake/**') }}
-                  restore-keys: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-
+                  key: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ env.XCODE_SDK_BUILD }}-${{ hashFiles('flake.lock', 'vcpkg.json', 'CMakePresets.json', '.config/cmake/**') }}
+                  restore-keys: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ env.XCODE_SDK_BUILD }}-
             - name: Set up Nix environment
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@66c02bbc9b61b21ca9708e8fd91d51e94f809a1c # main
               with:
@@ -206,7 +205,6 @@ jobs:
                   key: ${{ steps.packages.outputs.cache-primary-key }}
             - name: Save uv cache
               if: ${{ github.event_name != 'pull_request' && steps.uv.outputs.cache-hit != 'true' && steps.uv.outputs.cache-primary-key != '' }}
-              background: true
               uses: actions/cache/save@v6.1.0
               with:
                   path: *uv-cache
@@ -255,7 +253,8 @@ jobs:
               # `nx affected` writes the project graph it computed, which selects the lane's runs
               run: |-
                   jq -bnr -L .github 'include "ci"; affected($ENV.NX_PLAN | fromjson)' | xargs nx
-                  jq -br -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" '
+                  platform=$(node -p process.platform)
+                  jq -br -L .github --arg platform "${platform}" --slurpfile affected "${RUNNER_TEMP}/affected.json" '
                       include "ci"; runs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted; $ENV.CMAKE_FAMILY // "")
                   ' .nx/workspace-data/project-graph.json | xargs -r -L 1 env
             - name: Check workspace graph contracts

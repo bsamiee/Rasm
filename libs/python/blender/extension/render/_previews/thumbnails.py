@@ -1,6 +1,5 @@
 """Node editor thumbnails: the cells each editor shows, the demands and per-package preview state behind them, and the overlay drawing them beside their nodes."""
 
-from collections import deque
 from collections.abc import Hashable
 from contextlib import nullcontext
 from itertools import groupby
@@ -9,6 +8,7 @@ from typing import ClassVar, Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 import msgspec
 
 from rasm.imaging.color.processors import DisplayView
@@ -97,7 +97,11 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
             inner = Rect(x=rect.x + pad, y=rect.y + pad, width=rect.width - 2 * pad, height=rect.height - 2 * pad)
             center = (rect.x + rect.width / 2, rect.y + rect.height / 2)
             canvas.frame(rect, fill=display_color(theme.node_editor.node_backdrop), edge=display_color(theme.node_editor.wire), radius=0.0)
-            settings.checker and canvas.checkered(inner, checker)
+            match settings.checker:
+                case True:
+                    canvas.checkered(inner, checker)
+                case False:
+                    pass
             cache.shown(item.key).map(lambda held: canvas.picture(held[0], inner, blend="ALPHA_PREMULT"))
             (
                 item.value
@@ -110,6 +114,8 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
                 case True:
                     with Canvas.clipped(rect, view=Some(view)):
                         canvas.label(item.label, at=(inner.x, inner.y), color=canvas.theme.text, style=FontStyle(size=points))
+                case False:
+                    pass
 
         def grid(node: bpy.types.Node, cells: tuple[Cell, ...], grown: float, view: bpy.types.View2D) -> None:
             columns, scale = 2 if len(cells) > 1 else 1, metrics.scale
@@ -125,12 +131,8 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
                     x, y = left - gap - width, top - height
                 case Position.RIGHT:
                     x, y = left + node.dimensions[0] + gap, top - height
-            deque(
-                (
-                    cell(item, Rect(x=x + (index % columns) * side, y=y + height - (index // columns + 1) * side, width=side, height=side), labeled=columns > 1, view=view)
-                    for index, item in enumerate(cells)
-                ),
-                maxlen=0,
+            seq.iter(lambda pair: cell(pair[0], pair[1], labeled=columns > 1, view=view))(
+                (item, Rect(x=x + (index % columns) * side, y=y + height - (index // columns + 1) * side, width=side, height=side)) for index, item in enumerate(cells)
             )
 
         match canvas.space, bpy.context.region:
@@ -144,13 +146,8 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
 
         cells = {node: tuple(items) for node, items in groupby(sorted(shown, key=name), key=name)}
         active = tuple(option.of_optional(tree.nodes.active).filter(lambda _: settings.use_enlarge).to_list())
-        deque(
-            (
-                grid(node, cells[node.name], settings.enlarge if node in active else 1.0, region.view2d)
-                for node in (*tuple(node for node in tree.nodes if node not in active), *active)
-                if node.name in cells and node.width * metrics.scale >= metrics.unit / 2
-            ),
-            maxlen=0,
+        seq.iter(lambda node: grid(node, cells[node.name], settings.enlarge if node in active else 1.0, region.view2d))(
+            node for node in (*tuple(node for node in tree.nodes if node not in active), *active) if node.name in cells and node.width * metrics.scale >= metrics.unit / 2
         )
 
 

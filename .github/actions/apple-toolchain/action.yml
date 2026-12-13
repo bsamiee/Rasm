@@ -10,13 +10,6 @@ inputs:
         description: Provision the Metal toolchain in this step, false where the caller runs it beside other setup
         default: 'true'
 
-# --- [OUTPUTS] --------------------------------------------------------------------------
-
-outputs:
-    identity:
-        description: Selected Xcode build and macOS SDK build
-        value: ${{ steps.xcode.outputs.identity }}
-
 # --- [RUNS] -----------------------------------------------------------------------------
 
 runs:
@@ -27,13 +20,12 @@ runs:
           uses: maxim-lobanov/setup-xcode@v1.7.0
           with:
               xcode-version: latest
-        - id: xcode
-          name: Report Xcode and provision Metal
+        - name: Report Xcode and provision Metal
           shell: bash
           env:
               METAL: ${{ inputs.metal }}
           run: |-
               xcode="$(xcodebuild -version | awk '/^Build version / { print $3 }')"
               sdk="$(xcrun --show-sdk-build-version)"
-              printf 'identity=%s-%s\n' "${xcode}" "${sdk}" >> "${GITHUB_OUTPUT}"
+              printf 'XCODE_SDK_BUILD=%s-%s\n' "${xcode}" "${sdk}" >> "${GITHUB_ENV}"
               [[ "${METAL}" == false ]] || xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }

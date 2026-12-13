@@ -81,7 +81,7 @@ const Controls = {
                                                 locator: Array.append(areaAt(area), [action.constructorName, action.toSpecifier()] as const),
                                                 kind: 'item',
                                                 label: { text: action.name },
-                                                ...(Option.isSome(Properties.unavailable(action, 'enabled', 'read')) ? {} : { enabled: action.enabled, ...(action.checked ? { mark: '✓' } : {}) }),
+                                                ...(Option.isNone(Properties.unavailable(action, 'enabled', 'read')) && { enabled: action.enabled, ...(action.checked && { mark: '✓' }) }),
                                             }),
                                         ),
                                     },
@@ -139,7 +139,7 @@ const Controls = {
                             .map((line) => line.replaceAll(/\s+/gu, ' ').trim())
                             .join('\n'),
                     );
-                    return { id: toolBoxTools.currentTool.toString(), label: toolBoxTools.currentToolName, ...(String.isNonEmpty(help) ? { help } : {}) };
+                    return { id: toolBoxTools.currentTool.toString(), label: toolBoxTools.currentToolName, ...(String.isNonEmpty(help) && { help }) };
                 },
                 catch: ObjectModelError.refused('current tool'),
             }),

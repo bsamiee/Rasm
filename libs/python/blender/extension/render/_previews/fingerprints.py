@@ -105,7 +105,14 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
 
     def buffers[T](members: Iterable[bpy.types.Property], *collections: _Elements[T]) -> Iterator[NDArray[numpy.bool | numpy.int32 | numpy.float32]]:
         fields = tuple((member.identifier, math.prod(Descriptor.dimensions(member)), DTYPES[type(member)]) for member in members if type(member) in DTYPES)
-        return (buffer for values, (name, size, dtype) in product(collections, fields) for buffer in (numpy.empty(len(values) * size, dtype),) for _ in (values.foreach_get(name, buffer),))
+
+        def read(row: tuple[_Elements[T], tuple[str, int, type[numpy.bool | numpy.int32 | numpy.float32]]]) -> NDArray[numpy.bool | numpy.int32 | numpy.float32]:
+            values, (name, size, dtype) = row
+            buffer = numpy.empty(len(values) * size, dtype)
+            values.foreach_get(name, buffer)
+            return buffer
+
+        return map(read, product(collections, fields))
 
     def image(block: bpy.types.Image) -> Outcome[Option[ContentHash]]:
         match block:

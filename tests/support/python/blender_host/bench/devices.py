@@ -1,11 +1,11 @@
 """Cycles hardware device selection independent of the graphics backend hosting Blender."""
 
-from collections import deque
 from collections.abc import Iterable, Sequence
 from enum import StrEnum
 from typing import Literal, Protocol, runtime_checkable
 
 import bpy
+from expression.collections import seq
 
 from rasm.blender.data import RnaPath, Snapshot, Value
 from rasm.testing import settled
@@ -110,33 +110,33 @@ def resolve_backend(gpu_flag: str | None, available: tuple[ComputeBackend, ...],
             return ComputeBackend.CPU
 
 
-def _enable_gpu_devices(cprefs: _CyclesPreferences, backend: ComputeBackend, /) -> bool:
-    device_type = backend.device_type
-    device_list = cprefs.get_device_list(device_type)
-    hardware = _hardware_support(device_list, device_type)
-    match hardware, backend:
-        case (), _:
-            return False
-        case _, ComputeBackend.METAL_RT if not all(hardware):
-            return False
-        case _:
-            selected = frozenset(device.id for device in cprefs.get_devices_for_type(device_type, device_list) if device.type == device_type and device.meets_driver_requirement)
-            cprefs.compute_device_type = device_type
-            match backend:
-                case ComputeBackend.METAL | ComputeBackend.METAL_RT:
-                    cprefs.metalrt = "ON" if backend is ComputeBackend.METAL_RT else "OFF"
-                case _:
-                    pass
-
-            def select(device: _DeviceSetting, /) -> None:
-                device.use = device.type == device_type and device.id in selected
-
-            deque(map(select, cprefs.devices), maxlen=0)
-            return bool(selected)
-
-
 def configure_cycles_device(scene: bpy.types.Scene, backend: ComputeBackend, /, *, threads: int = 4) -> bool:
     """Configures the Cycles device and compositor, excluding CPU devices from dedicated GPU regimes."""
+
+    def enable_gpu_devices(cprefs: _CyclesPreferences, /) -> bool:
+        device_type = backend.device_type
+        device_list = cprefs.get_device_list(device_type)
+        hardware = _hardware_support(device_list, device_type)
+        match hardware, backend:
+            case (), _:
+                return False
+            case _, ComputeBackend.METAL_RT if not all(hardware):
+                return False
+            case _:
+                selected = frozenset(device.id for device in cprefs.get_devices_for_type(device_type, device_list) if device.type == device_type and device.meets_driver_requirement)
+                cprefs.compute_device_type = device_type
+                match backend:
+                    case ComputeBackend.METAL | ComputeBackend.METAL_RT:
+                        cprefs.metalrt = "ON" if backend is ComputeBackend.METAL_RT else "OFF"
+                    case _:
+                        pass
+
+                def select(device: _DeviceSetting, /) -> None:
+                    device.use = device.type == device_type and device.id in selected
+
+                seq.iter(select)(cprefs.devices)
+                return bool(selected)
+
     settled(Snapshot.of(bpy.types.Scene, {("render", "engine"): "CYCLES"}).apply(scene).outcome)
     scene.render.threads_mode = "FIXED"
     scene.render.threads = threads
@@ -144,7 +144,7 @@ def configure_cycles_device(scene: bpy.types.Scene, backend: ComputeBackend, /, 
         case _CyclesScene() as cycles:
             has_gpu = backend is not ComputeBackend.CPU
             match _cycles_preferences() if has_gpu else None:
-                case prefs if not has_gpu or (prefs is not None and _enable_gpu_devices(prefs, backend)):
+                case prefs if not has_gpu or (prefs is not None and enable_gpu_devices(prefs)):
                     cycles.device = scene.render.compositor_device = "GPU" if has_gpu else "CPU"
                     return True
                 case _:

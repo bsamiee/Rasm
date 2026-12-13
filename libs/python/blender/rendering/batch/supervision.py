@@ -227,9 +227,13 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
                 match child.poll():
                     case None if not (owned and _terminate_group(child.pid)):
                         child.kill()
+                    case _:
+                        pass
                 match relay.ident:
                     case int():
                         relay.join()
+                    case None:
+                        pass
 
             with child, ExitStack() as scope:
                 scope.callback(released)
@@ -251,6 +255,8 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
                 case Error(error=(fault, *_)):
                     span.set_status(Status(StatusCode.ERROR, fault.message))
                     span.set_attribute(ERROR_TYPE, fault.reason.name)
+                case _:
+                    pass
             return answer
 
 
@@ -279,7 +285,11 @@ class LocalMachine(Case, frozen=True, kw_only=True):
                     _, part, offset = heappop(ready)
                     following = offset + 1
                     pending = frames[part]
-                    queued(part, following) if following < len(pending) else graph.done(part)
+                    match following < len(pending):
+                        case True:
+                            queued(part, following)
+                        case False:
+                            graph.done(part)
                     return part, pending[offset]
 
         graph.prepare()

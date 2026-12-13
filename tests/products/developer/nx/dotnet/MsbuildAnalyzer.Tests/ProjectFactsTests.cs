@@ -6,7 +6,7 @@ namespace MsbuildAnalyzer.Tests;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ProjectFactsWorkspace() : Analyzed(
-        ("graph/Directory.Build.props", """<Project><ItemGroup Condition="'$(MSBuildProjectName)' == 'App'"><ProjectReference Include="$(MSBuildThisFileDirectory)libs/Shared/Shared.csproj" ReferenceOutputAssembly="false" /></ItemGroup></Project>"""),
+        ("graph/Directory.Build.props", """<Project><ItemGroup Condition="'$(MSBuildProjectName)' == 'App'"><ProjectReference Include="$(MSBuildThisFileDirectory)libs/Shared/Shared.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" /></ItemGroup></Project>"""),
         ("graph/apps/App/App.csproj", TempWorkspace.Project("""<ItemGroup><ProjectReference Include="../../libs/Core/Core.csproj" /></ItemGroup>""")),
         ("graph/libs/Core/Core.csproj", TempWorkspace.Project()),
         ("graph/libs/Shared/Shared.csproj", TempWorkspace.Project()),
@@ -47,11 +47,11 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
     // --- [GRAPH]
 
     [Fact]
-    public void ImportedBuildReferenceRemainsDistinctFromACompilerReference()
+    public void PreservesWhetherAnImportedReferenceSuppliesCompilerTools()
         => Assert.Equal(
-            [("graph/libs/Core", "graph/apps/App/App.csproj", true), ("graph/libs/Shared", "graph/Directory.Build.props", false)],
+            [("graph/libs/Core", "graph/apps/App/App.csproj", true, false), ("graph/libs/Shared", "graph/Directory.Build.props", false, true)],
             analyzed.Node("graph/apps/App/App.csproj").References
-                .Select(static reference => (reference.Root, reference.Declared, reference.Linked))
+                .Select(static reference => (reference.Root, reference.Declared, reference.Linked, reference.Analyzer))
                 .OrderBy(static reference => reference.Root, StringComparer.Ordinal));
 
     [Fact]

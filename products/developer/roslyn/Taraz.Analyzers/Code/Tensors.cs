@@ -53,8 +53,8 @@ public sealed class TensorPredicateAnalyzer() : RuleAnalyzer(Descriptors.s_tenso
             && method.Parameters is [{ Type: INamedTypeSymbol { TypeArguments: [var input] } span }]
             && Same(span, readSpan) && Same(input, element);
 
-        IEnumerable<Diagnostic> Replacements(SyntaxNode node, SyntaxNodeAnalysisContext analysis) =>
-            node is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "All" or "Any" or "ForAll" or "Exists" } or SimpleNameSyntax { Identifier.ValueText: "All" or "Any" } }
+        IEnumerable<Diagnostic> Replacements(SyntaxNode node, SyntaxNodeAnalysisContext analysis)
+            => node is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "All" or "Any" or "ForAll" or "Exists" } or SimpleNameSyntax { Identifier.ValueText: "All" or "Any" } }
             && analysis.SemanticModel.GetOperation(node, analysis.CancellationToken) is IInvocationOperation call
             && (Among(call.TargetMethod, all), Among(call.TargetMethod, any)) is (var every, var some) && (every || some)
             && Receiver(call) is { } receiver

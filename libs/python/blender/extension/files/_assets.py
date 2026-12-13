@@ -1,6 +1,5 @@
 """Asset metadata and previews, catalogs over the host catalog files, extension asset libraries, imports by import method, and publication."""
 
-from collections import deque
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
@@ -93,7 +92,11 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
         def applied(data: bpy.types.AssetMetaData) -> Outcome[T]:
             existing = tuple((tag.name, tag) for tag in data.tags)
             seq.iter(data.tags.remove)(tag for name, tag in existing if name not in self.tags)
-            deque(map(data.tags.new, sorted(self.tags.difference(name for name, _ in existing))), maxlen=0)
+
+            def append(name: str) -> None:
+                data.tags.new(name)
+
+            seq.iter(append)(sorted(self.tags.difference(name for name, _ in existing)))
             data[identity.manifest.id] = self.key
             return assigned(
                 data,

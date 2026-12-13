@@ -702,9 +702,6 @@ catalogs:
     eslint:
       specifier: 10.16.0
       version: 10.16.0
-    eslint-plugin-de-morgan:
-      specifier: 2.3.0
-      version: 2.3.0
     eslint-plugin-playwright:
       specifier: 2.12.2
       version: 2.12.2
@@ -1196,9 +1193,6 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
-      eslint-plugin-de-morgan:
-        specifier: 'catalog:'
-        version: 2.3.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       eslint-plugin-playwright:
         specifier: 'catalog:'
         version: 2.12.2(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
@@ -14169,15 +14163,6 @@ packages:
     resolution: {integrity: sha512-TtpcNJ3XAzx3Gq8sWRzJaVajRs0uVxA2YAkdb1jm2YkPz4G6egUFAyA3n5vtEIZefPk5Wa4UXbKuS5fKkJWdgA==}
     engines: {node: '>=10'}
 
-  eslint-plugin-de-morgan@2.3.0:
-    resolution: {integrity: sha512-Q4d3J/HtOZUXHH6ULO20t/8gaVNY8WuYRG0553eH4Di4pWAQ93Zt3aKkz8ur4hLH6un9ifu6ThFG5kD8ewMu+w==}
-    engines: {node: ^20.0.0 || >=22.0.0}
-    peerDependencies:
-      eslint: ^8.45.0 || ^9.0.0 || ^10.0.0
-    peerDependenciesMeta:
-      eslint:
-        optional: true
-
   eslint-plugin-playwright@2.12.2:
     resolution: {integrity: sha512-sYRCyAEACD3URVoFTfldZcvZNdlJ1r5414gilOTsDCu26PY7l4dUl/3o9ohIEltZgaDS1VXD1mG5xU1KlIGJSw==}
     engines: {node: '>=16.9.0'}
@@ -23728,10 +23713,6 @@ snapshots:
   escape-string-regexp@1.0.5: {}
 
   escape-string-regexp@4.0.0: {}
-
-  eslint-plugin-de-morgan@2.3.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2)):
-    optionalDependencies:
-      eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
 
   eslint-plugin-playwright@2.12.2(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2)):
     dependencies:

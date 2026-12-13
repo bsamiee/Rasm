@@ -143,7 +143,7 @@ const decodeRuns = Effect.fnUntraced(function* (runs: readonly Effect.Success<Re
                             const rounds = Array.map(measured, ({ series }) => series.samples);
                             return { ...measured[0].series, samples: Array.flatten(rounds), ...(rounds.length > 1 && { rounds }) };
                         }),
-                        ...(Array.isReadonlyArrayNonEmpty(faults) ? { error: faults.join('; ') } : {}),
+                        ...(faults.length > 0 && { error: faults.join('; ') }),
                     };
                 });
                 return NxWorkspace.decode(Suite, target)({ ecosystem: 'swift', suite: target, benchmarks });

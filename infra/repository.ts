@@ -119,7 +119,7 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
                     Record.filter(fleet.runners, (runner) => runner.repository === key),
                     ({ tempDir }, runner) => [`${runner.toUpperCase()}_RUNNER_TEMP`, tempDir],
                 ),
-                ...(isHome ? { NX_SELF_HOSTED_REMOTE_CACHE_SERVER: fleet.nxCache } : {}),
+                ...(isHome && { NX_SELF_HOSTED_REMOTE_CACHE_SERVER: fleet.nxCache }),
             }),
             alerts: new github.RepositoryVulnerabilityAlerts(`${key}-vulnerability-alerts`, { repository, enabled: false }),
             permissions: new github.WorkflowRepositoryPermissions(`${key}-workflow-permissions`, { repository, defaultWorkflowPermissions: 'read', canApprovePullRequestReviews: true }),

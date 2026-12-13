@@ -20,18 +20,6 @@ from rasm.testing.bench import BenchmarkFixture, counted
 _CHARTS = (pytest.param(24, 0.0, id="chart=classic-noise=0"), pytest.param(140, 0.002, id="chart=digital-sg-noise=0.002"))
 _TRUTH = numpy.array([[1.15, -0.08, 0.03], [0.05, 0.92, 0.04], [-0.02, 0.07, 1.08]], dtype=numpy.float64)
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _reference(config: PyOpenColorIO.Config, patches: int, /) -> NDArray[numpy.float64]:
-    chart = colour.CCS_COLOURCHECKERS["ColorCheckerSG - After November 2014"]
-    match patches:
-        case 24:
-            return numpy.asarray(settled(PublishedChart.COLORCHECKER_CLASSIC.values(config, REC709_SCENE)), dtype=numpy.float64)
-        case _:
-            return numpy.asarray(colour.XYZ_to_RGB(colour.xyY_to_XYZ(numpy.array(tuple(chart.data.values()))), "ITU-R BT.709", chart.illuminant), dtype=numpy.float64)
-
-
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
@@ -53,7 +41,13 @@ def test_chart_placement_means(benchmark: BenchmarkFixture, ocio_config: PyOpenC
 @pytest.mark.parametrize("patches,noise", _CHARTS)
 def test_calibration_fit(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, patches: int, noise: float) -> None:
     """Measures a Cheung 2004 matrix fit of the Classic and Digital SG charts under measurement noise with outliers, recovering the matrix that mixed them."""
-    reference = _reference(ocio_config, patches)
+    chart = colour.CCS_COLOURCHECKERS["ColorCheckerSG - After November 2014"]
+    reference = numpy.asarray(
+        settled(PublishedChart.COLORCHECKER_CLASSIC.values(ocio_config, REC709_SCENE))
+        if patches == 24
+        else colour.XYZ_to_RGB(colour.xyY_to_XYZ(numpy.array(tuple(chart.data.values()))), "ITU-R BT.709", chart.illuminant),
+        dtype=numpy.float64,
+    )
     perturbation = numpy.random.default_rng(194).normal(0.0, noise, reference.shape)
     perturbation[::19] *= 8.0
     measured = reference @ numpy.linalg.inv(_TRUTH).T + perturbation

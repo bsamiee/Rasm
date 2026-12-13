@@ -1,7 +1,7 @@
 """Desired node tree state: node content, menu items, link ends, links, nodes, frames, and graphs."""
 
 from abc import abstractmethod
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from enum import Enum
 from functools import partial
@@ -12,6 +12,7 @@ from typing import ClassVar, Final, get_args, override, Self, TypeAliasType
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import msgspec.structs
@@ -166,7 +167,7 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
         @catch(exception=Exception)
         def reordered() -> dict[str, dict[str, str]]:
             removed = (switch.enum_items[index] for index in reversed(tuple(index for index, identifier in enumerate(inventory) if identifier not in retained_ids)))
-            deque(map(switch.enum_items.remove, removed), maxlen=0)
+            seq.iter(switch.enum_items.remove)(removed)
             rows = tuple(map(retain, self.items, matched))
             kept = dict(rows)
             current = (*(identifier for identifier in inventory if identifier in kept), *(identifier for (identifier, _), retained in zip(rows, matched) if retained is None))
@@ -324,7 +325,7 @@ class Graph(Membered, frozen=True, kw_only=True):
         """
         held = tuple(parts)
         claims: defaultdict[Key, list[Node | FrameNode]] = defaultdict(list)
-        deque((distinct.append(item) for part in held for key, item in part.nodes.items() for distinct in (claims[key],) if item not in distinct), maxlen=0)
+        seq.iter(lambda row: row[0].append(row[1]))((distinct, item) for part in held for key, item in part.nodes.items() for distinct in (claims[key],) if item not in distinct)
         return accumulated(
             Ok((key, first)) if not rest else Error(Fault.of(Refusal.REFUSED, f"Graph.nodes[{key!r}]", ValueError(f"{len(rest) + 1} different nodes share key {key!r}")))
             for key, (first, *rest) in claims.items()

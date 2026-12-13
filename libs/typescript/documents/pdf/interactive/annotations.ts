@@ -407,7 +407,7 @@ const Annotations = {
                     Subtype: 'Form',
                     BBox: document.graftObject(owner.get('MediaBox')),
                     Resources: document.graftObject(owner.get('Resources')),
-                    ...(group === undefined ? {} : { OC: group }),
+                    ...(group !== undefined && { OC: group }),
                 });
             },
             catch: PdfError.from(ENGINE, 'stamp form'),

@@ -121,10 +121,13 @@ const staged = (drive: (stage: { readonly page: Page; readonly extension: Extens
             { discard: true },
         );
         const [panel] = yield* Effect.all([Effect.promise(() => page.waitForEvent('framenavigated', (frame) => frame.url().startsWith(`chrome-extension://${extension.id}/`))), Effect.promise(() => extension.command('cycle-forward', page))], { concurrency: 'unbounded' });
-        yield* Effect.promise(() => expect(panel.locator('.monolith')).toHaveAttribute('data-ready', 'true'));
-        yield* Effect.promise(() => StoreMedia.ready(panel, { canvases: SITES.length }));
+        yield* Effect.promise(() => expect(panel.locator('.query-input')).toBeFocused());
+        yield* Effect.promise(() => expect(panel.locator('.telemetry-count')).toContainText(`/${SITES.length}`));
         yield* drive(stage, panel);
         yield* Effect.all([Effect.promise(() => expect.poll(() => panel.evaluate('document.getAnimations().length')).toBe(0)), Effect.promise(() => expect.poll(() => extension.evaluate(page, "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).getAnimations().length")).toBe(0))]);
+        yield* Effect.promise(() => expect(panel.locator('.card[aria-selected="true"] canvas[data-status="loaded"]')).toBeVisible());
+        yield* Effect.promise(() => expect(panel.locator('.card:not(:has(canvas[data-status="loaded"]))')).toHaveCount(0));
+        yield* Effect.promise(() => StoreMedia.ready(panel));
     }).pipe(Effect.runPromise);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -137,12 +140,12 @@ StoreMedia.define({ color: varaq.config.brand, font: FONT }, [
         ...stage,
         name: 'cycle-dark',
         colorScheme: 'dark',
-        after: staged(({ page, extension }) =>
+        after: staged((_, panel) =>
             Effect.repeat(
-                Effect.promise(() => extension.command('cycle-forward', page)),
+                Effect.promise(() => panel.locator('.query-input').press('ArrowRight')),
                 { times: 2 },
             ),
         ),
     },
-    { ...stage, name: 'filter', after: staged(({ page }, panel) => Effect.promise(() => page.keyboard.type('re')).pipe(Effect.andThen(Effect.promise(() => expect(panel.locator('#cards > .card')).not.toHaveCount(SITES.length))))) },
+    { ...stage, name: 'filter', after: staged(({ page }, panel) => Effect.promise(() => page.keyboard.type('re')).pipe(Effect.andThen(Effect.promise(() => expect(panel.locator('.telemetry-count')).not.toContainText(`/${SITES.length}`))))) },
 ]);

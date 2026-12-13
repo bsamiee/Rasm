@@ -87,7 +87,10 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     archives(root: string, files: readonly string[], subject: string) {
         return Effect.flatMap(Path.Path, (path) =>
             Effect.filter(
-                files.filter(ZipArchive.isFinished).map((file) => path.resolve(root, file)),
+                files
+                    .values()
+                    .filter(ZipArchive.isFinished)
+                    .map((file) => path.resolve(root, file)),
                 (archive) => Effect.map(Manifest.extract(archive), (found) => found.id === this.id && found.version === this.version && !found.foreign()),
                 { concurrency: 'unbounded' },
             ),

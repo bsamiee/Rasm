@@ -222,7 +222,7 @@ const check = {
                 [!isRoot && tree.exists(joinPathFragments(root, 'project.json')), 'must not carry a sibling project.json alongside package.json'],
                 [libraries.some((folder) => NxWorkspace.ancestors(root).includes(folder)) && manifest.sideEffects === undefined, 'must declare sideEffects in a library package manifest'],
             ]),
-            ...LEGACY_ENTRY_FIELDS.filter((field) => manifest[field] !== undefined).map((field) => `must omit legacy ${field} field, expose entry points through exports`),
+            ...LEGACY_ENTRY_FIELDS.flatMap((field) => (manifest[field] === undefined ? [] : [`must omit legacy ${field} field, expose entry points through exports`])),
             ...Struct.keys(NxWorkspace.Dependencies.fields).flatMap((field) =>
                 Record.toEntries(manifest[field])
                     .filter(([, specifier]) => !ALLOWED_DEP_SPECIFIER.test(specifier))
@@ -294,7 +294,13 @@ const rule = createConformanceRule<Options>({
                         const parsed = yield* Effect.tryPromise({ try: () => api.parseConfigFile(fullPath), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) });
                         const raw = yield* UndefinedOr.match(
                             parsed.errors.find((diag) => diag.code !== 18_003),
-                            { onDefined: (diag) => Effect.fail(diag.text), onUndefined: () => Effect.fromResult(decodeTsConfigRaw(parsed.raw ?? {}).pipe(Result.mapError((cause) => cause.message))) },
+                            {
+                                onDefined: (diag) => Effect.fail(diag.text),
+                                onUndefined: () =>
+                                    Effect.try({ try: (): unknown => parseJson(tree.read(file, 'utf-8') ?? ''), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) }).pipe(
+                                        Effect.flatMap((stated) => Effect.fromResult(decodeTsConfigRaw(stated).pipe(Result.mapError((cause) => cause.message)))),
+                                    ),
+                            },
                         );
                         const effectiveOptions = decodeCompilerOptions(parsed.options).pipe(Option.getOrElse(() => ({})));
                         const inheritedOptions = yield* raw.extends !== undefined && Record.keys(raw.compilerOptions ?? {}).length > 0

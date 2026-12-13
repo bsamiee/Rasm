@@ -107,7 +107,7 @@ const serve = Function.flow(
             ...options.worker,
             fetchMiddleware: HttpMiddleware.decompression(),
             fetch: served,
-            ...(Record.isEmptyRecord(app.schedules) ? {} : { scheduled: ({ cron }: ScheduledController) => Mount.trigger(Record.keys(Record.filter(app.schedules, (expression) => expression === cron))) }),
+            ...(!Record.isEmptyRecord(app.schedules) && { scheduled: ({ cron }: ScheduledController) => Mount.trigger(Record.keys(Record.filter(app.schedules, (expression) => expression === cron))) }),
         }),
 );
 

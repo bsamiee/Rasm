@@ -1,6 +1,5 @@
 """RNA channel keyframes, drivers, modifiers, and sampling."""
 
-from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from types import MappingProxyType
@@ -9,6 +8,7 @@ from typing import Final, TYPE_CHECKING
 import bpy
 from bpy_extras import anim_utils
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -123,7 +123,7 @@ class Animation(msgspec.Struct, frozen=True, kw_only=True):
                     case True:
                         return Ok(False)
                     case False:
-                        deque(map(driver.variables.remove, tuple(driver.variables)), maxlen=0)
+                        seq.iter(driver.variables.remove)(tuple(driver.variables))
                         return accumulated(assigned(driver.variables.new(), row) for row in source.variables).map(lambda _: True)
 
             def drove(driver: bpy.types.Driver) -> Outcome[bool]:

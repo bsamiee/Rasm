@@ -17,7 +17,7 @@ from typing import override, Protocol, Self, TYPE_CHECKING
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
-from expression.collections import Seq
+from expression.collections import Seq, seq
 from expression.extra.result import catch
 from opentelemetry import trace
 from opentelemetry.sdk.environment_variables import OTEL_SDK_DISABLED
@@ -358,7 +358,7 @@ def rendered(faults: tuple[Fault, ...], /) -> tuple[tuple["rna_enums.WmReportIte
 
 def redrawn() -> Outcome[Option[str]]:
     """Tags every area of every window for redraw, pushing no undo step."""
-    deque((area.tag_redraw() for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows for area in window.screen.areas), maxlen=0)
+    seq.iter(bpy.types.Area.tag_redraw)(area for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows for area in window.screen.areas)
     return Ok(NOTHING)
 
 

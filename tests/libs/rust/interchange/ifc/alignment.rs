@@ -22,30 +22,27 @@ use crate::{Failure, Missing, composed, layer, meters, name, path, schema};
 fn build_alignment(h_segs: Vec<serde_json::Value>, v_segs: Vec<serde_json::Value>, c_segs: Vec<serde_json::Value>, eval: &Evaluation) -> Result<(Alignment, Vec<IfcError>), Failure> {
     let mut nodes = Vec::new();
     let mut root = Node::new(path("Align")?);
-    let mut add_layout = |layout_name: &str, segs: Vec<serde_json::Value>, attr_id: &str| -> Result<(), Failure> {
-        if segs.is_empty() {
-            return Ok(());
-        }
-        let refs = segs
-            .into_iter()
-            .enumerate()
-            .map(|(index, seg)| {
-                let id = format!("{layout_name}_{index}");
-                let mut sn = Node::new(path(&id)?);
-                sn.attributes.insert(attr_id.into(), Some(seg));
-                nodes.push(sn);
-                Ok::<_, Failure>(json!({ "ref": id }))
-            })
-            .try_collect::<Vec<_>>()?;
-        let mut ln = Node::new(path(layout_name)?);
-        ln.attributes.insert("bsi::ifc::alignment".into(), Some(json!({ "segments": refs })));
-        root.children.insert(name(layout_name)?, Some(path(layout_name)?));
-        nodes.push(ln);
-        Ok(())
-    };
-    add_layout("H", h_segs, "bsi::ifc::alignmenthorizontalsegment")?;
-    add_layout("V", v_segs, "bsi::ifc::alignmentverticalsegment")?;
-    add_layout("C", c_segs, "bsi::ifc::alignmentcantsegment")?;
+    [("H", h_segs, "bsi::ifc::alignmenthorizontalsegment"), ("V", v_segs, "bsi::ifc::alignmentverticalsegment"), ("C", c_segs, "bsi::ifc::alignmentcantsegment")]
+        .into_iter()
+        .filter(|(_, segs, _)| !segs.is_empty())
+        .try_for_each(|(layout_name, segs, attr_id)| -> Result<(), Failure> {
+            let refs = segs
+                .into_iter()
+                .enumerate()
+                .map(|(index, seg)| {
+                    let id = format!("{layout_name}_{index}");
+                    let mut sn = Node::new(path(&id)?);
+                    sn.attributes.insert(attr_id.into(), Some(seg));
+                    nodes.push(sn);
+                    Ok::<_, Failure>(json!({ "ref": id }))
+                })
+                .try_collect::<Vec<_>>()?;
+            let mut ln = Node::new(path(layout_name)?);
+            ln.attributes.insert("bsi::ifc::alignment".into(), Some(json!({ "segments": refs })));
+            root.children.insert(name(layout_name)?, Some(path(layout_name)?));
+            nodes.push(ln);
+            Ok(())
+        })?;
     nodes.push(root);
     let schemas = IndexMap::from([
         ("bsi::ifc::alignment".into(), schema(DataType::Object { restrictions: None })),
@@ -239,7 +236,7 @@ fn alignment_polyline_bounds_spatial_chord_sagitta(#[case] vertical_curvature: f
     let station = |point: parry3d_f64::math::Vector| radius * point.x.atan2(radius - point.y);
     let expected = |along: f64| Point3::new(radius * (along / radius).sin(), radius * (1.0 - (along / radius).cos()), 0.5 * vertical_curvature * along.powi(2));
     let actual = |point: parry3d_f64::math::Vector| Point3::new(point.x, point.y, point.z);
-    let [first, .., last] = vertices else { return Err(Failure::Missing(Missing::AlignmentEndpoints)) };
+    let (first, last) = vertices.split_first().and_then(|(first, rest)| rest.last().map(|last| (first, last))).ok_or(Failure::Missing(Missing::AlignmentEndpoints))?;
     assert_abs_diff_eq!((actual(*first) - expected(0.0)).norm(), 0.0, epsilon = 1.0e-10);
     assert_abs_diff_eq!((actual(*last) - expected(span)).norm(), 0.0, epsilon = 1.0e-10);
     vertices.array_windows::<2>().for_each(|&[left, right]| {

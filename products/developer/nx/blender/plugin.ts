@@ -69,9 +69,10 @@ const plugin = Plugin({
                     roots,
                     (root) =>
                         Effect.map(run(['uv', '--color', 'never', 'workspace', 'list', '--project', '.', '--paths'], { cwd: join(workspaceRoot, root) }), ({ stdout }) =>
-                            Array.fromIterable(String.linesIterator(stdout))
+                            Iterator.from(String.linesIterator(stdout))
                                 .filter(String.isNonEmpty)
-                                .map((member) => [relativize(member), root] as const),
+                                .map((member) => [relativize(member), root] as const)
+                                .toArray(),
                         ),
                     { concurrency: 'unbounded' },
                 ),

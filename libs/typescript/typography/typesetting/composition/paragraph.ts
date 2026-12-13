@@ -507,7 +507,7 @@ const list = ({ text, style, items, bidi }: Paragraph, breaks: readonly Break[])
             content.end === span.end
                 ? Array.get(segments, index + 1).pipe(
                       Option.flatMap(({ boxes: next }) =>
-                          Array.findFirst(items, (item: Item) => (item._tag === 'Text' && item.span.start < span.end && span.end < item.span.end ? Option.some(item) : Option.none())).pipe(
+                          Array.findFirst(items, (item) => (Item.$is('Text')(item) && item.span.start < span.end && span.end < item.span.end ? Option.some(item) : Option.none())).pipe(
                               Option.map(({ shaping, level }) => {
                                   const opening = Array.headNonEmpty(next);
                                   return measured(narrowed(shaping, Span.make({ start: ending.span.start, end: opening.span.end }), level)) - ending.item.width - opening.item.width;

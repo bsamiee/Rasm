@@ -239,17 +239,13 @@ fn invalid_settings_are_accumulated() -> Result<(), Failure> {
         sensors: Some(nev![NodeIndex::new(2)]),
     };
     let refused = problem(&network, &initial, Time::new::<second>(0.0), |_, _| (), |_, _| (), options);
-    let settings = match refused.err().ok_or(Failure::Missing(Missing::InvalidSettingsError))? {
-        DynamicsError::Settings { settings } => Ok(settings),
-        unexpected => Err(unexpected),
-    }?;
-    assert_eq!(settings.len().get(), 6);
-    assert!(settings.iter().any(|setting| matches!(setting, Setting::InitialTemperature { node } if node.index() == 1)));
-    assert!(settings.iter().any(|setting| matches!(setting, Setting::RelativeTolerance { quantity: Quantity::State, .. })));
-    assert!(settings.iter().any(|setting| matches!(setting, Setting::AbsoluteTolerance { quantity: Quantity::State, .. })));
-    assert!(settings.iter().any(|setting| matches!(setting, Setting::RelativeTolerance { quantity: Quantity::Sensitivity, .. })));
-    assert!(settings.iter().any(|setting| matches!(setting, Setting::AbsoluteTolerance { quantity: Quantity::Sensitivity, .. })));
-    assert!(settings.iter().any(|setting| matches!(setting, Setting::Sensor { sensor, nodes: 2 } if sensor.index() == 2)));
+    assert_matches!(refused.err(), Some(DynamicsError::Settings { settings }) if settings.len().get() == 6
+        && settings.iter().any(|setting| matches!(setting, Setting::InitialTemperature { node } if node.index() == 1))
+        && settings.iter().any(|setting| matches!(setting, Setting::RelativeTolerance { quantity: Quantity::State, .. }))
+        && settings.iter().any(|setting| matches!(setting, Setting::AbsoluteTolerance { quantity: Quantity::State, .. }))
+        && settings.iter().any(|setting| matches!(setting, Setting::RelativeTolerance { quantity: Quantity::Sensitivity, .. }))
+        && settings.iter().any(|setting| matches!(setting, Setting::AbsoluteTolerance { quantity: Quantity::Sensitivity, .. }))
+        && settings.iter().any(|setting| matches!(setting, Setting::Sensor { sensor, nodes: 2 } if sensor.index() == 2)));
     Ok(())
 }
 
@@ -257,12 +253,8 @@ fn invalid_settings_are_accumulated() -> Result<(), Failure> {
 fn steady_requires_boundary_in_each_component() -> Result<(), Failure> {
     let network = thermal_network(&[Node::Boundary, capacity(1.0), capacity(2.0), capacity(3.0)], &[(0, 1, 1.0), (2, 3, 2.0)])?;
     let result = steady(&network, Time::new::<second>(0.0), |_, _| (), |_, _| ());
-    let components = match result.err().ok_or(Failure::Missing(Missing::FloatingComponentError))? {
-        DynamicsError::Floating { components } => Ok(components),
-        unexpected => Err(unexpected),
-    }?;
-    assert_eq!(components.len().get(), 1);
-    assert_eq!(components.first().iter().map(|node| node.index()).collect::<std::collections::BTreeSet<_>>(), [2, 3].into_iter().collect());
+    assert_matches!(result.err(), Some(DynamicsError::Floating { components }) if components.len().get() == 1
+        && components.first().iter().map(|node| node.index()).collect::<std::collections::BTreeSet<_>>() == [2, 3].into_iter().collect());
     Ok(())
 }
 

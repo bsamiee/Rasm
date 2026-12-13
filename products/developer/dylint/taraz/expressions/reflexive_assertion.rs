@@ -34,11 +34,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             },
             _ => None,
         };
-        if let Some((call, left, right)) = compared
+        if let Some((assertion, left, right)) = compared
             && binding(left).is_some_and(|local| binding(right) == Some(local))
             && matches!(cx.typeck_results().expr_ty(left).peel_refs().kind(), ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Str)
         {
-            emit(cx, REFLEXIVE_ASSERTION, expr.hir_id, call.span, "test assertion compares the same primitive binding on both sides", |diag| {
+            emit(cx, REFLEXIVE_ASSERTION, expr.hir_id, assertion.span, "test assertion compares the same primitive binding on both sides", |diag| {
                 diag.help("compare the result with an expected value from the operation's contract or assert an independent property");
             });
         }

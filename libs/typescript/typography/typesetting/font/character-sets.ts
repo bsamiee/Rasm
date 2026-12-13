@@ -31,7 +31,13 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
             catch: TypographyError.from({ _tag: 'Unsupported' }, `language ${language}`),
         });
         const codespace = Array.fromIterable(CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.all()).iterRanges());
-        const members = Record.map(sets, (set) => codespace.filter((point) => set.contains(point)).map((point) => String.fromCodePoint(point)));
+        const members = Record.map(sets, (set) =>
+            codespace
+                .values()
+                .filter((point) => set.contains(point))
+                .map((point) => String.fromCodePoint(point))
+                .toArray(),
+        );
         yield* Array.isReadonlyArrayEmpty(members.main) ? TypographyError.of({ _tag: 'Unsupported' }, `exemplar characters of ${language}`) : Effect.void;
         const scripts = new ScriptWithExtensions().asBorrowed;
         const scriptOf = (text: string) => scripts.getScriptVal(text.codePointAt(0) ?? 0);
@@ -39,7 +45,14 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
         const letters = Array.union(members.main, members.auxiliary);
         const composing = new Set(letters.filter((letter) => Array.fromIterable(letter.normalize('NFD')).some((part) => scriptOf(part) === inherited)).map(scriptOf));
         const marks = Array.fromIterable(CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.mark()).iterRanges()).filter((point) => !CodePointSetData.defaultIgnorableCodePointForChar(point));
-        const extending = (script: number) => Function.pipe(scripts.getScriptExtensionsSet(script), (extensions) => marks.filter((mark) => extensions.contains(mark)).map((mark) => String.fromCodePoint(mark)));
+        const extending = (script: number) =>
+            Function.pipe(scripts.getScriptExtensionsSet(script), (extensions) =>
+                marks
+                    .values()
+                    .filter((mark) => extensions.contains(mark))
+                    .map((mark) => String.fromCodePoint(mark))
+                    .toArray(),
+            );
         const attached = (set: (typeof sets)['main'], growth: { readonly marks: readonly string[]; readonly bases: readonly string[] }, clusters: readonly string[]): readonly string[] =>
             Array.match(
                 clusters.flatMap((cluster) => growth.marks.flatMap((mark) => [cluster + mark, ...(IndicConjunctBreak.forChar(mark.codePointAt(0) ?? 0) === IndicConjunctBreak.Linker ? growth.bases.map((base) => cluster + mark + base) : [])])).filter((candidate) => set.containsStr(candidate)),

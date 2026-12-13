@@ -881,7 +881,7 @@ const toSftpPlatformError = (error: SshError, method: string, path?: string) =>
         onSftp: (code) =>
             code === sftpStatuses.invalidParameter.code
                 ? PlatformError.badArgument({ module: 'FileSystem', method, description: error.message, cause: error })
-                : PlatformError.systemError({ _tag: sftpTags.get(code) ?? 'Unknown', module: 'FileSystem', method, description: error.message, ...(path === undefined ? {} : { pathOrDescriptor: path }), cause: error }),
+                : PlatformError.systemError({ _tag: sftpTags.get(code) ?? 'Unknown', module: 'FileSystem', method, description: error.message, ...(path !== undefined && { pathOrDescriptor: path }), cause: error }),
     });
 
 const mapFsError = (method: string, path?: string) => Effect.mapError((error: SshError) => toSftpPlatformError(error, method, path));

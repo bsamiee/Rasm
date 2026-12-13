@@ -6,7 +6,6 @@ use rasm_site::{ElevationError, SiteError};
 
 #[derive(Debug, Clone, Copy)]
 enum Missing {
-    GeometryRefusal,
     GeodesicCourse,
     SingleProjectedRectangle,
 }

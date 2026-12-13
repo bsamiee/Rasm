@@ -74,6 +74,8 @@ describe('boundaries', () => {
                 'py-lib': { root: 'libs/python/data', projectFiles: ['data.py'], depsItCreates: ['shared'] },
                 'swift-lib': { root: 'libs/swift/kit', projectFiles: ['Kit.swift'], depsItCreates: ['shared'] },
                 edge: { root: 'libs/edge', projectFiles: ['index.ts'], depsItCreates: [['app', DependencyType.implicit]] },
+                compiled: { root: 'libs/compiled', metadata: { compilerDependencies: ['products/analyzer'] }, depsItCreates: [['analyzer', DependencyType.implicit]] },
+                analyzer: { root: 'products/analyzer' },
                 app: { root: 'products/apps/app', projectFiles: ['index.ts'], depsItCreates: ['shared', 'dotnet-lib', 'cpp-lib', 'py-lib', 'swift-lib'] },
                 panel: { root: 'products/apps/app/panel', projectFiles: ['index.ts'], depsItCreates: ['app', 'shared', 'kit'] },
                 kit: { root: 'products/shared/kit', projectFiles: ['index.ts'], depsItCreates: ['app'] },

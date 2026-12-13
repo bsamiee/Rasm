@@ -32,7 +32,7 @@ const fixture = Effect.fnUntraced(function* (limit: number) {
     const { client, server } = yield* Fixtures.connected(tools, { limit });
     yield* server.events({
         stream: Stream.fromQueue(events).pipe(Stream.flatMap((event) => Stream.concat(Stream.succeed(event), Stream.fromEffectDrain(Queue.offer(processed, event.value))))),
-        route: ({ value, key, target }, state) => (target === undefined || Context.get(state, Selection) === target ? Option.some({ notice: { event: value, ...(key === undefined ? {} : { key }) } }) : Option.none()),
+        route: ({ value, key, target }, state) => (target === undefined || Context.get(state, Selection) === target ? Option.some({ notice: { event: value, ...(key !== undefined && { key }) } }) : Option.none()),
     });
     return {
         client,

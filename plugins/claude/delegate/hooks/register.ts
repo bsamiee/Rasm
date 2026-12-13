@@ -246,9 +246,12 @@ function register(on: On) {
                                             const facts = yield* ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes)
                                                 ? Effect.map(fs.readFileString(file), (text) =>
                                                       Match.value({ held: Option.getOrUndefined(readFields(text)), word: ANSWER.token.exec(text)?.groups?.['word'] }).pipe(
-                                                          Match.when({ held: Match.defined }, ({ held }) => [describe(held, true)].filter(Array.isReadonlyArrayNonEmpty).map((fields) => `fields ${FORMAT.list(fields)}`)),
+                                                          Match.when({ held: Match.defined }, ({ held }) => Array.match(describe(held, true), { onEmpty: () => [], onNonEmpty: (fields) => [`fields ${FORMAT.list(fields)}`] })),
                                                           Match.when({ word: Match.string }, ({ word }) => [`text ${word}`]),
-                                                          Match.orElse(() => [text.split('\n').filter((line) => line.trim() !== '')].filter(Array.isReadonlyArrayNonEmpty).map((counted) => FORMAT.count(counted.length, { one: 'line', other: 'lines' }))),
+                                                          Match.orElse(() => {
+                                                              const count = Array.countBy(text.split('\n'), (line) => line.trim() !== '');
+                                                              return count === 0 ? [] : [FORMAT.count(count, { one: 'line', other: 'lines' })];
+                                                          }),
                                                       ),
                                                   )
                                                 : Effect.succeed(Array.empty<string>());

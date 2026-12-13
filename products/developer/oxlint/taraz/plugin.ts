@@ -1,5 +1,5 @@
 import type { Plugin } from '@oxlint/plugins';
-import manifest from '#/package.json' with { type: 'json' };
+import { manifest } from '#/manifest';
 import { noAliasedBinding } from '#/rules/bindings/no-aliased-binding';
 import { noDuplicateBody } from '#/rules/bindings/no-duplicate-body';
 import { noFunctionScopedConstant } from '#/rules/bindings/no-function-scoped-constant';
@@ -10,7 +10,9 @@ import { noGrowingArrayInReduce } from '#/rules/collections/no-growing-array-in-
 import { noJoinedKey } from '#/rules/collections/no-joined-key';
 import { noRangeByLastIndex } from '#/rules/collections/no-range-by-last-index';
 import { noTwoPassArray } from '#/rules/collections/no-two-pass-array';
+import { deMorgan } from '#/rules/control-flow/de-morgan';
 import { noDiscardedBranch } from '#/rules/control-flow/no-discarded-branch';
+import { noEmptyObjectSpread } from '#/rules/control-flow/no-empty-object-spread';
 import { noGuardedUnwrap } from '#/rules/control-flow/no-guarded-unwrap';
 import { noImmediatelyInvokedFunction } from '#/rules/control-flow/no-immediately-invoked-function';
 import { noImperative } from '#/rules/control-flow/no-imperative';
@@ -33,6 +35,10 @@ import { noRunOutsideProgram } from '#/rules/effects/no-run-outside-program';
 import { noSingleReadCache } from '#/rules/effects/no-single-read-cache';
 import { noTaggedEnumCopy } from '#/rules/effects/no-tagged-enum-copy';
 import { noUntracedTrailingStep } from '#/rules/effects/no-untraced-trailing-step';
+import { preferEffectMatch } from '#/rules/effects/prefer-effect-match';
+import { preferServiceLayer } from '#/rules/effects/prefer-service-layer';
+import { preferTaggedHandler } from '#/rules/effects/prefer-tagged-handler';
+import { preferTaggedUnion } from '#/rules/effects/prefer-tagged-union';
 import { requireAbortSignal } from '#/rules/effects/require-abort-signal';
 import { noForwardedMember } from '#/rules/modules/no-forwarded-member';
 import { noReexport } from '#/rules/modules/no-reexport';
@@ -42,6 +48,8 @@ import { noCatchAllBeforeUnionMember } from '#/rules/schemas/no-catch-all-before
 import { noRedundantSchemaType } from '#/rules/schemas/no-redundant-schema-type';
 import { preferSchemaTag } from '#/rules/schemas/prefer-schema-tag';
 import { noAssertedRowType } from '#/rules/types/no-asserted-row-type';
+import { noChainedAssertion } from '#/rules/types/no-chained-assertion';
+import { noErasedLiteral } from '#/rules/types/no-erased-literal';
 import { noReadonlyWrapper } from '#/rules/types/no-readonly-wrapper';
 import { noUncheckedTypePredicate } from '#/rules/types/no-unchecked-type-predicate';
 import { noEvalWorker } from '#/rules/web/no-eval-worker';
@@ -52,7 +60,7 @@ import { pureUiCallback } from '#/rules/web/pure-ui-callback';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = {
-    meta: { name: manifest.name.replace(/^oxlint-plugin-/u, '') },
+    meta: { name: manifest.namespace },
     rules: Object.fromEntries([
         noAliasedBinding,
         noDuplicateBody,
@@ -65,11 +73,14 @@ const plugin = {
         noRangeByLastIndex,
         noTwoPassArray,
         noDiscardedBranch,
+        noEmptyObjectSpread,
         noGuardedUnwrap,
         noImmediatelyInvokedFunction,
         noImperative,
         noLiftedCondition,
         noLocalArrayMutation,
+        deMorgan('&&'),
+        deMorgan('||'),
         preferUndefinedOr,
         noDroppedTracerLogger,
         noEagerAcquire,
@@ -87,6 +98,10 @@ const plugin = {
         noSingleReadCache,
         noTaggedEnumCopy,
         noUntracedTrailingStep,
+        preferEffectMatch,
+        preferServiceLayer,
+        preferTaggedHandler,
+        preferTaggedUnion,
         requireAbortSignal,
         noForwardedMember,
         noReexport,
@@ -96,6 +111,8 @@ const plugin = {
         noRedundantSchemaType,
         preferSchemaTag,
         noAssertedRowType,
+        noChainedAssertion,
+        noErasedLiteral,
         noReadonlyWrapper,
         noUncheckedTypePredicate,
         noEvalWorker,

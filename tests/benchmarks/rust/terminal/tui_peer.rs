@@ -18,9 +18,7 @@ use xxhash_rust::xxh3::Xxh3Default;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const READY: &str = "keys-ready";
 const REPORT: u16 = u16::MAX;
-const UNBOUND: u16 = u16::MAX - 1;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -56,13 +54,6 @@ struct Session {
     dispatched: Xxh3Default,
 }
 
-impl Session {
-    fn new(glyphs: &str) -> Self {
-        let bound = glyphs.chars().zip(0_u16..).map(|(glyph, action)| Binding { code: KeyCode::Char(glyph), modifiers: KeyModifiers::NONE, action: Action::Program(action) });
-        Self { keys: bound.chain([Binding { code: KeyCode::Enter, modifiers: KeyModifiers::NONE, action: Action::Program(REPORT) }]).collect(), dispatched: Xxh3Default::new() }
-    }
-}
-
 impl Program for Session {
     type Action = u16;
     type Item = ();
@@ -82,14 +73,14 @@ impl Program for Session {
                 ControlFlow::Continue(())
             }
             Input::Event(Event::Key(key)) if key.is_press() => {
-                self.dispatched.update(&UNBOUND.to_le_bytes());
+                self.dispatched.update(&(u16::MAX - 1).to_le_bytes());
                 ControlFlow::Continue(())
             }
             Input::Event(_) | Input::Item(()) | Input::Tick(_) | Input::End => ControlFlow::Continue(()),
         }
     }
 
-    fn view(&mut self, frame: &mut Frame<'_>, area: Rect, _styles: &Styles) { frame.render_widget(Paragraph::new(READY), area); }
+    fn view(&mut self, frame: &mut Frame<'_>, area: Rect, _styles: &Styles) { frame.render_widget(Paragraph::new("keys-ready"), area); }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -99,7 +90,11 @@ fn session() -> ExitCode {
         rasm_telemetry::process::Program { scopes: vec![(env!("CARGO_CRATE_NAME"), None)], .. },
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
-        async |invocation| Ok((Session::new(&invocation.args.keys), stream::empty())),
+        async |invocation| {
+            let bound = invocation.args.keys.chars().zip(0_u16..).map(|(glyph, action)| Binding { code: KeyCode::Char(glyph), modifiers: KeyModifiers::NONE, action: Action::Program(action) });
+            let keys = bound.chain([Binding { code: KeyCode::Enter, modifiers: KeyModifiers::NONE, action: Action::Program(REPORT) }]).collect();
+            Ok((Session { keys, dispatched: Xxh3Default::new() }, stream::empty()))
+        },
     )
 }
 

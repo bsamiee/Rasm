@@ -1,5 +1,4 @@
 import { ChildProcess } from 'node:child_process';
-import { layer } from '@effect/platform-node/NodeServices';
 import { emitPluginWorkerLog, killChildOnHostExit } from '@nx/devkit/internal';
 import { spawn } from '@rasm/process/child/spawn';
 import { Array, Cause, ConfigProvider, Effect, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, Scope } from 'effect';
@@ -35,7 +34,11 @@ const logger = Logger.layer([
     }),
 ]);
 
-const services = spawn.layer.pipe(Layer.provideMerge(trackedSpawner), Layer.provideMerge(Layer.mergeAll(layer, logger, FetchHttpClient.layer)));
+const nodeServices = Effect.promise(() => import('@effect/platform-node/NodeServices')).pipe(
+    Effect.map(({ layer }) => layer),
+    Layer.unwrap,
+);
+const services = spawn.layer.pipe(Layer.provideMerge(trackedSpawner), Layer.provideMerge(Layer.mergeAll(nodeServices, logger, FetchHttpClient.layer)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

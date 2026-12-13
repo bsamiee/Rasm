@@ -171,7 +171,8 @@ const chromeExtension = Object.assign(
                     generateBundle() {
                         Record.toEntries(
                             Array.groupBy(
-                                Array.fromIterable(scripts)
+                                scripts
+                                    .entries()
                                     .filter(([id]) => this.getModuleInfo(id) !== null)
                                     .map(([, script]) => script),
                                 Struct.get('fileName'),

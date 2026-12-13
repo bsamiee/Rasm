@@ -1,8 +1,9 @@
-import packageManifest from '#/package.json' with { type: 'json' };
+import { createRequire } from 'node:module';
+import { Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { name, version, repository } = packageManifest;
+const { name, version, repository } = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString, repository: Schema.Struct({ url: Schema.NonEmptyString, directory: Schema.NonEmptyString }) }))(createRequire(import.meta.url)('#/package.json'));
 const PAGES = new URL(`blob/${name}@${version}/${repository.directory}/rules/`, repository.url.replace(/^git\+(?<origin>.+)\.git$/u, '$<origin>/'));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

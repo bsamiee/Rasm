@@ -133,11 +133,17 @@ const Metal = {
                         ...native(modules).flatMap((dependency) => {
                             const dir = absolute(pathOf(dependency));
                             const manifest = join(dir, 'CMakeLists.txt');
-                            return existsSync(manifest) ? [...readFileSync(manifest, 'utf-8').matchAll(/\bBASE_DIRS\s+(?<base>[^\s)]+)/gu)].map(({ groups }) => relative(workspace, resolve(dir, (groups?.['base'] ?? '').replaceAll(/^"|"$/gu, '')))).filter(isDirectory) : [];
+                            return existsSync(manifest)
+                                ? readFileSync(manifest, 'utf-8')
+                                      .matchAll(/\bBASE_DIRS\s+(?<base>[^\s)]+)/gu)
+                                      .map(({ groups }) => relative(workspace, resolve(dir, (groups?.['base'] ?? '').replaceAll(/^"|"$/gu, ''))))
+                                      .filter(isDirectory)
+                                      .toArray()
+                                : [];
                         }),
                     ]);
                     const owned = ordered([root, ...includeRoots]);
-                    const headers = [...owned.map((at) => join(at, '**/*')), ...search.filter((at) => !owned.includes(at)).map((at) => join(at, owned.some((child) => under(child, at)) ? '*' : '**/*'))];
+                    const headers = [...owned.map((at) => join(at, '**/*')), ...search.flatMap((at) => (owned.includes(at) ? [] : [join(at, owned.some((child) => under(child, at)) ? '*' : '**/*')]))];
                     return { name: target.name, root: pathOf(target), units, includes: ordered([...Array.filter([root], isDirectory), ...includeRoots, ...search]), headers: ordered(headers) };
                 });
         });
@@ -200,14 +206,12 @@ if (import.meta.main) {
         const options = [config, ...trigger, ...manifest, relative('.', Metal.file)];
         const changed = changes ?? new Set<string>();
         const all = changes === null || options.some((file) => changed.has(file));
-        const chosen = catalog
-            .map((group) => {
-                const headers = all ? [] : [...changed].filter((file) => group.headers.some((pattern) => file === pattern || matchesGlob(file, pattern)));
-                const direct = all ? group.units : group.units.filter((file) => changed.has(file));
-                const indirect = headers.length > 0 ? group.units.filter((file) => !changed.has(file)) : [];
-                return { group, headers, direct, indirect };
-            })
-            .filter(({ direct, indirect }) => direct.length > 0 || indirect.length > 0);
+        const chosen = catalog.flatMap((group) => {
+            const headers = all ? [] : [...changed].filter((file) => group.headers.some((pattern) => file === pattern || matchesGlob(file, pattern)));
+            const direct = all ? group.units : group.units.filter((file) => changed.has(file));
+            const indirect = headers.length > 0 ? group.units.filter((file) => !changed.has(file)) : [];
+            return direct.length + indirect.length > 0 ? [{ group, headers, direct, indirect }] : [];
+        });
         const xcrun = (args: readonly string[]) => Effect.promise(() => text(spawn('xcrun', ['--sdk', 'macosx', ...args], { stdio: ['ignore', 'pipe', 'inherit'] }).stdout));
         const toolchain = chosen.length === 0 || (cacheDirectory ?? '') === '' ? [] : yield* Effect.all([xcrun(['metal', '--version']).pipe(Effect.map((version) => version.slice(0, Option.getOrUndefined(String.indexOf(version, '\n'))))), xcrun(['--show-sdk-build-version'])], { concurrency: 'unbounded' });
         const selected = chosen.map(({ group, headers, direct, indirect }) => {

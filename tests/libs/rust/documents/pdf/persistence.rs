@@ -118,12 +118,10 @@ fn set_fields_removes_only_requested_application_and_accumulates_invalid_page_in
     assert_eq!(fields(&cleared, "app")?, vec![BTreeMap::new()]);
     assert_eq!(fields(&cleared, "other")?, vec![retained]);
 
-    let errors = match set_fields(&doc, "app", [(3, BTreeMap::new()), (5, BTreeMap::new())], now).err().ok_or(Failure::Missing(Missing::InvalidPageRefusals))? {
-        PdfError::Refused(errors) => Ok(errors),
-        error => Err(error),
-    }?;
-    assert_eq!(errors.len().get(), 2);
-    assert_matches!(&errors[0], (Subject::Page(3), PdfError::Page { index: 3, count: 1 }));
-    assert_matches!(&errors[1], (Subject::Page(5), PdfError::Page { index: 5, count: 1 }));
+    let refused = set_fields(&doc, "app", [(3, BTreeMap::new()), (5, BTreeMap::new())], now);
+    assert_matches!(refused.err(), Some(PdfError::Refused(errors)) if matches!(errors.as_ref(), [
+        (Subject::Page(3), PdfError::Page { index: 3, count: 1 }),
+        (Subject::Page(5), PdfError::Page { index: 5, count: 1 })
+    ]));
     Ok(())
 }

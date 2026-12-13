@@ -128,11 +128,9 @@ const deploy = executor(
                     ].filter(({ changes }) => Array.isReadonlyArrayNonEmpty(changes));
                     const shown = [...listed, ...policy].filter(({ role }) => role === 'textbox' || role === 'combobox');
                     const refused = [
-                        { names: shown.filter(({ name = '', value = '', required = false }) => required && value === '' && !Record.has(fields, name)).map(({ name }) => name), said: 'requires', why: `${storeFile} states nothing for` },
+                        { names: shown.flatMap(({ name, value = '', required = false }) => (required && value === '' && !Record.has(fields, name ?? '') ? [name] : [])), said: 'requires', why: `${storeFile} states nothing for` },
                         { names: Record.keys(fields).filter((name) => !shown.some((control) => control.name === name)), said: 'shows no field', why: `${storeFile} and the builds state` },
-                    ]
-                        .filter(({ names }) => Array.isReadonlyArrayNonEmpty(names))
-                        .map(({ names, said, why }) => `${said} ${names.join(', ')}, which ${why}`);
+                    ].flatMap(({ names, said, why }) => (names.length > 0 ? [`${said} ${names.join(', ')}, which ${why}`] : []));
                     yield* Array.isReadonlyArrayNonEmpty(refused) ? new Cause.NoSuchElementError(`${WebStore.dashboard} ${refused.join(', and ')}`) : Effect.void;
                     yield* !Option.contains(DevTools.status([...listed, ...policy]), 'Draft') && listing.item !== undefined && Array.isReadonlyArrayEmpty(planned) ? Cause.done(`${item} lists what ${storeFile} and the store images state, so nothing is submitted`) : Effect.void;
                     yield* dryRun ? Cause.done([...planned.flatMap(({ changes }) => changes).map(({ said }) => `would ${said}`), `would submit ${item} for review`].join('\n')) : Effect.void;

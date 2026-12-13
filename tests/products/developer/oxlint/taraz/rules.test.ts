@@ -13,7 +13,7 @@ const CASES: Record.ReadonlyRecord<
     string,
     {
         readonly valid: readonly string[];
-        readonly invalid: readonly { readonly code: string; readonly errors: readonly (readonly [messageId: string, line: number, suggestions?: RuleTester.ErrorSuggestion[] | null])[]; readonly output?: string }[];
+        readonly invalid: readonly (Pick<RuleTester.InvalidTestCase, 'code' | 'options'> & { readonly errors: readonly (readonly [messageId: string, line: number, suggestions?: RuleTester.ErrorSuggestion[] | null])[]; readonly output?: string })[];
     }
 > = {
     'no-aliased-binding': {
@@ -174,6 +174,9 @@ const CASES: Record.ReadonlyRecord<
     },
     'no-growing-array-in-reduce': {
         valid: [
+            `import { Array } from 'effect'; Array.reduce(rows, '', (s, x) => s.concat(x));`,
+            `const text = ['x', 'y'].reduce((s, item) => s.concat(item), '');`,
+            `const last = [1, 2].reduce((acc, item) => acc.concat(item).slice(-2), []);`,
             `import { Array } from 'effect'; Array.reduce(rows, { current: [], previous: [] }, (state, row) => ({ current: [row], previous: [...state.current, row] }));`,
             `import { Array } from 'effect'; Array.reduce(rows, { recent: [] }, ({ recent }, row) => ({ recent: [...recent, row].slice(-4) }));`,
             `import { Array } from 'effect'; Array.reduce(rows, { kept: [] }, ({ kept }, row) => ({ kept: [...kept, row], ...override }));`,
@@ -192,6 +195,9 @@ const CASES: Record.ReadonlyRecord<
             `const rows = Array.from(events); rows.reduce((acc, row) => row.reset ? [] : row.keep ? [...acc, row] : acc, []);`,
         ],
         invalid: [
+            { code: `import { Array } from 'effect'; Array.reduce(rows, [], (xs, row) => xs.concat(row));`, errors: [['growing', 1]] },
+            { code: `import { Array } from 'effect'; rows.pipe(Array.reduce([], (xs, row) => keep(row) ? xs.concat(row) : xs));`, errors: [['growing', 1]] },
+            { code: `const rows = [1, 2]; rows.reduceRight((xs, x) => xs.concat(x), []);`, errors: [['growing', 1]] },
             { code: `const rows = Array.from(values);\nrows.reduce((acc, row) => [...acc, row], []);`, errors: [['growing', 2]] },
             { code: `import { Array } from 'effect';\nArray.reduce(rows, [], (acc, row) => keep(row) ? [...acc, row] : acc);`, errors: [['growing', 2]] },
             {
@@ -223,6 +229,9 @@ const CASES: Record.ReadonlyRecord<
     },
     'no-two-pass-array': {
         valid: [
+            `const rows = [1, 2]; rows.filter(active).map((value, i, kept) => value / kept.length);`,
+            `const ids = users.values().filter(active).map(id).toArray();`,
+            `const query = (stream: Stream) => stream.map(read).filter(ok);`,
             `import { Array } from 'effect'; const a = Array.take(Array.sort(list, order), 2); const b = list.toSorted()[index];`,
             `import { Array, pipe } from 'effect'; const a = Array.getSomes(xs); const b = pipe(xs, Array.filter(keep), Array.getSomes); const c = Array.filterMap(xs, read);`,
             `import { Array } from 'effect'; Array.getSomes(Iterator.from(rows).map(read));`,
@@ -242,6 +251,8 @@ const CASES: Record.ReadonlyRecord<
             `const values = [3, 1]; values.toSorted()['00'];`,
         ],
         invalid: [
+            { code: `const project = (xs: readonly string[]) => xs.filter(keep).map(parse);`, errors: [['eager', 1]] },
+            { code: `const xs = [1, 2]; xs['map'](double).filter(positive);`, errors: [['eager', 1]] },
             { code: `import { Array } from 'effect';\nArray.head(Array.sort(order)(values));`, errors: [['sorted', 2]] },
             { code: `const values = [3, 1];\nvalues.toSorted()['0'];`, errors: [['sorted', 2]] },
             {
@@ -369,6 +380,13 @@ const CASES: Record.ReadonlyRecord<
             `const schema = { get name() { return run((() => { const text = read(); return clean(text); })()); } };`,
         ],
         invalid: [{ code: `const a = (() => 1)();`, errors: [['invoked', 1]] }],
+    },
+    'no-empty-object-spread': {
+        valid: [`const out = { ...(ready && { value }) };`, `const out = { ...(ready ? { value } : { failed }) };`, `call(...(ready ? args : {}));`],
+        invalid: [
+            { code: `const out = { ...(ready ? { value } : {}) };`, errors: [['empty', 1]] },
+            { code: `const out = { ...(x === undefined ? {} : { x }) };`, errors: [['empty', 1]] },
+        ],
     },
     'no-imperative': {
         valid: [
@@ -534,6 +552,38 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { Effect } from 'effect';\n[1, 2].forEach((id) => { if (id === 2) return Effect.sync(() => store(id)); });`, errors: [['effect', 2]] },
             { code: `import { Effect } from 'effect';\n[1, 2].forEach((id) => Effect.gen(function* () { yield* store(id); }));`, errors: [['effect', 2]] },
             { code: `import { Function, Option } from 'effect';\nvoid (audit(), Option.map(value, Function.identity) satisfies Option.Option<number>);`, errors: [['value', 2]] },
+        ],
+    },
+    'no-negated-conjunction': {
+        valid: ['if (!(a || b)) {}', 'if (!!(a && b)) {}', 'consume(!(a && !b))', 'const x = !(a && (b || !c))', 'function f(Boolean) { return Boolean(!(!a && b)) }', 'if (~(a && b)) {}'],
+        invalid: [
+            { code: 'if (!(a && b)) {}', errors: [['convertNegatedConjunction', 1]], output: 'if (!a || !b) {}' },
+            { code: 'if (!(!a && (b !== c && !d))) {}', errors: [['convertNegatedConjunction', 1]], output: 'if (a || b === c || d) {}' },
+            { code: 'const x = c && !(!a && b)', errors: [['convertNegatedConjunction', 1]], output: 'const x = c && (!!a || !b)' },
+            { code: 'if (!(!a && !b) ?? c) {}', errors: [['convertNegatedConjunction', 1]], output: 'if ((!!a || !!b) ?? c) {}' },
+            { code: 'const x = !(a >= NaN && (b ? c : d) && (e = f()))', errors: [['convertNegatedConjunction', 1]], output: 'const x = !(a >= NaN) || !(b ? c : d) || !(e = f())' },
+            { code: 'function f() { return!(a===b&&c) }', errors: [['convertNegatedConjunction', 1]], output: 'function f() { return a!==b||!c }' },
+            { code: String.raw`function f() { return!(\u0061===b&&c) }`, errors: [['convertNegatedConjunction', 1]], output: String.raw`function f() { return \u0061!==b||!c }` },
+            { code: 'const x = !(a && (/* group */ b && c))', errors: [['convertNegatedConjunction', 1]], output: 'const x = !a || (/* group */ !b || !c)' },
+            { code: 'const f = () => !({}.x === a && b // why\n)', errors: [['convertNegatedConjunction', 1]], output: 'const f = () => ({}.x !== a || !b // why\n)' },
+            { code: 'const x = !(a /* === */ === "&&" && (/* keep */ b))', errors: [['convertNegatedConjunction', 1]], output: 'const x = a /* === */ !== "&&" || !(/* keep */ b)' },
+            { code: 'call()\n!(a && b) && c', errors: [['convertNegatedConjunction', 2]] },
+            { code: 'run()\n!(<number>x === 1 && b)', errors: [['convertNegatedConjunction', 2]] },
+            { code: `!(${'a && ('.repeat(32)}b${')'.repeat(33)}`, errors: [['convertNegatedConjunction', 1]], output: `${'!a || '.repeat(32)}!b` },
+            { code: 'const x = !(!!a && b)', errors: [['convertNegatedConjunction', 1]], output: 'const x = !a || !b' },
+        ],
+    },
+    'no-negated-disjunction': {
+        valid: ['if (!(a && b)) {}', 'if (!!(a || b)) {}', 'consume(!(a || !b))', 'if (!(a || b && c)) {}', 'if (!((a) && b || c || d)) {}', 'if (!(a ?? b)) {}'],
+        invalid: [
+            { code: 'if (!(a || b)) {}', errors: [['convertNegatedDisjunction', 1]], output: 'if (!a && !b) {}' },
+            { code: 'if (!(a && b || c)) {}', options: [{ enforceForMixedOperators: true }], errors: [['convertNegatedDisjunction', 1]], output: 'if (!(a && b) && !c) {}' },
+            { code: 'if (!((a && b) || (c ?? d) || false)) {}', errors: [['convertNegatedDisjunction', 1]], output: 'if (!(a && b) && !(c ?? d) && true) {}' },
+            { code: 'const x = !(a as string || b) satisfies boolean', errors: [['convertNegatedDisjunction', 1]], output: 'const x = (!(a as string) && !b) satisfies boolean' },
+            { code: 'if (!(!a || b) && c) {}', errors: [['convertNegatedDisjunction', 1]], output: 'if (a && !b && c) {}' },
+            { code: 'function f() { return !(// why\na || b // keep\n) }', errors: [['convertNegatedDisjunction', 1]], output: 'function f() { return (// why\n!a && !b // keep\n) }' },
+            { code: 'export default !(async /* keep */ function () {} == x || y)', errors: [['convertNegatedDisjunction', 1]], output: 'export default (async /* keep */ function () {} != x && !y)' },
+            { code: 'run()\n!([x][0] === 1 || b)', errors: [['convertNegatedDisjunction', 2]] },
         ],
     },
     'prefer-undefined-or': {
@@ -740,6 +790,62 @@ const CASES: Record.ReadonlyRecord<
         invalid: [
             { code: `import { Layer, Logger } from 'effect';\nimport { OtelTracer } from '@effect/opentelemetry';\nLayer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson]));`, errors: [['dropped', 3]] },
             { code: `import { Layer, Logger } from 'effect';\nimport { OtlpTracer } from 'effect/observability';\nconst tracer = OtlpTracer.layer(options);\nLogger.layer([]).pipe(Layer.merge(tracer));`, errors: [['dropped', 4]] },
+        ],
+    },
+    'prefer-tagged-handler': {
+        valid: [
+            `import { Effect } from 'effect'; task.pipe(Effect.catchTag('Gone', recover));`,
+            `import { Effect } from 'effect'; Effect.catchIf(e => e._tag === 'Read' && e.transient, retry);`,
+            `import { Effect } from 'effect'; Effect.catch(e => other._tag === 'Read' ? recover(e) : stop);`,
+            `import { Effect } from 'effect'; Effect.catch(e => rows.map(e => e._tag === 'Read'));`,
+            `const Effect = external; Effect.catch(e => e._tag === 'Read' ? retry : stop);`,
+        ],
+        invalid: [
+            { code: `import { Effect as Fx } from 'effect'; Fx.catch(e => e._tag === 'Read' ? retry : Fx.fail(e));`, errors: [['tag', 1]] },
+            { code: `import { catchIf } from 'effect/Effect'; catchIf(e => 'Read' === e['_tag'], retry);`, errors: [['tag', 1]] },
+            { code: `import { Effect } from 'effect'; Effect.catch(task, e => e.reason._tag === 'Busy' ? retry : stop);`, errors: [['reason', 1]] },
+            { code: `import * as Fx from 'effect/Effect'; Fx.catch(({ reason }) => { switch (reason._tag) { case 'Busy': return retry; } });`, errors: [['reason', 1]] },
+        ],
+    },
+    'prefer-tagged-union': {
+        valid: [
+            `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x = State.cases.Idle.make({}); State.guards.Idle(x);`,
+            `import { Schema, Match } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); Match.when({ _tag: 'Idle' }, done); const raw = { _tag: 'Idle' };`,
+            `const State = other.TaggedUnion({ Idle: {} }); const x: typeof State.Type = { _tag: 'Idle' };`,
+            `import { Data } from 'effect'; type State = Data.TaggedEnum<{ Idle: {} }>; const Cases = Data.taggedEnum<State>(); function read(s: State, Cases: Other) { return s._tag === 'Idle'; }`,
+            `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function read(s: typeof State.Type) { const State = fake; return s._tag === 'Idle'; }`,
+            `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const isIdle = (s: Other) => s._tag === 'Idle';`,
+        ],
+        invalid: [
+            { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x = { _tag: 'Idle' } satisfies typeof State.Type;`, errors: [['construct', 1]] },
+            { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const fresh = (): typeof State.Type => ({ _tag: 'Idle' });`, errors: [['construct', 1]] },
+            { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function fresh(): typeof State.Type { return { _tag: 'Idle' }; }`, errors: [['construct', 1]] },
+            { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x: typeof State.Type = { _tag: 'Idle' };`, errors: [['construct', 1]] },
+            { code: `import { TaggedUnion } from 'effect/Schema'; const State = TaggedUnion({ Idle: {} }); const ready = (s: typeof State.Type) => 'Idle' !== s['_tag'];`, errors: [['guard', 1]] },
+            { code: `import { Data } from 'effect'; type Event = Data.TaggedEnum<{ Sent: {} }>; const Events = Data.taggedEnum<Event>(); const sent: Event = { _tag: 'Sent' };`, errors: [['construct', 1]] },
+            { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function read(s: typeof State.Type) { switch (s._tag) { case 'Idle': return 1; } }`, errors: [['guard', 1]] },
+        ],
+    },
+    'prefer-service-layer': {
+        valid: [
+            `import { Layer } from '@effect/other'; import { makeStore } from './store'; Layer.effect(Store, makeStore());`,
+            `import { Layer } from 'effect'; import { makeItem } from './items'; Layer.succeed(Factory, makeItem);`,
+            `import { Effect } from 'effect'; import { makeList } from '#/list'; Effect.succeed(makeList());`,
+            `import { Layer } from 'effect'; import { makeStore } from 'library'; Layer.effect(Store, makeStore());`,
+            `import { makeStore } from './store'; const build = Layer.effect(Store, makeStore());`,
+        ],
+        invalid: [
+            { code: `import { Layer } from 'effect'; import { makeStore } from './store'; Layer.sync(Store, makeStore);`, errors: [['layer', 1]] },
+            { code: `import { Layer } from 'effect'; import { makeStore as connect } from './store'; Layer.effect(Store, connect(config));`, errors: [['layer', 1]] },
+            { code: `import { Effect } from 'effect'; import { makeCache } from '#/cache'; Effect.provideServiceEffect(Cache, makeCache());`, errors: [['layer', 1]] },
+            { code: `import { Layer } from 'effect'; import { makeCache } from '#/cache'; Layer.succeed(Cache)(makeCache(config));`, errors: [['layer', 1]] },
+        ],
+    },
+    'prefer-effect-match': {
+        valid: [`const width = (n) => n === 2 ? 4 : 8;`, `const label = (a, b) => a === 1 ? 'x' : b === 2 ? 'y' : 'z';`, `const label = next() === 1 ? 'x' : next() === 2 ? 'y' : 'z';`],
+        invalid: [
+            { code: `const width = (n) => n === 2 ? 4 : 3 === n ? 8 : 16;`, errors: [['dispatch', 1]] },
+            { code: `const label = (row) => row.kind === 'a' ? x : row.kind === 'b' ? y : row.kind === 'c' ? z : w;`, errors: [['dispatch', 1]] },
         ],
     },
     'no-tagged-enum-copy': {
@@ -1378,6 +1484,21 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { Schema } from 'effect';\nconst Row = Schema.TaggedUnion({ Data: { id: Schema.String } });\ntype Event = typeof Row.cases.Data.Type;\nexport const read = (row: Event) => row.id;`, errors: [['paired', 3]] },
         ],
     },
+    'no-chained-assertion': {
+        valid: [`const point = [1, 2] as const;`, `const args = ({ a: 1 } as const) satisfies Input;`, `const read = value as Input;`],
+        invalid: [
+            { code: `const row = value as unknown as Row;`, errors: [['chain', 1]] },
+            { code: `const row = <Row><unknown>value;`, errors: [['chain', 1]] },
+            { code: `const row = (<unknown>value) as object as Row;`, errors: [['chain', 1]] },
+        ],
+    },
+    'no-erased-literal': {
+        valid: [`const payload: unknown = parse(raw);`, `const payload = { id: 42 } satisfies object;`, `let value: unknown = null;`],
+        invalid: [
+            { code: `const payload: unknown = { id: 42 };`, errors: [['erased', 1]] },
+            { code: `const payload: object = [1, 2];`, errors: [['erased', 1]] },
+        ],
+    },
     'no-asserted-row-type': {
         valid: [
             `import type { SqlClient } from 'effect/sql'; const select = (sql: SqlClient.SqlClient) => sql.unsafe('select 1');`,
@@ -1693,7 +1814,7 @@ Record.toEntries(CASES).forEach(([name, { valid, invalid }]) => {
     ok(rule !== undefined, `Oxlint cannot load the registered Taraz rule ${name}`);
     tester.run(name, rule, {
         valid: [...valid],
-        invalid: invalid.map(({ code, errors, output = null }) => ({ code, output, errors: errors.map(([messageId, line, suggestions]) => ({ messageId, line, ...(suggestions === undefined ? {} : { suggestions }) })) })),
+        invalid: invalid.map(({ errors, output = null, ...input }) => ({ ...input, output, errors: errors.map(([messageId, line, suggestions]) => ({ messageId, line, ...(suggestions !== undefined && { suggestions }) })) })),
     });
 });
 

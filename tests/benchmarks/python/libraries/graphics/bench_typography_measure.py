@@ -28,15 +28,6 @@ def _adjacent(rows: tuple[tuple[str, int, tuple[tuple[Point, ...], ...]], ...], 
     return tuple(pairwise(outline for glyph, _, outline in rows if outline and glyph not in marks))
 
 
-def _apart(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /) -> float:
-    """Returns the distance between the extents of two outlines, zero where they meet, the least gap the outlines hold."""
-    match bounds(a), bounds(b):
-        case Box() as one, Box() as two:
-            return math.hypot(max(two.xmin - one.xmax, one.xmin - two.xmax, 0.0), max(two.ymin - one.ymax, one.ymin - two.ymax, 0.0))
-        case _:
-            return math.inf
-
-
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
@@ -59,9 +50,17 @@ def test_outline_gap(
     def run() -> tuple[float, ...]:
         return tuple(starmap(gap, pairs))
 
+    def extent_gap(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /) -> float:
+        """Returns the distance between the extents of two outlines, zero where they meet, the least gap the outlines hold."""
+        match bounds(a), bounds(b):
+            case Box() as one, Box() as two:
+                return math.hypot(max(two.xmin - one.xmax, one.xmin - two.xmax, 0.0), max(two.ymin - one.ymax, one.ymin - two.ymax, 0.0))
+            case _:
+                return math.inf
+
     gaps = benchmark(run)
     assert gaps
-    assert all(value >= (apart := _apart(a, b)) - 0.25 and (value >= 0 or apart == 0) for value, (a, b) in zip(gaps, pairs, strict=True))
+    assert all(value >= (apart := extent_gap(a, b)) - 0.25 and (value >= 0 or apart == 0) for value, (a, b) in zip(gaps, pairs, strict=True))
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(tuple(round(value, 2) for value in gaps))), **counted(run, calls=4), **traced(run)}
 
 

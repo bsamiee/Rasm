@@ -76,8 +76,6 @@ const isStep = Schema.is(Step);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Rebuild']['Encoded'], description?: string) => schema.annotate({ ...(description !== undefined && { description }), default: fallback }).pipe(Schema.withDecodingDefaultKey<S['Rebuild']>(Effect.succeed(fallback)));
-
 const decodeOptions = <S extends ExecutorOptions>(options: S) => {
     const decode = Schema.decodeUnknownEffect(options);
     return Effect.fnUntraced(function* (raw: unknown) {
@@ -85,6 +83,8 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) => {
         return { ...stated, dryRun: base.dryRun, __unparsed__: 'dryRun' in options.fields ? base.__unparsed__.filter((word) => !/^--(?:no-)?dry-?run(?:=|$)/iu.test(word)) : base.__unparsed__ };
     });
 };
+
+const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Rebuild']['Encoded'], description?: string) => schema.annotate({ ...(description !== undefined && { description }), default: fallback }).pipe(Schema.withDecodingDefaultKey<S['Rebuild']>(Effect.succeed(fallback)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

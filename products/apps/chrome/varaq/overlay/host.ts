@@ -4,7 +4,6 @@ import type { Message } from '#/message';
 
 const GUARD = Symbol.for('@rasm/varaq/host');
 const TAG = 'varaq-switcher';
-const END_EVENTS = ['toggle', 'transitionend', 'transitioncancel', 'animationcancel'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -17,27 +16,19 @@ const deepActive = (root: DocumentOrShadowRoot): Element | null => {
 const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.Open.Type, doc: HTMLDocument) => {
     const emit = (_tag: (typeof Message.HostOut.Type)['_tag']): void => port.postMessage({ _tag, key: open.key });
     const mk = <K extends keyof HTMLElementTagNameMap>(tag: K): HTMLElementTagNameMap[K] => doc.createElement(tag);
-    const ac = () => new AbortController();
     doc.querySelector(TAG)?.remove();
     const host = doc.createElement(TAG);
     const surface = mk('div');
     const frame = mk('iframe');
     const sheet = new CSSStyleSheet();
     const applyCss = (text: string): void => sheet.replaceSync(text);
-    const input = ac();
-    const end = ac();
-    const endOpts = { signal: end.signal };
+    const input = new AbortController();
     const inOpts = { capture: true, signal: input.signal };
     const prior = deepActive(doc);
-    const isOpen = () => surface.matches(':popover-open');
-    const finish = (): void => {
-        host.remove();
-        end.abort();
-    };
-    const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts: AddEventListenerOptions = endOpts): void => surface.addEventListener(type, fn, opts);
     applyCss(open.css);
     surface.popover = 'manual';
     surface.inert = !open.reveal;
+    frame.autofocus = open.reveal;
     surface.style.cssText = open.style;
     surface.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
     frame.src = open.src;
@@ -48,7 +39,7 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
     shadow.adoptedStyleSheets = [sheet];
     shadow.append(surface);
     doc.documentElement.append(host);
-    on('beforetoggle', (e) => {
+    surface.addEventListener('beforetoggle', (e) => {
         if (e.newState === 'closed' && doc.activeElement === host) {
             focus();
             if (prior instanceof HTMLElement || prior instanceof SVGElement) {
@@ -56,14 +47,7 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
             }
         }
     });
-    END_EVENTS.forEach((type) =>
-        on(type, () => {
-            if (!isOpen() && (doc.hidden || surface.getAnimations().length < 1)) {
-                finish();
-            }
-        }),
-    );
-    on(
+    surface.addEventListener(
         'pointerdown',
         (e) => {
             if (e.target === surface) {
@@ -84,23 +68,23 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
         },
         inOpts,
     );
-    surface.togglePopover(open.reveal);
-    frame.focus();
+    input.signal.addEventListener(
+        'abort',
+        () => {
+            surface.togglePopover(false);
+            const animations = doc.hidden || surface.inert ? [] : surface.getAnimations({ subtree: true });
+            Promise.allSettled(animations.map(({ finished }) => finished))
+                .then(() => host.remove())
+                .catch(reportError);
+        },
+        { once: true },
+    );
+    surface.showPopover();
     emit('Mounted');
     return {
-        Close: (): void => {
-            input.abort();
-            const visible = isOpen();
-            if (visible) {
-                surface.hidePopover();
-            }
-            if (!visible) {
-                finish();
-            }
-        },
+        Close: () => input.abort(),
         Reveal: () => {
             surface.inert = false;
-            surface.togglePopover(true);
             frame.focus();
         },
         Theme: ({ css }: typeof Message.HostIn.cases.Theme.Type) => applyCss(css),

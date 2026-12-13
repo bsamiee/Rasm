@@ -1,6 +1,5 @@
 """Deterministic procedural Blender 5.4 benchmark scene and HDR plate builders (zero checked-in `.blend` blobs)."""
 
-from collections import deque
 from contextlib import ExitStack
 import math
 from pathlib import Path
@@ -8,6 +7,7 @@ from typing import Literal
 
 import bmesh
 import bpy
+from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -194,7 +194,7 @@ def build_turntable_scene(scene: bpy.types.Scene, /, *, object_count: int, frame
         obj = _link_object(scene, f"BenchTurn_{index:04d}", shared, location=(math.cos(theta) * ring * 0.9, math.sin(theta) * ring * 0.9, (index % 3) * 0.35))
         obj.parent = pivot
 
-    deque(map(link_cell, range(object_count)), maxlen=0)
+    seq.iter(link_cell)(range(object_count))
 
     light_data = bpy.data.lights.new("BenchTurnSun", type="SUN")
     assert isinstance(light_data, bpy.types.SunLight)
@@ -214,20 +214,20 @@ def build_hdr_plate_image(name: str, height: int, width: int, /, *, seed: int = 
     return image, plane
 
 
-def _interface_row(item: bpy.types.NodeTreeInterfaceItem, /) -> str:
-    match item:
-        case bpy.types.NodeTreeInterfaceSocket():
-            return f"I:{item.position}:{item.in_out}:{item.bl_socket_idname}:{item.identifier}:{item.name}\n"
-        case bpy.types.NodeTreeInterfacePanel():
-            return f"I:{item.position}:PANEL:{item.identifier}:{item.name}\n"
-        case _:
-            raise TypeError(f"Unexpected interface item {item.item_type}")
-
-
 def digest_node_tree(tree: bpy.types.NodeTree, /) -> str:
     """Computes an independent structural digest over a node tree's nodes, interface sockets, and links."""
     node_rows = (f"N:{node.bl_idname}:{node.name}\n" for node in sorted(tree.nodes, key=lambda item: (item.bl_idname, item.name)))
-    interface_rows = (_interface_row(item) for item in tree.interface.items_tree)
+
+    def interface_row(item: bpy.types.NodeTreeInterfaceItem, /) -> str:
+        match item:
+            case bpy.types.NodeTreeInterfaceSocket():
+                return f"I:{item.position}:{item.in_out}:{item.bl_socket_idname}:{item.identifier}:{item.name}\n"
+            case bpy.types.NodeTreeInterfacePanel():
+                return f"I:{item.position}:PANEL:{item.identifier}:{item.name}\n"
+            case _:
+                raise TypeError(f"Unexpected interface item {item.item_type}")
+
+    interface_rows = map(interface_row, tree.interface.items_tree)
     link_tuples = sorted(
         (
             "" if link.from_node is None else link.from_node.name,
@@ -266,7 +266,11 @@ def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | N
     tree = bpy.data.node_groups.new("EXR capture", "CompositorNodeTree")
     assert tree is not None
     sockets = (tree.interface.new_socket(name="Image", in_out=direction) for direction in ("INPUT", "OUTPUT"))
-    deque((settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome) for socket in sockets), maxlen=0)
+
+    def color(socket: bpy.types.NodeTreeInterfaceSocket, /) -> None:
+        settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome)
+
+    seq.iter(color)(sockets)
     source = tree.nodes.new(bpy.types.NodeGroupInput.__name__)
     end = tree.nodes.new(bpy.types.NodeGroupOutput.__name__)
     sink = tree.nodes.new(bpy.types.CompositorNodeOutputFile.__name__)

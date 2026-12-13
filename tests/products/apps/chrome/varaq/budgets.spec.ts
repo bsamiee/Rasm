@@ -34,12 +34,19 @@ it('animates only compositor properties while stepping cards', async ({ page, fi
     await Budgets.assertCompositorOnly(panel, () => page.keyboard.press('ArrowRight'));
 });
 
-it('leaks zero DOM nodes, frames, listeners, or unbounded heap across 20 cycles', async ({ page, fixtures, extension, openSite }) => {
+it('leaks zero DOM nodes, frames, listeners, or unbounded heap across 20 cycles', async ({ page, fixtures, extension, openSite, openOverlay, dismissOverlay }) => {
     await openSite('https://leak-peer.example/', 'Leak Peer');
     await page.goto(fixtures.url('/'));
     await page.bringToFront();
 
-    await Budgets.assertNoLeak(page, extension, { cycles: 20, command: 'cycle-forward' });
+    await Budgets.assertNoLeak(page, extension, {
+        cycles: 20,
+        step: async () => {
+            const panel = await openOverlay(page);
+            await panel.locator('.query-input').press('ArrowRight');
+            await dismissOverlay(page);
+        },
+    });
 });
 
 it('keeps monolith backdrop and iframe aligned within 1px across 100%, 150%, and 200% zoom', async ({ page, fixtures, extension, openSite, openOverlay }) => {

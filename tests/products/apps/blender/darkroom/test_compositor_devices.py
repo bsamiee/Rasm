@@ -38,9 +38,9 @@ def test_gpu_compositor_matches_cpu_compositor(
     plate = synthetic_hdr_grid(48, 80, channels=4, seed=1187)
     sampler.device("CPU")
     reference = sampler(entries, plate)
-    assert sampler.runtime.render.compositor_device == "CPU"
+    cpu_device = sampler.runtime.render.compositor_device
     sampler.device("GPU")
     hardware = sampler(entries, plate)
-    assert sampler.runtime.render.compositor_device == "GPU"
+    assert (cpu_device, sampler.runtime.render.compositor_device) == ("CPU", "GPU")
     assert not numpy.allclose(reference[..., :3], plate[..., :3], atol=1e-3)
     assert_pixels_close(hardware, reference, rtol=1e-3, atol=1e-4, label="gpu-against-cpu")

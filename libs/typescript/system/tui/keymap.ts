@@ -124,7 +124,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
                 priority: PRIORITY.indexOf(priority) - PRIORITY.indexOf('default'),
                 commands: rows.flatMap(({ command, run }) =>
                     command.pipe(
-                        Option.map(({ id, title, category, enabled }) => ({ name: id, run, title, enabled, scope, ...(category === undefined ? {} : { category }) })),
+                        Option.map(({ id, title, category, enabled }) => ({ name: id, run, title, enabled, scope, ...(category !== undefined && { category }) })),
                         Option.toArray,
                     ),
                 ),
@@ -136,7 +136,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
                             Option.map(({ id }): string | (() => boolean) => id),
                             Option.getOrElse(() => run),
                         ),
-                        ...(desc === undefined ? {} : { desc }),
+                        ...(desc !== undefined && { desc }),
                     })),
                 ),
             }),

@@ -70,7 +70,7 @@ const wasm = Effect.tryPromise({ try: () => import('kura-pdf-wasm/engine/kura.js
                             ...options,
                             ...Record.getSomes({ convertObjects: Option.map(Option.fromUndefinedOr(convertObjects), (objects) => (Array.isArray(objects) ? objects.join(',') : objects)) }),
                             now: `D:${DateTime.formatIso(now).replaceAll(/[-:T]|\.\d+/gu, '')}`,
-                            ...(embedSource === true ? { embedSource: input } : {}),
+                            ...(embedSource === true && { embedSource: input }),
                         },
                     ),
                 catch: PdfError.from({ _tag: 'Engine', engine: 'kura' }, 'document'),

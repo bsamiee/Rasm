@@ -1,6 +1,5 @@
 """Soft points in depth layers covering the frame or emitting light, integrated over pixels, the iris, and the scene shutter with ordered occlusion."""
 
-from collections import deque
 from collections.abc import Callable
 from functools import cache, partial
 from math import cos, exp2, floor, pi, sin, tau
@@ -8,6 +7,7 @@ from typing import Annotated, Final, get_args, override
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
+from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -143,6 +143,8 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
         match self.shown:
             case False:
                 return pixels(plane).map(lambda values: Estimate.of(numpy.broadcast_to(values.astype(numpy.float64), (precision.replicates, *values.shape)), precision).holding(plane))
+            case True:
+                pass
         held = self.clock.held(frame)
         opening, closing = shutter if self.motion_blur else (0.0, 0.0)
         match (
@@ -180,18 +182,18 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             match self.turbulence, len(selected):
                 case (0.0, _) | (_, 0):
                     return Ok(rest - (bounds.left, bounds.bottom))
-            points, evolved = rest / scales[selected, None], self.evolution * times / rate
-            wind = sampled(
-                identity,
-                {"position": numpy.column_stack((points, numpy.zeros(len(points)))), "w": evolved},
-                *(drawn(self.wind, POSITION, W, origin(float(self.seed), float(stream(Particles.wind, axis))), NOTHING)[0] for axis in range(2)),
-            )
-            return (
-                wind
-                .map(lambda fields: numpy.stack(fields, axis=-1, dtype=numpy.float64))
-                .filter_with(lambda fields: bool(numpy.isfinite(fields).all()), partial(Fault.of, Reason.OUTSIDE, item_key(type(self), Particles.wind), member="finite density"))
-                .map(lambda fields: rest - (bounds.left, bounds.bottom) + self.turbulence * scales[selected, None] * (2.0 * fields - 1.0))
-            )
+                case _:
+                    points, evolved = rest / scales[selected, None], self.evolution * times / rate
+                    return (
+                        sampled(
+                            identity,
+                            {"position": numpy.column_stack((points, numpy.zeros(len(points)))), "w": evolved},
+                            *(drawn(self.wind, POSITION, W, origin(float(self.seed), float(stream(Particles.wind, axis))), NOTHING)[0] for axis in range(2)),
+                        )
+                        .map(lambda fields: numpy.stack(fields, axis=-1, dtype=numpy.float64))
+                        .filter_with(lambda fields: bool(numpy.isfinite(fields).all()), partial(Fault.of, Reason.OUTSIDE, item_key(type(self), Particles.wind), member="finite density"))
+                        .map(lambda fields: rest - (bounds.left, bounds.bottom) + self.turbulence * scales[selected, None] * (2.0 * fields - 1.0))
+                    )
 
         def profiles(selected: NDArray[numpy.intp], offsets: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
             scaled = (offsets * (self.squeeze, 1.0))[..., None, :] / (optical[selected, None, None, None] * numpy.where(channel > 0.0, channel, 1.0)[:, None])
@@ -230,6 +232,8 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                     match len(active):
                         case 0:
                             return Ok(None)
+                        case _:
+                            pass
                     kept = [times[index][inside[index]] for index in active]
                     sizes = [len(held_times) for held_times in kept]
                     nearer = [neighbors(index) for index in active]
@@ -242,7 +246,8 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                         case Error(faults):
                             return Error(faults)
 
-                    def scatter(slot: int, index: numpy.intp) -> None:
+                    def scatter(entry: tuple[int, numpy.intp]) -> None:
+                        slot, index = entry
                         selected, arrived, near = inside[index], positions[index][inside[index]], nearer[slot]
                         columns = numpy.floor(arrived[:, 0] / dx).astype(numpy.intp)
                         rows = height - 1 - numpy.floor(arrived[:, 1] / dy).astype(numpy.intp)
@@ -259,9 +264,11 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                                 energy = radiance * gains[index] * pi * radii[index] ** 2
                                 peak = numpy.divide(energy * illuminant[index], area, out=numpy.zeros(3, dtype=numpy.float64), where=channel > 0.0)
                                 contribution[:, :3] += profile * peak * twinkles[slot][:, None]
+                            case None:
+                                pass
                         numpy.add.at(observation, (rows, columns), contribution * (weight[index] / samples * temporal * transmittance)[:, None])
 
-                    deque(map(scatter, range(len(active)), active), maxlen=0)
+                    seq.iter(scatter)(enumerate(active))
                     return Ok(None)
 
                 return moved(numpy.repeat(numpy.arange(count), samples), times.reshape(-1)).bind(placed)

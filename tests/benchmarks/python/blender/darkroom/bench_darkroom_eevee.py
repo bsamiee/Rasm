@@ -1,6 +1,5 @@
 """EEVEE turntables through Darkroom: the staged final render of a graded frame at HD and UHD in `bench`, and the rendered viewport redrawn through the Darkroom viewport compositor per frame in `-c viewport`."""
 
-from collections import deque
 from collections.abc import Generator
 from functools import partial
 from itertools import chain
@@ -8,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import bpy
+from expression.collections import seq
 import gpu
 import numpy
 from numpy.typing import NDArray
@@ -65,7 +65,7 @@ def test_eevee_viewport(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, 
     def previewed(entry: bpy.types.SceneCompositorEffect) -> None:
         entry.enable_for_preview = True
 
-    deque(map(previewed, darkroom.graded(camera_scene)), maxlen=0)
+    seq.iter(previewed)(darkroom.graded(camera_scene))
     area, region = ui_pump.area()
     space = area.spaces.active
     assert isinstance(space, bpy.types.SpaceView3D)

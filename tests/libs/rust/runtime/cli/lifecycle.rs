@@ -20,8 +20,11 @@ use tokio::time::timeout;
 enum Missing {
     Settings,
     Export,
+    #[cfg(unix)]
     Stdout,
+    #[cfg(unix)]
     Ready,
+    #[cfg(unix)]
     Pid,
 }
 

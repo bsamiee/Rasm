@@ -336,7 +336,11 @@ def _traced(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket: bpy.
                 return Some(name), ()
             case _, bpy.types.CompositorNodeGroup(node_tree=bpy.types.NodeTree(is_missing=False) as inner) as node, _:
                 instance = instances.setdefault((node, context), len(parents))
-                instance == len(parents) and parents.append((node, inner, context))
+                match instance:
+                    case index if index == len(parents):
+                        parents.append((node, inner, context))
+                    case _:
+                        pass
                 source = active_output(inner).bind(lambda output: socket_at(output.inputs, inlet.identifier)).to_option().to_optional()
                 return linear, ((source, instance),) if source is not None else ()
             case _, bpy.types.Node() as node, _:
@@ -400,27 +404,26 @@ def traced(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket: bpy.t
     return _traced(config, tree, socket, entering).bind(lambda origin: _space(config, origin))
 
 
-def _exited(config: PyOpenColorIO.Config, entry: bpy.types.SceneCompositorEffect, entering: Option[_Origin]) -> Option[Option[_Origin]]:
-    """Reads a group's first color output, Nothing when native execution stops at that entry."""
-    match entry.node_group:
-        case None | bpy.types.NodeTree(is_missing=True):
-            return Some(entering)
-        case tree if isinstance(socket := next(interface_sockets(tree, "OUTPUT"), None), bpy.types.NodeTreeInterfaceSocketColor):
-            first = next((item.identifier for item in interface_sockets(tree)), None)
-            linear: Option[_Origin] = _linear(config)
-            return Some(
-                active_output(tree)
-                .to_option()
-                .map(lambda output: _traced(config, tree, output.inputs[socket.identifier], lambda identifier: entering if identifier == first else linear))
-                .default_value(linear)
-            )
-        case _:
-            return NOTHING
-
-
 def flow(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneCompositorEffect], entering: Option[_Origin]) -> Option[Option[_Origin]]:
     """Propagates encoding until native output eligibility stops the effect stack."""
-    return reduce(lambda held, entry: held.bind(lambda origin: _exited(config, entry, origin)), entries, Some(entering))
+
+    def exited(entry: bpy.types.SceneCompositorEffect, entering: Option[_Origin]) -> Option[Option[_Origin]]:
+        match entry.node_group:
+            case None | bpy.types.NodeTree(is_missing=True):
+                return Some(entering)
+            case tree if isinstance(socket := next(interface_sockets(tree, "OUTPUT"), None), bpy.types.NodeTreeInterfaceSocketColor):
+                first = next((item.identifier for item in interface_sockets(tree)), None)
+                linear: Option[_Origin] = _linear(config)
+                return Some(
+                    active_output(tree)
+                    .to_option()
+                    .map(lambda output: _traced(config, tree, output.inputs[socket.identifier], lambda identifier: entering if identifier == first else linear))
+                    .default_value(linear)
+                )
+            case _:
+                return NOTHING
+
+    return reduce(lambda held, entry: held.bind(lambda origin: exited(entry, origin)), entries, Some(entering))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

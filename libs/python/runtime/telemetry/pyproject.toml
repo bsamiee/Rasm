@@ -24,6 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 export        = [
+    "expression>=6.0.1",                            # Ordered processor registration
     "opentelemetry-sdk",                            # Tracer provider outside the process-wide one, resource detectors, and the span processor exporting on flush
 ]
 process       = [

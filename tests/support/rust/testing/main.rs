@@ -1,9 +1,13 @@
 use core::assert_matches;
 use std::io;
 use std::path::Path;
-use std::process::{ExitCode, Stdio};
+use std::process::ExitCode;
+#[cfg(unix)]
+use std::process::Stdio;
 
-use rasm_testing::{Scope, isolated, scoped, scoped_sync};
+#[cfg(unix)]
+use rasm_testing::isolated;
+use rasm_testing::{Scope, scoped, scoped_sync};
 use rstest::rstest;
 use tempfile::TempDir;
 

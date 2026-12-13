@@ -240,6 +240,8 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         match requested:
             case ():
                 return erased.map(lambda _: ())
+            case _:
+                pass
         config = PyOpenColorIO.GetCurrentConfig().getCacheID()
         lighting = PreviewLighting()
 
@@ -349,7 +351,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             return completed.source().map(Some).or_else_with(unrendered).bind(lambda found: found.map(downscaled).default_value(Ok(NOTHING)))
 
         def invalidated(scene: bpy.types.Scene, *_: object) -> Outcome[None]:
-            scene.session_uid not in INTERMEDIATES[identity] and option.of_optional(self.states[identity].get(Handle.of(scene))).map(lambda state: state.forgotten())
+            option.of_optional(self.states[identity].get(Handle.of(scene))).filter(lambda _: scene.session_uid not in INTERMEDIATES[identity]).map(lambda state: state.forgotten())
             return Ok(None)
 
         return (

@@ -91,12 +91,7 @@
                     {
                         "runtime": "xcrun swift --version"
                     },
-                    {
-                        "runtime": "xcrun --show-sdk-build-version"
-                    },
-                    {
-                        "runtime": "sw_vers -buildVersion"
-                    },
+                    "xcode",
                     "platform",
                     {
                         "externalDependencies": [

@@ -332,7 +332,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
 
     toPalette(name?: string): Palette {
         return Palette.make({
-            ...(name === undefined ? {} : { name }),
+            ...(name !== undefined && { name }),
             groups: MODES.map((mode) => ({ name: mode, swatches: tokens(this[mode]).map(({ name: swatch, color }) => ({ name: swatch, value: { _tag: 'Color', color }, kind: 'global' }) as const) })),
         });
     }

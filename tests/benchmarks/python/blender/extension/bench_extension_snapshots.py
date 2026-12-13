@@ -1,12 +1,12 @@
 """RNA snapshots of `rasm.blender.data` over animated objects and a nested settings collection: capture, the projection of a wanted state over the present one under locked members, and its restore."""
 
-from collections import deque
 from dataclasses import dataclass
 from functools import partial
 from typing import Annotated
 
 import bpy
 from expression import Some
+from expression.collections import seq
 import pytest
 
 from rasm.blender.data import assigned, Descriptor, Identity, Snapshot
@@ -25,7 +25,6 @@ type _Rows = bpy.types.bpy_prop_collection_idprop[_Row]
 
 pytestmark = pytest.mark.usefixtures("release_benchmark_data")
 
-_ROUNDS = 30
 _LOCKED = frozenset({("rotation_euler",), ("scale",)})
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -63,7 +62,12 @@ class _Owners:
         """Moves every object and empties the settings rows, the state each projection and restore starts from."""
         self.settings.gain = 9.0
         self.settings.rows.clear()
-        deque((settled(assigned(obj, {("location",): (float(index), 0.5, 10.0)})) for index, obj in enumerate(self.objects)), maxlen=0)
+
+        def move(pair: tuple[int, bpy.types.Object], /) -> None:
+            index, obj = pair
+            settled(assigned(obj, {("location",): (float(index), 0.5, 10.0)}))
+
+        seq.iter(move)(enumerate(self.objects))
 
     def projected(self, wanted: tuple[Snapshot, ...], present: tuple[Snapshot, ...], /) -> tuple[Snapshot, ...]:
         """Projects each wanted snapshot over its owner's present one, rotations and scales locked."""
@@ -71,7 +75,12 @@ class _Owners:
 
     def restored(self, snapshots: tuple[Snapshot, ...], /) -> None:
         """Writes each snapshot to its owner."""
-        deque((settled(snapshot.apply(owner).outcome) for owner, snapshot in zip((self.settings, *self.objects), snapshots, strict=True)), maxlen=0)
+
+        def restore(pair: tuple[_Settings | bpy.types.Object, Snapshot], /) -> None:
+            owner, snapshot = pair
+            settled(snapshot.apply(owner).outcome)
+
+        seq.iter(restore)(zip((self.settings, *self.objects), snapshots, strict=True))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -93,7 +102,11 @@ def owners(request: pytest.FixtureRequest, registered: Registered, scene: bpy.ty
     active = registered((attachment,))
     settings = settled(attachment.read(active, scene))
     settled(assigned(settings, {("gain",): 2.5, ("active_layer",): "Combined"}))
-    deque((settled(assigned(settings.rows.add(), {("label",): f"row-{index:04d}", ("weight",): index * 0.25})) for index in range(rows)), maxlen=0)
+
+    def add_row(index: int, /) -> None:
+        settled(assigned(settings.rows.add(), {("label",): f"row-{index:04d}", ("weight",): index * 0.25}))
+
+    seq.iter(add_row)(range(rows))
 
     def animated(obj: bpy.types.Object) -> bpy.types.Object:
         assert obj.keyframe_insert(data_path="location", frame=1)
@@ -141,7 +154,7 @@ def test_snapshot_apply(benchmark: BenchmarkFixture, scene: bpy.types.Scene, own
     sparse = owners.projected(wanted, owners.captured())
     before = datablock_counts()
 
-    benchmark.pedantic(owners.restored, args=(sparse,), setup=owners.changed, rounds=_ROUNDS, warmup_rounds=1)
+    benchmark.pedantic(owners.restored, args=(sparse,), setup=owners.changed, rounds=30, warmup_rounds=1)
     assert _texts(owners.captured()) == _texts(wanted)
     assert digest_scene_geometry(scene) == geometry
     scene.frame_set(24)

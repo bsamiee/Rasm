@@ -1,0 +1,25 @@
+# [PREFER_TAGGED_HANDLER]
+
+`taraz/prefer-tagged-handler` selects typed failures by tag or nested reason.
+
+## [01]-[REASON]
+
+`Effect.catchTag` removes the handled case from the failure channel. Use `Effect.catchReason` for a reason inside an outer error. Keep a separate fallback when the original handler recovered from other errors too. A compound predicate can carry an additional condition that the tag alone cannot express.
+
+## [02]-[REFUSED]
+
+```ts
+import { Effect } from 'effect';
+
+task.pipe(Effect.catch((error) => error._tag === 'Busy' ? retry(error) : Effect.fail(error)));
+task.pipe(Effect.catchIf((error) => error.reason._tag === 'Expired', renew));
+```
+
+## [03]-[ACCEPTED]
+
+```ts
+import { Effect } from 'effect';
+
+task.pipe(Effect.catchTag('Busy', retry));
+task.pipe(Effect.catchReason('SessionError', 'Expired', (_, error) => renew(error)));
+```

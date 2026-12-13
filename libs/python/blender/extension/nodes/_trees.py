@@ -8,7 +8,7 @@ from typing import Final, Literal, overload, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import Block
+from expression.collections import Block, seq
 from expression.extra.result import catch
 
 from rasm.records import Fault, Outcome, reached, Reason, typed
@@ -78,17 +78,17 @@ DATA_TYPES: Final[Mapping[type[bpy.types.NodeSocket], "rna_enums.NodeSocketDataT
 def base_socket(kind: type[bpy.types.NodeSocket]) -> type[bpy.types.NodeSocket]:
     """Returns the native value carrier of a refined builtin socket, retaining basic and custom socket classes."""
     rna = rna_definition(kind)
-    prop = rna.properties.get("default_value") if kind not in DATA_TYPES and rna.base == rna_definition(bpy.types.NodeSocketStandard) else None
+    prop = catch(rna.properties.__getitem__, exception=KeyError)("default_value").to_option() if kind not in DATA_TYPES and rna.base == rna_definition(bpy.types.NodeSocketStandard) else NOTHING
     match prop:
-        case bpy.types.FloatProperty(is_array=True):
+        case Some(bpy.types.FloatProperty(is_array=True)):
             return bpy.types.NodeSocketVector
-        case bpy.types.FloatProperty():
+        case Some(bpy.types.FloatProperty()):
             return bpy.types.NodeSocketFloat
-        case bpy.types.IntProperty(is_array=True):
+        case Some(bpy.types.IntProperty(is_array=True)):
             return bpy.types.NodeSocketIntVector3D
-        case bpy.types.IntProperty():
+        case Some(bpy.types.IntProperty()):
             return bpy.types.NodeSocketInt
-        case bpy.types.StringProperty():
+        case Some(bpy.types.StringProperty()):
             return bpy.types.NodeSocketString
         case _:
             return kind
@@ -110,7 +110,7 @@ def native(tree: type[bpy.types.NodeTree], kind: type[bpy.types.Node]) -> Outcom
 def matched_items[K: Hashable, T](live: Iterable[tuple[K, T]], requests: Iterable[K], /) -> tuple[T | None, ...]:
     """Matches each request to the next live item with that key in native order."""
     available: defaultdict[K, deque[T]] = defaultdict(deque)
-    deque((available[key].append(item) for key, item in live), maxlen=0)
+    seq.iter(lambda pair: available[pair[0]].append(pair[1]))(live)
     return tuple(candidates.popleft() if (candidates := available.get(request)) is not None and candidates else None for request in requests)
 
 
@@ -122,7 +122,7 @@ def ordered_items(live: Iterable[str], desired: Iterable[str], moved: Callable[[
         moved(position, index)
         current.insert(index, current.pop(position))
 
-    deque((move(position, index) for index, identifier in enumerate(desired) if (position := current.index(identifier)) != index), maxlen=0)
+    seq.of_iterable((position, index) for index, identifier in enumerate(desired) if (position := current.index(identifier)) != index).pipe(seq.iter(lambda pair: move(*pair)))
 
 
 # --- [READS]
@@ -307,7 +307,7 @@ def nested[T: bpy.types.NodeTree](roots: Iterable[T], *, muted: bool = True) -> 
 def feeds(trees: Iterable[bpy.types.NodeTree], /) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
     """Returns the source node and socket of each valid unmuted link into each input socket, one pass over the links of the trees given."""
     fed: defaultdict[bpy.types.NodeSocket, list[tuple[bpy.types.Node, bpy.types.NodeSocket]]] = defaultdict(list)
-    deque((fed[inlet].append((source, outlet)) for tree in trees for link in tree.links if link.is_valid and not link.is_muted for source, outlet, _, inlet in (endpoints(link),)), maxlen=0)
+    seq.iter(lambda end: fed[end[3]].append((end[0], end[1])))(endpoints(link) for tree in trees for link in tree.links if link.is_valid and not link.is_muted)
     return MappingProxyType({inlet: tuple(sources) for inlet, sources in fed.items()})
 
 

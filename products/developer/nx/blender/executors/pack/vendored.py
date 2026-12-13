@@ -98,7 +98,7 @@ def _import_fields(values: Sequence[str], /) -> dict[str, str]:
 def _stage_wheel(stage: Path, origins: dict[str, str], local: _LocalWheel, /) -> dict[str, str]:
     wheel = Path(local.wheel)
     name, version, _, tags = parse_wheel_filename(wheel.name)
-    match (name, version, tags) == (canonicalize_name(local.name), Version(local.version), parse_tag("py3-none-any")):
+    match (name, version) == (canonicalize_name(local.name), Version(local.version)) and parse_tag("py3-none-any") <= tags:
         case False:
             raise ValueError(f"{wheel}: expected {local.name}=={local.version} with py3-none-any wheel tags")
 

@@ -208,31 +208,35 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 (sym::unwrap_or_else | sym::map_or_else, [handler, ..]) => unread(cx, handler),
                 _ => None,
             };
-            Some(value.map_or(name == sym::unwrap_or_default && edge == Some(0), |value| {
-                let bounding = |site: &'tcx Expr<'tcx>| {
-                    let bound = fn_def_id(cx, site)?;
-                    let (_, base, limits) = receiver_and_arguments(site)?;
-                    match (cx.tcx.item_name(bound), cause, limits) {
-                        (sym::min, Cause::Above, [limit]) | (sym::max, Cause::Below, [limit]) | (sym::clamp, Cause::Above, [_, limit]) | (sym::clamp, Cause::Below, [limit, _])
-                            if associated_trait(cx.tcx, bound).is_diag_item(cx, sym::Ord) && eq_expr_value(cx, call.span.ctxt(), limit, value) =>
-                            Some(base),
-                        (_, Cause::Above | Cause::Below | Cause::Layout, _) => None,
-                    }
-                };
-                match arguments {
-                    [_] =>
-                        edge.is_some_and(|edge| ConstEvalCtxt::new(cx).eval(value) == Some(Constant::Int(edge)))
-                            || get_parent_expr(cx, call).and_then(bounding).is_some_and(|base| base.hir_id == call.hir_id),
-                    [_, Expr { kind: ExprKind::Closure(mapper), .. }] => {
-                        let body = cx.tcx.hir_body(mapper.body);
-                        match body.params {
-                            [Param { pat: Pat { kind: PatKind::Binding(_, binding, _, None), .. }, .. }] => bounding(peel_blocks(body.value)).is_some_and(|base| base.res_local_id() == Some(*binding)),
-                            _ => false,
+            Some(value.map_or_else(
+                || name == sym::unwrap_or_default && edge == Some(0),
+                |value| {
+                    let bounding = |site: &'tcx Expr<'tcx>| {
+                        let bound = fn_def_id(cx, site)?;
+                        let (_, base, limits) = receiver_and_arguments(site)?;
+                        match (cx.tcx.item_name(bound), cause, limits) {
+                            (sym::min, Cause::Above, [limit]) | (sym::max, Cause::Below, [limit]) | (sym::clamp, Cause::Above, [_, limit]) | (sym::clamp, Cause::Below, [limit, _])
+                                if associated_trait(cx.tcx, bound).is_diag_item(cx, sym::Ord) && eq_expr_value(cx, call.span.ctxt(), limit, value) =>
+                                Some(base),
+                            (_, Cause::Above | Cause::Below | Cause::Layout, _) => None,
                         }
+                    };
+                    match arguments {
+                        [_] =>
+                            edge.is_some_and(|edge| ConstEvalCtxt::new(cx).eval(value) == Some(Constant::Int(edge)))
+                                || get_parent_expr(cx, call).and_then(bounding).is_some_and(|base| base.hir_id == call.hir_id),
+                        [_, Expr { kind: ExprKind::Closure(mapper), .. }] => {
+                            let body = cx.tcx.hir_body(mapper.body);
+                            match body.params {
+                                [Param { pat: Pat { kind: PatKind::Binding(_, binding, _, None), .. }, .. }] =>
+                                    bounding(peel_blocks(body.value)).is_some_and(|base| base.res_local_id() == Some(*binding)),
+                                _ => false,
+                            }
+                        }
+                        _ => false,
                     }
-                    _ => false,
-                }
-            }))
+                },
+            ))
         };
         let typeck = cx.typeck_results();
         let idle = |body: &Expr<'_>| match peel_blocks(body).kind {

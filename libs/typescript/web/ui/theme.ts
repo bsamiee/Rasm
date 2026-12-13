@@ -160,7 +160,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                     ...Struct.pick(fluid, ['relativeTo']),
                     negativeSteps: Array.makeBy(steps.negative, (i) => ratio ** -(i + 1)),
                     positiveSteps: Array.makeBy(steps.positive, (i) => ratio ** (i + 1)),
-                    ...(Array.isReadonlyArrayEmpty(pairs) ? {} : { customSizes: pairs.map(([from, to]) => `${spaceLabel(from)}-${spaceLabel(to)}`) }),
+                    ...(Array.isReadonlyArrayNonEmpty(pairs) && { customSizes: pairs.map(([from, to]) => `${spaceLabel(from)}-${spaceLabel(to)}`) }),
                 });
                 return [...scale.sizes, ...scale.oneUpPairs, ...scale.customPairs].map(({ label, clamp }) => ({ label, clamp }));
             },

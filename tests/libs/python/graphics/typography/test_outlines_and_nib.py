@@ -1,6 +1,5 @@
 """Contour topology, dot and counter rebuilds, recording pens, and analytic nib, extrusion, and monoline geometry."""
 
-from collections import deque
 from collections.abc import Callable
 import functools
 import math
@@ -9,6 +8,7 @@ from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.perimeterPen import PerimeterPen
 from fontTools.pens.pointPen import PointToSegmentPen
 from fontTools.pens.recordingPen import RecordingPointPen
+from expression.collections import seq
 from hypothesis import given, strategies
 import pathops
 import pytest
@@ -72,7 +72,7 @@ def test_all_off_curve_and_implicit_midpoint_quadratic_contours_match_fonttools_
     area_pen, perim_pen = AreaPen(None), PerimeterPen()
     contour = RecordingPointPen()
     contour.beginPath()
-    deque((contour.addPoint((point.x, point.y), None) for point in all_off[0]), maxlen=0)
+    seq.iter(lambda point: contour.addPoint((point.x, point.y), None))(all_off[0])
     contour.endPath()
     contour.replay(PointToSegmentPen(area_pen))
     contour.replay(PointToSegmentPen(perim_pen))

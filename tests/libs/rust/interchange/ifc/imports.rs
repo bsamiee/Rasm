@@ -42,9 +42,7 @@ async fn closure_verifies_w3c_sri_digests_and_base64url(#[case] alg: Sri, #[case
     let main_url = Url::parse("https://example.com/main.ifcx")?;
     let child_bytes = layer_bytes("child", Vec::new())?;
     let mut digest_input = child_bytes.clone();
-    if tamper {
-        digest_input.push(b' ');
-    }
+    digest_input.extend(tamper.then_some(b' '));
     let main_bytes = layer_bytes("main", vec![Import { uri: "child.ifcx".into(), integrity: Some(sri_tag(alg, &digest_input, url_safe).into()) }])?;
     let store = HashMap::from([(main_url.clone(), main_bytes), (child_url, child_bytes)]);
     let got = closure(
@@ -141,7 +139,7 @@ async fn closure_reports_the_members_of_a_cyclic_import_dependency() -> Result<(
     let child_bytes = layer_bytes("child", vec![Import { uri: "main.ifcx".into(), integrity: None }])?;
     let store = HashMap::from([(main.clone(), main_bytes), (child.clone(), child_bytes)]);
     let got = closure(&Fetch { .. }, async |url: &Url| store.get(url).cloned().ok_or_else(|| IfcError::Refused { url: url.clone(), reason: Refusal::Scheme }), main.clone(), None).await;
-    let Err(errors) = got else { return Err(Failure::Missing(Missing::CyclicImportRefusal)) };
+    let errors = got.err().ok_or(Failure::Missing(Missing::CyclicImportRefusal))?;
     let cycles = errors
         .iter()
         .filter_map(|error| match error {

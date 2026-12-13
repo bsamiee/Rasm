@@ -282,8 +282,8 @@ function makeEngine(
                         Match.when({ id: Match.string }, ({ id }) => $.session.messages({ id })),
                         Match.orElse(({ agent, range }) =>
                             $.session.messages({
-                                ...(agent === undefined ? {} : { agentId: agent }),
-                                ...(range === undefined ? {} : Match.valueTags(range, { Last: ({ count }) => ({ last: count }), After: ({ uuid }) => ({ after: uuid }) })),
+                                ...(agent !== undefined && { agentId: agent }),
+                                ...(range !== undefined && Match.valueTags(range, { Last: ({ count }) => ({ last: count }), After: ({ uuid }) => ({ after: uuid }) })),
                             }),
                         ),
                     ),
@@ -293,8 +293,8 @@ function makeEngine(
                 readMessages(query?.agent ?? 'main', () =>
                     $.session.messages({
                         as: 'api',
-                        ...(query?.agent === undefined ? {} : { agentId: query.agent }),
-                        ...(query?.last === undefined ? {} : { last: query.last }),
+                        ...(query?.agent !== undefined && { agentId: query.agent }),
+                        ...(query?.last !== undefined && { last: query.last }),
                     }),
                 ),
             detach: <A, E, R>(label: string, effect: Effect.Effect<A, E, R>) =>

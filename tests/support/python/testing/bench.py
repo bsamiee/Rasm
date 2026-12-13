@@ -73,9 +73,6 @@ class _Stack(Protocol):
 
 _PCORE_SHARE: Final = 0.98
 _MAXRSS_BYTES: Final = 1 if sys.platform == "darwin" else 1024
-_MEASURING: Final = ("benchmark_only", "benchmark_disable", "benchmark_json")
-_BUDGETS: Final = ("limit_memory", "limit_leaks", "limit_leaked_objects")
-_PROFILER_FRAMES: Final = ("force_instrument_lock_held", "memray_7Tracker_5__exit__")
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -211,7 +208,7 @@ def fixture_cache_filter(*builders: object, native_caches: tuple[tuple[str, *tup
         names = tuple(frame.function for frame in frames)
         source = next((frame for frame in frames if frame.filename != "<unknown>"), None)
         return not (
-            any((frame.filename, frame.function) in caches or any(marker in frame.function for marker in _PROFILER_FRAMES) for frame in frames)
+            any((frame.filename, frame.function) in caches or any(marker in frame.function for marker in ("force_instrument_lock_held", "memray_7Tracker_5__exit__")) for frame in frames)
             or (source is not None and Path(source.filename).as_posix().endswith("/pytest_memray/plugin.py") and source.function == "wrapper")
             or any(names[: len(prefix)] == prefix for prefix in native_caches)
         )
@@ -311,6 +308,8 @@ def _settled() -> Generator[None]:
         match gc.isenabled():
             case True:
                 cleanup.callback(gc.enable)
+            case False:
+                pass
         gc.disable()
         yield
 
@@ -321,7 +320,9 @@ def _counted(after: DarwinCounters, before: DarwinCounters, /) -> DarwinCounters
 
 def _change[V](read: Callable[[], V | None], change: Callable[[V, V], V], run: Callable[[], object], calls: int, /) -> V | None:
     with _settled():
-        before, _, after = read(), _drained(run, calls), read()
+        before = read()
+        _drained(run, calls)
+        after = read()
     return None if before is None or after is None else change(after, before)
 
 
@@ -437,7 +438,7 @@ def _tracked(config: pytest.Config, /) -> bool:
 
 
 def _measuring(config: pytest.Config, /) -> bool:
-    return _tracked(config) or any(config.getoption(option, default=None) for option in _MEASURING)
+    return _tracked(config) or any(config.getoption(option, default=None) for option in ("benchmark_only", "benchmark_disable", "benchmark_json"))
 
 
 def _measured(item: pytest.Item, /) -> bool:
@@ -445,7 +446,7 @@ def _measured(item: pytest.Item, /) -> bool:
         case pytest.Function(fixturenames=names) if "benchmark" in names:
             return _measuring(item.config) and not item.config.getoption("benchmark_skip", default=False)
         case _:
-            return _tracked(item.config) and any(map(item.get_closest_marker, _BUDGETS))
+            return _tracked(item.config) and any(map(item.get_closest_marker, ("limit_memory", "limit_leaks", "limit_leaked_objects")))
 
 
 @pytest.hookimpl(tryfirst=True)

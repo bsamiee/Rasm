@@ -119,11 +119,11 @@ const unreal = executor(
                   const place = (from: string, within = '') => Array.map((file: string) => [posix.join(name, normalizePath(within), normalizePath(file)), join(from, within, file)] as const);
                   const stated = [
                       ...(manifest.Modules.length > 0 ? [] : ['it declares no C++ module (Fab 4.3.6.1.c)']),
-                      ...manifest.Modules.filter(({ PlatformAllowList, PlatformDenyList }) => PlatformAllowList === undefined && PlatformDenyList === undefined).map(({ Name }) => `module ${Name} lists no platforms (Fab 4.3.6.b)`),
+                      ...manifest.Modules.flatMap(({ Name, PlatformAllowList, PlatformDenyList }) => (PlatformAllowList === undefined && PlatformDenyList === undefined ? [`module ${Name} lists no platforms (Fab 4.3.6.b)`] : [])),
                       ...(manifest.FabURL === undefined ? ['it states no FabURL (Fab 4.3.6.c)'] : []),
                       ...dependencies.map((dependency) => `it depends on workspace plug-in ${dependency}, where Fab takes engine plug-ins only (Fab 4.3.6.d)`),
                       ...uncopyrighted.map((file) => `${posix.join(at, file)} opens with no // Copyright line naming its publisher and a year other than Epic Games (Fab 4.3.6.1.b)`),
-                      ...folders.filter((folder) => !NxWorkspace.isContained(posix.relative('Source/ThirdParty', folder))).map((folder) => `installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`),
+                      ...folders.flatMap((folder) => (NxWorkspace.isContained(posix.relative('Source/ThirdParty', folder)) ? [] : [`installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`])),
                   ];
                   return yield* Effect.forEach(
                       engines,
@@ -141,15 +141,13 @@ const unreal = executor(
                           return yield* Array.match(
                               [
                                   ...stated,
-                                  ...archived.filter((file) => /\.(?:exe|msi)$/iu.test(file)).map((file) => `${file} is an .exe or .msi (Fab 4.3.6.1.e)`),
-                                  ...Array.dedupe(segments.filter(([, folder, nested]) => folder !== 'Source' || nested !== 'ThirdParty').flat())
-                                      .filter((segment) => !/^\w+(?:\.\w+)*$/u.test(segment))
-                                      .map((segment) => `${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`),
-                                  ...archived.filter((file) => /^[^/]+\/(?:Binaries|Build|Intermediate|Saved)\//u.test(file)).map((file) => `${file} is build output (Fab 4.3.7.3.a)`),
-                                  ...Array.dedupe(segments.flatMap((segment) => (segment.length > 2 ? segment.slice(1, 2) : [])))
-                                      .filter((folder) => !['Config', 'Content', 'Resources', 'Source'].includes(folder) && !Record.has(FilterPlugin, `/${folder}/...`))
-                                      .map((folder) => `${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`),
-                                  ...archived.filter(({ length }) => length > 170).map((file) => `${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`),
+                                  ...archived.flatMap((file) => (/\.(?:exe|msi)$/iu.test(file) ? [`${file} is an .exe or .msi (Fab 4.3.6.1.e)`] : [])),
+                                  ...Array.dedupe(segments.flatMap((parts) => (parts[1] === 'Source' && parts[2] === 'ThirdParty' ? [] : parts))).flatMap((segment) => (/^\w+(?:\.\w+)*$/u.test(segment) ? [] : [`${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`])),
+                                  ...archived.flatMap((file) => (/^[^/]+\/(?:Binaries|Build|Intermediate|Saved)\//u.test(file) ? [`${file} is build output (Fab 4.3.7.3.a)`] : [])),
+                                  ...Array.dedupe(segments.flatMap((segment) => (segment.length > 2 ? segment.slice(1, 2) : []))).flatMap((folder) =>
+                                      ['Config', 'Content', 'Resources', 'Source'].includes(folder) || Record.has(FilterPlugin, `/${folder}/...`) ? [] : [`${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`],
+                                  ),
+                                  ...archived.flatMap((file) => (file.length > 170 ? [`${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`] : [])),
                               ],
                               { onEmpty: () => Effect.succeed({ version, entries: [...entries].filter(([file]) => extname(file) !== '.map') }), onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', findings }, descriptor)) },
                           );

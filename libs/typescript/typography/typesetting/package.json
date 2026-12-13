@@ -77,22 +77,15 @@
         ],
         "targets": {
             "codegen": {
-                "executor": "@rasm/nx:run",
+                "executor": "nx:run-commands",
                 "dependsOn": [
                     "^codegen"
                 ],
                 "options": {
                     "cwd": "{projectRoot}",
-                    "parallel": true,
                     "commands": [
-                        [
-                            "node",
-                            "codegen/hyphenation.ts"
-                        ],
-                        [
-                            "node",
-                            "codegen/unicode.ts"
-                        ]
+                        "node codegen/hyphenation.ts",
+                        "node codegen/unicode.ts"
                     ]
                 },
                 "cache": true,

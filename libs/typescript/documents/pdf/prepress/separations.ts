@@ -81,7 +81,7 @@ const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, opt
     return Array.zipWith(composites, indices, ({ ordinal, tiff }, page) => ({
         page,
         composite: tiff,
-        plates: separations.filter((separation) => separation.ordinal === ordinal).map(({ plate, tiff: separation }) => ({ plate, tiff: separation })),
+        plates: separations.flatMap((entry) => (entry.ordinal === ordinal ? [{ plate: entry.plate, tiff: entry.tiff }] : [])),
     }));
 });
 

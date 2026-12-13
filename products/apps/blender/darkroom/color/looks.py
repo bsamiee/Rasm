@@ -8,6 +8,7 @@ from typing import Annotated, Final
 from bl_ui.properties_render import RENDER_PT_color_management
 import bpy
 from expression import NOTHING, Option, option, Some
+from expression.collections import seq
 import msgspec
 import PyOpenColorIO
 
@@ -95,9 +96,7 @@ def _looking(identity: Identity) -> Generator[Mapping[str, Callbacks[FormationLo
     with identity.reports.deferred(write) as deferred:
 
         def pick(owner: Struct, value: int) -> None:
-            match id_data(bpy.types.Scene, owner):
-                case Some(scene):
-                    deferred(Handle.of(scene), _looks(PyOpenColorIO.GetCurrentConfig())[value])
+            seq.iter(lambda scene: deferred(Handle.of(scene), _looks(PyOpenColorIO.GetCurrentConfig())[value]))(id_data(bpy.types.Scene, owner).to_list())
 
         yield {"look": Callbacks[FormationLook](items=partial(_offered, identity), get=partial(_current, identity), set=pick)}
 

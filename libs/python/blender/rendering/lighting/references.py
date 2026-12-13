@@ -150,11 +150,12 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
                     case 0.0:
                         return numpy.ones_like(reach)
                     case _:
-                        distance = numpy.hypot(across - x, along - y)
+                        distance: NDArray[numpy.float64] = numpy.hypot(across - x, along - y)
                         numpy.multiply(distance, math.sqrt(sharpness), out=distance)
                         numpy.square(distance, out=distance)
                         numpy.multiply(distance, -4.0, out=distance)
-                        return numpy.exp(distance, out=distance)
+                        numpy.exp(distance, out=distance)
+                        return distance
 
             centers = (numpy.arange(size, dtype=numpy.float64) + 0.5 - size / 2.0) / (size / 2.0)
             xs, ys = numpy.meshgrid(centers, -centers, sparse=True)
@@ -175,9 +176,13 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
                     rows = size - 2.0 * numpy.arange(size) - 1.0
                     phase = numpy.remainder((numpy.remainder(blinds.cycles, 2.0 * size) / size) * rows, 2.0)
                     numpy.multiply(lit, (blinds.shade + (1.0 - blinds.shade) * ((phase > 0.0) & (phase < 1.0)))[:, None, None], out=lit)
+                case None:
+                    pass
             match self.rim:
                 case Rim(radius=radius, falloff=falloff, amount=amount, color=color) if amount != 0.0:
                     numpy.add(lit, (numpy.maximum(reach - radius, 0.0) ** falloff * amount)[..., None] * color, out=lit)
+                case _:
+                    pass
             numpy.square(reach, out=reach)
             numpy.minimum(reach, 1.0, out=reach)
             numpy.multiply(reach, self.vignette, out=reach)

@@ -1,6 +1,5 @@
 """Local queue supervision, cancellation, retries, receipt retention, and power-off scoping."""
 
-from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from datetime import datetime, timedelta, UTC
@@ -15,6 +14,7 @@ from threading import Event, Thread
 from uuid import uuid4
 
 from expression import Ok
+from expression.collections import seq
 import msgspec
 import pytest
 
@@ -265,7 +265,7 @@ def test_expired_queue_removes_only_its_snapshot_receipts(local_queue: _LocalQue
         path.touch()
         path.with_suffix(".raw").mkdir()
 
-    deque(map(output, (snapshot, unrelated)), maxlen=0)
+    seq.iter(output)((snapshot, unrelated))
     changed = msgspec.structs.replace(queue, jobs=(producer, msgspec.structs.replace(producer, file=str(unrelated))))
     path = host.path(changed.stem, RunFile.QUEUE)
     settled(host.recorded(changed.stem, changed))

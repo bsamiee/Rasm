@@ -52,7 +52,12 @@ test('builds a reference in the configuration it shares with a project whose def
 
     const { success } = await workspace.execute(build, { graph, project: 'App', target: 'build', configuration: 'staging' });
 
-    const built = [...workspace.files().difference(before)].filter((file) => file.includes('/bin/')).map((file) => file.split('/').slice(0, 4).join('/'));
+    const built = workspace
+        .files()
+        .difference(before)
+        .values()
+        .filter((file) => file.includes('/bin/'))
+        .map((file) => file.split('/').slice(0, 4).join('/'));
 
     expect({ success, built: new Set(built) }).toStrictEqual({ success: true, built: new Set(['apps/App/bin/Staging', 'libs/Core/bin/Staging']) });
 });

@@ -37,7 +37,7 @@ class Node extends Schema.Opaque<Node>()(
         benchmarks: Schema.Array(Schema.Struct({ ...Struct.Record(['configuration', 'framework', 'platform', 'suite'], Schema.String), arguments: Schema.Array(Schema.String) })),
         evaluated: Mode,
         declared: Schema.Array(Mode),
-        references: Schema.Array(Schema.Struct({ root: Schema.String, declared: Schema.String, linked: Schema.Boolean })),
+        references: Schema.Array(Schema.Struct({ root: Schema.String, declared: Schema.String, linked: Schema.Boolean, analyzer: Schema.Boolean })),
         packages: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, hash: Schema.String, direct: Schema.Boolean, dependencies: Schema.Array(Schema.String) })),
         releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
     }),
@@ -218,18 +218,21 @@ const plugin = Plugin({
                                 const build = node.publishable ? 'publish' : 'build';
                                 const hosted = node.testHost !== null;
                                 const runtimeHost = node.testHost ?? node.benchHost;
+                                const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (uses) => uses.every((reference) => !reference.linked && reference.analyzer)));
                                 const buildName = context.targetName('build');
                                 const packName = context.targetName('pack');
                                 const buildDependencies = [`^${buildName}`];
                                 const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [
                                     ...rows,
                                     ...[...(node.root === '.' ? [] : node.bases), ...(node.test ? [node.testResults] : [])]
+                                        .values()
                                         .map((at) => posix.relative(node.root, at))
                                         .filter((at) => at !== '' && NxWorkspace.isContained(at))
                                         .map((at) => `!${posix.join('{projectRoot}', escapeGlob(at), '**')}`),
                                     { runtime: 'dotnet --version' },
                                     ...Array.dedupe(node.environment).map((name) => ({ env: name })),
                                     ...Array.dedupe(node.runtime)
+                                        .values()
                                         .filter((runtime) => runtime !== 'dotnet --version')
                                         .map((runtime) => ({ runtime })),
                                     ...Array.dedupe(files).map((input) => NxWorkspace.fileset(input)),
@@ -313,6 +316,7 @@ const plugin = Plugin({
                                                 technologies: ['dotnet', node.language, ...(node.yak ? ['yak'] : [])],
                                                 platforms: Option.getOrUndefined(node.platforms),
                                                 ...(runtimeHost !== null && { host: runtimeHost }),
+                                                ...(compilerDependencies.length > 0 && { compilerDependencies }),
                                             },
                                             ...Array.match(node.benchmarks, { onEmpty: Record.empty, onNonEmpty: () => ({ tags: [node.benchHost === null ? 'bench:headless' : 'bench:host'] }) }),
                                             ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),

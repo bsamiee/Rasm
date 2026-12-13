@@ -241,11 +241,13 @@ async fn log_paging_moves_into_history_then_returns_to_newest() -> io::Result<()
     let history_bounds = |screen: &Screen| -> Option<(u16, u16)> {
         let records = screen.contents();
         let words = records.split_whitespace().collect::<Vec<_>>();
-        let indices = words.array_windows::<2>().filter_map(|&[label, digits]| match label {
-            "history:" => digits.parse::<u16>().ok(),
-            _ => None,
-        });
-        Some((indices.clone().min()?, indices.max()?))
+        words
+            .array_windows::<2>()
+            .filter(|[label, _]| *label == "history:")
+            .map(|[_, digits]| digits)
+            .flat_map(|digits| digits.parse::<u16>())
+            .map(|n| (n, n))
+            .reduce(|(low, high), (n, _)| (low.min(n), high.max(n)))
     };
     let mut pty = Pty::started(160, &["--history-count", "40"])?;
     pty.ready()?;

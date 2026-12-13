@@ -52,7 +52,7 @@ fn genuine_cross_head_and_self_cycles_return_cycle_error() -> Result<(), Failure
     let mut right = Node::new(path("B")?);
     right.inherits.insert(name("a")?, Some(path("A")?));
     let got = compose(nev![layer("cyc", IndexMap::new(), vec![left, right])]);
-    let Err(cross_errors) = got else { return Err(Failure::Missing(Missing::CrossHeadCycleRefusal)) };
+    let cross_errors = got.err().ok_or(Failure::Missing(Missing::CrossHeadCycleRefusal))?;
     assert_eq!(
         cross_errors
             .iter()
@@ -138,9 +138,7 @@ fn compose_partial_collects_missing_targets_and_deep_chain_eq_and_drop_are_itera
     let nodes = (0..depth)
         .map(|index| {
             let mut node = Node::new(path(&format!("N{index}"))?);
-            if index + 1 < depth {
-                node.children.insert(name("next")?, Some(path(&format!("N{}", index + 1))?));
-            }
+            node.children.extend((index + 1 < depth).then_some(index + 1).map(|next| Ok::<_, Failure>((name("next")?, Some(path(&format!("N{next}"))?)))).transpose()?);
             Ok::<_, Failure>(node)
         })
         .try_collect::<Vec<_>>()?;

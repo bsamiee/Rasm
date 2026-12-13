@@ -22,7 +22,8 @@ const PYTHON: readonly string[] = ['*.py', STUBS];
 const TYPED_SOURCES = [...PYTHON, 'py.typed'];
 const BENCHMARKS = 'bench_*.py';
 const DISCOVERY_ENVIRONMENT = ['UV_CONFIG_FILE', 'UV_NO_CONFIG', 'UV_PREVIEW_FEATURES', 'UV_PYTHON', 'UV_PYTHON_PREFERENCE'];
-const UV_ENVIRONMENT = [...DISCOVERY_ENVIRONMENT, 'UV_PYTHON_ARCH', 'UV_PYTHON_DOWNLOADS', 'UV_CACHE_DIR', 'CC', 'CXX', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET', 'CMAKE_PREFIX_PATH', 'CPATH', 'HDF5_DIR', 'PKG_CONFIG_PATH', 'CFLAGS', 'CPPFLAGS', 'CXXFLAGS', 'LDFLAGS'];
+const RESOLUTION_ENVIRONMENT = [...DISCOVERY_ENVIRONMENT, 'UV_PYTHON_ARCH', 'UV_PYTHON_DOWNLOADS'];
+const UV_ENVIRONMENT = [...RESOLUTION_ENVIRONMENT, 'CC', 'CXX', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET', 'CMAKE_PREFIX_PATH', 'CPATH', 'HDF5_DIR', 'PKG_CONFIG_PATH', 'CFLAGS', 'CPPFLAGS', 'CXXFLAGS', 'LDFLAGS'];
 const METADATA_VERSION = 'preview';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -200,7 +201,7 @@ const plugin = Plugin({
                     { runtime: `${interpreter} --show-version` },
                     { runtime: 'uv --color never --project . self version --short' },
                     context.platformInput,
-                    ...UV_ENVIRONMENT.map((name) => ({ env: name })),
+                    ...RESOLUTION_ENVIRONMENT.map((name) => ({ env: name })),
                 ];
                 const locking = [
                     ...tables
@@ -235,7 +236,7 @@ const plugin = Plugin({
                         const base = files.has(posix.join(member.root, '__init__.py')) ? posix.dirname(member.root) : member.root;
                         const folder = outputPath ?? posix.join(root, 'dist');
                         const distribution = `${member.name.replaceAll('-', '_')}-${version}`;
-                        const exclusions = [folder, ...Array.fromNullishOr(environmentPath)].filter((at) => NxWorkspace.ancestorsOrSelf(at).includes(member.root)).map(excluding);
+                        const exclusions = [folder, ...Array.fromNullishOr(environmentPath)].flatMap((at) => (NxWorkspace.ancestorsOrSelf(at).includes(member.root) ? [excluding(at)] : []));
                         const projectFiles = ['{projectRoot}/**/*', ...exclusions];
                         const bounds = Array.fromNullishOr(range)
                             .flatMap((specifier) => specifier.matchAll(CLAUSES).toArray())
@@ -398,7 +399,7 @@ const plugin = Plugin({
                             globs: [...steps, ...Array.getSuccesses(Record.values(tasks))].flatMap(Struct.get('globs')),
                             define: (everyone: readonly { readonly lock: string; readonly root: string; readonly generated: readonly string[] }[], hits: ReadonlyMap<string, readonly string[]>) => {
                                 const excluded = outermostRoots(
-                                    [...everyone.filter((other) => other.lock !== lock && !projects.some((sibling) => sibling.root === other.root)).map(Struct.get('root')), ...configRoots.filter((at) => at !== root), ...everyone.flatMap(Struct.get('generated'))].filter(
+                                    [...everyone.flatMap((other) => (other.lock !== lock && !projects.some((sibling) => sibling.root === other.root) ? [other.root] : [])), ...configRoots.filter((at) => at !== root), ...everyone.flatMap(Struct.get('generated'))].filter(
                                         (at) => at !== member.root && NxWorkspace.isContained(posix.relative(member.root, at)),
                                     ),
                                 );

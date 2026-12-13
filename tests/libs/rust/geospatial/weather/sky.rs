@@ -18,7 +18,6 @@ use rasm_weather::{Defect, Hour, Hours, Light, Matrix, Model, Refusal, Sky, Spec
 use rstest::rstest;
 use strict_num::NormalizedF64;
 use typed_floats::as_const;
-use typed_floats::tf64::PositiveFinite;
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, HeatFluxDensity, Illuminance, Length, Ratio, Time};
 use uom::si::heat_flux_density::watt_per_square_meter;
@@ -30,7 +29,6 @@ use uom::si::time::second;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OFFSET: PositiveFinite = as_const!(PositiveFinite, 1.0e-6);
 const SPA_UNREFRACTED_ZENITH: f64 = 50.127_954;
 const DIFFUSE: f64 = 100.0;
 const RADIANCE_PEREZ_NREL_RATIOS: [[f64; 3]; 8] = [
@@ -115,7 +113,8 @@ fn horizontal_received(sky: &Matrix) -> Result<Vec<f64>, Failure> {
     let configuration = &sky.sky;
     let scene = Assembly::new(BvhBuildStrategy::default(), [])?;
     let sensor = Sensor { point: Point3::origin(), normal: Vector3::z_axis() };
-    let received = irradiance(sky, UnitQuaternion::identity(), &Occlusion { assembly: &scene, translucent: &HashMap::<usize, NormalizedF64>::new(), offset: OFFSET }, &[sensor])?;
+    let received =
+        irradiance(sky, UnitQuaternion::identity(), &Occlusion { assembly: &scene, translucent: &HashMap::<usize, NormalizedF64>::new(), offset: as_const!(PositiveFinite, 1.0e-6) }, &[sensor])?;
     match configuration.spectrum {
         Spectrum::Solar => received.left().map(|found| found.row(0).iter().map(HeatFluxDensity::get::<watt_per_square_meter>).collect()).ok_or(Failure::Spectrum(Spectrum::Solar)),
         Spectrum::Visible => received.right().map(|found| found.row(0).iter().map(Illuminance::get::<lux>).collect()).ok_or(Failure::Spectrum(Spectrum::Visible)),

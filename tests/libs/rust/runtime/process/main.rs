@@ -1,4 +1,4 @@
-#![feature(array_try_map, iter_next_chunk)]
+#![cfg_attr(any(target_vendor = "apple", target_os = "linux"), feature(array_try_map, iter_next_chunk))]
 
 use core::num::NonZero;
 use core::time::Duration;

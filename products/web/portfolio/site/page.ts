@@ -91,14 +91,14 @@ const Site = Html.component({
                 HashChanged: ({ project, composition }) =>
                     $.evolve({
                         activeEntry: project,
-                        ...(project !== null && composition !== undefined ? { selections: { ...$.model.selections, [project]: composition } } : {}),
+                        ...(project !== null && composition !== undefined && { selections: { ...$.model.selections, [project]: composition } }),
                     }),
             }),
         JumpedToEntry: ($, { project, composition }) => $.run(SiteNavigation.Visit.make({ action: { _tag: 'Jump', project, composition } })),
         SelectedComposition: ($, { project, composition }) =>
             $.evolve({
                 activeEntry: project,
-                ...(composition === undefined ? {} : { selections: { ...$.model.selections, [project]: composition } }),
+                ...(composition !== undefined && { selections: { ...$.model.selections, [project]: composition } }),
             }).run(SiteNavigation.Visit.make({ action: { _tag: 'Select', project, composition } })),
         RestedEntry: ($, { project }) =>
             $.model.editor === 'open'

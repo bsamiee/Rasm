@@ -145,8 +145,7 @@ const bench = Object.assign(
                                 const configures = yield* Effect.forEach(
                                     builds,
                                     Effect.fnUntraced(function* ({ name, target: { configurations, defaultConfiguration, options } }) {
-                                        const raw: unknown = { ...options, ...(configurations?.[config] ?? configurations?.[defaultConfiguration ?? '']) };
-                                        const plan = yield* NxWorkspace.decode<typeof NativePlan, unknown>(NativePlan, name)(raw);
+                                        const plan = yield* NxWorkspace.decode<typeof NativePlan, unknown>(NativePlan, name)({ ...options, ...(configurations?.[config] ?? configurations?.[defaultConfiguration ?? '']) });
                                         const owner = yield* Effect.fromNullishOr(owners.get(plan.tree)).pipe(Effect.mapError(() => NxError.of({ _tag: 'Missing', expected: 'Nx configure target for the native dependency tree' }, plan.tree)));
                                         return plan.presets.map(({ configure }) => targetToTargetString({ project: owner, target: 'configure', configuration: configure }));
                                     }),

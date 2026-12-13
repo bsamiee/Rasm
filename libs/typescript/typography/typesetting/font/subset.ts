@@ -119,7 +119,14 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
     });
     static readonly slices = (face: Face) => {
         const codePoints = Array.fromIterable(face.codePoints);
-        const owners = [...new Set(codePoints.filter((codePoint) => LETTERS.contains(GeneralCategory.forChar(codePoint))).map((codePoint) => Script.forChar(codePoint))).difference(SHARED)].flatMap((script) =>
+        const owners = [
+            ...new Set(
+                codePoints
+                    .values()
+                    .filter((codePoint) => LETTERS.contains(GeneralCategory.forChar(codePoint)))
+                    .map((codePoint) => Script.forChar(codePoint)),
+            ).difference(SHARED),
+        ].flatMap((script) =>
             Option.fromNullishOr(script.shortName()).pipe(
                 Option.map((code) => ({ code, value: script.toIntegerValue() })),
                 Option.toArray,
@@ -129,7 +136,7 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
         return Record.collect(
             Array.groupBy(
                 codePoints.flatMap((codePoint) => {
-                    const held = owners.filter(({ value }) => EXTENSIONS.hasScript(codePoint, value)).map(({ code }) => code);
+                    const held = owners.flatMap(({ value, code }) => (EXTENSIONS.hasScript(codePoint, value) ? [code] : []));
                     return (Array.isArrayNonEmpty(held) ? held : shared).map((script) => ({ script, codePoint }));
                 }),
                 Struct.get('script'),

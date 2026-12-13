@@ -5,7 +5,6 @@ from contextlib import ExitStack
 from datetime import timedelta
 import functools
 import socket
-from typing import TypeIs
 
 import anyio
 from anyio.from_thread import BlockingPortal, start_blocking_portal
@@ -13,7 +12,7 @@ from anyio.itertools import accumulate, repeat, takewhile
 from expression import option, Some
 from hypercorn.asyncio import serve
 from hypercorn.config import Config
-from hypercorn.typing import ASGIReceiveCallable, ASGISendCallable, HTTPScope, Scope
+from hypercorn.typing import ASGIReceiveCallable, ASGISendCallable, Scope
 import msgspec
 import pytest
 
@@ -45,10 +44,6 @@ class Answer(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _http(scope: Scope, /) -> TypeIs[HTTPScope]:
-    return scope["type"] == "http"
 
 
 def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Received], Answer], /) -> tuple[str, Sequence[Received]]:
@@ -101,7 +96,7 @@ def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Rece
 
     async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
         match scope:
-            case request_scope if _http(request_scope):
+            case request_scope if request_scope["type"] == "http":
                 body = await read_body(receive)
                 request = Received(
                     method=request_scope["method"],

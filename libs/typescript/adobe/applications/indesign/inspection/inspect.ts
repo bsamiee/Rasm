@@ -167,9 +167,13 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Reque
                           );
                           const styled = yield* Effect.try({
                               try: () =>
-                                  Array.flatMap(open, (document) => [...document.allParagraphStyles, ...document.allCharacterStyles])
-                                      .filter(({ appliedFont, fontStyle }) => Predicate.isString(fontStyle) && Option.exists(Option.fromNullishOr(Predicate.isString(appliedFont) ? appliedFont : appliedFont?.fontFamily), (family) => Query.default.equivalence(`${family}\t${fontStyle}`, face.name)))
-                                      .map((each) => each.toSpecifier()),
+                                  Array.flatMap(open, (document) =>
+                                      [...document.allParagraphStyles, ...document.allCharacterStyles].flatMap((style) => {
+                                          const { appliedFont, fontStyle } = style;
+                                          const family = Predicate.isString(appliedFont) ? appliedFont : appliedFont?.fontFamily;
+                                          return Predicate.isString(fontStyle) && Predicate.isString(family) && Query.default.equivalence(`${family}\t${fontStyle}`, face.name) ? [style.toSpecifier()] : [];
+                                      }),
+                                  ),
                               catch: ObjectModelError.refused(`uses of ${face.name}`),
                           });
                           const installed = yield* Effect.try({

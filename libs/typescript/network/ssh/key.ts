@@ -191,10 +191,11 @@ const SshKey = {
                 TimeoutError: SshError.from({ _tag: 'Unreachable' }, host),
             }),
         );
-        const keys = Array.fromIterable(String.linesIterator(stdout))
+        const keys = Iterator.from(String.linesIterator(stdout))
             .filter((line) => !line.trimStart().startsWith('#'))
             .map((line) => line.trim().split(/\s+/u).slice(1).join(' '))
-            .filter((candidate) => Result.isSuccess(parseValidPublicKey(candidate)));
+            .filter((candidate) => Result.isSuccess(parseValidPublicKey(candidate)))
+            .toArray();
         return Array.isArrayNonEmpty(keys) ? keys : yield* SshError.of({ _tag: 'Unreachable', output: String.hasNonWhitespace(stderr) ? stderr : 'no host keys returned' }, host);
     }),
 };

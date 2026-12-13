@@ -111,9 +111,9 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
         return yield* Schema.decodeEffect(Destination)({
             ...target.endpoint,
             route,
-            ...(persist === undefined ? {} : { persist }),
-            ...(timeout === undefined ? {} : { timeout }),
-            ...(interval === undefined ? {} : { keepalive: { interval, count: Option.getOrElse(positiveInt(target.directive('serveralivecountmax')[0]), () => 3) } }),
+            ...(persist !== undefined && { persist }),
+            ...(timeout !== undefined && { timeout }),
+            ...(interval !== undefined && { keepalive: { interval, count: Option.getOrElse(positiveInt(target.directive('serveralivecountmax')[0]), () => 3) } }),
             compression: target.directive('compression')[0]?.toLowerCase() === 'yes',
         });
     });
@@ -190,7 +190,7 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
                     Agent: ({ socket, key, forwarded }) => ({
                         IdentityFile: Option.match(key, { onNone: () => 'none', onSome: () => agent }),
                         ...Record.getSomes({ IdentityAgent: socket, IdentitiesOnly: Option.as(key, 'yes') }),
-                        ...(forwarded ? { ForwardAgent: [Option.getOrElse(socket, () => 'yes')] } : {}),
+                        ...(forwarded && { ForwardAgent: [Option.getOrElse(socket, () => 'yes')] }),
                     }),
                     None: () => ({ IdentityFile: 'none', IdentityAgent: 'none' }),
                 }),
@@ -219,7 +219,7 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
                     BatchMode: 'yes',
                     ExitOnForwardFailure: 'yes',
                     StreamLocalBindUnlink: 'yes',
-                    ...(this.compression ? { Compression: 'yes' } : {}),
+                    ...(this.compression && { Compression: 'yes' }),
                     ...Record.getSomes({
                         ConnectTimeout: Option.map(this.timeout, (timeout) => `${Duration.toSeconds(timeout)}`),
                         ServerAliveInterval: Option.map(this.keepalive, ({ interval }) => `${Duration.toSeconds(interval)}`),
@@ -230,7 +230,7 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
                 .reduce((document, block) => document.append(block), new SSHConfig())
                 .toString();
             return {
-                ...(String.isNonEmpty(knownHostLines) ? { [known]: knownHostLines } : {}),
+                ...(String.isNonEmpty(knownHostLines) && { [known]: knownHostLines }),
                 [config]: text,
                 ...Record.getSomes(Record.fromIterableWith(endpoints, ({ entry, agent }) => [agent, Destination.fields.identity.matchOrElse(entry.identity, { Agent: ({ key }) => Option.map(key, (line) => `${line}\n`) }, Option.none)])),
             };
@@ -264,7 +264,7 @@ const resolveEndpoint = Effect.fnUntraced(function* (lookup: Lookup, query: { re
     const expand = (value: string) => expandTokens(value, tokens(host));
     const agent = computed['identityagent']?.[0];
     const forwarding = computed['forwardagent']?.[0];
-    const knownFiles = directive('userknownhostsfile').filter(String.isNonEmpty).map(expand);
+    const knownFiles = directive('userknownhostsfile').values().filter(String.isNonEmpty).map(expand).toArray();
     const slug = query.alias
         .toLowerCase()
         .replaceAll(/[^a-z0-9-]+/gu, '-')
@@ -284,7 +284,7 @@ const resolveEndpoint = Effect.fnUntraced(function* (lookup: Lookup, query: { re
         endpoint: {
             name: Result.isSuccess(Host.domainNameFromString(query.alias)) ? query.alias : `host-${String.isNonEmpty(slug) ? slug : 'target'}`,
             host,
-            ...(port === undefined ? {} : { port }),
+            ...(port !== undefined && { port }),
             user,
             identity: Match.value({ key: directive('identityfile').find((file) => !file.endsWith('.pub')), agent: agent?.toLowerCase() }).pipe(
                 Match.withReturnType<typeof endpoint.identity.Encoded>(),

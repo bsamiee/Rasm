@@ -20,7 +20,7 @@ const BUDGET: usize = 6000;
 #[display(
     "{name} {}",
     serde_json::to_string(arguments).map_err(|source| {
-        tracing::debug!({ EXCEPTION_MESSAGE } = %source, "could not encode report arguments");
+        tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(source), "could not encode report arguments");
         fmt::Error
     })?
 )]

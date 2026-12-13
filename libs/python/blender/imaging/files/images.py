@@ -1,16 +1,15 @@
 """Image files, formats, storage settings, JPEG generation loss, and atomic writes."""
 
-from collections import deque
 from collections.abc import Callable, Mapping
 import contextlib
 from enum import StrEnum
 import functools
-from itertools import starmap
 import pathlib
 from types import MappingProxyType
 from typing import Annotated, Final, get_args, Literal, Self
 
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import imagecodecs
 import msgspec
@@ -340,13 +339,14 @@ def read_pixels(path: pathlib.Path, image: OpenImageIO.ImageInput, spec: OpenIma
     match channels:
         case Some(()):
             return Ok(numpy.empty((*((spec.depth,) if spec.depth > 1 else ()), spec.height, spec.width, 0), dtype=numpy.float32))
-    first, last = channels.map(lambda selected: (min(selected), max(selected) + 1)).default_value((0, spec.nchannels))
-    return (
-        option
-        .of_optional(image.read_image(subimage, 0, first, last, OpenImageIO.FLOAT))
-        .map(lambda span: channels.map(lambda selected: numpy.take(span, numpy.subtract(selected, first), axis=-1)).default_value(span))
-        .to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, image.geterror()))
-    )
+        case _:
+            first, last = channels.map(lambda selected: (min(selected), max(selected) + 1)).default_value((0, spec.nchannels))
+            return (
+                option
+                .of_optional(image.read_image(subimage, 0, first, last, OpenImageIO.FLOAT))
+                .map(lambda span: channels.map(lambda selected: numpy.take(span, numpy.subtract(selected, first), axis=-1)).default_value(span))
+                .to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, image.geterror()))
+            )
 
 
 def read_codes(path: pathlib.Path) -> Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]:
@@ -409,7 +409,7 @@ def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], t
 
         def specified(subimage: Subimage) -> OpenImageIO.ImageSpec:
             spec = OpenImageIO.ImageSpec(subimage.spec)
-            deque(starmap(spec.attribute, subimage.attributes), maxlen=0)
+            seq.of_iterable(subimage.attributes).pipe(seq.iter(lambda pair: spec.attribute(*pair)))
             return spec
 
         def step(written: Outcome[pathlib.Path], indexed: tuple[int, tuple[OpenImageIO.ImageSpec, Subimage]]) -> Outcome[pathlib.Path]:

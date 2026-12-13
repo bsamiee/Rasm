@@ -293,7 +293,7 @@ const Target = Object.assign(Key, {
             const shown = rows.filter(({ state }) => Instance.State.matchOrElse(state, { running: ({ windows, statusItems }) => windows.some(Struct.get('presented')) || Option.fromUndefinedOr(statusItems).pipe(Option.flatMap(Result.getSuccess), Option.exists(Number.isGreaterThan(0))) }, Function.constFalse));
             const names = Array.dedupe(shown.flatMap(({ url }) => Option.toArray(Record.get(own, url.href))).map(Struct.get('name')));
             return Option.match(last, {
-                onNone: () => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications', ...(Array.isReadonlyArrayNonEmpty(names) ? { showing: names } : {}) }, 'target'),
+                onNone: () => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications', ...(Array.isReadonlyArrayNonEmpty(names) && { showing: names }) }, 'target'),
                 onSome: ({ name }) => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications', status: standing }, name),
             });
         });

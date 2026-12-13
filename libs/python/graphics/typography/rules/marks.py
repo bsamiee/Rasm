@@ -133,6 +133,25 @@ class QuranicMarks(measures.Rule, frozen=True, kw_only=True):
 
     def applied(self, source: Source, /, *, original: Binary, joinings: Joinings, **_: object) -> Outcome[Source]:
         """Shapes each spelled small mark on the original, maps it into the source, holds it to the mark box at the vowel pen, and adds the iqlab composition, `ABSENT` naming the stem outline a face lacks."""
+
+        def spell(code: int, /) -> Result[str, KeyError]:
+            """Text a small high or low mark's Unicode name spells in letters of its script, a ligature's joined and an initial form open to the next, `KeyError` where Unicode lacks a letter it names."""
+            script, *rest = re.split(r" SMALL (?:HIGH|LOW) ", unicodedata.name(chr(code)), maxsplit=1)
+
+            @catch(exception=KeyError)
+            def letters(joiner: str, /, *names: str) -> str:
+                return joiner.join(unicodedata.lookup(f"{script} LETTER {name}") for name in names)
+
+            match " ".join(rest).split():
+                case ["LIGATURE", *words]:
+                    return letters("\N{ZERO WIDTH JOINER}", *" ".join(words).split(" WITH "))
+                case [first, second]:
+                    return letters("", f"{first} {second}").or_else_with(lambda _: letters("", first, second))
+                case [*words, "INITIAL", "FORM"]:
+                    return letters("", " ".join(words)).map(lambda letter: f"{letter}\N{ZERO WIDTH JOINER}")
+                case [*words, "ISOLATED", "FORM"] | words:
+                    return letters("", " ".join(words))
+
         script, fatha = self.script, source.key(self.script.vowels[0])
         pen = measure.stroke(source.drawn(fatha).contours) if fatha in source.named else 0.0
         match measures.placement(source, original, script.stem):
@@ -157,7 +176,7 @@ class QuranicMarks(measures.Rule, frozen=True, kw_only=True):
                                 )
                                 for glyph, code in _targets(source, joinings, self.codes)
                                 if pen and not glyph.contours
-                                for text in _spelled(code).to_option().to_list()
+                                for text in spell(code).to_option().to_list()
                                 for letters in (paths.transformed(measures.text_outline(original, text), move),)
                                 if (box := paths.bounds(letters))
                                 for foot in (box.ymin if Side.of(code) is Side.ABOVE else box.ymax,)
@@ -238,28 +257,6 @@ def _fit(contours: tuple[tuple[Point, ...], ...], scale: Callable[[paths.Box], f
             return contours
         case own:
             return paths.transformed(contours, Scale(scale(own)).translate(-own.middle[0], -own.ymin))
-
-
-# --- [MINIATURES]
-
-
-def _spelled(code: int, /) -> Result[str, KeyError]:
-    """Text a small high or low mark's Unicode name spells in letters of its script, a ligature's joined and an initial form open to the next, `KeyError` where Unicode lacks a letter it names."""
-    script, *rest = re.split(r" SMALL (?:HIGH|LOW) ", unicodedata.name(chr(code)), maxsplit=1)
-
-    @catch(exception=KeyError)
-    def letters(joiner: str, /, *names: str) -> str:
-        return joiner.join(unicodedata.lookup(f"{script} LETTER {name}") for name in names)
-
-    match " ".join(rest).split():
-        case ["LIGATURE", *words]:
-            return letters("\N{ZERO WIDTH JOINER}", *" ".join(words).split(" WITH "))
-        case [first, second]:
-            return letters("", f"{first} {second}").or_else_with(lambda _: letters("", first, second))
-        case [*words, "INITIAL", "FORM"]:
-            return letters("", " ".join(words)).map(lambda letter: f"{letter}\N{ZERO WIDTH JOINER}")
-        case [*words, "ISOLATED", "FORM"] | words:
-            return letters("", " ".join(words))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

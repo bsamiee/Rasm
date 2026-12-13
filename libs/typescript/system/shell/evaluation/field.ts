@@ -1,4 +1,4 @@
-import { Array, Data, Equal, flow, Glob, HashSet, Match, Option, Predicate, pipe, Redacted, String, Struct } from 'effect';
+import { Array, Chunk, Data, Equal, flow, Glob, HashSet, Match, Option, Predicate, pipe, Redacted, String, Struct } from 'effect';
 import { Origin } from '#/evaluation/origin';
 import type { Dialect } from '#/syntax/dialect';
 
@@ -98,13 +98,17 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         const [texts, rest] = rooted ? [own, tail] : Array.span([...directory.pieces, Piece.Text({ text: '/' }), ...this.pieces], Piece.$is('Text'));
         const joined = texts.map(Struct.get('text')).join('');
         const cut = Array.isReadonlyArrayEmpty(rest) ? joined.length : joined.lastIndexOf('/') + 1;
-        const segments = joined
-            .slice(0, cut)
-            .split('/')
-            .filter((segment) => segment !== '' && segment !== '.')
-            .reduce<readonly string[]>((kept, segment) => (segment === '..' ? kept.slice(0, -1) : Array.append(kept, segment)), []);
-        const closing = (cut < joined.length || Array.isReadonlyArrayNonEmpty(rest)) && Array.isReadonlyArrayNonEmpty(segments) ? '/' : '';
-        const text = `${joined.startsWith('/') ? `/${segments.join('/')}${closing}` : joined.slice(0, cut)}${joined.slice(cut)}`;
+        const segments = Array.reduce(
+            joined
+                .slice(0, cut)
+                .split('/')
+                .values()
+                .filter((segment) => segment !== '' && segment !== '.'),
+            Chunk.empty<string>(),
+            (kept, segment) => (segment === '..' ? Chunk.dropRight(kept, 1) : Chunk.append(kept, segment)),
+        );
+        const closing = (cut < joined.length || Array.isReadonlyArrayNonEmpty(rest)) && Chunk.isNonEmpty(segments) ? '/' : '';
+        const text = `${joined.startsWith('/') ? `/${Chunk.join(segments, '/')}${closing}` : joined.slice(0, cut)}${joined.slice(cut)}`;
         const head = Glob.escape(own.map(Struct.get('text')).join('')).length;
         const whole = rooted || directory.pieces.every(Piece.$is('Text'));
         const matching = Option.map(

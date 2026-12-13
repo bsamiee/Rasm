@@ -132,7 +132,7 @@ const vitestConfig = {
                           experimental: { viteModuleRunner: false },
                           execArgv: ['--expose-gc', '--hash-seed=1', '--random-seed=1'],
                           env: { NODE_DISABLE_COMPILE_CACHE: '1' },
-                          benchmark: { include: ['**/*.bench.ts'], exclude: [...defaultExclude, BROWSER_BENCHMARKS], provider: mode.provider ?? fileURLToPath(import.meta.resolve('#/bench/node-provider')) },
+                          benchmark: { include: ['**/*.bench.ts'], exclude: [...defaultExclude, BROWSER_BENCHMARKS], provider: mode.provider ?? fileURLToPath(import.meta.resolve('#/bench/provider.config')) },
                       },
                   } satisfies TestProjectInlineConfiguration;
                   return globSync(BROWSER_BENCHMARKS, { cwd: root, exclude: defaultExclude }).length === 0

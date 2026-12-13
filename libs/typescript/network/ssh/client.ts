@@ -200,7 +200,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                                     const tracked = from !== 'all' && Sink.isSink(isOutputConfig(previous.options[other]) ? previous.options[other].stream : previous.options[other]);
                                     yield* upstream.exitStatus.pipe(Effect.catchCause(fail), Effect.asVoid, Effect.forkScoped);
                                     const feeder = yield* from === 'all' ? Effect.succeedNone : Effect.asSome(upstream[other].pipe(Stream.runDrain, tracked ? Effect.catchCause(fail) : Effect.ignore, Effect.asVoid, Effect.forkScoped));
-                                    const handle = yield* standard(ChildProcess.make(next.command, next.args, { ...next.options, stdin: { ...(isStdinConfig(next.options.stdin) ? next.options.stdin : {}), stream: upstream[from] } }));
+                                    const handle = yield* standard(ChildProcess.make(next.command, next.args, { ...next.options, stdin: { ...(isStdinConfig(next.options.stdin) && next.options.stdin), stream: upstream[from] } }));
                                     return { handles: Array.append(state.handles, handle), feeders: tracked ? [...state.feeders, ...Option.toArray(feeder)] : state.feeders };
                                 }),
                             );
@@ -302,7 +302,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const annotateHost = (host: Destination) => Effect.annotateCurrentSpan(ATTR_SERVER_ADDRESS, host.name);
-const badArg = (description: string, cause?: unknown) => PlatformError.badArgument({ module: 'ChildProcessSpawner', method: 'spawn', description, ...(cause === undefined ? {} : { cause }) });
+const badArg = (description: string, cause?: unknown) => PlatformError.badArgument({ module: 'ChildProcessSpawner', method: 'spawn', description, ...(cause !== undefined && { cause }) });
 const refuse = (rows: readonly (readonly [boolean, string])[]) =>
     Array.findFirst(rows, ([refused]) => refused).pipe(
         Option.map(([, description]) => badArg(description)),

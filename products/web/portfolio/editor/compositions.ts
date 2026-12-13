@@ -152,7 +152,7 @@ const Compositions = <Msg>(
                                               PairMenu(h, {
                                                   key: `pair-${current.id}`,
                                                   props: { label: 'Pair with', items: Array.map(pairs, (pair) => ({ value: pair, label: Labels.placementTitle(pair.items[0]) })) },
-                                                  onEmit: { Picked: ({ value }) => onUpdateCompositions(entry.compositions.filter((candidate) => candidate.id !== value.id).map((candidate) => (candidate.id === current.id ? { ...candidate, items: [first, value.items[0]] } : candidate))) },
+                                                  onEmit: { Picked: ({ value }) => onUpdateCompositions(entry.compositions.flatMap((candidate) => (candidate.id === value.id ? [] : [candidate.id === current.id ? { ...candidate, items: [first, value.items[0]] as const } : candidate]))) },
                                               }),
                                       })
                                     : [

@@ -99,7 +99,11 @@ const scoreTerm = (context: RankContext, doc: IndexedFile, term: string | Group[
           );
 
 const terms = (text: string): readonly Group[] =>
-    [...text.normalize('NFKD').replaceAll(MARKS, '').replaceAll('’', "'").matchAll(GROUP)]
+    text
+        .normalize('NFKD')
+        .replaceAll(MARKS, '')
+        .replaceAll('’', "'")
+        .matchAll(GROUP)
         .map(([group]) => {
             const raw = group.split(CONNECTOR);
             const standalone = raw.length === 1;
@@ -113,6 +117,7 @@ const terms = (text: string): readonly Group[] =>
                         ? Array.empty<string>()
                         : Array.dedupe(
                               split
+                                  .values()
                                   .map((part) => part.toLowerCase())
                                   .filter((part) => part.length >= 2 && SIGNIFICANT.test(part) && !HashSet.has(STOPWORDS, part))
                                   .map(normalizeTerm)
@@ -121,7 +126,8 @@ const terms = (text: string): readonly Group[] =>
                 return whole.length >= 2 ? Result.succeed({ whole, parts }) : Result.failVoid;
             });
         })
-        .filter(Array.isReadonlyArrayNonEmpty);
+        .filter(Array.isReadonlyArrayNonEmpty)
+        .toArray();
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

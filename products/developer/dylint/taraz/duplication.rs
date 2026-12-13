@@ -254,7 +254,8 @@ impl<'tcx> Bodies<'tcx> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn ordered_groups<K: Eq + Hash, V>(rows: impl Iterator<Item = (K, V)>) -> impl Iterator<Item = (K, Vec<V>)> {
+fn ordered_groups<K, V>(rows: impl Iterator<Item = (K, V)>) -> impl Iterator<Item = (K, Vec<V>)>
+where K: Eq + Hash {
     rows.enumerate()
         .map(|(order, (key, value))| (key, (order, value)))
         .into_grouping_map_with_hasher(FxBuildHasher)

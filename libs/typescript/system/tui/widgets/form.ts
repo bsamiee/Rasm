@@ -132,8 +132,8 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
                                     h.input
                                         .style({
                                             ...theme.field(ground),
-                                            ...(Predicate.isTagged(field, 'Invalid') ? { backgroundColor: theme.color('dangerSurface', ground), focusedBackgroundColor: theme.color('dangerSurface', ground) } : {}),
-                                            ...(secret === true ? { attributes: createTextAttributes({ hidden: true }), selectable: false } : {}),
+                                            ...(Predicate.isTagged(field, 'Invalid') && { backgroundColor: theme.color('dangerSurface', ground), focusedBackgroundColor: theme.color('dangerSurface', ground) }),
+                                            ...(secret === true && { attributes: createTextAttributes({ hidden: true }), selectable: false }),
                                             flexGrow: 1,
                                             flexShrink: 1,
                                             flexBasis: Theme.measure,

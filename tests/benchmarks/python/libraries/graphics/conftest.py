@@ -14,20 +14,6 @@ from rasm.typography.shaping.runs import Binary
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_PROSE = (
-    "این کتاب را برای دوستم فرستادم",
-    "مردم در کوچه باران را دیدند",
-    "معلم با قلم روی تابلو درس داد",
-    "پدر و مادر به دیدن ما رسیدند",
-    "دل من برای کوه و دریا تنگ است",
-    "جهان پر رنگ و نور است",
-    "عمر گل کوتاه است",
-    "قلب ما با یک نگاه گرم بود",
-    "صدای باران در کوچه پیچید",
-    "سلام ما را به معلم برسان",
-    "فردا با پدر به سفر می\N{ZERO WIDTH NON-JOINER}رویم",
-)
-_MARKED = ("کِتَابِ مَن", "مُعَلِّمِ پِدَر", "قَلَمِ سَلَام", "بَارَانِ بَهَار", "نُورِ جَهَان", "عُمرِ گُل")
 _WORDS = ("کتاب", "باران", "معلم", "تابلو", "جهان", "سلام", "نگاه", "پیچید")
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -51,9 +37,23 @@ def probe(face: Face) -> tuple[bytes, Joinings, Corpus]:
     """Returns the probe font of the script's required letters and every other the probe draws, the joining row of each, and the Persian corpus spelled in those letters alone."""
     script = face.genre.script
     data, joinings, codes = probe_font(22, with_features=True, required=(script.stem, script.head, script.teeth, script.dotted))
+    prose = (
+        "این کتاب را برای دوستم فرستادم",
+        "مردم در کوچه باران را دیدند",
+        "معلم با قلم روی تابلو درس داد",
+        "پدر و مادر به دیدن ما رسیدند",
+        "دل من برای کوه و دریا تنگ است",
+        "جهان پر رنگ و نور است",
+        "عمر گل کوتاه است",
+        "قلب ما با یک نگاه گرم بود",
+        "صدای باران در کوچه پیچید",
+        "سلام ما را به معلم برسان",
+        "فردا با پدر به سفر می\N{ZERO WIDTH NON-JOINER}رویم",
+    )
+    marked = ("کِتَابِ مَن", "مُعَلِّمِ پِدَر", "قَلَمِ سَلَام", "بَارَانِ بَهَار", "نُورِ جَهَان", "عُمرِ گُل")
     corpus = Corpus(
-        prose=frozendict(fa=_PROSE),
-        marked=_MARKED,
+        prose=frozendict(fa=prose),
+        marked=marked,
         annotated=(),
         deep=(),
         words=_WORDS,

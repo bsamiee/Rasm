@@ -8,7 +8,7 @@ import math
 from typing import Annotated, ClassVar, Final, Self
 import zoneinfo
 
-from expression import Error
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -48,6 +48,8 @@ class Site(msgspec.Struct, frozen=True, kw_only=True):
         match catch(zoneinfo.ZoneInfo, exception=zoneinfo.ZoneInfoNotFoundError)(self.zone):
             case Error(error):
                 raise ValueError(*error.args) from error
+            case Ok():
+                pass
 
     @property
     def clock(self) -> zoneinfo.ZoneInfo:

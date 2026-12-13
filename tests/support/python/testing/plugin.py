@@ -19,9 +19,12 @@ _NEEDS = frozenset(
     for extra in _DISTRIBUTION.metadata.get_all("Provides-Extra", [])
     if requirement.marker is not None and requirement.marker.evaluate({"extra": extra}) and not requirement.marker.evaluate()
 )
-_READY = {extra for extra, _ in _NEEDS} - {extra for extra, name in _NEEDS if not tuple(distributions(name=name))}
-
-pytest_plugins = tuple(entry.name for entry in _DISTRIBUTION.entry_points.select(group="pytest11") if entry.module.rpartition(".")[2] in _READY)
+pytest_plugins = tuple(
+    entry.name
+    for ready in ({extra for extra, _ in _NEEDS} - {extra for extra, name in _NEEDS if next(iter(distributions(name=name)), None) is None},)
+    for entry in _DISTRIBUTION.entry_points.select(group="pytest11")
+    if entry.module.rpartition(".")[2] in ready
+)
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

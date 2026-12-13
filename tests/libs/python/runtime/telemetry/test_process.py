@@ -18,6 +18,7 @@ import warnings
 
 import msgspec
 from opentelemetry import baggage, trace
+from expression.collections import seq
 from opentelemetry.logs import SeverityNumber
 from opentelemetry.sdk.logs import LogRecordProcessor
 from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
@@ -151,7 +152,7 @@ def test_entries_are_exported_and_sdk_diagnostics_are_not(scope: Scope, tmp_path
         structlog.get_logger("suite.part").warning("frame late", frame=12, password=secrets.token_urlsafe(), **{"otel.event.name": "frame.delayed"})
         logging.getLogger("suite.part").log(logging.WARNING + 2, "schedule adjusted")
         diagnostic = logging.getLogger("opentelemetry.sdk.trace")
-        deque((diagnostic.warning("exporter down") for _ in range(3)), maxlen=0)
+        seq.iter(lambda _: diagnostic.warning("exporter down"))(range(3))
     structured, standard = exported.get_finished_logs()
     assert structured.instrumentation_scope is not None
     assert structured.instrumentation_scope.name == "suite.part"

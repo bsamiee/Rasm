@@ -85,11 +85,19 @@ enum Failure {
     #[error("cannot read {}", path.display())]
     Read { path: PathBuf, source: io::Error },
     #[error("{}:{line} has an invalid diagnostic annotation `{text}`", path.display())]
-    Annotation { path: PathBuf, line: usize, text: String, source: Option<serde_json::Error> },
+    Annotation { path: PathBuf, line: usize, text: String, source: Option<EditError> },
     #[error("cargo dylint exited with {status}\n{errors}\n{stderr}")]
     Compile { errors: String, status: ExitStatus, stderr: String },
     #[error("fixtures and lint diagnostics differ\n{}", problems.iter().format("\n"))]
     Mismatch { problems: Vec<Problem> },
+}
+
+#[derive(Debug, Error)]
+enum EditError {
+    #[error(transparent)]
+    Decode(#[from] serde_path_to_error::Error<serde_json::Error>),
+    #[error(transparent)]
+    Trailing(#[from] serde_json::Error),
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -154,7 +162,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
                 Some((line_starts.partition_point(|&start| start <= at), target, marked, written))
             })
             .try_fold(Vec::<(usize, Annotation)>::new(), |mut held, (row, target, marked, written)| {
-                let invalid = |source| Failure::Annotation { path: path.to_path_buf(), line: row, text: written.to_owned(), source };
+                let invalid = |error| Failure::Annotation { path: path.to_path_buf(), line: row, text: written.to_owned(), source: error };
                 let (direction, named) = marked.split_at(marked.find(char::is_whitespace).unwrap_or(marked.len()));
                 let named = named.trim();
                 let (lint, wording) = named.split_at(named.find(char::is_whitespace).unwrap_or(named.len()));
@@ -169,7 +177,9 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
                 let wording = wording.trim();
                 let claim = match wording.split_once(' ') {
                     Some((mode @ ("fix" | "suggest"), edit)) if edit.starts_with('[') => {
-                        let [original, replacement] = serde_json::from_str(edit).map_err(|source| invalid(Some(source)))?;
+                        let mut json = serde_json::Deserializer::from_str(edit);
+                        let [original, replacement] = serde_path_to_error::deserialize(&mut json).map_err(|error| invalid(Some(error.into())))?;
+                        json.end().map_err(|error| invalid(Some(error.into())))?;
                         let applicability = if mode == "fix" { Applicability::MachineApplicable } else { Applicability::MaybeIncorrect };
                         Some(Claim::Edit { applicability, original, replacement })
                     }

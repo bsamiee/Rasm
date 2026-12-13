@@ -35,10 +35,12 @@ describe('python build', () => {
 
         expect(result.success).toBe(true);
         expect(
-            [...written]
+            written
+                .values()
                 .filter((file) => file.endsWith('.tar.gz') || file.endsWith('.whl'))
                 .map((file) => file.replace(folder, ''))
-                .toSorted(),
+                .toArray()
+                .sort(),
         ).toStrictEqual(['my_lib-0.1.0-py3-none-any.whl', 'my_lib-0.1.0.tar.gz']);
         expect([...written.difference(workspace.cached({ graph, project: 'my-lib', target: 'build' }))]).toStrictEqual([]);
     });

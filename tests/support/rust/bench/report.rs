@@ -35,7 +35,7 @@ struct Row {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn sampled<S>(mut sample: impl FnMut(&Case, &mut Held) -> Result<S, BenchError>, cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError>
+pub(crate) fn sampled<S>(mut measure: impl FnMut(&Case, &mut Held) -> Result<S, BenchError>, cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError>
 where S: Serialize {
     let options = Options::parse();
     let selected =
@@ -51,7 +51,7 @@ where S: Serialize {
             let samples = iter::repeat_n((), usize::from(options.samples))
                 .map(|()| {
                     held.workload.stage();
-                    sample(&case, &mut held)
+                    measure(&case, &mut held)
                 })
                 .process_results(|items| items.collect::<Vec<_>>())?;
             held.recheck()?;
@@ -61,9 +61,9 @@ where S: Serialize {
                 threads: case.threads,
                 series: samples
                     .iter()
-                    .map(|sample| serde_json::to_value(sample).and_then(serde_json::from_value::<BTreeMap<String, Number>>))
+                    .map(|sample| serde_path_to_error::serialize(sample, serde_json::value::Serializer).and_then(serde_path_to_error::deserialize::<_, BTreeMap<String, Number>>))
                     .process_results(|records| records.flatten().into_group_map().into_iter().collect())
-                    .map_err(io::Error::from)?,
+                    .map_err(|source| Fault::Sample { id: case.id, source })?,
             })
         })
         .process_results(|items| items.collect::<Vec<_>>())?;

@@ -1,6 +1,5 @@
 """Effects an extension offers together over scene compositor entries: phases ranking them, rivals sharing a rank, placement, moves, removal, holds, refresh, the pointwise read, entry commands, the add menu the stock one opens, and the handlers keeping entries current."""
 
-from collections import deque
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from enum import Enum
@@ -13,7 +12,7 @@ from typing import Annotated, Final, TYPE_CHECKING
 from bl_ui.properties_compositor import SCENE_MT_add_compositor_effect
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import Block
+from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 from typing_extensions import TypeForm
@@ -480,7 +479,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             def retagged() -> Outcome[None]:
                 groups = affected(frozenset(bpy.data.images))
-                deque((defer(Handle.of(scene), groups) for scene in bpy.data.scenes), maxlen=0)
+                seq.iter(lambda scene: defer(Handle.of(scene), groups))(bpy.data.scenes)
                 return Ok(None)
 
             spaces: frozenset[rna_enums.SpaceTypeItems] = frozenset({"NODE_EDITOR", "IMAGE_EDITOR"})

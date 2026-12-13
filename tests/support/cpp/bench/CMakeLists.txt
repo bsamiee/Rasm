@@ -32,3 +32,13 @@ target_sources(
     rasm-bench
     PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES allocation_tracker.hpp barriers.hpp deterministic_lcg.hpp host.hpp interposer.h oracle.hpp pmu_counters.hpp runner.hpp
 )
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    enable_language(C)
+    target_sources(rasm-bench PRIVATE pmu_linux.c PUBLIC FILE_SET HEADERS FILES pmu_linux.h)
+    if(NOT "address" IN_LIST RASM_SANITIZERS AND NOT "thread" IN_LIST RASM_SANITIZERS)
+        target_sources(rasm-bench PRIVATE interposer_linux.c)
+        # libc++ supplies every new and delete overload and calls these allocator entry points.
+        target_link_options(rasm-bench INTERFACE "LINKER:--wrap=malloc,--wrap=aligned_alloc,--wrap=free")
+    endif()
+endif()

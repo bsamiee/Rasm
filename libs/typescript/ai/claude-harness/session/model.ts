@@ -1,5 +1,5 @@
-import { Context, Data, type Effect, type Record, type Stream } from 'effect';
-import type { makeModel } from '#/host/model';
+import { Context, flow, Layer, Data, type Effect, type Record, type Stream } from 'effect';
+import { makeModel } from '#/host/model';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,6 +16,7 @@ interface ForkParsedEnum extends Data.TaggedEnum.WithGenerics<1> {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Model extends Context.Service<Model, ModelService>()('@rasm/claude-harness/session/model') {
+    static readonly layer = flow(makeModel, Layer.succeed(Model));
     static readonly Reply = Data.taggedEnum<Effect.Success<ReturnType<ModelService['complete']>>>();
     static readonly ForkReply = Data.taggedEnum<Effect.Success<ReturnType<ModelService['fork']>>>();
     static readonly Parsed = Data.taggedEnum<ParsedEnum>();

@@ -12,6 +12,7 @@ from typing import Annotated, Final, get_type_hints, Protocol, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -175,7 +176,7 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
             case _:
                 pending.extend(((expr, True), *((child, False) for child in reversed(children))))
 
-    deque((visited(expr, expanded=expanded) for expr, expanded in iter(pending.pop, None) if expr not in keys), maxlen=0)
+    seq.iter(lambda row: visited(row[0], expanded=row[1]))(row for row in iter(pending.pop, None) if row[0] not in keys)
 
     def claimed(expr: Expr) -> Outcome[Graph]:
         literals = {address: term for address, term in expr.inputs if not isinstance(term, Expr | End)}

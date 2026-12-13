@@ -20,18 +20,15 @@ from rasm.testing.bench import BenchmarkFixture, clear_type_lookup_cache, counte
 _DISPLAY = "Display P3 - Display"
 _VIEWS = (pytest.param(360, 640, id="size=640x360"), pytest.param(1080, 1920, id="size=1920x1080"))
 _MEMORY_BUDGET_MIB = 64
-_NATIVE_CACHES = (
-    ("PyArray_NewFromDescr_int", "get_view_from_index", "array_subscript", "crop", "structural_similarity"),
-    ("_PyObject_GC_New", "PySlice_New", "slice_new", "type_call", "<genexpr>", "gen_iternext", "PySequence_Tuple", "crop"),
-    ("PyArray_NewFromDescr_int", "PyArray_NewFromDescr", "PyUFunc_GenericFunctionInternal", "ufunc_generic_fastcall", "object_vacall", "PyObject_CallFunctionObjArgs", "array_subtract"),
-    ("PyArray_NewFromDescr_int", "PyArray_Zeros_int", "array_zeros", "cfunction_vectorcall_FASTCALL_KEYWORDS", "_get_output"),
-)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _edited(reference: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
-    return reference * numpy.where((numpy.arange(reference.shape[1]) >= reference.shape[1] // 2)[:, None] & (numpy.arange(3) == 0), numpy.float32(0.9), numpy.float32(1.0))
+    edited = numpy.empty_like(reference)
+    scale = numpy.where((numpy.arange(reference.shape[1]) >= reference.shape[1] // 2)[:, None] & (numpy.arange(3) == 0), numpy.float32(0.9), numpy.float32(1.0))
+    numpy.multiply(reference, scale, out=edited)
+    return edited
 
 
 def _compared(config: PyOpenColorIO.Config, space: str, reference: NDArray[numpy.float32], test: NDArray[numpy.float32], /) -> Comparison:
@@ -98,7 +95,31 @@ def test_comparison_of_subnormal(benchmark: BenchmarkFixture, ocio_config: PyOpe
     "repetitions",
     [
         pytest.param(50, id="peak", marks=pytest.mark.limit_memory(f"{_MEMORY_BUDGET_MIB} MB")),
-        pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter(memory_footprint, clear_type_lookup_cache, native_caches=_NATIVE_CACHES))),
+        pytest.param(
+            50,
+            id="leaks",
+            marks=pytest.mark.limit_leaks(
+                "0 B",
+                filter_fn=fixture_cache_filter(
+                    memory_footprint,
+                    clear_type_lookup_cache,
+                    native_caches=(
+                        ("PyArray_NewFromDescr_int", "get_view_from_index", "array_subscript", "crop", "structural_similarity"),
+                        ("_PyObject_GC_New", "PySlice_New", "slice_new", "type_call", "<genexpr>", "gen_iternext", "PySequence_Tuple", "crop"),
+                        (
+                            "PyArray_NewFromDescr_int",
+                            "PyArray_NewFromDescr",
+                            "PyUFunc_GenericFunctionInternal",
+                            "ufunc_generic_fastcall",
+                            "object_vacall",
+                            "PyObject_CallFunctionObjArgs",
+                            "array_subtract",
+                        ),
+                        ("PyArray_NewFromDescr_int", "PyArray_Zeros_int", "array_zeros", "cfunction_vectorcall_FASTCALL_KEYWORDS", "_get_output"),
+                    ),
+                ),
+            ),
+        ),
         pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
     ],
 )

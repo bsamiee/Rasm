@@ -10,15 +10,13 @@ ignored = ["derang"] # Artifact dependency the suite reads through `CARGO_BIN_FI
 
 [package.metadata.nx]
 implicitDependencies = ["Derang.Fixture"] # The .NET fixture the suite builds at test time, whose sources hash into its tasks
-platforms            = ["darwin"]
 
 [package.metadata.nx.targets.test]
 inputs = [
     "...",
     "{workspaceRoot}/flake.nix",
     "{workspaceRoot}/flake.lock",
-    { runtime = "xcodebuild -version" },
-    { runtime = "sw_vers" },
+    "xcode",
 ]
 
 # --- [TARGETS] --------------------------------------------------------------------------

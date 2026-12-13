@@ -55,7 +55,7 @@ const cloudflareConfig = <const E extends Record.ReadonlyRecord<string, App['env
                         ...(Record.some(app.env, App.clustered) && { exports: { ...Record.fromIterableWith(Record.values(App.clusterObjects), (exported) => [exported, exports.durableObject({ storage: 'sqlite' })]), ...worker.exports } }),
                         name,
                         ...(!Record.isEmptyRecord(app.schedules) && { triggers: [...(worker.triggers ?? []), ...Array.dedupe(Record.values(app.schedules)).map((schedule) => triggers.scheduled({ schedule }))] }),
-                        ...(worker.compatibilityFlags === undefined && added.length === 0 ? {} : { compatibilityFlags: Array.dedupe([...flags, ...added]) }),
+                        ...((worker.compatibilityFlags !== undefined || added.length > 0) && { compatibilityFlags: Array.dedupe([...flags, ...added]) }),
                         env: {
                             ...localSigning,
                             ...Record.map(app.env, (binding, variable) => {
@@ -78,7 +78,7 @@ const cloudflareConfig = <const E extends Record.ReadonlyRecord<string, App['env
                                 });
                             }),
                             ...worker.env,
-                            ...(assetBinding === undefined ? { [App.workerAssets.variable]: bindings.json(null) } : { ...(addAssets ? { [App.workerAssets.binding]: bindings.assets() } : {}), [App.workerAssets.variable]: bindings.text(assetBinding) }),
+                            ...(assetBinding === undefined ? { [App.workerAssets.variable]: bindings.json(null) } : { ...(addAssets && { [App.workerAssets.binding]: bindings.assets() }), [App.workerAssets.variable]: bindings.text(assetBinding) }),
                             [App.environmentVariable]: bindings.text<keyof typeof App.environments>('production'),
                         },
                     },

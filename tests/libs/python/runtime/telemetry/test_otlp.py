@@ -1,10 +1,10 @@
 """OTLP HTTP trace collector (`rasm.telemetry.otlp.Collector`): option forwarding, compression codecs, environment fallback, and wire-to-in-memory span parity."""
 
-from collections import deque
 from dataclasses import replace
 import gzip
 import zlib
 
+from expression.collections import seq
 from opentelemetry.exporter.otlp.common import http
 from opentelemetry.exporter.otlp.proto.http import Compression
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
@@ -51,7 +51,7 @@ def test_collector_posts_protobuf_spans(
 ) -> None:
     """Explicit options or environment fallbacks select the wire destination, headers, and codec without changing span data."""
     base, received = hosted(lambda _: Answer())
-    deque((monkeypatch.setenv(name, value.format(base=base)) for name, value in variables.items()), maxlen=0)
+    seq.iter(lambda variable: monkeypatch.setenv(variable[0], variable[1].format(base=base)))(variables.items())
     configured = replace(collector, endpoint=f"{base}{collector.endpoint}" if collector.endpoint is not None else None)
     memory = InMemorySpanExporter()
     provider = TracerProvider()

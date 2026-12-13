@@ -10,7 +10,7 @@ from types import MappingProxyType
 from typing import final, Self
 
 from expression import NOTHING, Option, Some
-from expression.collections import Block
+from expression.collections import Block, seq
 import msgspec
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -156,11 +156,10 @@ def merge[V, K: Hashable, N: Hashable](state: Tree[V, K, N], edits: Iterable[Edi
         return tuple({**{name: value for name, value in values if name not in edit.before}, **edit.after}.items())
 
     rows.update((key, reduce(applied, changes, rows[key])) for key, changes in groupby(changed, key=lambda edit: edit.key))
-    order: defaultdict[Option[K], deque[K]] = defaultdict(
-        deque, {parent: deque(key for key in children if key not in lifted) for parent, children in chain(((NOTHING, state.roots),), ((Some(key), owner.children) for key, owner in state.rows))}
-    )
+    parents: Iterable[tuple[Option[K], tuple[K, ...]]] = chain(((NOTHING, state.roots),), ((Some(key), owner.children) for key, owner in state.rows))
+    order: defaultdict[Option[K], deque[K]] = defaultdict(deque, {parent: deque(key for key in children if key not in lifted) for parent, children in parents})
     entering: list[Inserted[V, K, N] | Moved[K]] = sorted((edit for edit in held if isinstance(edit, Inserted | Moved)), key=lambda edit: edit.place.index)
-    deque((order[edit.place.parent].insert(edit.place.index, edit.key) for edit in entering), maxlen=0)
+    seq.iter(lambda edit: order[edit.place.parent].insert(edit.place.index, edit.key))(entering)
     return Tree(roots=tuple(order[NOTHING]), rows=tuple((key, Owner(rows=values, children=tuple(order.get(Some(key), ())))) for key, values in rows.items()))
 
 

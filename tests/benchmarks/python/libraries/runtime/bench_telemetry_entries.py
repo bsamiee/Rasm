@@ -1,6 +1,6 @@
 """`rasm.telemetry` entries: the level check of a filtered call, one entry formatted into a JSON line with its credentials redacted and its trace context, and child output relayed as records."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, ExitStack
 from functools import partial
 import io
@@ -64,7 +64,7 @@ class _Line(msgspec.Struct, frozen=True, kw_only=True):
     scope: str
     trace_id: str = ""
     span_id: str = ""
-    attributes: dict[str, object] = msgspec.field(default_factory=dict)
+    attributes: Mapping[str, object] = msgspec.field(default_factory=dict)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

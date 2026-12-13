@@ -7681,6 +7681,7 @@ configuration = [
     { name = "opentelemetry-configuration" },
 ]
 export = [
+    { name = "expression" },
     { name = "opentelemetry-sdk" },
 ]
 metrics = [
@@ -7690,11 +7691,13 @@ otlp-grpc = [
     { name = "opentelemetry-exporter-otlp-proto-grpc" },
 ]
 otlp-http = [
+    { name = "expression" },
     { name = "opentelemetry-exporter-otlp-common" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
 ]
 process = [
+    { name = "expression" },
     { name = "opentelemetry-distro" },
     { name = "opentelemetry-sdk" },
     { name = "portalocker" },

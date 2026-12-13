@@ -3,7 +3,6 @@
 `unassociated` and `associated` round trip keeping color at zero alpha, and `premultiplied` associates straight color.
 """
 
-from collections import deque
 from collections.abc import Callable
 from enum import auto, Enum, IntEnum
 from fractions import Fraction
@@ -12,6 +11,7 @@ import math
 from typing import Final, Literal, overload
 
 from expression import Ok, option
+from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
@@ -49,29 +49,29 @@ class Coding(Enum):
         match self:
             case Coding.ROUNDED:
                 return Ok(values.astype(integer))
+            case Coding.DIFFUSED:
+                height, width, _ = plane.shape
+                color = values[..., :3]
+                headroom = 0.5 / levels
+                numpy.clip(color, -headroom, 1.0 + headroom, out=color)
+                color *= levels
+                ring = numpy.zeros((height + 1, 4, color.shape[2]), numpy.float32)
 
-        height, width, _ = plane.shape
-        color = values[..., :3]
-        headroom = 0.5 / levels
-        numpy.clip(color, -headroom, 1.0 + headroom, out=color)
-        color *= levels
-        ring = numpy.zeros((height + 1, 4, color.shape[2]), numpy.float32)
+                def wavefront(step: int) -> None:
+                    low, high = max(0, (step - width + 2) // 2), min(height - 1, step // 2)
+                    rows, ahead = numpy.arange(low, high + 1), min(high, (step - 1) // 2) + 1
+                    columns = step - 2 * rows
+                    visited = numpy.clip(color[rows, columns] + ring[low : high + 1, step % 4], 0.0, levels)
+                    rounded_step = numpy.rint(visited)
+                    color[rows, columns], error = rounded_step, visited - rounded_step
+                    ring[low : high + 1, step % 4] = 0.0
+                    ring[low + 1 : ahead + 1, (step + 1) % 4] += error[: ahead - low] * (3 / 16)
+                    ring[low + 1 : high + 2, (step + 2) % 4] += error * (5 / 16)
+                    ring[low + 1 : high + 2, (step + 3) % 4] += error * (1 / 16)
+                    ring[low : high + 1, (step + 1) % 4] += error * (7 / 16)
 
-        def wavefront(step: int) -> None:
-            low, high = max(0, (step - width + 2) // 2), min(height - 1, step // 2)
-            rows, ahead = numpy.arange(low, high + 1), min(high, (step - 1) // 2) + 1
-            columns = step - 2 * rows
-            visited = numpy.clip(color[rows, columns] + ring[low : high + 1, step % 4], 0.0, levels)
-            rounded_step = numpy.rint(visited)
-            color[rows, columns], error = rounded_step, visited - rounded_step
-            ring[low : high + 1, step % 4] = 0.0
-            ring[low + 1 : ahead + 1, (step + 1) % 4] += error[: ahead - low] * (3 / 16)
-            ring[low + 1 : high + 2, (step + 2) % 4] += error * (5 / 16)
-            ring[low + 1 : high + 2, (step + 3) % 4] += error * (1 / 16)
-            ring[low : high + 1, (step + 1) % 4] += error * (7 / 16)
-
-        deque(map(wavefront, range(width + 2 * height - 2)), maxlen=0)
-        return Ok(values.astype(integer))
+                seq.iter(wavefront)(range(width + 2 * height - 2))
+                return Ok(values.astype(integer))
 
 
 class Depth(IntEnum):

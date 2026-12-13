@@ -31,10 +31,10 @@ const read = (document: PDFDocument, ...path: readonly string[]): PDFObject => d
 
 const numbers = (array: PDFObject): readonly number[] => PdfObject.elements(array).map((item) => item.asIndirect());
 
-const choices = (document: PDFDocument): readonly { readonly number: number; readonly dictionary: PDFObject }[] => [
-    ...[read(document, 'D')].filter((dictionary) => dictionary.isDictionary()).map((dictionary) => ({ number: -1, dictionary })),
-    ...PdfObject.elements(read(document, 'Configs')).map((dictionary, number) => ({ number, dictionary })),
-];
+const choices = (document: PDFDocument): readonly { readonly number: number; readonly dictionary: PDFObject }[] => {
+    const defaults = read(document, 'D');
+    return [...(defaults.isDictionary() ? [{ number: -1, dictionary: defaults }] : []), ...PdfObject.elements(read(document, 'Configs')).map((dictionary, number) => ({ number, dictionary }))];
+};
 
 const pick = <A>(items: readonly A[], index: number, kind: string): Effect.Effect<A, Cause.NoSuchElementError> =>
     Effect.fromOption(Number.Number.isInteger(index) ? Array.get(items, index) : Option.none(), () => new Cause.NoSuchElementError(items.length === 0 ? `${kind} ${index} absent` : `${kind} ${index} outside 0..${items.length - 1}`));
@@ -139,7 +139,7 @@ const OptionalContent = {
         return yield* Effect.try({
             try: () => {
                 const properties = PdfObject.ensure(document.getTrailer().get('Root'), 'OCProperties', () => document.newDictionary());
-                const group = document.addObject({ Type: 'OCG', ...(intent === undefined ? {} : { Intent: intent }) });
+                const group = document.addObject({ Type: 'OCG', ...(intent !== undefined && { Intent: intent }) });
                 group.put('Name', document.newString(name));
                 const defaults = PdfObject.ensure(properties, 'D', () => document.newDictionary());
                 PdfObject.ensure(properties, 'OCGs', () => document.newArray()).push(group);

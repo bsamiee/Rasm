@@ -144,7 +144,7 @@ const suppressDialogs = (root: Host) => {
             throw isObject(error) && line !== undefined && error['line'] === undefined ? Object.defineProperty(error, 'line', { value: line, writable: true, enumerable: true, configurable: true }) : error;
         }
     };
-    const toHost = (value: unknown, seen: Seen<Host>): unknown => {
+    const toHost = (value: unknown, seen: Seen<Host | unknown[]>): unknown => {
         const held = crossed.to.indexOf(value);
         const copied = seen.from.indexOf(value);
         return held === -1 && copied === -1 && isObject(value)
@@ -156,7 +156,7 @@ const suppressDialogs = (root: Host) => {
                       seen,
                   )
                 : Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype
-                  ? Object.keys(value).reduce((made, key) => Object.defineProperty(made, key, { value: toHost(value[key], seen), writable: true, enumerable: true, configurable: true }), paired(seen, Array.isArray(value) ? ([] as unknown as Host) : {}, value))
+                  ? Object.keys(value).reduce((made, key) => Object.defineProperty(made, key, { value: toHost(value[key], seen), writable: true, enumerable: true, configurable: true }), paired(seen, Array.isArray(value) ? [] : {}, value))
                   : value
             : held === -1
               ? copied === -1

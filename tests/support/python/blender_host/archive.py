@@ -34,7 +34,7 @@ class InstalledOrigins(msgspec.Struct, frozen=True, kw_only=True):
     archive: str
     archive_sha256: str
     extension_origin: str
-    library_origins: dict[str, str]
+    library_origins: Mapping[str, str]
     verified_members: int
 
 
@@ -61,27 +61,6 @@ def read_manifest(archive: Path, /) -> Outcome[ArchiveManifest]:
     return decoded().map_error(partial(Fault.of, Reason.UNREADABLE, archive))
 
 
-def _verify_member(archive: Path, packed: ZipFile, root: Path, member: ZipInfo) -> Outcome[str]:
-    target = (root / member.filename).resolve()
-
-    def _check_digest(resolved: Path) -> Outcome[str]:
-        with packed.open(member) as stream:
-            match stream:
-                case ZipExtFile():
-                    expected = hashlib.file_digest(stream, "sha256").hexdigest()
-                case _:
-                    return Error(Fault.of(Reason.UNREADABLE, archive, member.filename))
-        actual = file_sha256(resolved)
-        return Ok(member.filename) if actual == expected else Error(Fault.of(Reason.INVALID, resolved, f"sha256 {actual} != {expected}"))
-
-    return (
-        Ok(target)
-        .filter_with(lambda path: path.is_relative_to(root), lambda path: Fault.of(Reason.OUTSIDE, path, member.filename, member=root))
-        .filter_with(Path.is_file, lambda _: Fault.of(Reason.ABSENT, root, member=member.filename))
-        .bind(_check_digest)
-    )
-
-
 def verify_archive_members(archive: Path, installed: Path, /) -> Outcome[tuple[int, frozenset[str]]]:
     """Verifies every non-directory member in `archive` exists under `installed` with an identical SHA-256 digest.
 
@@ -93,9 +72,29 @@ def verify_archive_members(archive: Path, installed: Path, /) -> Outcome[tuple[i
     @catch(exception=OSError)
     @catch(exception=BadZipFile)
     def verified() -> Outcome[tuple[int, frozenset[str]]]:
+        def verify(packed: ZipFile, member: ZipInfo) -> Outcome[str]:
+            target = (root / member.filename).resolve()
+
+            def _check_digest(resolved: Path) -> Outcome[str]:
+                with packed.open(member) as stream:
+                    match stream:
+                        case ZipExtFile():
+                            expected = hashlib.file_digest(stream, "sha256").hexdigest()
+                        case _:
+                            return Error(Fault.of(Reason.UNREADABLE, archive, member.filename))
+                actual = file_sha256(resolved)
+                return Ok(member.filename) if actual == expected else Error(Fault.of(Reason.INVALID, resolved, f"sha256 {actual} != {expected}"))
+
+            return (
+                Ok(target)
+                .filter_with(lambda path: path.is_relative_to(root), lambda path: Fault.of(Reason.OUTSIDE, path, member.filename, member=root))
+                .filter_with(Path.is_file, lambda _: Fault.of(Reason.ABSENT, root, member=member.filename))
+                .bind(_check_digest)
+            )
+
         with ZipFile(archive) as packed:
             members = tuple(member for member in packed.infolist() if not member.is_dir())
-            first_error = next((outcome for member in members if isinstance(outcome := _verify_member(archive, packed, root, member), Error)), None)
+            first_error = next((outcome for member in members if isinstance(outcome := verify(packed, member), Error)), None)
             return first_error if first_error is not None else Ok((len(members), frozenset(member.filename for member in members)))
 
     return verified().map_error(lambda error: Fault.of(Reason.UNREADABLE, archive, error) if isinstance(error, (OSError, BadZipFile)) else error)

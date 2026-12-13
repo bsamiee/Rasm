@@ -61,7 +61,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 ExprKind::MethodCall(_, argument, [], _) | ExprKind::Call(_, [argument]) => Some(argument),
                 _ => None,
             }?;
-            let called = fn_def_id(cx, collected)?;
+            let collector = fn_def_id(cx, collected)?;
             let source = match receiver.kind {
                 ExprKind::MethodCall(_, converted, [], _) | ExprKind::Call(_, [converted])
                     if fn_def_id(cx, receiver).and_then(|method| associated_trait(tcx, method)).is_diag_item(cx, sym::IntoIterator) =>
@@ -74,7 +74,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 _ => None,
             }?;
             (argument.hir_id == expr.hir_id
-                && (called.is_diag_item(cx, sym::iterator_collect_fn) || associated_trait(tcx, called).is_diag_item(cx, sym::FromIterator) || self.collect_vec.contains(&called))
+                && (collector.is_diag_item(cx, sym::iterator_collect_fn) || associated_trait(tcx, collector).is_diag_item(cx, sym::FromIterator) || self.collect_vec.contains(&collector))
                 && vector.is_diag_item(cx, sym::Vec)
                 && uses_global_allocator(cx, vector, arguments)
                 && typeck.expr_adjustments(source).is_empty()

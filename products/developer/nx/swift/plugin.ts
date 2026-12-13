@@ -94,12 +94,7 @@ class AnalyzerReport extends Schema.Opaque<AnalyzerReport>()(
 
 const AnalyzerReportJson = Schema.fromJsonString(AnalyzerReport);
 
-const decodeBuildFiles = Schema.decodeUnknownOption(
-    Schema.Struct({
-        technologies: Schema.Array(Schema.String),
-        buildFiles: Schema.Array(Schema.String),
-    }),
-);
+const decodeBuildFiles = Schema.decodeUnknownOption(Schema.Struct({ buildFiles: Schema.NonEmptyArray(Schema.String) }));
 const encodeMetalFiles = Schema.encodeEffect(Metal.files);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -253,7 +248,6 @@ const plugin = Plugin({
     dependencies: ({ projects }) => {
         const consumers = Record.collect(projects, (name, data) =>
             decodeBuildFiles(data.metadata).pipe(
-                Option.filter(({ technologies, buildFiles }) => technologies.includes('xcode') && buildFiles.length > 0),
                 Option.map(({ buildFiles }) => buildFiles.map((at) => ({ source: name, at }))),
                 Option.getOrElse(Array.empty<{ readonly source: string; readonly at: string }>),
             ),
@@ -267,8 +261,7 @@ const plugin = Plugin({
                         (target, { configurations = {} }) =>
                             [{}, ...Record.keys(configurations).map((configuration) => ({ configuration }))]
                                 .flatMap((selected) => getOutputsForTargetAndConfiguration({ project: name, target, ...selected }, {}, { name, type: 'lib', data }))
-                                .filter((output) => !output.startsWith('!'))
-                                .map((output) => ({ name, output, covering: Glob.make(`${output}{,/**}`, { dot: true }) })),
+                                .flatMap((output) => (output.startsWith('!') ? [] : [{ name, output, covering: Glob.make(`${output}{,/**}`, { dot: true }) }])),
                     ).flat(),
                 ).flat();
                 return list.flatMap(({ source, at }) =>
@@ -769,8 +762,8 @@ const plugin = Plugin({
                           const runner = relativize(Metal.file);
                           const triggers = ['nx.json', ...packages.map(({ file: manifest }) => manifest)];
                           const shaderInputs = (group: (typeof shaders)[number], config: string) => [
-                              ...[config, ...triggers, runner, ...group.units].filter(NxWorkspace.isWorkspacePath).map((entry) => NxWorkspace.fileset(entry)),
-                              ...group.headers.filter(NxWorkspace.isWorkspacePath).map((pattern) => posix.join('{workspaceRoot}', pattern)),
+                              ...[config, ...triggers, runner, ...group.units].flatMap((entry) => (NxWorkspace.isWorkspacePath(entry) ? [NxWorkspace.fileset(entry)] : [])),
+                              ...group.headers.flatMap((pattern) => (NxWorkspace.isWorkspacePath(pattern) ? [posix.join('{workspaceRoot}', pattern)] : [])),
                           ];
                           const shaderAnalyses = Array.fromNullishOr(options.metalConfig).flatMap((config) =>
                               shaders.map((group) => {
@@ -837,7 +830,7 @@ const plugin = Plugin({
                               const outputs = Array.dedupe(scopes.flatMap(Struct.get('buildFiles'))).filter(NxWorkspace.isContained);
                               return [
                                   ...folders.flatMap((folder) => [NxWorkspace.fileset(folder, '**/*'), ...(action === 'test' ? [] : [`!${NxWorkspace.fileset(folder, '**/*.xctestplan')}`])]),
-                                  ...files.filter((at) => NxWorkspace.isContained(at) && (action === 'test' || extname(at) !== '.xctestplan')).map((at) => NxWorkspace.fileset(at)),
+                                  ...files.flatMap((at) => (NxWorkspace.isContained(at) && (action === 'test' || extname(at) !== '.xctestplan') ? [NxWorkspace.fileset(at)] : [])),
                                   ...scopes.flatMap(Struct.get('packageMembers')).flatMap(inputsOf),
                                   ...outputs.flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]).flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]),
                                   { runtime: 'xcodebuild -version' },
@@ -1093,7 +1086,7 @@ const plugin = Plugin({
                           owner,
                           project: {
                               name: owner.name,
-                              metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: ['darwin'], ...(buildFiles.length > 0 && { buildFiles }), ...UndefinedOr.match(owner.hosted?.host ?? owner.bench?.host, { onUndefined: Record.empty, onDefined: (host) => ({ host }) }) },
+                              metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: [platform], ...(buildFiles.length > 0 && { buildFiles }), ...UndefinedOr.match(owner.hosted?.host ?? owner.bench?.host, { onUndefined: Record.empty, onDefined: (host) => ({ host }) }) },
                               ...(owner.bench !== undefined && { tags: [owner.bench.host === undefined ? 'bench:headless' : 'bench:host'] }),
                               ...(manifest !== undefined && { release: { version: { versionActionsOptions: { manifest, ...(feed !== undefined && { feed }) } } } }),
                               targets: group.flatMap(({ targets }) =>

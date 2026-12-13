@@ -82,7 +82,7 @@ class Confirm extends Command.Service<Confirm>()('@rasm/web-ui/overlay/host/Conf
     static readonly open = (args: Command.ArgsOf<typeof ConfirmArgs>): Effect.Effect<boolean, never, Overlay> =>
         overlayCommand({
             spec: ({ title, ...a }: Command.ArgsOf<typeof ConfirmArgs>) => ({
-                kind: Kind.cases.Alert.make({ title, ...(a.body === undefined ? {} : { description: a.body }) }),
+                kind: Kind.cases.Alert.make({ title, ...(a.body !== undefined && { description: a.body }) }),
                 result: Confirm.success,
                 content: Confirm.#content,
                 props: a,

@@ -1,10 +1,10 @@
 """Image IO, storage/DWA headroom, layered TIFF documents, Linear Raw DNGs, multilayer EXRs, and Cryptomatte."""
 
-from collections import deque
 import itertools
 import pathlib
 
 from expression import NOTHING, Ok, option, Some
+from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
@@ -93,7 +93,7 @@ def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_
 
     untagged_cfg = PyOpenColorIO.Config()
     untagged_cfg.setVersion(2, 0)
-    deque((untagged_cfg.addColorSpace(PyOpenColorIO.ColorSpace(name=name)) for name in ("ByteSpace", "FloatSpace", "Fallback")), maxlen=0)
+    seq.iter(lambda name: untagged_cfg.addColorSpace(PyOpenColorIO.ColorSpace(name=name)))(("ByteSpace", "FloatSpace", "Fallback"))
     untagged_cfg.setRole("default_byte", "ByteSpace")
     untagged_cfg.setRole("default_float", "FloatSpace")
     rules = PyOpenColorIO.FileRules()

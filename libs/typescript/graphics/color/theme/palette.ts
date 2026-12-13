@@ -275,7 +275,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                                 const { $value, $extensions } = yield* Result.mapError(decodeToken(value), fail);
                                 const space = yield* Result.fromOption(Record.get(DTCG, $value.colorSpace), fail);
                                 const extension = yield* Result.mapError(decodeExtension(extensionKey === undefined ? undefined : $extensions?.[extensionKey]), fail);
-                                return Option.some(Swatch.make({ name, value: extension?.device ?? { _tag: 'Color', color: Color.of(space, $value.components, $value.alpha ?? 1) }, ...(extension?.kind === undefined ? {} : { kind: extension.kind }) }));
+                                return Option.some(Swatch.make({ name, value: extension?.device ?? { _tag: 'Color', color: Color.of(space, $value.components, $value.alpha ?? 1) }, ...(extension?.kind !== undefined && { kind: extension.kind }) }));
                             }),
                         ),
                         Match.when({ record: true, type: Predicate.isString }, () => Result.succeed(Option.none<Swatch>())),
@@ -289,7 +289,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
             const swatches = yield* Result.all(tokens.map(token));
             const decoded = yield* Result.all(groups.map((group) => Result.map(Result.all(leaves('', group.node, group.type).map(token)), (found) => ({ ...group, swatches: Array.getSomes(found) }))));
             return Palette.make({
-                ...(Predicate.isString(document['$description']) ? { name: document['$description'] } : {}),
+                ...(Predicate.isString(document['$description']) && { name: document['$description'] }),
                 swatches: Array.getSomes(swatches),
                 groups: decoded.filter((group) => group.type === undefined || group.type === 'color' || Array.isArrayNonEmpty(group.swatches)).map((group) => Group.make({ name: group.name, swatches: group.swatches })),
             });
@@ -350,8 +350,8 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                     name,
                     {
                         $type: 'color',
-                        $value: { colorSpace: exported.space.cssId, components: exported.coords.map((coord) => coord ?? 'none'), ...(exported.alpha === null || exported.alpha === 1 ? {} : { alpha: exported.alpha }), hex: exported.withAlpha(1).toHex() },
-                        ...(extensionKey === undefined ? {} : { $extensions: { [extensionKey]: { kind, ...device } } }),
+                        $value: { colorSpace: exported.space.cssId, components: exported.coords.map((coord) => coord ?? 'none'), ...(exported.alpha !== null && exported.alpha !== 1 && { alpha: exported.alpha }), hex: exported.withAlpha(1).toHex() },
+                        ...(extensionKey !== undefined && { $extensions: { [extensionKey]: { kind, ...device } } }),
                     },
                 ] as const;
             });
@@ -359,7 +359,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
             [[...this.swatches, ...this.groups], ...this.groups.map(Struct.get('swatches'))].map((scope) => scope.map(Struct.get('name'))),
             Array.every((names) => new Set(names.filter((name) => String.isNonEmpty(name) && !name.startsWith('$'))).size === names.length),
             () => ColorError.of({ _tag: 'Codec' }, this.name ?? 'dtcg'),
-        ).pipe(Result.map(() => Formatter.formatJson({ ...(this.name === undefined ? {} : { $description: this.name }), ...tokens(this.swatches), ...Record.fromIterableWith(this.groups, (group) => [group.name, { $type: 'color', ...tokens(group.swatches) }] as const) }, { space: indent })));
+        ).pipe(Result.map(() => Formatter.formatJson({ ...(this.name !== undefined && { $description: this.name }), ...tokens(this.swatches), ...Record.fromIterableWith(this.groups, (group) => [group.name, { $type: 'color', ...tokens(group.swatches) }] as const) }, { space: indent })));
     }
 }
 

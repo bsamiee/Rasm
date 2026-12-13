@@ -264,8 +264,8 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     formatHeaders(id: string, timestamp: DateTime.Utc, signatures: readonly { readonly label: string; readonly bytes: Uint8Array }[]) {
         const seconds = `${DateTime.toEpochSeconds(timestamp)}`;
         return Headers.fromInput({
-            ...(this.id === undefined ? {} : { [this.id.header]: id }),
-            ...(this.timestamp === undefined ? {} : Scheme.Timestamp.$match(this.timestamp, { Header: ({ name }) => ({ [name]: seconds }), Entry: () => ({}) })),
+            ...(this.id !== undefined && { [this.id.header]: id }),
+            ...(Scheme.Timestamp.$is('Header')(this.timestamp) && { [this.timestamp.name]: seconds }),
             [this.signatureHeader]: this.#grammar.write([
                 ...this.#entryStamp.pipe(
                     Option.map((label) => ({ label, value: seconds })),

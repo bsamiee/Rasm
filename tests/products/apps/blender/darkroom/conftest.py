@@ -108,75 +108,6 @@ def _configure_queue_dispatch(darkroom: SimpleNamespace, folder: Path, *, render
     return dispatcher.host, receipt, queue.dispatching.key
 
 
-def _build_scene_proof(scene: bpy.types.Scene, artifacts: Path) -> SimpleNamespace:
-    def animate() -> bpy.types.Object:
-        camera = scene.camera
-        assert camera is not None
-        optics = camera.data
-        assert isinstance(optics, bpy.types.Camera)
-        camera.location = (0.0, 0.0, 16.0)
-        camera.rotation_euler = (0.0, 0.0, 0.0)
-        optics.type = "ORTHO"
-        optics.ortho_scale = 64.0
-
-        def shot(frame: int, label: str, held: bpy.types.Object) -> None:
-            scene.timeline_markers.new(f"{label} {frame}", frame=frame).camera = held
-
-        def cut() -> bpy.types.Object:
-            held = camera.copy()
-            assert held is not None
-            scene.collection.objects.link(held)
-            return held
-
-        seq.iter(lambda frame: shot(frame, "First shot", camera))((2, 4))
-        seq.iter(lambda frame: shot(frame, "Shot", cut()))((8, 9))
-
-        bpy.ops.mesh.primitive_plane_add(size=5.0)
-        quad = bpy.context.object
-        assert quad is not None
-        mesh = quad.data
-        assert isinstance(mesh, bpy.types.Mesh)
-        material = bpy.data.materials.new("Temporal test emission")
-        tree = material.node_tree
-        assert tree is not None
-        tree.nodes.clear()
-        output = tree.nodes.new("ShaderNodeOutputMaterial")
-        emission = tree.nodes.new("ShaderNodeEmission")
-        tree.links.new(emission.outputs[0], output.inputs["Surface"])
-        color = emission.inputs["Color"]
-        assert isinstance(color, bpy.types.NodeSocketColor)
-        mesh.materials.append(material)
-
-        def keyframe(sample: tuple[int, tuple[int, int, float]]) -> None:
-            frame, (x, y, value) = sample
-            quad.location = (x - 31.5, y - 31.5, 0.0)
-            quad.keyframe_insert(data_path="location", frame=frame)
-            color.default_value = (value, value, value, 1.0)
-            color.keyframe_insert(data_path="default_value", frame=frame)
-
-        seq.iter(keyframe)(enumerate(_MOTION, start=1))
-        return quad
-
-    def verify_delivery(source: Path, temporal: Path) -> None:
-        composite_dir = artifacts / "composite"
-        assert {path.name for path in composite_dir.iterdir() if path.is_dir()} == {temporal.stem}
-        expected_sets = ((composite_dir, 4, tuple(_MOTION[frame - 1][2] for frame in _DELIVERY)), (composite_dir / temporal.stem, 5, (0.261875, 0.491875, 0.422975, 0.2456, 0.631875)))
-        deliveries = tuple((version, tuple(sorted(folder.glob("*.exr"))), values) for folder, version, values in expected_sets)
-        assert all(len(outputs) == len(_DELIVERY) for _, outputs, _ in deliveries), deliveries
-        assert all((artifacts / source.stem / f"v{version:03}").is_dir() for version, _, _ in deliveries)
-
-        def verify_frame(proof: tuple[int, Path, int, float]) -> None:
-            version, path, frame, expected = proof
-            x, y, _ = _MOTION[frame - 1]
-            actual = numpy.asarray(pixel_at(read_exr(path), x, y), dtype=numpy.float32)
-            wanted = numpy.asarray((2.0 * expected, 2.0 * expected, 2.0 * expected, 1.0), dtype=numpy.float32)
-            assert_pixels_close(actual, wanted, rtol=0.0, atol=0.004, artifacts=artifacts, label=f"v{version}-frame-{frame}")
-
-        seq.iter(verify_frame)((version, path, frame, value) for version, outputs, values in deliveries for path, frame, value in zip(outputs, _DELIVERY, values, strict=True))
-
-    return SimpleNamespace(delivery=_DELIVERY, animate=animate, verify_delivery=verify_delivery)
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
@@ -250,4 +181,71 @@ def sampler(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> Iterato
 @pytest.fixture
 def scene_proof(camera_scene: bpy.types.Scene, blender_artifacts: Path) -> SimpleNamespace:
     """Returns a `SceneProof` namespace bound to the active scene and per-test artifact folder."""
-    return _build_scene_proof(camera_scene, blender_artifacts)
+    scene, artifacts = camera_scene, blender_artifacts
+
+    def animate() -> bpy.types.Object:
+        camera = scene.camera
+        assert camera is not None
+        optics = camera.data
+        assert isinstance(optics, bpy.types.Camera)
+        camera.location = (0.0, 0.0, 16.0)
+        camera.rotation_euler = (0.0, 0.0, 0.0)
+        optics.type = "ORTHO"
+        optics.ortho_scale = 64.0
+
+        def shot(frame: int, label: str, held: bpy.types.Object) -> None:
+            scene.timeline_markers.new(f"{label} {frame}", frame=frame).camera = held
+
+        def cut() -> bpy.types.Object:
+            held = camera.copy()
+            assert held is not None
+            scene.collection.objects.link(held)
+            return held
+
+        seq.iter(lambda frame: shot(frame, "First shot", camera))((2, 4))
+        seq.iter(lambda frame: shot(frame, "Shot", cut()))((8, 9))
+
+        bpy.ops.mesh.primitive_plane_add(size=5.0)
+        quad = bpy.context.object
+        assert quad is not None
+        mesh = quad.data
+        assert isinstance(mesh, bpy.types.Mesh)
+        material = bpy.data.materials.new("Temporal test emission")
+        tree = material.node_tree
+        assert tree is not None
+        tree.nodes.clear()
+        output = tree.nodes.new("ShaderNodeOutputMaterial")
+        emission = tree.nodes.new("ShaderNodeEmission")
+        tree.links.new(emission.outputs[0], output.inputs["Surface"])
+        color = emission.inputs["Color"]
+        assert isinstance(color, bpy.types.NodeSocketColor)
+        mesh.materials.append(material)
+
+        def keyframe(sample: tuple[int, tuple[int, int, float]]) -> None:
+            frame, (x, y, value) = sample
+            quad.location = (x - 31.5, y - 31.5, 0.0)
+            quad.keyframe_insert(data_path="location", frame=frame)
+            color.default_value = (value, value, value, 1.0)
+            color.keyframe_insert(data_path="default_value", frame=frame)
+
+        seq.iter(keyframe)(enumerate(_MOTION, start=1))
+        return quad
+
+    def verify_delivery(source: Path, temporal: Path) -> None:
+        composite_dir = artifacts / "composite"
+        assert {path.name for path in composite_dir.iterdir() if path.is_dir()} == {temporal.stem}
+        expected_sets = ((composite_dir, 4, tuple(_MOTION[frame - 1][2] for frame in _DELIVERY)), (composite_dir / temporal.stem, 5, (0.261875, 0.491875, 0.422975, 0.2456, 0.631875)))
+        deliveries = tuple((version, tuple(sorted(folder.glob("*.exr"))), values) for folder, version, values in expected_sets)
+        assert all(len(outputs) == len(_DELIVERY) for _, outputs, _ in deliveries), deliveries
+        assert all((artifacts / source.stem / f"v{version:03}").is_dir() for version, _, _ in deliveries)
+
+        def verify_frame(proof: tuple[int, Path, int, float]) -> None:
+            version, path, frame, expected = proof
+            x, y, _ = _MOTION[frame - 1]
+            actual = numpy.asarray(pixel_at(read_exr(path), x, y), dtype=numpy.float32)
+            wanted = numpy.asarray((2.0 * expected, 2.0 * expected, 2.0 * expected, 1.0), dtype=numpy.float32)
+            assert_pixels_close(actual, wanted, rtol=0.0, atol=0.004, artifacts=artifacts, label=f"v{version}-frame-{frame}")
+
+        seq.iter(verify_frame)((version, path, frame, value) for version, outputs, values in deliveries for path, frame, value in zip(outputs, _DELIVERY, values, strict=True))
+
+    return SimpleNamespace(delivery=_DELIVERY, animate=animate, verify_delivery=verify_delivery)

@@ -29,21 +29,21 @@ def test_layer_stacks_reconciled(benchmark: BenchmarkFixture, darkroom: SimpleNa
     render, catalog = darkroom.render, darkroom.catalog
     effects = tuple(render.Entry(record=effect.record()) for effect in (catalog.exposure, catalog.primary, catalog.curves))
 
-    def stacked(trimmed: int, /) -> LayerStack:
-        return render.LayerStack(
-            layers=tuple(
-                render.StackLayer(key=f"layer_{index:02d}", name=f"Grade Layer {index:02d}", source=render.Adjustment(), effects=effects[: len(effects) - trimmed] if index == layers - 1 else effects)
-                for index in range(layers)
-            )
-        )
-
     service = settled(catalog.stacks.bound(darkroom.identity))
     tree = settled(service.made(camera_scene, bpy.context))
 
     def rebuilt(stack: LayerStack, /) -> None:
         settled(service.rebuilt(camera_scene, tree, stack, bpy.context))
 
-    before, after = stacked(0), stacked(removed)
+    before, after = (
+        render.LayerStack(
+            layers=tuple(
+                render.StackLayer(key=f"layer_{index:02d}", name=f"Grade Layer {index:02d}", source=render.Adjustment(), effects=effects[: len(effects) - trimmed] if index == layers - 1 else effects)
+                for index in range(layers)
+            )
+        )
+        for trimmed in (0, removed)
+    )
     rebuilt(before)
     rebuilt(after)
     expected = digest_node_tree(tree)

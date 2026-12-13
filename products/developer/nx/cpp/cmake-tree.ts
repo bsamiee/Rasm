@@ -148,7 +148,13 @@ const PortFiles = Schema.fromJsonString(Schema.Struct({ results: Schema.Record(S
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sourceFiles = (files: readonly SourceFile[], source: (path: string) => string) => Array.dedupe(files.filter(({ isGenerated }) => isGenerated !== true).map(({ path }) => source(path)));
+const sourceFiles = (files: readonly SourceFile[], source: (path: string) => string) =>
+    Array.dedupe(
+        files
+            .values()
+            .filter(({ isGenerated }) => isGenerated !== true)
+            .map(({ path }) => source(path)),
+    );
 
 const collectStrings = (value: unknown): readonly string[] =>
     Match.value(value).pipe(
@@ -367,7 +373,12 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                         root,
                                         files: sourceFiles([...sources, ...interfaceSources, ...declared], source),
                                         interfaceFiles: sourceFiles([...interfaceSources, ...publicSources, ...exported], source),
-                                        generatedArtifacts: Array.dedupe(generated.filter(({ isGenerated }) => isGenerated === true).map(({ path }) => source(path))).filter(NxWorkspace.isContained),
+                                        generatedArtifacts: Array.dedupe(
+                                            generated
+                                                .values()
+                                                .filter(({ isGenerated }) => isGenerated === true)
+                                                .map(({ path }) => source(path)),
+                                        ).filter(NxWorkspace.isContained),
                                         linkFiles: linkPaths.map(source),
                                         appRuntime: linkPaths.some((path) => APP_RUNTIME.test(path)),
                                         includePaths: compileGroups.flatMap(({ includes = [] }) => includes.map(({ path }) => source(path))),
@@ -477,7 +488,13 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                         const registries = Array.getSomes(yield* Effect.forEach(['vcpkg.json', 'vcpkg-configuration.json'], (file) => NxWorkspace.decodeOptionalFile(Registries, join(manifest, file)), { concurrency: 'unbounded' }));
                                         const declared = registries.flatMap((each) => [each.configuration, each['vcpkg-configuration'], each]).filter(Predicate.isNotUndefined);
                                         const overlay = Record.map(OVERLAYS, (name, key) =>
-                                            Array.dedupe([...[...Option.toArray(variable(name)).flatMap(String.split(';')), ...(env[name] ?? '').split(delimiter)].filter(String.isNonEmpty).map((at) => resolve(cwd, at)), ...declared.flatMap((held) => held[key] ?? []).map((at) => resolve(manifest, at))]),
+                                            Array.dedupe([
+                                                ...[...Option.toArray(variable(name)).flatMap(String.split(';')), ...(env[name] ?? '').split(delimiter)]
+                                                    .values()
+                                                    .filter(String.isNonEmpty)
+                                                    .map((at) => resolve(cwd, at)),
+                                                ...declared.flatMap((held) => (held[key] ?? []).map((at) => resolve(manifest, at))),
+                                            ]),
                                         );
                                         const active = Array.dedupe([triplet, ...Option.toArray(variable('VCPKG_HOST_TRIPLET'))]);
                                         const triplets = Array.getSomes(

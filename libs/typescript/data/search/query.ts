@@ -72,7 +72,12 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
 
     static readonly segments = (text: string, ranges: readonly (readonly [start: number, end: number])[]): readonly { readonly text: string; readonly matched: boolean }[] => {
         const bounds = { minimum: 0, maximum: text.length };
-        const cuts = mergeRanges(ranges.map(([start, end]) => [Number.clamp(start, bounds), Number.clamp(end, bounds)] as const).filter(([from, to]) => from < to)).flat();
+        const cuts = mergeRanges(
+            ranges
+                .values()
+                .map(([start, end]) => [Number.clamp(start, bounds), Number.clamp(end, bounds)] as const)
+                .filter(([from, to]) => from < to),
+        ).flat();
         return Array.window([0, ...cuts, text.length], 2).flatMap(([start, end], index) => (start < end ? [{ text: text.slice(start, end), matched: index % 2 === 1 }] : []));
     };
 
@@ -226,7 +231,7 @@ const stripDashes = (text: string): string => fold(text).replaceAll(LEADING_DASH
 
 const hasText = (field: { readonly owners: readonly { readonly entries: readonly { readonly lower: string }[] }[] }, owner: number, needle: string): boolean => Array.getUnsafe(field.owners, owner).entries.some(({ lower }) => lower.includes(needle));
 
-const mergeRanges = (spans: readonly (readonly [start: number, end: number])[]): readonly (readonly [start: number, end: number])[] =>
+const mergeRanges = (spans: Iterable<readonly [start: number, end: number]>): readonly (readonly [start: number, end: number])[] =>
     Chunk.toReadonlyArray(
         Array.reduce(Array.sort(spans, SPAN_ORDER), Chunk.empty<readonly [start: number, end: number]>(), (merged, [start, end]) =>
             merged.pipe(

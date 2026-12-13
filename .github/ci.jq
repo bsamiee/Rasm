@@ -4,25 +4,25 @@ import "products/developer/nx/cpp/package" as $cpp {search: "./.."};
 
 # --- [PROJECTS]
 
-def platform: {macOS: "darwin", Windows: "win32", Linux: "linux"}[$ENV.RUNNER_OS];
+def platform: $ARGS.named.platform // error("Missing Node platform");
 
-# Native generators inherit the platform of their project inputs. Consumers inherit it through the Nx graph.
-def generated_platforms:
+def supported: IN(platform; (.metadata.platforms // [platform])[]);
+
+# Follow dependencies back from targets that hash the selected SDK.
+def sdk_consumers:
     .nodes as $nodes
     | (reduce (.dependencies[][] | select($nodes[.target])) as $edge ({}; .[$edge.target] += [$edge.source])) as $users
-    | def consumers($name): {next: [$name], seen: {}}
-        | until(.next == []; .seen += INDEX(.next[]; .) | .next = [.next[] | $users[.][]?] - (.seen | keys))
-        | .seen[];
-    reduce ($nodes[].data | .name as $name | .targets.codegen.inputs[]? | objects | .projects | arrays[] | . as $input
-        | ($nodes[$input] | .data.metadata.platforms // (select(. == null) | [])) | arrays as $allowed
-        | consumers($name) | {name: ., $allowed}) as {$name, $allowed}
-        ({}; .[$name] = [(.[$name] // $allowed)[] | select(IN($allowed[]))]);
+    | {next: [$nodes[].data | select(any(.targets[]?.inputs[]?; . == "xcode")) | .name], seen: {}}
+    | until(.next == []; .seen += INDEX(.next[]; .) | .next = ([.next[] | $users[.][]?] | unique) - (.seen | keys))
+    | .seen;
 
-def qualified($lane):
-    (.metadata + {platforms: (.metadata.platforms // [null]), host: [.metadata.host], hosted: [.metadata.host != null]}) as $facts
+def qualified($lane; $sdk):
+    (.metadata + {host: [.metadata.host], hosted: [.metadata.host != null]}) as $facts
     | def matches: IN($facts[.key][]?; .value[]);
-    ($lane.require + {platforms: [platform, (select($lane.native | not) | null)]} + (($ENV.ENGINE | values | {engines: [.]}) // {})) as $require
-    | all($lane.reject // {} | to_entries[]; matches | not) and all($require | to_entries[]; matches);
+    ($lane.require + (($ENV.ENGINE | values | {engines: [.]}) // {})) as $require
+    | supported and ($sdk[.name] == null or ($ENV.XCODE_SDK_BUILD | length > 0))
+    and (($lane.native | not) or .metadata.platforms != null or $sdk[.name] != null)
+    and all($lane.reject // {} | to_entries[]; matches | not) and all($require | to_entries[]; matches);
 
 def family($family): .metadata.lineage | with_entries(select(.value | index($family)));
 
@@ -62,8 +62,8 @@ def runs($lane; $affected; $family):
     | .nodes as $nodes
     | (reduce ($affected[] | split(":")[:2] | join(":")) as $key ({}; .[$key] = true)) as $changed
     | def touched: select($changed["\(.name):\(.target)"]);
-    generated_platforms as $platforms
-    | [$nodes[].data | .name as $name | .metadata.platforms //= $platforms[$name] | select(.root != "." and qualified($lane))] as $eligible
+    sdk_consumers as $sdk
+    | [$nodes[].data | select(.root != "." and qualified($lane; $sdk))] as $eligible
     | [([($eligible | lane_tasks($nodes; $family; $targets; $configuration)),
             ($runtime[]? as $target | $eligible[] | select(.targets[$target] and (.root | startswith("tests/libs/rust/runtime/"))) | {name, $target})
             | touched] | batches),
@@ -98,7 +98,7 @@ def credentials: [$ENV.CREDENTIALS | fromjson | .[] | select(($ENV[.] // "") == 
 
 # --- [HOSTS]
 
-def hosted($host): .metadata.host == $host and IN(platform; (.metadata.platforms // [platform])[]);
+def hosted($host): .metadata.host == $host and supported;
 
 def host_projects:
     $ENV as {TEST_HOST: $host, CONFIGURATION: $configuration}

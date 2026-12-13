@@ -1,6 +1,5 @@
 """View layer passes: pass kinds, flags of the running build, requests, used layers, presets spread over them, and AOV and light group sync."""
 
-from collections import deque
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 import enum
@@ -10,7 +9,7 @@ from typing import Final, Self
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some, try_downcast
-from expression.collections import Block
+from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 
@@ -224,7 +223,7 @@ def layer_of(scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.ViewLayer]:
 def soloed(layer: bpy.types.ViewLayer) -> bool:
     """Turns `use` on for the given layer alone, answering whether any layer's `use` changed."""
     changed = tuple(held for scene in id_data(bpy.types.Scene, layer).to_list() for held in scene.view_layers if held.use != (held == layer))
-    deque((setattr(held, "use", held == layer) for held in changed), maxlen=0)
+    seq.iter(lambda held: setattr(held, "use", held == layer))(changed)
     return bool(changed)
 
 

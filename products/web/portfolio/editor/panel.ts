@@ -338,7 +338,12 @@ const Panel = Html.component({
             return $.model.uploads.some((candidate) => candidate.id === id && Option.isSome(EditorState.pendingAsset(candidate.status))) ? next.run(loadRecoveryCommand()) : next;
         },
         ClearedCompletedUploads: ($) => {
-            const doneIds = new Set($.model.uploads.filter(({ status }) => EditorState.UploadStatus.guards.Done(status)).map(Struct.get('id')));
+            const doneIds = new Set(
+                $.model.uploads
+                    .values()
+                    .filter(({ status }) => EditorState.UploadStatus.guards.Done(status))
+                    .map(Struct.get('id')),
+            );
             return $.evolve({ uploads: Array.filter(({ id }) => !doneIds.has(id)), selectedUploadId: (selected) => (selected !== null && doneIds.has(selected) ? null : selected) });
         },
         ReceivedUploadEvent: ($, { id, event }) =>
@@ -430,7 +435,7 @@ const Panel = Html.component({
                 title: 'Portfolio editor',
                 presentation: 'sheet',
                 surface: 'glass',
-                ...(model.busy === null ? {} : { refusal: ({ saving: 'Close once the draft saves', reloading: 'Close once the latest draft loads', deleting: 'Close once the file is deleted' } satisfies Record<NonNullable<EditorModel['busy']>, string>)[model.busy] }),
+                ...(model.busy !== null && { refusal: ({ saving: 'Close once the draft saves', reloading: 'Close once the latest draft loads', deleting: 'Close once the file is deleted' } satisfies Record<NonNullable<EditorModel['busy']>, string>)[model.busy] }),
                 ...EditorState.DraftLoad.match(model.document, {
                     Loading: () => ({ description: 'Loading draft…' }),
                     Failed: () => ({ description: 'Draft failed to load' }),

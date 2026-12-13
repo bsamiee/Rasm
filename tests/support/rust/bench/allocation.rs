@@ -1,5 +1,5 @@
 use core::alloc::{GlobalAlloc, Layout};
-use core::ptr;
+use core::ptr::{self, NonNull};
 use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::Ordering::Relaxed;
 use std::alloc::System;
@@ -96,26 +96,23 @@ impl<A> CountingAlloc<A> {
     fn shard(&self) -> &Shard { &self.shards[(thread::current_id().as_u64().get() % SHARDS.strict_cast::<u64>()).strict_cast::<usize>()] }
 
     fn allocated(&self, block: *mut u8, bytes: usize, previous: Option<usize>) -> *mut u8 {
-        match block.is_null() {
-            true => block,
-            false => {
-                let shard = self.shard();
-                shard.alloc_count.fetch_add(1, Relaxed);
-                shard.alloc_bytes.fetch_add(bytes, Relaxed);
-                previous.into_iter().for_each(|_| {
-                    shard.realloc_count.fetch_add(1, Relaxed);
-                });
-                let old = previous.unwrap_or(0);
-                match bytes.checked_sub(old) {
-                    Some(growth) => self.grew(growth),
-                    None => self.shrank(old - bytes),
+        NonNull::new(block).map_or(block, |region| {
+            let shard = self.shard();
+            shard.alloc_count.fetch_add(1, Relaxed);
+            shard.alloc_bytes.fetch_add(bytes, Relaxed);
+            previous.into_iter().for_each(|_| {
+                shard.realloc_count.fetch_add(1, Relaxed);
+            });
+            let old = previous.unwrap_or(0);
+            match bytes.checked_sub(old) {
+                Some(growth) => {
+                    self.peak.fetch_max(self.live.fetch_add(growth, Relaxed) + growth, Relaxed);
                 }
-                block
+                None => self.shrank(old - bytes),
             }
-        }
+            region.as_ptr()
+        })
     }
-
-    fn grew(&self, bytes: usize) { self.peak.fetch_max(self.live.fetch_add(bytes, Relaxed) + bytes, Relaxed); }
 
     fn shrank(&self, bytes: usize) { self.live.fetch_sub(bytes, Relaxed); }
 }
@@ -138,17 +135,14 @@ where A: GlobalAlloc
             Reallocation::InPlace => self.allocated(unsafe { self.inner.realloc(ptr, layout, new_size) }, new_size, Some(layout.size())),
             Reallocation::Moving => {
                 let block = unsafe { self.alloc(Layout::from_size_align_unchecked(new_size, layout.align())) };
-                match block.is_null() {
-                    true => block,
-                    false => {
-                        unsafe {
-                            ptr::copy_nonoverlapping(ptr, block, layout.size().min(new_size));
-                            self.dealloc(ptr, layout)
-                        };
-                        self.shard().realloc_count.fetch_add(1, Relaxed);
-                        block
-                    }
-                }
+                NonNull::new(block).map_or(block, |region| {
+                    unsafe {
+                        ptr::copy_nonoverlapping(ptr, region.as_ptr(), layout.size().min(new_size));
+                        self.dealloc(ptr, layout)
+                    };
+                    self.shard().realloc_count.fetch_add(1, Relaxed);
+                    region.as_ptr()
+                })
             }
         }
     }

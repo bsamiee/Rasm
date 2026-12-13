@@ -3,21 +3,24 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <span>
 #include <thread>
 
 #include "bench/interposer.h"
 
-#ifdef __APPLE__
+#ifdef _WIN32
+#include <memory>
+#else
 #include <pthread.h>
+
+#include <functional>
+#ifdef __APPLE__
 #include <sys/_pthread/_pthread_key_t.h>
 #include <sys/_pthread/_pthread_once_t.h>
-#else
-#include <memory>
 #endif
-#if !defined(__APPLE__) && !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
+#endif
+#if defined(_WIN32) && !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
 #include <malloc.h>
 
 #include <cstdlib>
@@ -71,7 +74,7 @@ private:
     std::atomic<std::int64_t> peak_live_bytes_{};
     std::uint64_t next_epoch_{};
     rasm_bench_allocation_counts baseline_{};
-#ifdef __APPLE__
+#ifndef _WIN32
     pthread_once_t key_once_ = PTHREAD_ONCE_INIT;
     pthread_key_t slot_key_{};
     std::atomic<bool> key_ready_{};
@@ -95,7 +98,7 @@ auto Ledger::claim(this Ledger& self [[clang::lifetimebound]]) noexcept -> std::
 
 auto Ledger::thread_slot(this Ledger& self [[clang::lifetimebound]]) noexcept -> Thread_slot& {
     Thread_slot& fallback = self.slots_.back();
-#ifdef __APPLE__
+#ifndef _WIN32
     auto* const held = self.key_ready_.load(std::memory_order_acquire) ? static_cast<Thread_slot*>(pthread_getspecific(self.slot_key_)) : &fallback;
     return held != nullptr
                ? std::ref(*held)
@@ -150,7 +153,7 @@ auto Ledger::totals() const noexcept -> rasm_bench_allocation_counts {
 
 auto Ledger::begin() noexcept -> void {
     stop();
-#ifdef __APPLE__
+#ifndef _WIN32
     pthread_once(&key_once_, [] static noexcept {
         process.key_ready_.store(pthread_key_create(&process.slot_key_, [](void* const slot) static noexcept { release(*static_cast<Thread_slot*>(slot)); }) == 0, std::memory_order_release);
     });
@@ -174,7 +177,7 @@ auto Ledger::end() noexcept -> rasm_bench_allocation_counts {
 
 }
 
-#if !defined(__APPLE__) && !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
+#if defined(_WIN32) && !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
 
 namespace {
 
@@ -183,21 +186,11 @@ namespace {
 auto allocate(std::size_t size, std::align_val_t alignment) noexcept -> void* {
     const std::size_t request = std::ranges::max(size, std::size_t{1U});
     const auto align = static_cast<std::size_t>(alignment);
-#ifdef _WIN32
     return align != 0U ? _aligned_malloc(request, align) : std::malloc(request);
-#else
-    void* block = nullptr;
-    return align != 0U ? (posix_memalign(&block, align, request) == 0 ? block : nullptr) : std::malloc(request);
-#endif
 }
 
 auto allocated_bytes(void* const block, std::align_val_t alignment) noexcept -> std::size_t {
-#ifdef _WIN32
     return alignment != std::align_val_t{} ? _aligned_msize(block, static_cast<std::size_t>(alignment), 0U) : _msize(block);
-#else
-    static_cast<void>(alignment);
-    return malloc_usable_size(block);
-#endif
 }
 
 template <auto Record>
@@ -224,11 +217,7 @@ auto new_block(std::size_t size, std::align_val_t alignment = {}) -> void* {
 
 auto delete_block(void* const pointer, std::align_val_t alignment = {}) noexcept -> void {
     track_block<rasm_bench_record_free>(pointer, alignment);
-#ifdef _WIN32
     alignment != std::align_val_t{} ? _aligned_free(pointer) : std::free(pointer);
-#else
-    std::free(pointer);
-#endif
 }
 
 }

@@ -19,7 +19,7 @@ const DoScriptEnvelope = {
                     try {
                         const held: Partial<Pick<InDesignDOMObject<unknown>, 'constructorName' | 'isValid' | 'toSpecifier'>> & { readonly name?: unknown } = value;
                         const specifier = typeof held.toSpecifier === 'function' ? held.toSpecifier() : undefined;
-                        return specifier === undefined || held.constructorName === undefined || held.isValid === undefined ? undefined : { type: held.constructorName, specifier, valid: held.isValid, ...(held.isValid && typeof held.name === 'string' ? { name: held.name } : {}) };
+                        return specifier === undefined || held.constructorName === undefined || held.isValid === undefined ? undefined : { type: held.constructorName, specifier, valid: held.isValid, ...(held.isValid && typeof held.name === 'string' && { name: held.name }) };
                     } catch {
                         return undefined;
                     }

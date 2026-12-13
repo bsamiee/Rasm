@@ -472,7 +472,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                                             sql`IF EXISTS (SELECT 1 FROM ${table} WHERE (${sql(definition.column.name)}::${sql.literal(wants.type)})::${sql.literal(now.type)} IS DISTINCT FROM ${sql(definition.column.name)}) THEN RAISE EXCEPTION 'ALTER COLUMN %.% TYPE % changes stored values', ${sql.literal([declared.name, definition.column.name, wants.type].map(Reconciliation.literal).join(', '))} USING ERRCODE = 'check_violation'; END IF`,
                                         ]),
                                     ),
-                                ...[changes].filter(Array.isReadonlyArrayNonEmpty).map((all) => sql`ALTER TABLE ${table} ${sql.csv(all)}`),
+                                ...(Array.isReadonlyArrayNonEmpty(changes) ? [sql`ALTER TABLE ${table} ${sql.csv(changes)}`] : []),
                                 ...tightened.map(({ column, name }) => sql`ALTER TABLE ${table} ADD CONSTRAINT ${sql(name)} NOT NULL ${sql(column)} NOT VALID`),
                                 ...missingChecks.map(({ name, definition }) => sql`ALTER TABLE ${table} ADD CONSTRAINT ${sql(name)} ${sql.literal(definition)} NOT VALID`),
                                 ...dependents.flatMap((row) => [sql`ALTER TABLE ${table} ADD COLUMN ${sql(row.name)} ${sql.literal(row.definition)}`, ...Option.toArray(row.comment).map((text) => formatComment(sql, { table, column: Option.some(row.name) }, Option.some(text)))]),

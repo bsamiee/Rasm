@@ -61,8 +61,8 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
             Match.when(Predicate.isError, (error) =>
                 ForeignError.of({
                     ...Record.map({ name: error.name, message: error.message }, (text: unknown) => (Predicate.isString(text) ? text : Formatter.format(text))),
-                    ...('recoverySuggestion' in error && Predicate.isString(error.recoverySuggestion) ? { recoverySuggestion: error.recoverySuggestion } : {}),
-                    ...('cause' in error ? { cause: error.cause } : {}),
+                    ...('recoverySuggestion' in error && Predicate.isString(error.recoverySuggestion) && { recoverySuggestion: error.recoverySuggestion }),
+                    ...('cause' in error && { cause: error.cause }),
                 }),
             ),
             Match.orElse((defect) => ForeignError.of({ name: 'Defect', message: Formatter.format(defect) })),

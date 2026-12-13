@@ -204,7 +204,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
     static readonly encodeEnv = Effect.fnUntraced(function* (provider: typeof Provider.Encoded, allowedEmails?: readonly string[]) {
         return {
             [variables.provider]: yield* decodeProvider(provider).pipe(Effect.flatMap(encodeProvider)),
-            ...(allowedEmails === undefined ? {} : { [variables.allowed]: yield* encodeEmails(allowedEmails) }),
+            ...(allowedEmails !== undefined && { [variables.allowed]: yield* encodeEmails(allowedEmails) }),
         };
     });
 }

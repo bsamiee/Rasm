@@ -1,6 +1,6 @@
 """Pytest plugin loaded inside Blender: extension fixtures, scene isolation, datablock leak detection, and UI event pumping."""
 
-from collections import Counter, deque
+from collections import Counter
 from collections.abc import Callable, Collection, Generator, Iterator, Mapping
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
@@ -17,6 +17,7 @@ from typing import Literal, Protocol
 
 import bpy
 from expression import Option, option, Some
+from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -162,19 +163,27 @@ class PreviewSampler:
         match alpha and contiguous.shape[2] >= 4:
             case True:
                 pass
-            case False:
+            case _:
                 return result
         result = result.copy()
         probe_tree = bpy.data.node_groups.new("Alpha Probe", "CompositorNodeTree")
         assert probe_tree is not None
         sockets = (probe_tree.interface.new_socket(name="Image", in_out=direction) for direction in ("INPUT", "OUTPUT"))
-        deque((settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome) for socket in sockets), maxlen=0)
+
+        def color(socket: bpy.types.NodeTreeInterfaceSocket, /) -> None:
+            settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome)
+
+        seq.iter(color)(sockets)
         src = probe_tree.nodes.new("NodeGroupInput")
         sep = probe_tree.nodes.new("CompositorNodeSeparateColor")
         comb = probe_tree.nodes.new("CompositorNodeCombineColor")
         dst = probe_tree.nodes.new("NodeGroupOutput")
         probe_tree.links.new(src.outputs["Image"], sep.inputs["Image"])
-        deque((probe_tree.links.new(sep.outputs["Alpha"], comb.inputs[channel]) for channel in ("Red", "Green", "Blue")), maxlen=0)
+
+        def channel_link(channel: str, /) -> None:
+            probe_tree.links.new(sep.outputs["Alpha"], comb.inputs[channel])
+
+        seq.iter(channel_link)(("Red", "Green", "Blue"))
         probe_tree.links.new(comb.outputs["Image"], dst.inputs["Image"])
         probe_entry = self.scene.compositor_effects.new(probe_tree.name)
         probe_entry.node_group = probe_tree
@@ -268,14 +277,6 @@ def _release_preview(preview: PreviewScene, identity: Identity, /) -> None:
     Some(tuple(block for block, _ in preview.scene.held(identity))).filter(bool).map(lambda held: bpy.data.batch_remove(ids=held))
 
 
-def _measured_renders(item: pytest.Item, renders: tuple[CyclesMetrics, ...], /) -> tuple[CyclesMetrics, ...]:
-    match getattr(item, "funcargs", {}).get("benchmark"):
-        case object(stats=object(iterations=int(iterations), stats=object(data=[_, *_] as rounds))):
-            return renders[-len(rounds) * iterations :]
-        case _:
-            return renders
-
-
 def _reset_scene() -> None:
     bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
     option.of_optional(bpy.context.scene).map(lambda scene: scene.frame_set(1))
@@ -350,7 +351,11 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
     report = yield
     match report:
         case pytest.TestReport(when="call") if renders := (*parse_cycles_log(report.capstderr), *parse_cycles_log(report.capstdout)):
-            item.config.stash[_RENDERS][item.nodeid] = _measured_renders(item, renders)
+            match getattr(item, "funcargs", {}).get("benchmark"):
+                case object(stats=object(iterations=int(iterations), stats=object(data=[_, *_] as rounds))):
+                    item.config.stash[_RENDERS][item.nodeid] = renders[-len(rounds) * iterations :]
+                case _:
+                    item.config.stash[_RENDERS][item.nodeid] = renders
         case _:
             pass
     return report

@@ -184,10 +184,10 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
                         Some((_, Some(Operator::Query), names)) if held.closed.is_none_or(|kind| kind == Operator::Reserved) && is_list(names) => Ok((String::new(), Some(names))),
                         Some((_, Some(Operator::Continuation), names)) if held.closed == Some(Operator::Query) && is_list(names) => Ok((String::new(), Some(names))),
                         Some((
-                            expression,
+                            unsupported,
                             None | Some(Operator::Reserved | Operator::Fragment | Operator::Label | Operator::Path | Operator::Parameter | Operator::Query | Operator::Continuation),
                             _,
-                        )) => Err(refuse(expression)),
+                        )) => Err(refuse(unsupported)),
                     }?;
                     let operator = parsed.and_then(|(_, operator, _)| operator);
                     let opened = (operator == Some(Operator::Query) || operator == Some(Operator::Continuation)).then_some(("", literal)).or_else(|| literal.split_once('?'));

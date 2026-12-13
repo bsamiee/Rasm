@@ -214,7 +214,7 @@ where A: Server
         router.clear_notifier();
         let listed = router.list_all();
         let previous = self.tools.swap(Some(Arc::new(router))).as_deref().map_or_default(ToolRouter::list_all);
-        drop((previous != listed).then(|| self.notifier.send(ToolListChangedNotification::default().into())));
+        (previous != listed).then(|| self.notify(ToolListChangedNotification::default()));
         Ok(())
     }
 
@@ -225,7 +225,7 @@ where A: Server
     pub fn prompts(&self, router: PromptRouter<A>) {
         let listed = router.list_all();
         let previous = self.prompts.swap(Some(Arc::new(router))).as_deref().map_or_default(PromptRouter::list_all);
-        drop((previous != listed).then(|| self.notifier.send(PromptListChangedNotification::default().into())));
+        (previous != listed).then(|| self.notify(PromptListChangedNotification::default()));
     }
 
     pub fn resources(&self, router: ResourceRouter<A>) -> Result<(), RouterError> {
@@ -247,9 +247,11 @@ where A: Server
         Ok(())
     }
 
-    pub fn notify_resource_list_changed(&self) { drop(self.notifier.send(ResourceListChangedNotification::default().into())); }
+    fn notify(&self, message: impl Into<ServerNotification>) { drop(self.notifier.send(message.into())); }
 
-    pub fn notify_resource_updated(&self, uri: String) { drop(self.notifier.send(ResourceUpdatedNotification::new(ResourceUpdatedNotificationParam::new(uri)).into())); }
+    pub fn notify_resource_list_changed(&self) { self.notify(ResourceListChangedNotification::default()); }
+
+    pub fn notify_resource_updated(&self, uri: String) { self.notify(ResourceUpdatedNotification::new(ResourceUpdatedNotificationParam::new(uri))); }
 
     #[must_use]
     pub fn tracker(&self) -> TaskTracker { self.tracker.clone() }
@@ -265,7 +267,7 @@ where A: Server
                 Arc::new(router)
             })
         });
-        drop(previous.is_some_and(|held| held.map.contains_key(tool) && held.has_route(tool) != enabled).then(|| self.notifier.send(ToolListChangedNotification::default().into())));
+        previous.is_some_and(|held| held.map.contains_key(tool) && held.has_route(tool) != enabled).then(|| self.notify(ToolListChangedNotification::default()));
     }
 }
 

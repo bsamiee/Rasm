@@ -94,7 +94,8 @@ def correlated(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -
 
 def _wrapped(logger: logging.Logger, method: str, event_dict: EventDict, /) -> tuple[tuple[EventDict], dict[str, dict[str, object]]]:
     """Hands an entry and the code location of its call to stdlib handlers in the form `ProcessorFormatter` reads, printing as its event through every other formatter."""
-    return ProcessorFormatter.wrap_for_formatter(logger, method, _Entry(event_dict, **_CALLSITE(logger, method, {})))
+    message = {"event": str(error)} if "event" not in event_dict and isinstance(error := event_dict.get("exc_info"), BaseException) else {}
+    return ProcessorFormatter.wrap_for_formatter(logger, method, _Entry(event_dict, **_CALLSITE(logger, method, {}), **message))
 
 
 def _recorded(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
@@ -218,7 +219,7 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
     def logged(level: int, value: BaseException | None, /) -> None:
         match value:
             case Exception() if key in _UNHANDLED and (not packages or any(str(frame.f_globals.get("__name__", "")).startswith(packages) for frame, _ in traceback.walk_tb(value.__traceback__))):
-                log.log(level, str(value), exc_info=value, **{OTEL_EVENT_NAME: type(value).__name__})
+                log.log(level, exc_info=value, **{OTEL_EVENT_NAME: type(value).__name__})
             case _:
                 pass
 

@@ -1,6 +1,5 @@
 """Ownership marks, data-block lifetimes, reuse, replacement, and import merging."""
 
-from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from enum import auto, Enum
@@ -9,6 +8,7 @@ from typing import Final, Self, TypedDict, Unpack
 
 import bpy
 from expression import Error, NOTHING, Nothing, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import idprop
 import msgspec
@@ -195,7 +195,7 @@ class _Merges:
             for block, mark in local
             if block in imported and block != (keeper := keepers[mark])
         )
-        deque((block.user_remap(keeper) for block, keeper in duplicates), maxlen=0)
+        seq.iter(lambda pair: pair[0].user_remap(pair[1]))(duplicates)
         return released(tuple(block for block, _ in duplicates)).map(lambda _: None)
 
 

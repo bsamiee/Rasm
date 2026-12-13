@@ -32,24 +32,6 @@ def _placements(run: Shaped, /) -> tuple[tuple[str, int, float, int, int], ...]:
     return tuple((placed.glyph, placed.cluster, placed.advance, placed.dx, placed.dy) for placed in run.placed)
 
 
-def _reference(data: bytes, /) -> Callable[[str], tuple[tuple[str, int, float, int, int], ...]]:
-    """Returns Persian shaping through uharfbuzz alone over one font, the oracle of `Binary.shaped`."""
-    font = Font(Face(data))
-
-    def shaped(text: str, /) -> tuple[tuple[str, int, float, int, int], ...]:
-        buffer = Buffer()
-        buffer.add_utf8(text.encode())
-        buffer.guess_segment_properties()
-        buffer.language = "fa"
-        shape(font, buffer, shapers=["ot"])
-        return tuple(
-            (font.glyph_to_string(info.codepoint), info.cluster, position.x_advance, position.x_offset, position.y_offset)
-            for info, position in zip(buffer.glyph_infos, buffer.glyph_positions, strict=True)
-        )
-
-    return shaped
-
-
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 # --- [TIMING]
@@ -66,7 +48,20 @@ def test_binary_shaped(benchmark: BenchmarkFixture, naskh: tuple[bytes, Corpus],
         return tuple(map(partial(supplied().shaped, language="fa"), texts))
 
     placements = tuple(map(_placements, benchmark(run)))
-    assert placements == tuple(map(_reference(data), texts))
+    font = Font(Face(data))
+
+    def shaped(text: str, /) -> tuple[tuple[str, int, float, int, int], ...]:
+        buffer = Buffer()
+        buffer.add_utf8(text.encode())
+        buffer.guess_segment_properties()
+        buffer.language = "fa"
+        shape(font, buffer, shapers=["ot"])
+        return tuple(
+            (font.glyph_to_string(info.codepoint), info.cluster, position.x_advance, position.x_offset, position.y_offset)
+            for info, position in zip(buffer.glyph_infos, buffer.glyph_positions, strict=True)
+        )
+
+    assert placements == tuple(map(shaped, texts))
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(placements)), **counted(run, calls=8), **traced(run), **allocated(run, calls=1)}
 
 

@@ -1,10 +1,10 @@
 """Unit tests and live Blender smoke tests for `rasm.blender_host`."""
 
-from collections import deque
 from pathlib import Path
 import tempfile
 from zipfile import ZipFile
 
+from expression.collections import seq
 import numpy
 import pytest
 
@@ -24,7 +24,11 @@ _PROBE_EXTENSION = Path(__file__).resolve().parent / "probe_extension"
 def _write_probe_zip(destination: Path, /) -> Path:
     with ZipFile(destination, "w") as packed:
         sources = sorted(path for path in _PROBE_EXTENSION.iterdir() if path.is_file() and path.suffix in {".py", ".toml"})
-        deque((packed.write(source, arcname=source.name) for source in sources), maxlen=0)
+
+        def write(source: Path, /) -> None:
+            packed.write(source, arcname=source.name)
+
+        seq.iter(write)(sources)
     return destination
 
 
@@ -138,7 +142,7 @@ def test_collect_profile_faults_catches_crashes_and_severe_logs_only(tmp_path: P
 
     (profile / "err.log").unlink()
     (profile / "blender.crash.txt").unlink()
-    assert collect_profile_faults(profile, artifacts) == ()
+    assert not collect_profile_faults(profile, artifacts)
 
 
 @pytest.mark.timeout(900)

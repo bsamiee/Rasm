@@ -1,6 +1,5 @@
 """LUT formats, node spacings and encoded lattices, and text and image LUT files."""
 
-from collections import deque
 from collections.abc import Iterable, Mapping
 from enum import IntEnum
 from itertools import starmap
@@ -10,6 +9,7 @@ import sys
 from typing import Annotated, Final, Self
 
 from expression import Error, NOTHING, Ok, Option, Some
+from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -217,7 +217,7 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
             entry = PyOpenColorIO.ColorSpace(name="source")
             target = PyOpenColorIO.ColorSpace(name="target", fromReference=source)
             shapers = [PyOpenColorIO.ColorSpace(name="shaper", fromReference=shaper) for shaper in lattice.spacing.shaper.to_list()]
-            deque(map(config.addColorSpace, (entry, target, *shapers)), maxlen=0)
+            seq.iter(config.addColorSpace)((entry, target, *shapers))
             return PyOpenColorIO.Baker(
                 config=config,
                 format=self.format.name,

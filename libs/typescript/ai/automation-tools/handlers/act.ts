@@ -145,7 +145,7 @@ const Act = {
                                                     { ...pressed, at: ref, ...Option.match(passed, { onNone: () => ({}), onSome: (from) => ({ from }) }) },
                                                     {
                                                         proving: Option.map(learned, (found) => ({ at: found, from: Option.getOrElse(passed, () => 'accessibility' as const) })),
-                                                        operation: implicit ? Option.map(InterfaceIndex.route(held, ref), (locator) => ({ _tag: pressed._tag, locator, ...(isValue(pressed.to) ? { to: pressed.to } : {}) })) : Option.none(),
+                                                        operation: implicit ? Option.map(InterfaceIndex.route(held, ref), (locator) => ({ _tag: pressed._tag, locator, ...(isValue(pressed.to) && { to: pressed.to }) })) : Option.none(),
                                                     },
                                                 ),
                                             ];
@@ -195,7 +195,7 @@ const Act = {
                                     ? Effect.asSome(server.act({ instance: live.instance, steps: Array.map(group, Struct.get('step')), ...policy, ...Option.match(source, { onNone: () => ({}), onSome: (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: Tools.frames } }) }) }))
                                     : Effect.succeedNone;
                                 const outcomes = Option.match(delivered, {
-                                    onNone: () => Option.toArray(drawn).map(Result.map((route) => Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) ? { route } : {}) }))),
+                                    onNone: () => Option.toArray(drawn).map(Result.map((route) => Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) && { route }) }))),
                                     onSome: Struct.get('outcomes'),
                                 });
                                 return {

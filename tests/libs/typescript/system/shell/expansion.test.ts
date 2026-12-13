@@ -113,7 +113,7 @@ const read = Effect.fnUntraced(function* (kind: Kind, source: string, at: { read
     const [shell, oracle, { probed }] = yield* Effect.all([Shell, Oracle, Dialects]);
     const started = yield* UndefinedOr.match(at.startup, { onUndefined: () => Effect.succeed({}), onDefined: (lines) => (kind === 'bash' ? Effect.map(oracle.written(lines), (file) => ({ BASH_ENV: file })) : Effect.map(oracle.zshenv(lines), (home) => ({ ZDOTDIR: home }))) });
     const environment = { ...started, ...at.environment };
-    const script = yield* shell.read(source, { dialect: yield* probed(kind === 'zsh -f' ? 'zsh' : kind, environment), operands: at.operands ?? [], ...(at.cwd === undefined ? {} : { cwd: at.cwd }) });
+    const script = yield* shell.read(source, { dialect: yield* probed(kind === 'zsh -f' ? 'zsh' : kind, environment), operands: at.operands ?? [], ...(at.cwd !== undefined && { cwd: at.cwd }) });
     const { records } = yield* oracle.run(kind === 'zsh -f' ? [script.dialect.binary, '-f', '-c', script.source, script.dialect.binary, ...(at.operands ?? [])] : script.argv(...(at.operands ?? [])), environment, at.cwd);
     return { script, records };
 }, Effect.scoped);

@@ -86,6 +86,6 @@ private:
     double previous_end_{};
 };
 
-auto record_gpu_context(id<MTLDevice> _Nonnull device) -> void;
+auto record_gpu_context() -> void;
 
 }

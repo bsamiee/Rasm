@@ -532,7 +532,7 @@ fn parameters_match(tcx: TyCtxt<'_>, locals: &mut HirIdMap<HirId>, left_id: Body
                     if left_start.len() == right_start.len() && left_end.len() == right_end.len() && left_middle.is_some() == right_middle.is_some() =>
                     pending.extend(iter::zip(left_start, right_start).chain(left_middle.zip(right_middle)).chain(iter::zip(left_end, right_end))),
                 _ => ControlFlow::Break(false)?,
-            };
+            }
             ControlFlow::Continue(())
         });
         compared.break_value() == Some(true)
@@ -605,11 +605,8 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
         Err(VarError::NotPresent | VarError::NotUnicode(_)) => None,
     };
     _ = session.env_depinfo.lock().insert((rust_version, written_version));
-    let msrv = written_version.and_then(|stated| {
-        let comparator = match stated.as_str().parse::<Comparator>() {
-            Ok(comparator) => Some(comparator),
-            Err(cargo_metadata::semver::Error { .. }) => None,
-        }?;
+    let msrv = written_version.filter(|stated| !stated.as_str().is_empty()).and_then(|stated| {
+        let comparator = stated.as_str().parse::<Comparator>().inspect_err(|error| _ = session.dcx().err(format!("could not read Cargo's declared Rust version `{stated}`: {error}"))).ok()?;
         Some(RustcVersion { major: comparator.major.try_into().ok()?, minor: comparator.minor.unwrap_or_default().try_into().ok()?, patch: comparator.patch.unwrap_or_default().try_into().ok()? })
     });
     let (format_args, renderings) = (FormatArgsStorage::default(), Renderings::default());

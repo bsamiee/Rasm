@@ -96,7 +96,7 @@ const Inspect = {
             Option.filter(Array.isArrayNonEmpty),
         );
         return {
-            ...(searched || Option.isSome(remembered) ? {} : { tree: Option.match(focus, { onNone: () => shown.tree, onSome: ({ element }) => ({ ...shown.tree, elements: [element] }) }) }),
+            ...(!searched && Option.isNone(remembered) && { tree: Option.match(focus, { onNone: () => shown.tree, onSome: ({ element }) => ({ ...shown.tree, elements: [element] }) }) }),
             ...Option.match(items, {
                 onNone: () => ({}),
                 onSome: (nodes) => ({
@@ -107,7 +107,7 @@ const Inspect = {
             }),
             ...Option.match(page, { onNone: () => ({}), onSome: (more) => ({ next: more }) }),
             ...Option.match(event, { onNone: () => ({}), onSome: (changed) => ({ event: changed }) }),
-            ...(Array.isReadonlyArrayEmpty(unread) ? {} : { unread }),
+            ...(Array.isReadonlyArrayNonEmpty(unread) && { unread }),
             ...Option.match(cursorTools, { onNone: () => ({}), onSome: (tools) => ({ cursorTools: tools }) }),
             ...(yield* Target.condition([live.instance])),
         } satisfies Tool.Success<typeof Tools.inspect>;

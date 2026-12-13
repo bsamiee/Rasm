@@ -1,6 +1,5 @@
 """Image format settings records, File Output node items with the names the host stores, and written file storage."""
 
-from collections import deque
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
@@ -9,6 +8,7 @@ from typing import ClassVar, Final, override, Self, TYPE_CHECKING
 
 import bpy
 from expression import Error, Ok, Option, option, try_downcast
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -228,14 +228,18 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
                         identifier = inputs[len(items) - 1].identifier
                     case identifier:
                         item = items[names[identifier]]
-                        bindings[identifier] != (key, wanted.name, item.name) and setattr(item, "name", wanted.name)
+                        match bindings[identifier]:
+                            case previous if previous != (key, wanted.name, item.name):
+                                item.name = wanted.name
+                            case _:
+                                pass
                 bound = {"request": wanted.name, "identifier": identifier, "name": item.name}
                 answers.append(assigned(item, self._members(wanted)))
                 return key, bound
 
             def committed() -> None:
                 removed = tuple(index for index, identifier in enumerate(inventory) if identifier not in names)
-                deque((items.remove(items[index]) for index in reversed(removed)), maxlen=0)
+                seq.iter(lambda index: items.remove(items[index]))(reversed(removed))
                 kept = dict(reconciled(key, wanted, retained) for (key, wanted), retained in zip(self.items.items(), matched))
                 desired = tuple(row["identifier"] for row in kept.values())
                 ordered_items(dict.fromkeys((*(identifier for identifier in inventory if identifier in names), *desired)), desired, items.move)

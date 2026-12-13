@@ -41,7 +41,7 @@ const Settings = {
                 Flag.map(String.split(',')),
                 Flag.withFallbackConfig(Config.Array(Schema.String, path)),
                 Flag.withDefault(Array.empty<string>()),
-                Flag.map((values: readonly string[]) => values.map(String.trim).filter(String.isNonEmpty)),
+                Flag.map((values: readonly string[]) => values.values().map(String.trim).filter(String.isNonEmpty).toArray()),
             ),
         'Comma-separated Host headers accepted beyond loopback and the bound address',
     ),

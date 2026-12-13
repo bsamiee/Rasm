@@ -1800,11 +1800,13 @@ dependencies = [
 
 [package.optional-dependencies]
 otlp-http = [
+    { name = "expression" },
     { name = "opentelemetry-exporter-otlp-common" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
 ]
 process = [
+    { name = "expression" },
     { name = "opentelemetry-distro" },
     { name = "opentelemetry-sdk" },
     { name = "portalocker" },
@@ -1813,6 +1815,7 @@ process = [
 [package.metadata]
 requires-dist = [
     { name = "concurrent-log-handler" },
+    { name = "expression", marker = "extra == 'export'", specifier = ">=6.0.1" },
     { name = "msgspec" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-configuration", marker = "extra == 'configuration'" },

@@ -1,6 +1,5 @@
 """Exceptions reaching the process hooks or leaving the scope of `telemetry.unhandled`: their records, the package filter, the hooks held before, and the hooks restored after."""
 
-from collections import deque
 from contextlib import ExitStack
 import functools
 import gc
@@ -8,6 +7,7 @@ import io
 import sys
 import threading
 
+from expression.collections import seq
 import msgspec
 import pytest
 from structlog.stdlib import BoundLogger
@@ -58,7 +58,11 @@ def test_process_hook_logs_eligible_exceptions_once(
     """The process hook records eligible exceptions once, filters packages and interrupts, and delegates every exception."""
     monkeypatch.setattr(sys, "excepthook", lambda kind, _value, _frames: held.append(kind))
     with ExitStack() as stack:
-        deque((stack.enter_context(unhandled(log, *packages)) for _ in range(depth)), maxlen=0)
+
+        def attach(_: int, /) -> None:
+            stack.enter_context(unhandled(log, *packages))
+
+        seq.iter(attach)(range(depth))
         caught = _raised(error)
         sys.excepthook(type(caught), caught, caught.__traceback__)
     assert [

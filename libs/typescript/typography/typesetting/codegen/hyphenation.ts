@@ -96,7 +96,7 @@ const main = Effect.gen(function* () {
                     ...Option.match(exceptions, { onNone: () => ({}), onSome: (text) => ({ exceptions: words(text).join(' ') }) }),
                     leftmin: left,
                     rightmin: right,
-                    ...(cased ? { locale: key } : {}),
+                    ...(cased && { locale: key }),
                 } satisfies PatternData,
             };
         }),

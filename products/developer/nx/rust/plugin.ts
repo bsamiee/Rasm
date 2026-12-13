@@ -204,9 +204,14 @@ const plugin = Plugin({
                         roots,
                         crates.flatMap(({ root, pathDependencies }) => pathDependencies.map((path) => [root, path] as const)),
                     );
-                    const released = new Set(graph.reach(crates.filter(Struct.get('installable')).map(Struct.get('root'))));
+                    const released = new Set(graph.reach(crates.values().filter(Struct.get('installable')).map(Struct.get('root'))));
                     const configs = nearest([...CONFIGS.settings, ...CONFIGS.toolchain], cwd);
-                    const rooted = (names: readonly string[]) => names.map((name) => posix.join(cwd, name)).filter((name) => found.has(name));
+                    const rooted = (names: readonly string[]) =>
+                        names
+                            .values()
+                            .map((name) => posix.join(cwd, name))
+                            .filter((name) => found.has(name))
+                            .toArray();
                     const nextest = rooted(CONFIGS.nextest);
                     const insta = Array.take(rooted(CONFIGS.insta), 1).map((at) => NxWorkspace.fileset(at));
                     const mutants = yield* Effect.forEach(rooted(CONFIGS.mutants), (at) => Effect.map(NxWorkspace.decodeFile(Mutants, at, { root: workspaceRoot, parse: Toml.parse }), ({ output }) => ({ input: NxWorkspace.fileset(at), output: Option.fromUndefinedOr(output) }))).pipe(Effect.map(Array.head));
@@ -424,7 +429,7 @@ const plugin = Plugin({
                                                                           mutants: {
                                                                               packages: {},
                                                                               commands: [{ args: Array.make('mutants', ...mutated.flatMap((held) => ['--package', held]), '--test-package', name, ...Option.match(folder, { onNone: Array.empty<string>, onSome: (at) => ['--output', at] })) }],
-                                                                              outputs: [
+                                                                              outputs: Option.liftPredicate(
                                                                                   relativize(
                                                                                       resolve(
                                                                                           directory,
@@ -432,9 +437,11 @@ const plugin = Plugin({
                                                                                           'mutants.out',
                                                                                       ),
                                                                                   ),
-                                                                              ]
-                                                                                  .filter(NxWorkspace.isContained)
-                                                                                  .map((at) => NxWorkspace.fileset(at)),
+                                                                                  NxWorkspace.isContained,
+                                                                              ).pipe(
+                                                                                  Option.map((at) => NxWorkspace.fileset(at)),
+                                                                                  Option.toArray,
+                                                                              ),
                                                                           },
                                                                       }),
                                                                   }),

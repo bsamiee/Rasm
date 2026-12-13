@@ -1,6 +1,5 @@
 """Active compositor entry editor beside the stock effect list: its commands and reset, grading wheels, curve and ramp editors, record fields no socket holds, scene settings, effect rows, and Viewer buttons, with the field commands."""
 
-from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import cached_property, partial
 from itertools import chain
@@ -10,7 +9,7 @@ from typing import Annotated
 from bl_ui.properties_compositor import SCENE_PT_compositor_effects
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
-from expression.collections import Block
+from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 import msgspec.inspect
@@ -309,9 +308,8 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         held = option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, holder)).filter(lambda _: bool(msgspec.structs.fields(row.record)))
         edits = tuple((entry, edit) for entry in held.to_list() for found in identity.reports.settled(row.read(identity, entry)).to_list() for edit in self.edited(row.interface, found.record))
 
-        def drawn(
-            entry: bpy.types.SceneCompositorEffect, key: Key, names: tuple[str, ...], command: Operator[FieldEdit], keywords: Keywords, seeded: Mapping[str, float | str], prior: tuple[str, ...]
-        ) -> None:
+        def drawn(row: tuple[tuple[bpy.types.SceneCompositorEffect, tuple[Key, tuple[str, ...], Operator[FieldEdit], Keywords, Mapping[str, float | str]]], tuple[str, ...]]) -> None:
+            (entry, (key, names, command, keywords, seeded)), prior = row
             match names[:-1]:
                 case (_, *_) as heading if heading != prior:
                     layout.label(text=" ".join(map(bpy.path.display_name, heading)))
@@ -324,7 +322,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             identity.reports.faulted(operator_button(values, identity, placement, {**keywords, "translate": False}))
 
         previous = chain(((),), (edit[1][:-1] for _, edit in edits))
-        deque((drawn(entry, *edit, prior) for (entry, edit), prior in zip(edits, previous)), maxlen=0)
+        seq.iter(drawn)(zip(edits, previous))
 
     @cached_property
     def headed(self) -> Mapping[Key, tuple[tuple[Command, Keywords], ...]]:
@@ -482,7 +480,7 @@ def node_editors(layout: bpy.types.UILayout, nodes: Iterable[bpy.types.Node], /)
     editable = (
         node for node in nodes if any(isinstance(prop, bpy.types.PointerProperty) and isinstance(prop.fixed_type, bpy.types.CurveMapping | bpy.types.ColorRamp) for prop in node.bl_rna.properties)
     )
-    deque(map(drawn, editable), maxlen=0)
+    seq.iter(drawn)(editable)
 
 
 def _reached(identity: Identity, key: Key, context: bpy.types.Context) -> Option[Struct]:

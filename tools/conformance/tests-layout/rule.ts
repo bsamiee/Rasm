@@ -27,7 +27,7 @@ const tomlViolations = (file: string, text: string, checks: readonly { readonly 
     Toml.parse(text).pipe(
         Result.match({
             onFailure: (cause) => [{ file, message: `does not parse as TOML, ${cause.message}` }],
-            onSuccess: (manifest) => checks.filter(({ valid }) => !valid(manifest)).map(({ message }) => ({ file, message })),
+            onSuccess: (manifest) => checks.flatMap(({ valid, message }) => (valid(manifest) ? [] : [{ file, message }])),
         }),
     );
 

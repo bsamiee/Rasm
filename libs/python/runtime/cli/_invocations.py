@@ -1,6 +1,5 @@
 """Invocations of a command-line tool: one command line run inside the process telemetry scope, its command supplied the tool's folders, and its result ending the process."""
 
-from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
@@ -11,6 +10,7 @@ from typing import NoReturn
 
 from cyclopts import App
 from expression import Error, Ok
+from expression.collections import seq
 from expression.extra.result import catch
 from opentelemetry import trace
 from opentelemetry.configuration import ConfigurationError
@@ -48,7 +48,7 @@ class Invocation:
         """Writes a command's result through `exited`, logs each fault with its fields, marks the span failed by the first, logs the one `INFO` entry of the run with its status, and exits with that status."""
         status = exited(result)
         faults = result.error if isinstance(result, Error) else ()
-        deque((self.log.error("Command refused", reason=fault.reason.name, subject=fault.subject, member=fault.member, cause=fault.cause) for fault in faults), maxlen=0)
+        seq.iter(lambda fault: self.log.error("Command refused", reason=fault.reason.name, subject=fault.subject, member=fault.member, cause=fault.cause))(faults)
         match faults:
             case (fault, *_):
                 self.span.set_status(Status(StatusCode.ERROR, fault.message))
@@ -107,7 +107,12 @@ def invoked(app: App, tokens: tuple[str, ...], settings: Settings, /) -> Generat
             case Error(error):
                 raise error
         warning = structlog.stdlib.get_logger(__name__).warning
-        deque((warning("Setting unrecognized", variable=f"{tool.upper()}_LOG_{name.upper()}", value=value, accepted=accepted) for name, value, accepted in unrecognized), maxlen=0)
+
+        def rejected(setting: tuple[str, str, str], /) -> None:
+            name, value, accepted = setting
+            warning("Setting unrecognized", variable=f"{tool.upper()}_LOG_{name.upper()}", value=value, accepted=accepted)
+
+        seq.iter(rejected)(unrecognized)
         span = stack.enter_context(trace.get_tracer(tool).start_as_current_span(" ".join((tool, *(token for token in tokens[:1] if token in app)))))
         yield Invocation(app=app, tokens=tokens, settings=settings, log=structlog.stdlib.get_logger(tool), reload=reload, span=span)
 

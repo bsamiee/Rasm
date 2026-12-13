@@ -1,6 +1,5 @@
 """Scene compositor entries as stack items: the enable flags an evaluation reads, entries created over a group at a stack index, moves to an index, the entries extension marks own, groups pinned at a stack end, and the scenes a render executes."""
 
-from collections import deque
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager, ExitStack, nullcontext
 from enum import auto, Enum, StrEnum
@@ -9,6 +8,7 @@ from typing import Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -138,7 +138,11 @@ def capturing(
             case None:
                 pass
         suffix = tuple(scene.compositor_effects)[at:] if stop else ()
-        deque((scope.callback(setattr, entry, Enabled.RENDER, entry.enable_for_render) for entry in suffix), maxlen=0)
+
+        def restore(entry: bpy.types.SceneCompositorEffect) -> None:
+            scope.callback(setattr, entry, Enabled.RENDER, entry.enable_for_render)
+
+        seq.iter(restore)(suffix)
 
         def placed(tree: bpy.types.NodeTree) -> Outcome[bpy.types.SceneCompositorEffect]:
             scope.callback(bpy.data.node_groups.remove, tree)

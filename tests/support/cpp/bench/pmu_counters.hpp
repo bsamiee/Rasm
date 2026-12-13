@@ -2,9 +2,13 @@
 
 #include <benchmark/state.h>
 
-#include <array>
+#ifdef __APPLE__
 #include <cstddef>
 #include <cstdint>
+#elifdef __linux__
+#include "bench/pmu_linux.h"
+#endif
+
 #include <optional>
 
 #include "bench/allocation_tracker.hpp"
@@ -33,11 +37,7 @@ struct Pmu_window {
     std::optional<std::uint64_t> footprint_max{0U};
     bool sample_failed{};
 };
-#elifdef __linux__
-struct Pmu_window {
-    std::array<int, 2> descriptors;
-};
-#else
+#elifndef __linux__
 struct Pmu_window {};
 #endif
 

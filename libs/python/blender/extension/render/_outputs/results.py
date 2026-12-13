@@ -1,8 +1,8 @@
 """Render products: completed frame files and their captured production facts, the compositor Viewer, intermediate renders, and finishing operations over written files."""
 
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager, ExitStack, nullcontext
+from contextlib import AbstractContextManager, contextmanager, ExitStack, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import partial, reduce
@@ -15,7 +15,7 @@ from typing import Final, Literal, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import Map
+from expression.collections import Map, seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -379,7 +379,7 @@ class _RenderOrigins:
         """Releases the loaded file's native facts and saved frames, retaining registered consumers."""
         self.requests.clear()
         self.pending.clear()
-        deque(map(ExitStack.close, tuple(self.files)), maxlen=0)
+        seq.iter(ExitStack.close)(tuple(self.files))
         return self
 
     @contextmanager
@@ -427,6 +427,8 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
                 return Ok(None)
         on_main = current_thread() is main_thread()
         match on_main or root_in(bpy.types.WindowManager, bpy.context).filter(lambda manager: manager.is_interface_locked).is_some():
+            case True:
+                pass
             case False:
                 service.pending[scene.session_uid] = msgspec.structs.replace(job, frame=Error(Fault.of(Reason.UNMET, scene, member="native interface lock for automatic render capture")))
                 return Ok(None)
@@ -526,7 +528,11 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
         return job.frame.bind(lambda frames: accumulated(map(retained, frames.to_list())).map(lambda _: None))
 
     def cancelled(scene: bpy.types.Scene) -> Outcome[None]:
-        scene.session_uid not in intermediates and service.pending.pop(scene.session_uid, None)
+        match scene.session_uid:
+            case key if key not in intermediates:
+                service.pending.pop(key, None)
+            case _:
+                pass
         return Ok(None)
 
     def consumed(completed: CompletedRender, prepared: tuple[Outcome[Consume], ...], scope: ExitStack) -> Outcome[Option[str]]:
@@ -543,7 +549,11 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
             (bpy.app.handlers.render_complete, completed),
             (bpy.app.handlers.render_cancel, cancelled),
         )
-        deque((lifetime.enter_context(Handler(handlers=handlers, body=body).held(identity)) for handlers, body in hooks), maxlen=0)
+
+        def acquire(hook: AbstractContextManager[Outcome[None]]) -> None:
+            lifetime.enter_context(hook)
+
+        seq.iter(acquire)(Handler(handlers=handlers, body=body).held(identity) for handlers, body in hooks)
         yield service
 
 
@@ -556,6 +566,8 @@ def intermediate(identity: Identity, scene: bpy.types.Scene) -> Generator[None]:
             case key if key not in held:
                 held.add(key)
                 stack.callback(held.remove, key)
+            case _:
+                pass
         yield
 
 
@@ -599,7 +611,11 @@ def source_image(file: Multilayer, config: PyOpenColorIO.Config, raw: RenderSour
 def _owners(file: Multilayer) -> dict[str, list[Layer]]:
     """Indexes every native Combined layer under its output owner."""
     owners: defaultdict[str, list[Layer]] = defaultdict(list)
-    deque((owners[owner].append(found) for found in file.layers for owner, _, kind in (found.name.rpartition("."),) if kind in {COMBINED, ""}), maxlen=0)
+
+    def known(pair: tuple[str, Layer]) -> None:
+        owners[pair[0]].append(pair[1])
+
+    seq.iter(known)((owner, found) for found in file.layers for owner, _, kind in (found.name.rpartition("."),) if kind in {COMBINED, ""})
     return owners
 
 

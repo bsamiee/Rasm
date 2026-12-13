@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from functools import cache, cached_property, partial
 from typing import Literal, override, Self
-lazy from collections import deque
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from graphlib import TopologicalSorter
 lazy from io import BytesIO
@@ -13,6 +12,7 @@ lazy from time import perf_counter
 
 import msgspec
 lazy from expression import Ok
+lazy from expression.collections import seq
 lazy from fontTools.misc.transform import Offset
 lazy from fontTools.ttLib import getTableClass, TTFont
 lazy from fontTools.ttLib.ttFont import GlyphOrder
@@ -279,8 +279,12 @@ class Binary[T: bytes | TTFont = bytes]:
 
     def timed(self, texts: Iterable[str], /) -> float:
         """Measures seconds one pass of real shaping over the texts takes."""
+
+        def shape_sample(text: str, /) -> None:
+            self.shaped(text)
+
         start = perf_counter()
-        deque(map(self.shaped, texts), maxlen=0)
+        seq.iter(shape_sample)(texts)
         return perf_counter() - start
 
     # --- [GEOMETRY]

@@ -256,47 +256,6 @@ def _copied[T: bpy.types.ID](identity: Identity, block: T, copies: ExitStack) ->
     return Ownership(kind=type(block), key="preview_route", saved=Saved.NEVER, single=False).made(identity, built, scope=Some(copies))
 
 
-def _routed[H: Holder](identity: Identity, holder: H, target: PreviewTarget, copies: ExitStack) -> Outcome[tuple[H, bpy.types.NodeSocket]]:
-    """Copies the holder and every group down the target's editor path for the copies' scope, exposing the target output on the copied holder's tree.
-
-    Args:
-        identity: Extension marking the copies.
-        holder: Tree holder nesting target node.
-        target: Route of copies.
-        copies: Scope removing the copies.
-
-    Returns:
-        Copied holder and the socket holding the target output.
-    """
-
-    def exposed(inner: bpy.types.NodeTree, source: bpy.types.NodeSocket) -> Outcome[str]:
-        return (
-            active_output(inner)
-            .bind(lambda output: socket_at(output.inputs, "__extend__"))
-            .bind(lambda extend: linked_sockets(inner, source, extend, handle_dynamic_sockets=True))
-            .map(lambda link: endpoints(link)[3].identifier)
-        )
-
-    def entered(node: bpy.types.Node) -> Outcome[bpy.types.NodeTree]:
-        group = group_tree(node).to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
-        return group.bind(lambda inner: _copied(identity, inner, copies)).bind(lambda inner: written(node, ("node_tree",), inner).map(lambda _: inner))
-
-    def outward(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeSocket]:
-        return reduce(
-            lambda held, name: held.bind(lambda state: _node(state[0], name).bind(lambda node: entered(node).map(lambda inner: (inner, ((node, inner), *state[1]))))),
-            target.editor.groups,
-            Ok((tree, ())),
-        ).bind(
-            lambda state: reduce(
-                lambda source, parent: source.bind(lambda socket: exposed(parent[1], socket).bind(lambda identifier: socket_at(parent[0].outputs, identifier))),
-                state[1],
-                _node(state[0], target.node).bind(lambda node: socket_at(node.outputs, target.socket)),
-            )
-        )
-
-    return _copied(identity, holder, copies).bind(lambda copy: tree_of(copy).bind(outward).map(lambda socket: (copy, socket)))
-
-
 # --- [RENDERING]
 
 
@@ -332,6 +291,34 @@ def rendered(identity: Identity, preview: PreviewScene, target: PreviewTarget, s
         material = SWATCH.created(identity, bpy.data.materials.new, "Swatch")
         return paired(found, material).bind(lambda parts: paired(graph(parts[0], aov), tree_of(parts[1])).bind(lambda pair: reconciled(*pair, identity)).map(lambda _: parts[1]))
 
+    def routed[H: Holder](holder: H, copies: ExitStack) -> Outcome[tuple[H, bpy.types.NodeSocket]]:
+        def exposed(inner: bpy.types.NodeTree, source: bpy.types.NodeSocket) -> Outcome[str]:
+            return (
+                active_output(inner)
+                .bind(lambda output: socket_at(output.inputs, "__extend__"))
+                .bind(lambda extend: linked_sockets(inner, source, extend, handle_dynamic_sockets=True))
+                .map(lambda link: endpoints(link)[3].identifier)
+            )
+
+        def entered(node: bpy.types.Node) -> Outcome[bpy.types.NodeTree]:
+            group = group_tree(node).to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
+            return group.bind(lambda inner: _copied(identity, inner, copies)).bind(lambda inner: written(node, ("node_tree",), inner).map(lambda _: inner))
+
+        def outward(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeSocket]:
+            return reduce(
+                lambda held, name: held.bind(lambda state: _node(state[0], name).bind(lambda node: entered(node).map(lambda inner: (inner, ((node, inner), *state[1]))))),
+                target.editor.groups,
+                Ok((tree, ())),
+            ).bind(
+                lambda state: reduce(
+                    lambda source, parent: source.bind(lambda socket: exposed(parent[1], socket).bind(lambda identifier: socket_at(parent[0].outputs, identifier))),
+                    state[1],
+                    _node(state[0], target.node).bind(lambda node: socket_at(node.outputs, target.socket)),
+                )
+            )
+
+        return _copied(identity, holder, copies).bind(lambda copy: tree_of(copy).bind(outward).map(lambda socket: (copy, socket)))
+
     def clayed(copies: ExitStack) -> Outcome[bpy.types.Object]:
         def material_set(group: bpy.types.NodeTree, upstream: bpy.types.NodeSocket, material: bpy.types.Material) -> Outcome[None]:
             def connected(output: bpy.types.NodeGroupOutput, node: bpy.types.Node) -> Outcome[None]:
@@ -363,7 +350,7 @@ def rendered(identity: Identity, preview: PreviewScene, target: PreviewTarget, s
             )
 
         clay = CLAY.created(identity, bpy.data.materials.new, "Clay").bind(lambda material: shaded(material, Clay(), identity))
-        return paired(editor.item.resolve(), editor.held().bind(lambda group: _routed(identity, group, target, copies)), clay).bind(lambda parts: prepared(*parts))
+        return paired(editor.item.resolve(), editor.held().bind(lambda group: routed(group, copies)), clay).bind(lambda parts: prepared(*parts))
 
     def sourced(scene: bpy.types.Scene) -> Outcome[Readback]:
         with intermediate(identity, scene), ExitStack() as copies:

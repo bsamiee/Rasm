@@ -109,7 +109,18 @@ def _chained[L: Single | Ligatures | Positions](
     def pack(state: tuple[Map[int, Single | Ligatures | Positions], Map[int, int]], entry: tuple[int, L], /) -> tuple[Map[int, Single | Ligatures | Positions], Map[int, int]]:
         slots, placed = state
         at, applied = entry
-        found = next(((index, merged) for index, held in slots.to_seq() if (merged := _packed(held, applied)) is not None), None)
+
+        def merge(held: Single | Ligatures | Positions, /) -> Single | Positions | None:
+            """Returns one nested lookup holding the changes of two of the same kind and flags that disagree on no glyph, `None` for any other pair."""
+            match (held.flags, held.mark_attachment, held.mark_filtering) == (applied.flags, applied.mark_attachment, applied.mark_filtering), held, applied:
+                case True, Single(mapping=one), Single(mapping=two) if all(one.get(glyph, change) == change for glyph, change in two.items()):
+                    return copy.replace(held, mapping=one | two)
+                case True, Positions(values=one), Positions(values=two) if all(one.get(glyph, change) == change for glyph, change in two.items()):
+                    return copy.replace(held, values=one | two)
+                case _:
+                    return None
+
+        found = next(((index, combined) for index, held in slots.to_seq() if (combined := merge(held)) is not None), None)
         slot, merged = (len(slots), applied) if found is None else found
         return slots.add(slot, merged), placed.add(at, slot)
 
@@ -135,17 +146,6 @@ def _chained[L: Single | Ligatures | Positions](
             for before, within, after in (([classes[held] for held in rule.backtrack], [classes[held] for held, _ in rule.input], [classes[held] for held in rule.lookahead]),)
         ),
     )
-
-
-def _packed(held: Single | Ligatures | Positions, applied: Single | Ligatures | Positions, /) -> Single | Positions | None:
-    """Returns one nested lookup holding the changes of two of the same kind and flags that disagree on no glyph, `None` for any other pair."""
-    match (held.flags, held.mark_attachment, held.mark_filtering) == (applied.flags, applied.mark_attachment, applied.mark_filtering), held, applied:
-        case True, Single(mapping=one), Single(mapping=two) if all(one.get(glyph, change) == change for glyph, change in two.items()):
-            return copy.replace(held, mapping=one | two)
-        case True, Positions(values=one), Positions(values=two) if all(one.get(glyph, change) == change for glyph, change in two.items()):
-            return copy.replace(held, values=one | two)
-        case _:
-            return None
 
 
 def _statements(source: Source, kinds: tuple[type[Lookups], ...], systems: Collection[tuple[str, str]], inherited: Mapping[str, Iterable[ast.LookupReferenceStatement]], /) -> Iterator[ast.Statement]:

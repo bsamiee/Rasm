@@ -11,7 +11,7 @@ from typing import ClassVar, Final, Self
 
 import bmesh
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_downcast
 from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
@@ -520,6 +520,8 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                     aov = aovs.add()
                     release.callback(aovs.remove, aov)
                     aov.name, aov.type = name, "VALUE"
+                case Nothing():
+                    pass
             return (
                 stored()
                 .bind(lambda output: declared(scene, value, output, paths=paths))

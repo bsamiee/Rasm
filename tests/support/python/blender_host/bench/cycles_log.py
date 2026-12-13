@@ -35,10 +35,6 @@ def _parse_number(raw: str, /) -> float:
     return float(raw.replace(",", ""))
 
 
-def _first_ns(text: str, /, *patterns: re.Pattern[str]) -> int | None:
-    return next((round(_parse_number(hit.group(1)) * 1e9) for pattern in patterns if (hit := pattern.search(text))), None)
-
-
 def parse_cycles_log(log_text: str, /) -> tuple[CyclesMetrics, ...]:
     """Extracts each completed render's non-overlapping metrics in order, including Cycles 5.4's raw-byte memory and scheduler summary."""
     anchors = tuple(_NO_SYNC.finditer(log_text))
@@ -54,7 +50,7 @@ def parse_cycles_log(log_text: str, /) -> tuple[CyclesMetrics, ...]:
     def _render(block: str, no_sync: str, /) -> CyclesMetrics:
         return CyclesMetrics(
             render_ns=round(_parse_number(no_sync) * 1e9),
-            render_sample_ns=_first_ns(block, _AVG_SAMPLE, _PATH_TRACING_AVERAGE),
+            render_sample_ns=next((round(_parse_number(hit.group(1)) * 1e9) for pattern in (_AVG_SAMPLE, _PATH_TRACING_AVERAGE) if (hit := pattern.search(block))), None),
             render_peak_bytes=max((round(_parse_number(hit.group(1)) * _PEAK_UNITS[hit.group(2)]) for hit in _PEAK.finditer(block)), default=None),
         )
 

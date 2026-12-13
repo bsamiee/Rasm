@@ -26,28 +26,8 @@ _LAYERS = (pytest.param(1, id="layers=1"), pytest.param(32, id="layers=32"))
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _document(layers: int, /) -> Document:
-    base = numpy.clip(synthetic_hdr_grid(1080, 1920, channels=3, seed=42) * 255.0, 0.0, 255.0).astype(numpy.uint8)
-    alpha, mask = numpy.full(base.shape[:2], 255, dtype=numpy.uint8), numpy.full(base.shape[:2], 192, dtype=numpy.uint8)
-    graded = tuple(PixelLayer(name=f"Grade {index}", color=base // 2, alpha=alpha, mask=Some(mask), opacity=0.75) for index in range(layers - 1))
-    return Document(
-        layers=(PixelLayer(name="Base", color=base, alpha=alpha), *((LayerGroup(name="Grades", layers=graded),) if graded else ())),
-        composite=numpy.concatenate((base, alpha[..., None]), axis=-1),
-        colorspace="sRGB - Display",
-        density=72.0 / 0.0254,
-    )
-
-
 def _written(document: Document, path: Path, config: PyOpenColorIO.Config, /) -> Path:
     return settled(document.written(path, config))
-
-
-def _read(path: Path, /) -> tuple[NDArray[numpy.uint8], tuple[str, ...]]:
-    with tifffile.TiffFile(path) as tif:
-        page = tif.pages[0]
-        assert isinstance(page, tifffile.TiffPage)
-        layers = psdtags.TiffImageSourceData.frombytes(page.tags["ImageSourceData"].value).layers.layers
-        return page.asarray(), tuple(next(item.value for item in layer.info if isinstance(item, psdtags.PsdString)) for layer in layers)
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
@@ -56,9 +36,22 @@ def _read(path: Path, /) -> tuple[NDArray[numpy.uint8], tuple[str, ...]]:
 @pytest.mark.parametrize("layers", _LAYERS)
 def test_document_written(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, tmp_path: Path, layers: int) -> None:
     """Measures one layered document written as TIFF with its Photoshop layer data, read back by tifffile and psdtags with every layer in stack order."""
-    document = _document(layers)
+    base = numpy.clip(synthetic_hdr_grid(1080, 1920, channels=3, seed=42) * 255.0, 0.0, 255.0).astype(numpy.uint8)
+    alpha, mask = numpy.full(base.shape[:2], 255, dtype=numpy.uint8), numpy.full(base.shape[:2], 192, dtype=numpy.uint8)
+    graded = tuple(PixelLayer(name=f"Grade {index}", color=base // 2, alpha=alpha, mask=Some(mask), opacity=0.75) for index in range(layers - 1))
+    document = Document(
+        layers=(PixelLayer(name="Base", color=base, alpha=alpha), *((LayerGroup(name="Grades", layers=graded),) if graded else ())),
+        composite=numpy.concatenate((base, alpha[..., None]), axis=-1),
+        colorspace="sRGB - Display",
+        density=72.0 / 0.0254,
+    )
     run: Callable[[], Path] = partial(_written, document, tmp_path / "layered.tif", ocio_config)
-    composite, names = _read(benchmark(run))
+    with tifffile.TiffFile(benchmark(run)) as tif:
+        page = tif.pages[0]
+        assert isinstance(page, tifffile.TiffPage)
+        source_layers = psdtags.TiffImageSourceData.frombytes(page.tags["ImageSourceData"].value).layers.layers
+        composite = page.asarray()
+        names = tuple(next(item.value for item in layer.info if isinstance(item, psdtags.PsdString)) for layer in source_layers)
     numpy.testing.assert_array_equal(composite, document.composite)
     assert names == ("Base", *(("</Layer group>", *(f"Grade {index}" for index in range(layers - 1)), "Grades") if layers > 1 else ()))
     benchmark.extra_info |= {"digest": digest_array(composite), **written(run, calls=4), **counted(run, calls=4)}

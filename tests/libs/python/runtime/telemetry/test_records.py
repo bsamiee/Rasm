@@ -1,6 +1,5 @@
 """JSON lines the library handler writes for stdlib records and structlog entries, the bound loggers writing them, child output relayed as records, and the level names of the log settings."""
 
-from collections import deque
 from collections.abc import Callable
 from contextlib import closing, ExitStack
 from functools import partial, reduce
@@ -11,6 +10,7 @@ import os
 from pathlib import Path
 
 from expression import Error, Ok
+from expression.collections import seq
 from expression.extra.result import catch
 from hypothesis import given, strategies
 import msgspec
@@ -157,7 +157,11 @@ def test_a_path_sink_creates_its_folder_and_rotates_past_its_size(tmp_path: Path
     log = tmp_path / "logs" / "nested" / "suite.log"
     handler = rasm.telemetry.LogSettings(size=400, files=2, gzip=True).handler(log, service="suite", version="1.2.3")
     with closing(handler):
-        deque((handler.handle(logging.makeLogRecord({"msg": f"frame {frame}", "levelno": logging.INFO, "name": "suite"})) for frame in range(12)), maxlen=0)
+
+        def log_frame(frame: int, /) -> None:
+            handler.handle(logging.makeLogRecord({"msg": f"frame {frame}", "levelno": logging.INFO, "name": "suite"}))
+
+        seq.iter(log_frame)(range(12))
     rotated = sorted(path.name for path in log.parent.iterdir() if path.name.startswith("suite.log."))
     assert len(rotated) == 2
     assert all(name.endswith(".gz") for name in rotated)

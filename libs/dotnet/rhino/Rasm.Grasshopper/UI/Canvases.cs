@@ -137,8 +137,8 @@ public static class Canvases {
                 () => {
                     (T value, Option<IO<Unit>> withdraw) = last.Value;
                     (from remove in withdraw
-                     select assistant.Same(value, current) ? remove : (assign(current) >> remove).As())
-                        .Iter(restore => Session.Run(restore, unit));
+                     select assistant.Same(value, current) ? remove : assign(current) >> remove)
+                        .Iter(static restore => Session.Run(restore, unit));
                 });
 
             IO<IResult> Apply(Result<T> parsed) {

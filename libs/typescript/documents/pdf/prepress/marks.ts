@@ -85,7 +85,7 @@ const Marks = {
                         Record.toEntries<string, unknown>({
                             ...Option.match(derived, { onNone: () => ({}), onSome: (fitted) => Record.map(Struct.pick(fitted, ['TrimBox', 'BleedBox']), (bounds) => Document.box.set(bounds)) }),
                             Contents: [document.addStream('q\n', {}), ...PdfObject.items(contents).filter((stream) => stream.isStream()), document.addStream(`\nQ\nq ${origin} cm\n${operators}\nQ\n`, {})],
-                            ...(registration && resources.get('ColorSpace', 'CSReg').isNull() ? { Resources: { ...Record.fromEntries(PdfObject.entries(resources)), ColorSpace: { ...Record.fromEntries(PdfObject.entries(resources.get('ColorSpace'))), ...REGISTRATION } } } : {}),
+                            ...(registration && resources.get('ColorSpace', 'CSReg').isNull() && { Resources: { ...Record.fromEntries(PdfObject.entries(resources)), ColorSpace: { ...Record.fromEntries(PdfObject.entries(resources.get('ColorSpace'))), ...REGISTRATION } } }),
                         }).forEach(([key, value]) => {
                             object.put(key, value);
                         });

@@ -34,11 +34,14 @@ class Endpoint(msgspec.Struct, frozen=True, kw_only=True):
         match catch(httpx2.URL, exception=httpx2.InvalidURL)(self.url):
             case Error(error):
                 raise ValueError(self.url) from error
-            case Ok(address) if address.scheme not in {"http", "https"} or not address.host:
-                raise ValueError(self.url)
-        match min(self.timeout, self.deadline):
-            case duration if duration <= datetime.timedelta():
-                raise ValueError(self.timeout, self.deadline)
+            case Ok(address):
+                match address.scheme in {"http", "https"} and bool(address.host), min(self.timeout, self.deadline) > datetime.timedelta():
+                    case False, _:
+                        raise ValueError(self.url)
+                    case True, False:
+                        raise ValueError(self.timeout, self.deadline)
+                    case True, True:
+                        pass
 
 
 class Listener(msgspec.Struct, frozen=True, kw_only=True):

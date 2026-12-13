@@ -46,7 +46,6 @@ const Reply = Schema.Struct({
 const plugin = Plugin({
     module: import.meta.url,
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
-    technology: 'vitest',
     options: Options,
     nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, nxExecutor, targetName, isProject, input, readJson, relativize, resolveOutput, glob, platformInput, readDeclaredTargets }) {
         const [{ buildPackageJsonPatterns, findProjectForPath }, { evaluate }] = yield* Effect.all([Effect.promise(() => import('@nx/devkit/internal')), Effect.promise(() => import('@rasm/nx/evaluate'))], { concurrency: 'unbounded' });
@@ -82,7 +81,7 @@ const plugin = Plugin({
                               const grouped = Array.groupBy(projects, Struct.get('root'));
                               const codegen = targetName('codegen');
                               const providerFile = ({ benchmark }: (typeof projects)[number]) => Array.fromNullishOr(benchmark.provider).map(relativize).filter(NxWorkspace.isContained);
-                              const providerImports = new Map(Array.dedupe(projects.flatMap(providerFile)).map((file) => [file, NxWorkspace.imports({ workspaceRoot, file }).static.workspace]));
+                              const providerImports = new Map(Array.dedupe(projects.flatMap(providerFile)).map((provider) => [provider, NxWorkspace.imports({ workspaceRoot, file: provider }).static.workspace]));
                               const triggers = suite.triggers.map((trigger) => (isAbsolute(trigger) ? relativize(trigger) : normalizePath(trigger))).filter(NxWorkspace.isContained);
                               const roots = new Map(Array.difference(Record.keys(grouped), NxWorkspace.ancestors(file)).map((root) => [root, root]));
                               const patterns = (project: string, home: string, config: typeof FilePatterns.Type) => {
@@ -174,8 +173,8 @@ const plugin = Plugin({
                                   const benchmarkProviders = Array.dedupe(group.flatMap(providerFile));
                                   const providerCodegen = Array.dedupe(
                                       benchmarkProviders
-                                          .flatMap((file) => providerImports.get(file) ?? [])
-                                          .filter(({ root }) => codegen in readDeclaredTargets(root))
+                                          .flatMap((provider) => providerImports.get(provider) ?? [])
+                                          .filter(({ root: dependency }) => codegen in readDeclaredTargets(dependency))
                                           .map(Struct.get('name')),
                                   );
                                   const benchmarking = benched.length > 0 || Option.isSome(benchExecutor) || tags.some((tag) => tag === 'bench:host' || tag === 'bench:headless');
@@ -220,13 +219,22 @@ const plugin = Plugin({
                                   return {
                                       root,
                                       node: {
-                                          ...(providers.length > 0 && { metadata: { technologies: Array.dedupe(['vitest', ...providers]) } }),
+                                          metadata: { technologies: Array.dedupe(['vitest', ...providers]) },
                                           ...(benched.length > 0 && { tags: [host !== undefined || tags.includes('bench:host') ? 'bench:host' : 'bench:headless'] }),
-                                          targets: rows.filter(Struct.get('inferred')).map(({ verb, command, merge, inputs, target }) => ({
-                                              verb,
-                                              merge,
-                                              target: { ...target, dependsOn: [...configInput.dependsOn, ...(target.dependsOn ?? [])], inputs: Array.dedupe(inputs), metadata: { help: Plugin.help(`${exec()} vitest ${command} --help`, '--reporter', 'verbose') } },
-                                          })),
+                                          targets: rows
+                                              .values()
+                                              .filter(Struct.get('inferred'))
+                                              .map(({ verb, command, merge, inputs, target }) => ({
+                                                  verb,
+                                                  merge,
+                                                  target: {
+                                                      ...target,
+                                                      dependsOn: [...configInput.dependsOn, ...(target.dependsOn ?? [])],
+                                                      inputs: Array.dedupe(inputs),
+                                                      metadata: { technologies: ['vitest'], help: Plugin.help(`${exec()} vitest ${command} --help`, '--reporter', 'verbose') },
+                                                  },
+                                              }))
+                                              .toArray(),
                                       },
                                       tsconfigs: configInput.tsconfigs,
                                   };

@@ -268,12 +268,12 @@ const limits = (scope: Scope, base: Element, scripts: Record<keyof typeof SIDES,
     const loose = Record.map(
         scripts,
         Option.map(({ element, accent }) => {
-            const again = (stretch: Option.Option<Stretch>) => lay(element, deeper(scope, 1, { form: 'postfix', stretch, ...(accent ? { size: scope.size } : {}) }));
+            const again = (stretch: Option.Option<Stretch>) => lay(element, deeper(scope, 1, { form: 'postfix', stretch, ...(accent && { size: scope.size }) }));
             return { accent, again, laid: again(Option.none()) };
         }),
     );
     const candidates = [...(Option.isSome(scope.stretch) ? [] : [first]), ...Array.getSomes(Record.values(loose)).map(Struct.get('laid'))];
-    const target = Option.some<Stretch>({ axis: 'horizontal', size: largest(candidates.filter((laid) => !stretchable(laid, 'horizontal')).map(Struct.get('width'))) });
+    const target = Option.some<Stretch>({ axis: 'horizontal', size: largest(candidates.flatMap((laid) => (stretchable(laid, 'horizontal') ? [] : [laid.width]))) });
     const body = Option.isNone(scope.stretch) && stretchable(first, 'horizontal') ? nucleus(target) : first;
     const italic = Option.exists(body.operator, Struct.get('largeop')) ? body.italic : 0;
     const kind = Option.flatMap(body.operator, limitKind);
@@ -457,10 +457,10 @@ const lay = (element: Element, scope: Scope): Laid =>
                         const total = Number.sumAll(spanned);
                         return held.map((width, index) => (shared(index) ? width + Math.max(0, cell.width - total) * (total > 0 ? width / total : 1 / spanned.length) : width));
                     },
-                    globalThis.Array.from({ length: largest(cells.map(({ column, columns }) => column + columns)) }, (_, index) => largest((starts.get(index) ?? []).filter(({ columns }) => columns === 1).map(Struct.get('width')))),
+                    globalThis.Array.from({ length: largest(cells.map(({ column, columns }) => column + columns)) }, (_, index) => largest((starts.get(index) ?? []).flatMap(({ columns, width }) => (columns === 1 ? [width] : [])))),
                 );
             const enclosed = (nested: (typeof cells)[number], around: (typeof cells)[number]) => nested.line >= around.line && nested.until <= around.until;
-            const measured = grid.map((placed) => ({ baseline: largest(placed.map(Struct.get('ascent'))), descent: largest(placed.filter(({ lines }) => lines === 1).map(Struct.get('descent'))), spanning: placed.some(({ lines }) => lines > 1) }));
+            const measured = grid.map((placed) => ({ baseline: largest(placed.map(Struct.get('ascent'))), descent: largest(placed.flatMap(({ lines, descent }) => (lines === 1 ? [descent] : []))), spanning: placed.some(({ lines }) => lines > 1) }));
             const heights = cells
                 .filter(({ lines }) => lines > 1)
                 .toSorted(Order.combineAll([Order.make((self, that) => Order.Boolean(enclosed(that, self), enclosed(self, that))), Order.mapInput(Order.Number, Struct.get('line')), Order.mapInput(Order.flip(Order.Number), ({ ascent, descent }) => ascent + descent)]))
@@ -468,9 +468,16 @@ const lay = (element: Element, scope: Scope): Laid =>
                     (held, cell) => {
                         const indices = Array.range(cell.line, cell.until - 1);
                         const weights = new Map(
-                            Array.findFirst([indices.filter((index) => index !== cell.line && Array.getUnsafe(measured, index).spanning).map((index) => [index, 1] as const), indices.map((index) => [index, Array.getUnsafe(held, index)] as const).filter(([, height]) => height > 0)], Array.isArrayNonEmpty).pipe(
-                                Option.getOrElse(() => [[Array.lastNonEmpty(indices), 1] as const]),
-                            ),
+                            Array.findFirst(
+                                [
+                                    indices.flatMap((index) => (index !== cell.line && Array.getUnsafe(measured, index).spanning ? [[index, 1] as const] : [])),
+                                    indices.flatMap((index) => {
+                                        const height = Array.getUnsafe(held, index);
+                                        return height > 0 ? [[index, height] as const] : [];
+                                    }),
+                                ],
+                                Array.isArrayNonEmpty,
+                            ).pipe(Option.getOrElse(() => [[Array.lastNonEmpty(indices), 1] as const])),
                         );
                         const total = Number.sumAll(weights.values());
                         const excess = Math.max(0, cell.ascent + cell.descent - Number.sumAll(held.slice(cell.line, cell.until)));

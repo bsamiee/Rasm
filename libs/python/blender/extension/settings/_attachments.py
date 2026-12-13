@@ -403,7 +403,11 @@ class Attachment(Generic[_G_co]):  # ruff: ignore[non-pep695-generic-class]
 
     def fields(self, layout: bpy.types.UILayout, context: bpy.types.Context, _properties: object, identity: Identity) -> None:
         """Draws every form field of the group the context's owner holds, nothing where the context reaches no group."""
-        rooted(self.owner, context).bind(lambda host: self.read(identity, host)).map(lambda group: seq.iter(lambda name: layout.prop(group, name))(annotated(self.form)))
+        match rooted(self.owner, context).bind(lambda host: self.read(identity, host)):
+            case Ok(group):
+                seq.iter(lambda name: layout.prop(group, name))(annotated(self.form))
+            case Error():
+                pass
 
     # --- [REGISTRATION]
 

@@ -51,13 +51,13 @@ const decodeStableVersion = Schema.SemVerFromString.check(Schema.makeFilter((ver
 
 const readText = (tree: Tree, file: string) => Effect.fromOption(Option.fromNullishOr(tree.read(file, 'utf-8')), () => new Cause.NoSuchElementError(`${file} does not exist`));
 
-const commit = (tree: Tree, edits: readonly Source[]) =>
-    edits
-        .filter(({ file, text }) => tree.read(file, 'utf-8') !== text)
-        .map(({ file, text }) => {
-            tree.write(file, text);
-            return `Updated ${file}`;
-        });
+const commit = (tree: Tree, edits: readonly Source[]) => {
+    const changed = edits.filter(({ file, text }) => tree.read(file, 'utf-8') !== text);
+    return changed.map(({ file, text }) => {
+        tree.write(file, text);
+        return `Updated ${file}`;
+    });
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

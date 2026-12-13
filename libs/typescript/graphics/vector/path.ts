@@ -129,17 +129,19 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             return [piece, piece];
         });
         return Path.make({
-            contours: Array.fromIterable(Map.groupBy(pieces, Struct.get('subpath')))
+            contours: Map.groupBy(pieces, Struct.get('subpath'))
+                .entries()
                 .filter(([, group]) => group.some((piece) => !piece.closed))
-                .map(([{ start }, group]) => ({ start, segments: group.flatMap(Struct.get('segments')), closed: group.some(Struct.get('closed')) })),
+                .map(([{ start }, group]) => ({ start, segments: group.flatMap(Struct.get('segments')), closed: group.some(Struct.get('closed')) }))
+                .toArray(),
         });
     };
 
-    static readonly fromPolygons = (rings: readonly (readonly Point[])[], closed = true): Path => Path.make({ contours: rings.filter(Array.isReadonlyArrayNonEmpty).map((ring) => ({ start: Array.headNonEmpty(ring), segments: Array.tailNonEmpty(ring).map((to) => Command.Line({ to })), closed })) });
+    static readonly fromPolygons = (rings: readonly (readonly Point[])[], closed = true): Path => Path.make({ contours: rings.flatMap((ring) => (Array.isReadonlyArrayNonEmpty(ring) ? [{ start: ring[0], segments: ring.slice(1).map((to) => Command.Line({ to })), closed }] : [])) });
 
     static readonly fromBeziers = (contours: readonly (readonly (readonly (readonly number[])[])[])[], closed = true): Path =>
         Path.make({
-            contours: contours.filter(Array.isReadonlyArrayNonEmpty).map((curves) => ({ start: Point.fromTuple(Array.headNonEmpty(curves)[0] ?? []), segments: curves.map((curve) => curveToSegment(curve.slice(1).map(Point.fromTuple))), closed })),
+            contours: contours.flatMap((curves) => (Array.isReadonlyArrayNonEmpty(curves) ? [{ start: Point.fromTuple(curves[0][0] ?? []), segments: curves.map((curve) => curveToSegment(curve.slice(1).map(Point.fromTuple))), closed }] : [])),
         });
 
     static readonly fromShape = Shape.match({

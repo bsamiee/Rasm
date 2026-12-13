@@ -93,9 +93,9 @@ fn multiple_viewports_roundtrip_independent_placements_clips_and_frozen_layers(#
         pages(&mut doc, &PROJECTION, None).map_err(Into::into)
     };
     let out = arrangement().map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let [(name, page)] = out.as_slice().as_array().ok_or_else(|| TestCaseError::fail("one paper layout"))?;
+    let [(name, page)] = out.as_array().ok_or_else(|| TestCaseError::fail("one paper layout"))?;
     prop_assert_eq!(name.as_ref(), "Composite");
-    let [first, second] = page.viewports.as_slice().as_array().ok_or_else(|| TestCaseError::fail("two independent viewports"))?;
+    let [first, second] = page.viewports.as_array().ok_or_else(|| TestCaseError::fail("two independent viewports"))?;
     [(first, Point::new(x, y), "Walls", denominator, Rect::new(1.0, 2.0, 11.0, 17.0), 8000.0), (second, Point::new(x + 110.0, y), "Doors", 1, Rect::new(3.0, 5.0, 13.0, 19.0), 4000.0)]
         .into_iter()
         .try_for_each(|(viewport, origin, layer, expected, bounds, clip_area)| {
@@ -105,7 +105,7 @@ fn multiple_viewports_roundtrip_independent_placements_clips_and_frozen_layers(#
             prop_assert!(projected.distance(origin) <= 1.0e-6, "view placement {projected:?}, expected {origin:?}");
             let region = viewport.boundary.as_ref().ok_or_else(|| TestCaseError::fail("missing clip"))?;
             prop_assert!((region.area() - clip_area).abs() <= 1.0e-5);
-            let [got] = viewport.layers.as_slice().as_array().ok_or_else(|| TestCaseError::fail("frozen layer leaked into viewport"))?;
+            let [got] = viewport.layers.as_array().ok_or_else(|| TestCaseError::fail("frozen layer leaked into viewport"))?;
             prop_assert_eq!(got.name.to_ascii_lowercase(), layer.to_ascii_lowercase());
             let path = match got.elements.as_slice() {
                 [Element::Stroke { path, .. }] => Ok(path),
@@ -122,9 +122,9 @@ fn viewport_xrecords_override_only_the_target_viewport() -> Result<(), Failure> 
     doc.header.paper_space_linetype_scaling = false;
     let layer = doc.allocate_handle();
     doc.layers.add_or_replace(Layer { handle: layer, color: Color::from_rgb(1, 2, 3), line_weight: LineWeight::from_value(25), ..Layer::new("Walls") });
-    let line_type = doc.allocate_handle();
+    let dash = doc.allocate_handle();
     doc.line_types.add_or_replace(LineType {
-        handle: line_type,
+        handle: dash,
         elements: vec![LineTypeElement { length: 2.0, complex: None }, LineTypeElement { length: -3.0, complex: None }],
         pattern_length: 5.0,
         ..LineType::new("Dash")
@@ -143,13 +143,13 @@ fn viewport_xrecords_override_only_the_target_viewport() -> Result<(), Failure> 
         (KnownXRecordKind::LayerViewportColorOverride, XRecordValue::Int32(0x0014_283C)),
         (KnownXRecordKind::LayerViewportLineweightOverride, XRecordValue::Int32(70)),
         (KnownXRecordKind::LayerViewportAlphaOverride, XRecordValue::Int32(0x0200_0080)),
-        (KnownXRecordKind::LayerViewportLinetypeOverride, XRecordValue::Handle(line_type)),
+        (KnownXRecordKind::LayerViewportLinetypeOverride, XRecordValue::Handle(dash)),
     ]
     .into_iter()
     .for_each(|(kind, value)| assert!(doc.set_layer_viewport_override(layer, kind, target, value)));
     let out = pages(&mut doc, &PROJECTION, None)?;
-    let [(_, page)] = out.as_slice().as_array().ok_or(Failure::Missing(Missing::PaperLayout))?;
-    let [first, second] = page.viewports.as_slice().as_array().ok_or(Failure::Missing(Missing::TwoViewports))?;
+    let [(_, page)] = out.as_array().ok_or(Failure::Missing(Missing::PaperLayout))?;
+    let [first, second] = page.viewports.as_array().ok_or(Failure::Missing(Missing::TwoViewports))?;
     let (pen, linetype) = match first.layers[0].elements.as_slice() {
         [Element::Stroke { pen, linetype, .. }] => Ok((pen, linetype)),
         _ => Err(Failure::Missing(Missing::OverriddenStroke)),

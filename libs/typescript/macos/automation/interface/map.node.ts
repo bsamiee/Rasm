@@ -307,7 +307,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
                             },
                         ),
                 );
-                const controls = { ...seen, ...lasting, ...(Option.isNone(build) ? {} : retiring) };
+                const controls = { ...seen, ...lasting, ...(Option.isSome(build) && retiring) };
                 const next: InterfaceMap['containers'] = {
                     ...this.containers,
                     [container]: {

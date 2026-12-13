@@ -191,7 +191,7 @@ const messages = (response: Response) =>
             () => response.status === 200,
             () => new Cause.IllegalArgumentError(`Expected HTTP 200, received ${response.status}`),
         ),
-        Effect.flatMap((text) => Effect.forEach(response.headers.get('content-type')?.includes('text/event-stream') === true ? text.split('\n').filter(String.startsWith('data: ')).map(String.slice('data: '.length)) : [text].filter(String.isNonEmpty), (record) => Schema.decodeEffect(Json)(record))),
+        Effect.flatMap((text) => Effect.forEach(response.headers.get('content-type')?.includes('text/event-stream') === true ? text.split('\n').values().filter(String.startsWith('data: ')).map(String.slice('data: '.length)) : [text].filter(String.isNonEmpty), (record) => Schema.decodeEffect(Json)(record))),
     );
 
 const names = (client: McpTest.Client) => Effect.map(client.listTools(), ({ tools }) => Array.map(tools, Struct.get('name')));
@@ -253,7 +253,7 @@ const Fixtures = {
                           },
                       },
                   )
-                : post({ ...rest, ...(method === undefined ? {} : { method }) }, { headers: held });
+                : post({ ...rest, ...(method !== undefined && { method }) }, { headers: held });
         };
         const initialize = post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: protocol.protocolVersion, capabilities: {}, clientInfo: CLIENT } });
         const handshake = Effect.gen(function* () {

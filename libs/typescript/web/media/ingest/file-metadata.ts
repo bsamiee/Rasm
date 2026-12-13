@@ -28,7 +28,7 @@ const Output = Schema.fromJsonString(
                 decode: SchemaGetter.transform(({ DateTimeOriginal, CreateDate, Make, Model, LensModel, ...named }) => ({
                     ...Struct.renameKeys(named, { Creator: 'creator', Copyright: 'copyright', ProfileDescription: 'profile' }),
                     ...UndefinedOr.map(DateTimeOriginal ?? CreateDate, (captured) => ({ captured })),
-                    ...(Make === undefined || Model === undefined ? {} : { camera: { make: Make, model: Model, ...UndefinedOr.map(LensModel, (lens) => ({ lens })) } }),
+                    ...(Make !== undefined && Model !== undefined && { camera: { make: Make, model: Model, ...UndefinedOr.map(LensModel, (lens) => ({ lens })) } }),
                 })),
                 encode: SchemaGetter.forbiddenEncoding,
             }),

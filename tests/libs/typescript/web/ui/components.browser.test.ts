@@ -528,9 +528,9 @@ describe('viewport', () => {
             yield* Effect.promise(() => expect.poll(() => listeners.mock.calls.some(([type]) => type === 'gestureend')).toBe(true));
             assert.isFalse(yield* gesture('gesturestart', 1));
             yield* gesture('gesturechange', 1.5);
-            yield* Effect.promise(() => expect.poll(() => Effect.runSync(Ref.get(preview))).toMatchObject(Option.some({ _tag: 'Scale', factor: 1.5 })));
+            yield* Effect.promise(() => expect.poll(() => Ref.getUnsafe(preview)).toMatchObject(Option.some({ _tag: 'Scale', factor: 1.5 })));
             yield* gesture('gestureend', 1);
-            yield* Effect.promise(() => expect.poll(() => Effect.runSync(Ref.get(preview))).toStrictEqual(Option.none()));
+            yield* Effect.promise(() => expect.poll(() => Ref.getUnsafe(preview)).toStrictEqual(Option.none()));
             yield* Fiber.interrupt(fiber);
             assert.deepStrictEqual(yield* Queue.clear(emitted), []);
         }, Effect.scoped),

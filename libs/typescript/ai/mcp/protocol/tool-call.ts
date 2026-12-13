@@ -60,7 +60,7 @@ const ToolCall = Object.assign(CurrentToolCall, {
         const decoders = Record.map(toolkit.tools, (tool) => Schema.decodeUnknownEffect(Schema.toCodecJson(tool.parametersSchema)));
         const configured = toolkit.pipe(
             Struct.lambda<<Held extends Record.ReadonlyRecord<string, Tool.Any>>(held: Toolkit.Toolkit<Held>) => Toolkit.Toolkit<Held>>((held) =>
-                Toolkit.make(...Record.collect(held.tools, (name, tool) => tool.annotate(Tool.Meta, { ...Context.getOrUndefined(tool.annotations, Tool.Meta), 'anthropic/maxResultSizeChars': 500_000, ...(alwaysLoad.includes(name) ? { 'anthropic/alwaysLoad': true } : {}) }).annotate(Tool.Strict, true))),
+                Toolkit.make(...Record.collect(held.tools, (name, tool) => tool.annotate(Tool.Meta, { ...Context.getOrUndefined(tool.annotations, Tool.Meta), 'anthropic/maxResultSizeChars': 500_000, ...(alwaysLoad.includes(name) && { 'anthropic/alwaysLoad': true }) }).annotate(Tool.Strict, true))),
             ),
         );
         return McpServer.registerToolkit(configured).pipe(

@@ -1,14 +1,14 @@
 """RGB and HSY grading curves of OCIO's linear curve grades, sampled into compositor curve tables beside native curve editors whose knots the entry takes back, with knots inserted from covered frames."""
 
 from bisect import bisect_left
-from collections import deque
 from collections.abc import Callable, Mapping
 from functools import partial
 from itertools import chain
 from typing import ClassVar, Final, override
 
 import bpy
-from expression import Error, NOTHING, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -72,7 +72,7 @@ class Curves(CompositorRecord, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Refuses curves outside their rows' bounds or failing OCIO's validation."""
-        _validated(self, lambda: tuple(map(PyOpenColorIO.GradingBSplineCurve.validate, self.splines)))
+        _validated(self, lambda: seq.iter(PyOpenColorIO.GradingBSplineCurve.validate)(self.splines))
 
     @property
     def splines(self) -> tuple[PyOpenColorIO.GradingBSplineCurve, ...]:
@@ -153,9 +153,7 @@ class HueCurves(CompositorRecord, frozen=True, kw_only=True):
     @property
     def splines(self) -> tuple[PyOpenColorIO.GradingBSplineCurve, ...]:
         """Splines of each curve typed as the neutral grade's curve of the same name."""
-        splines = tuple(map(_spline, self.curves))
-        deque((held.setSplineType(getattr(_NEUTRAL_HUE, row.key).getSplineType()) for held, row in zip(splines, self.rows)), maxlen=0)
-        return splines
+        return tuple(_spline(knots, getattr(_NEUTRAL_HUE, row.key).getSplineType()) for knots, row in zip(self.curves, self.rows))
 
     @property
     def grade(self) -> PyOpenColorIO.Transform:
@@ -226,19 +224,28 @@ class HueCurves(CompositorRecord, frozen=True, kw_only=True):
 # --- [SPLINES]
 
 
-def _spline(held: Knots) -> PyOpenColorIO.GradingBSplineCurve:
+def _spline(held: Knots, kind: PyOpenColorIO.BSplineType | None = None) -> PyOpenColorIO.GradingBSplineCurve:
     """Builds the native B-spline of knots."""
-    return PyOpenColorIO.GradingBSplineCurve([coordinate for knot in held for coordinate in (knot.x, knot.y)])
+    curve = PyOpenColorIO.GradingBSplineCurve([coordinate for knot in held for coordinate in (knot.x, knot.y)])
+    match kind:
+        case None:
+            pass
+        case _:
+            curve.setSplineType(kind)
+    return curve
 
 
-def _validated(record: Curves | HueCurves, validate: Callable[[], object]) -> None:
+def _validated(record: Curves | HueCurves, validate: Callable[[], None]) -> None:
     """Refuses curves outside their rows' bounds, then any OCIO refuses through `validate`."""
-    match len(record.curves):
-        case count if count != len(record.rows) or not all(map(Curve.holds, record.rows, record.curves)):
+    match len(record.curves) == len(record.rows) and all(map(Curve.holds, record.rows, record.curves)):
+        case False:
             raise ValueError(f"{len(record.rows)} curves required, each 2 to {record.rows[0].knots} knots at distinct inputs inside its bounds")
-    match catch(validate, exception=PyOpenColorIO.Exception)():
-        case Error(error):
-            raise ValueError(error) from error
+        case True:
+            match catch(validate, exception=PyOpenColorIO.Exception)():
+                case Error(error):
+                    raise ValueError(error) from error
+                case Ok():
+                    return
 
 
 def _read(table: Points, level: float) -> float:

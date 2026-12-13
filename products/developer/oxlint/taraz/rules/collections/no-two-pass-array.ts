@@ -55,6 +55,7 @@ const noTwoPassArray = Rule.make(import.meta.url, {
     type: 'problem',
     description: 'Report a temporary array or copied sort that can be avoided by a single traversal',
     messages: {
+        eager: 'Adjacent filter and map passes allocate an intermediate array. Use an iterator or a single flatMap where callback order permits',
         sorted: 'A copied sort only reads its {{edge}} element. Select the extreme in one pass, keeping the {{edge}} item on ties and preserving the empty result',
         twoPass: 'Mapping to `Option` and collecting with `Array.getSomes` walks the list twice. Use `Array.filterMap` with a `Result` mapper',
         resultPass: 'Use `Array.filterMap` to map and collect successful results in one traversal',
@@ -65,6 +66,11 @@ const noTwoPassArray = Rule.make(import.meta.url, {
         CallExpression: (node, { sourceCode }) => {
             const { callee } = node;
             const method = callee.type === 'MemberExpression' && !node.optional && !callee.optional ? Nodes.key(callee) : undefined;
+            const inner = callee.type === 'MemberExpression' && (method === 'map' || method === 'filter') ? Nodes.unwrap(callee.object) : undefined;
+            const first = inner?.type === 'CallExpression' && !inner.optional && inner.callee.type === 'MemberExpression' && !inner.callee.optional ? inner.callee : undefined;
+            const [callback] = node.arguments;
+            const needsArray = Nodes.isCallable(callback) && (callback.params.length >= 3 || callback.params.some((param) => param.type === 'RestElement'));
+            const eager = first !== undefined && !needsArray && Nodes.key(first) === (method === 'map' ? 'filter' : 'map') && Scopes.array(sourceCode, first.object);
             const member = Members.of(sourceCode, callee.type === 'CallExpression' && node.arguments.length === 1 ? callee.callee : callee);
             const mapped = member?.module === 'Array' && member.name === 'map';
             const sorted = member?.module === 'Array' && (member.name === 'sort' || member.name === 'sortBy' || member.name === 'sortWith');
@@ -87,6 +93,7 @@ const noTwoPassArray = Rule.make(import.meta.url, {
             const edge = ENDS.get(typeof position === 'number' || position === '0' ? position : (select ?? ''));
             const native = callee.type === 'MemberExpression' && ((edge !== undefined && copied) || (collect !== undefined && method === 'map')) && Scopes.array(sourceCode, callee.object);
             return (
+                (eager ? [{ node, messageId: 'eager' }] : undefined) ??
                 (extreme ? [{ node, messageId: 'extreme', data: { name: method } }] : undefined) ??
                 (edge !== undefined && (sorted || (copied && native)) ? [{ node, messageId: 'sorted', data: { edge } }] : undefined) ??
                 (collect !== undefined && (mapped || (method === 'map' && native)) ? [{ node, messageId: collect === 'getSomes' ? 'twoPass' : 'resultPass' }] : [])

@@ -159,9 +159,17 @@ const Applications = {
                                 url: row.url,
                                 instances: matched,
                                 drivenBy: row.drivenBy,
-                                ...(Array.isReadonlyArrayEmpty(opens) ? {} : { opens }),
+                                ...(Array.isReadonlyArrayNonEmpty(opens) && { opens }),
                             })),
-                            ...(Array.isReadonlyArrayEmpty(documents) ? { installed: installed ? top.filter(({ url }) => !listed.has(url.href)).map(Struct.get('name')) : top.length } : {}),
+                            ...(Array.isReadonlyArrayEmpty(documents) && {
+                                installed: installed
+                                    ? top
+                                          .values()
+                                          .filter(({ url }) => !listed.has(url.href))
+                                          .map(Struct.get('name'))
+                                          .toArray()
+                                    : top.length,
+                            }),
                         } satisfies Listed;
                     }),
                 }),

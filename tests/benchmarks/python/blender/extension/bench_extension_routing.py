@@ -1,11 +1,11 @@
 """View layer pass routing of `rasm.blender.render`: the routing group reconciled into Render Layers and File Output nodes across view layers, finding it in place or widening it from diffuse to every pass."""
 
-from collections import deque
 import datetime
 from pathlib import Path
 
 import bpy
 from expression import Ok, Some
+from expression.collections import seq
 import pytest
 
 from rasm.blender import render
@@ -19,7 +19,6 @@ from rasm.testing.bench import BenchmarkFixture, counted
 
 pytestmark = (pytest.mark.usefixtures("release_benchmark_data"), pytest.mark.parametrize("layers", [pytest.param(1, id="layers=1"), pytest.param(8, id="layers=8")]))
 
-_ROUNDS = 30
 _DIFFUSE = (frozenset({render.Family.DIFFUSE.name}), frozenset({render.Derived.DEPTH_MAP.name}))
 _EVERY = (frozenset(member.name for member in render.Family), frozenset(member.name for member in render.Derived))
 
@@ -33,7 +32,7 @@ def _routed(routing: render.PassRouting, scene: bpy.types.Scene, passes: tuple[f
         held = routing.routing.struct(layer)
         held.split, held.totals, held.derived = "CLASSES", set(passes[0]), set(passes[1])
 
-    deque(map(apply, scene.view_layers), maxlen=0)
+    seq.iter(apply)(scene.view_layers)
 
 
 def _placed(
@@ -45,7 +44,11 @@ def _placed(
     outputs = routing.pathed.attached.struct(scene)
     outputs.template = "{layer}/{pass}/{frame:4}"
     path = settled(render.OutputPath.of(outputs, scene, (root.as_posix(), root), Some(root / "shot_01.blend"), datetime.date(2026, 5, 1)))
-    deque((scene.view_layers.new(f"Layer {index:02d}") for index in range(1, layers)), maxlen=0)
+
+    def add_layer(index: int, /) -> None:
+        scene.view_layers.new(f"Layer {index:02d}")
+
+    seq.iter(add_layer)(range(1, layers))
     _routed(routing, scene, passes)
     settled(routing.placed(scene, path))
     return routing, path, routing.held(scene).value
@@ -82,7 +85,7 @@ def test_view_layer_rerouted(benchmark: BenchmarkFixture, registered: Registered
         assert digest_node_tree(tree) == narrow
         _routed(routing, scene, _EVERY)
 
-    benchmark.pedantic(lambda: settled(routing.reconciled(scene, bpy.context, Ok(path))), setup=narrowed, rounds=_ROUNDS, warmup_rounds=1)
+    benchmark.pedantic(lambda: settled(routing.reconciled(scene, bpy.context, Ok(path))), setup=narrowed, rounds=30, warmup_rounds=1)
     wide = digest_node_tree(tree)
     assert wide != narrow
     assert all(layer.use_pass_z and layer.use_pass_diffuse_direct and layer.use_pass_glossy_direct for layer in scene.view_layers)

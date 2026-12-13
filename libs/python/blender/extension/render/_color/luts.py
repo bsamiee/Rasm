@@ -87,6 +87,8 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case Ok(scene):
                     scope.callback(bpy.data.scenes.remove, scene)
                     scope.enter_context(intermediate(identity, scene))
+                case Error():
+                    pass
             yield made
 
     def sequenced(self, call: Call[Baking], active: bpy.types.Strip, space: str) -> Outcome[Done]:

@@ -12,7 +12,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <utility>
 
 #ifdef __APPLE__
 #include <libproc.h>
@@ -21,13 +20,9 @@
 #include <unistd.h>
 
 #include <bit>
+#include <utility>
 #elifdef __linux__
-#include <linux/perf_event.h>
-#include <sys/ioctl.h>
-#include <sys/syscall.h>
-#include <unistd.h>
-
-#include <tuple>
+#include "bench/pmu_linux.h"
 #endif
 
 #include "bench/allocation_tracker.hpp"
@@ -129,78 +124,37 @@ auto publish(benchmark::State& state, const Pmu_window& window) -> void {
 
 #elifdef __linux__
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Event_row {
-    const char* name;
-    std::uint32_t type;
-    std::uint64_t config;
-};
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr std::array event_rows{
-    Event_row{.name = "instructions", .type = PERF_TYPE_HARDWARE, .config = PERF_COUNT_HW_INSTRUCTIONS},
-    Event_row{.name = "cycles", .type = PERF_TYPE_HARDWARE, .config = PERF_COUNT_HW_CPU_CYCLES},
-};
-
-static_assert(event_rows.size() == std::tuple_size_v<decltype(Pmu_window::descriptors)>);
+constexpr std::array event_names{"instructions", "cycles"};
+static_assert(event_names.size() == perf_event_count);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto opened(int descriptor) noexcept -> bool { return descriptor >= 0; }
 
-constexpr auto leader_of(const Pmu_window& window) noexcept -> int {
-    const auto leader = std::ranges::find_if(window.descriptors, opened);
-    return leader != window.descriptors.end() ? *leader : -1;
-}
-
-auto open_window() noexcept -> Pmu_window {
-    return std::ranges::fold_left(std::views::indices(event_rows.size()), Pmu_window{.descriptors = {-1, -1}}, [](Pmu_window window, std::size_t row) noexcept {
-        const int leader = leader_of(window);
-        perf_event_attr attributes{};
-        attributes.size = sizeof(attributes);
-        attributes.type = event_rows[row].type;
-        attributes.config = event_rows[row].config;
-        attributes.disabled = opened(leader) ? 0U : 1U;
-        attributes.exclude_kernel = 1U;
-        attributes.exclude_hv = 1U;
-        attributes.read_format = PERF_FORMAT_GROUP | PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING;
-        window.descriptors[row] = static_cast<int>(syscall(SYS_perf_event_open, &attributes, 0, -1, leader, PERF_FLAG_FD_CLOEXEC));
-        return window;
-    });
-}
-
-auto switch_group(const Pmu_window& window, unsigned long request) noexcept -> void {
-    const int leader = leader_of(window);
-    if (opened(leader)) {
-        static_cast<void>(ioctl(leader, request, PERF_IOC_FLAG_GROUP));
-    }
-}
-
 auto publish(benchmark::State& state, const Pmu_window& window) -> void {
-    std::array<std::uint64_t, 3U + event_rows.size()> group{};
-    const int leader = leader_of(window);
-    const auto members = static_cast<std::size_t>(std::ranges::count_if(window.descriptors, opened));
-    const bool read_all = opened(leader) && read(leader, group.data(), sizeof(group)) > 0;
-    const auto [count, enabled, running] = std::array{group[0], group[1], group[2]};
-    verify_oracle(state, !read_all || (count == members && running > 0U), "perf_event_open counters were never scheduled on a PMU");
-    auto opened_rows = std::views::indices(event_rows.size()) | std::views::filter([&window](std::size_t row) { return opened(window.descriptors[row]); });
-    const auto counts = std::ranges::fold_left(std::views::zip(opened_rows, std::span{group}.subspan(3U, read_all && running > 0U ? members : 0U)),
-        std::array<std::optional<std::uint64_t>, event_rows.size()>{},
+    const auto [reading, available] = perf_group_sample(window);
+    const auto& [count, enabled, running, values] = reading;
+    const auto descriptors = std::span{window.descriptors};
+    const auto members = static_cast<std::size_t>(std::ranges::count_if(descriptors, opened));
+    verify_oracle(state, !available || (count == members && running > 0U), "perf_event_open counters were never scheduled on a PMU");
+    const auto counts = std::ranges::fold_left(std::views::zip(std::views::indices(descriptors.size()) | std::views::filter([descriptors](std::size_t event) { return opened(descriptors[event]); }),
+                                                   std::span{values}.first(available && running > 0U ? members : 0U)),
+        std::array<std::optional<std::uint64_t>, event_names.size()>{},
         [](auto held, const auto& entry) {
             const auto& [row, value] = entry;
             held[row] = value;
             return held;
         });
     const double scale = ratio(enabled, running);
-    std::ranges::for_each(std::views::zip(event_rows, counts), [&state, scale](const auto& entry) {
-        const auto& [row, value] = entry;
+    std::ranges::for_each(std::views::zip(event_names, counts), [&state, scale](const auto& entry) {
+        const auto& [name, value] = entry;
         std::ranges::for_each(
-            value, [&state, scale, &row](std::uint64_t counted) { state.counters[row.name] = benchmark::Counter{static_cast<double>(counted) * scale, benchmark::Counter::kAvgIterations}; });
+            value, [&state, scale, name](std::uint64_t counted) { state.counters[name] = benchmark::Counter{static_cast<double>(counted) * scale, benchmark::Counter::kAvgIterations}; });
     });
-    const auto ipc = counts[0].and_then([&counts](std::uint64_t instructions) {
-        return counts[1].and_then([instructions](std::uint64_t cycles) { return cycles != 0U ? std::optional{ratio(instructions, cycles)} : std::nullopt; });
+    const auto ipc = counts[perf_instructions].and_then([&counts](std::uint64_t instructions) {
+        return counts[perf_cycles].and_then([instructions](std::uint64_t cycles) { return cycles != 0U ? std::optional{ratio(instructions, cycles)} : std::nullopt; });
     });
     std::ranges::for_each(ipc, [&state](double value) { state.counters["ipc"] = benchmark::Counter{value, benchmark::Counter::kAvgThreads}; });
 }
@@ -218,7 +172,14 @@ auto publish(benchmark::State&, const Pmu_window&) -> void {}
 // --- [SERVICES] ------------------------------------------------------------------------
 
 Pmu_scope::Pmu_scope(benchmark::State& state)
-    : state_{state}, thermal_{thermal_state()}, window_{open_window()}, allocations_{Allocation_tracker::current()} {
+    : state_{state},
+      thermal_{thermal_state()},
+#ifdef __linux__
+      window_{perf_group_open()},
+#else
+      window_{open_window()},
+#endif
+      allocations_{Allocation_tracker::current()} {
     std::ranges::for_each(allocations_, &Allocation_tracker::begin_timed_window);
     resume();
 }
@@ -239,7 +200,7 @@ auto Pmu_scope::pause() noexcept -> void {
         });
     });
 #elifdef __linux__
-    switch_group(window_, PERF_EVENT_IOC_DISABLE);
+    perf_group_enable(window_, false);
 #endif
     std::ranges::for_each(allocations_, &Allocation_tracker::pause_timed_window);
 }
@@ -257,7 +218,7 @@ auto Pmu_scope::resume() noexcept -> void {
         window_.sample_failed |= !window_.start.has_value();
     }
 #elifdef __linux__
-    switch_group(window_, PERF_EVENT_IOC_ENABLE);
+    perf_group_enable(window_, true);
 #endif
 }
 
@@ -275,7 +236,7 @@ auto Pmu_scope::finish() -> void {
 Pmu_scope::~Pmu_scope() noexcept {
     std::ranges::for_each(allocations_, &Allocation_tracker::end_timed_window);
 #ifdef __linux__
-    std::ranges::for_each(window_.descriptors | std::views::filter(opened), [](int descriptor) noexcept { static_cast<void>(close(descriptor)); });
+    perf_group_close(window_);
 #endif
 }
 

@@ -99,7 +99,7 @@ const Entries = {
         const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string, ref?: Renderer.Ref<HTMLInputElement>) =>
             FormField(h, {
                 key: `entry-${entry.id}-${key}`,
-                props: { label, value: entry[key] ?? '', ...(ref === undefined ? {} : { ref }) },
+                props: { label, value: entry[key] ?? '', ...(ref !== undefined && { ref }) },
                 onEmit: { Edited: ({ value }) => onField(key, value), Left: () => undefined },
             });
         return h.details

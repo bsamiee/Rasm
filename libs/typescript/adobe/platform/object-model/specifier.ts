@@ -98,7 +98,7 @@ const parseSteps = (text: string) =>
                     ? undefined
                     : ({ _tag: 'Key', key, value: number === undefined ? value.replaceAll(ESCAPE, (_match, code: string | undefined, character: string | undefined) => (code === undefined ? (character ?? '') : globalThis.String.fromCodePoint(Number.parseInt(code, 16)))) : Number(number) + 0 } as const);
             const selector = index === undefined ? keyed : ({ _tag: 'Index', index: Number(index) + 0 } as const);
-            return { separator: separator === '//' ? '//' : '/', kind, ...(selector === undefined ? {} : { selector }) };
+            return { separator: separator === '//' ? '//' : '/', kind, ...(selector !== undefined && { selector }) };
         }),
         rest: text.slice(Array.reduce(matches, 0, (length, [step]) => length + step.length)),
     }));

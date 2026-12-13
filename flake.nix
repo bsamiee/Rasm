@@ -187,7 +187,7 @@
                   PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" [ pkgs.proj ];
                 }
                 // lib.optionalAttrs isLinux {
-                  # netlib-src builds LAPACK with its original pre-CMake 3 policy declaration.
+                  FC = lib.getExe pkgs.gfortran;
                   CMAKE_POLICY_VERSION_MINIMUM = lib.versions.majorMinor pkgs.cmake.version;
                   LIBRARY_PATH = lib.makeLibraryPath [ pkgs.gfortran.cc ];
                 };
@@ -246,6 +246,7 @@
                 }
                 // lib.optionalAttrs isLinux {
                   LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.fontconfig ];
+                  MonoGac = "${pkgs.mono}/lib/mono/gac";
                 };
                 setup = lib.optionalAttrs isDarwin {
                   workloads = ''
@@ -291,7 +292,8 @@
                   pkgs.local.ruff
                   pkgs.local.ty
                   pkgs.local.blender-ext
-                ];
+                ]
+                ++ lib.optional linuxX64 pkgs.local.blender-daily-linux;
               };
               python = {
                 requires = [ "python-tools" ];
@@ -321,7 +323,6 @@
                   project = "libs/python/blender";
                   nativeLibs = blenderNative;
                 };
-                packages = lib.optional linuxX64 pkgs.local.blender-daily-linux;
                 variables.BLENDER_BUILD_HASH =
                   {
                     true.command = ''
@@ -338,6 +339,7 @@
                   "rust-src"
                 ];
                 packages = [
+                  pkgs.coreutils
                   pkgs.local.icu4x-datagen
                   pkgs.emscripten
                 ];
@@ -349,10 +351,10 @@
                   PLAYWRIGHT_TRANSFORM_CACHE_DIR = "@root@/.cache/playwright/transform";
                 };
                 setup = {
-                  chromium = "pnpm exec playwright install chromium";
+                  browsers = "pnpm exec playwright install";
                   playwright = [
                     "pnpm"
-                    "chromium"
+                    "browsers"
                   ];
                 };
               };
@@ -432,7 +434,6 @@
                 "interactive"
                 "blender"
               ];
-              # Vitest exercises the Nx plugins against their real SDKs.
               ci-ts = [
                 "ts"
                 "cpp"

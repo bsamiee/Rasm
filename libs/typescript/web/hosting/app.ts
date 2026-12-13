@@ -1,7 +1,7 @@
 import type { RateLimitBindingOptions } from '@cloudflare/config/public';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { type Array, type ByteSize, Cron, Data, Duration, flow, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { type Array, type ByteSize, Cron, Data, Duration, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import type { Entity } from 'effect/cluster';
 import { HostingError } from '#/errors';
 
@@ -111,7 +111,7 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
     // --- [NAMING]
 
     resourceName(environment: keyof typeof App.environments, ...variables: readonly string[]) {
-        return `${[this.name, ...variables].filter(String.isNonEmpty).map(flow(String.toLowerCase, String.snakeToKebab)).join('-')}${App.environments[environment].suffix}`;
+        return `${[this.name, ...variables].flatMap((part) => (String.isNonEmpty(part) ? [String.snakeToKebab(String.toLowerCase(part))] : [])).join('-')}${App.environments[environment].suffix}`;
     }
 }
 

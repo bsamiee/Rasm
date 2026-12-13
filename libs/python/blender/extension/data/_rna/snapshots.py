@@ -10,6 +10,7 @@ from typing import Final, Protocol, Self, TypeIs
 
 import bpy
 from expression import Error, identity, NOTHING, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -455,7 +456,26 @@ class Capture[W]:
                 pass
         match self.expanded != Some(descriptor) and self.valued(descriptor):
             case True:
-                yield self._selected(descriptor, struct, inside, above, keys)
+                key = self.keyed(struct, descriptor.owner)
+                name: RnaPath = (descriptor.prop.identifier, *descriptor.coordinates)
+                held = self.owners.get(key, Owner[W, RnaPath, RnaPath]())
+                values = held.values
+                match name:
+                    case _ if self.native and any(self.beneath(key, (*at, *held_name)) for at, kept in self.owners.items() for held_name in kept.values):
+                        return
+                    case _ if name in values or (descriptor.prop.identifier,) in values:
+                        keys.append(key)
+                    case _ if not descriptor.coordinates and self.arrayed(descriptor.prop, values):
+                        yield from (self._picked(copy.replace(descriptor, coordinates=coordinates), above, keys) for coordinates in numpy.ndindex(*Descriptor.dimensions(descriptor.prop)))
+                    case _:
+                        read: list[W] = []
+                        yield self._read(descriptor, struct, inside, read)
+                        match read[-1:]:
+                            case [value]:
+                                self.owners[key] = Owner(rows=(*held.rows, (name, value)), children=held.children)
+                                keys.extend((key,) * len(read))
+                            case _:
+                                pass
                 return
             case False:
                 pass
@@ -474,29 +494,6 @@ class Capture[W]:
         parent = self.owners.setdefault(descriptor.owner, Owner())
         self.owners[descriptor.owner] = copy.replace(parent, children=tuple(dict.fromkeys((*parent.children, *nested))))
         keys.append(descriptor.owner)
-
-    def _selected(self, descriptor: Descriptor, struct: Native, inside: frozenset[tuple[int, str]], above: frozenset[tuple[int, str]], keys: list[RnaPath]) -> _Walk:
-        """Reads the selected value unless an ancestor or the same value already holds it."""
-        key = self.keyed(struct, descriptor.owner)
-        name: RnaPath = (descriptor.prop.identifier, *descriptor.coordinates)
-        held = self.owners.get(key, Owner[W, RnaPath, RnaPath]())
-        values = held.values
-        match name:
-            case _ if self.native and any(self.beneath(key, (*at, *held_name)) for at, kept in self.owners.items() for held_name in kept.values):
-                return
-            case _ if name in values or (descriptor.prop.identifier,) in values:
-                keys.append(key)
-            case _ if not descriptor.coordinates and self.arrayed(descriptor.prop, values):
-                yield from (self._picked(copy.replace(descriptor, coordinates=coordinates), above, keys) for coordinates in numpy.ndindex(*Descriptor.dimensions(descriptor.prop)))
-            case _:
-                read: list[W] = []
-                yield self._read(descriptor, struct, inside, read)
-                match read[-1:]:
-                    case [value]:
-                        self.owners[key] = Owner(rows=(*held.rows, (name, value)), children=held.children)
-                        keys.extend((key,) * len(read))
-                    case _:
-                        pass
 
     def captured(self, trees: list[Tree[W, RnaPath, RnaPath]]) -> _Walk:
         """Appends a completed tree after selected or whole-source walks finish."""
@@ -602,8 +599,15 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
             items: _Elements, path: RnaPath, rows: tuple[Mapping[str, object], ...], adding: Callable[[_Elements, Mapping[str, object]], object], last: Callable[[_Elements], object]
         ) -> Applied:
             report = Applied(written=(path,) if len(items) != len(rows) else ())
-            deque((adding(items, values) for values in rows[len(items) :]), maxlen=0)
-            deque((items.remove(last(items)) for _ in range(len(items) - len(rows))), maxlen=0)
+
+            def added(values: Mapping[str, object], /) -> None:
+                adding(items, values)
+
+            def removed(_: int, /) -> None:
+                items.remove(last(items))
+
+            seq.iter(added)(rows[len(items) :])
+            seq.iter(removed)(range(len(items) - len(rows)))
             return report
 
         def resized(struct: Native, path: RnaPath, prop: bpy.types.CollectionProperty, fixed: Struct) -> Applied:

@@ -9,7 +9,8 @@ const showToast = ({ text, zoom, share }: { readonly text: string; readonly zoom
         onNone: () => false,
         onSome: ({ surface }) => {
             const label = surface.querySelector('span') ?? document.createElement('span');
-            const data = { url: share?.url ?? location.href, ...(document.title === '' ? {} : { title: document.title }) };
+            const { title } = document;
+            const data = { url: share?.url ?? location.href, ...(title !== '' && { title }) };
             const offer = share !== undefined && 'share' in navigator && 'canShare' in navigator && navigator.canShare(data) ? share : undefined;
             const hide = (): void => ContentUi.close(surface);
             label.textContent = text;

@@ -566,7 +566,6 @@ catalog:
     '@oxlint/plugins': 1.97.0
     '@projectwallace/stylelint-plugin': 1.1.1
     eslint: 10.16.0 # Peer of the oxlint jsPlugins
-    eslint-plugin-de-morgan: 2.3.0
     eslint-plugin-playwright: 2.12.2
     eslint-plugin-regexp: 3.3.3
     knip: 6.55.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported

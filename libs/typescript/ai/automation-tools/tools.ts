@@ -89,6 +89,8 @@ const Step = Schema.Union([
 ]);
 const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
 const Frame = Capture.Frame.mapFields(Struct.omit(['png']));
+const item = Schema.revealCodec(Element);
+const tree = Element.InterfaceTree.pipe(Schema.revealCodec, Schema.optionalKey);
 const Remembered = Schema.Struct({ path: Schema.String, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), value: Schema.optionalKey(Schema.Union([Element.AttributeValue, Element.Value])) });
 const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)) });
 const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Shown) => {
@@ -149,7 +151,7 @@ const applications = Tool.make('applications', {
         instances: Instance.pipe(Schema.Array, Schema.optionalKey),
         launched: Schema.optionalKey(Schema.Struct({ created: omitDefault(Schema.Boolean, false), replacedOnDisk: Schema.optionalKey(Schema.Boolean), reply: Schema.optionalKey(Schema.Json), failed: omitDefault.list(AutomationError.Stated), otherAgents: omitDefault(Schema.Natural, 0) })),
         activation: Schema.optionalKey(AutomationError.Result(Instance.ActivationState)),
-        tree: Schema.optionalKey(Element.InterfaceTree),
+        tree,
         quit: Schema.Struct({ instance: Instance, outcome: AutomationError.Result(Schema.Struct({ released: Schema.optionalKey(AutomationError.Stated) })) }).pipe(Schema.Array, Schema.optionalKey),
         unread: AutomationError.Thrown.pipe(Schema.Array, Schema.optionalKey),
         ...condition,
@@ -164,7 +166,7 @@ const view = Tool.make('view', {
     parameters: parameters(Shown.pick(['front', 'all', 'document'])),
     success: Schema.Struct({
         captures: Schema.Array(Capture.Outcome.mapFields(Struct.assign({ instance: Schema.optionalKey(Instance.fields.instance), frames: Schema.Array(AutomationError.Result(Frame)), movie: Schema.optionalKey(Schema.URL) }))),
-        elements: Element.pipe(Schema.Array, Schema.optionalKey),
+        elements: item.pipe(Schema.Array, Schema.optionalKey),
         object: Schema.optionalKey(Schema.Struct({ title: Schema.String, ...Struct.pick(Frame.fields, ['width', 'height']) })),
         ...condition,
     }),
@@ -182,8 +184,8 @@ const inspect = Tool.make('inspect', {
         wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for a change since the last read' }))),
     }),
     success: Schema.Struct({
-        tree: Schema.optionalKey(Element.InterfaceTree),
-        items: Schema.Union([Element, Remembered]).pipe(Schema.Array, Schema.optionalKey),
+        tree,
+        items: Schema.Union([item, Remembered]).pipe(Schema.Array, Schema.optionalKey),
         next: Schema.optionalKey(Schema.Struct({ in: Element.Ref, from: Element.ReadScope.cases.rows.fields.from })),
         event: Schema.optionalKey(Event.InstanceEvent),
         unread: Schema.Struct({ ref: Element.Ref, total: Schema.Natural, read: AutomationError.Result(Schema.Natural) }).pipe(Schema.Array, Schema.optionalKey),
@@ -216,7 +218,8 @@ const Tools = {
         }),
         success: Schema.Struct({
             steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
-            ...Struct.pick(Action.Outcome.fields, ['state', 'diagnosis', 'written', 'pasteboard', 'pasteboardChange', 'released']),
+            diagnosis: Action.Outcome.fields.diagnosis.schema.pipe(Schema.revealCodec, Schema.optionalKey),
+            ...Struct.pick(Action.Outcome.fields, ['state', 'written', 'pasteboard', 'pasteboardChange', 'released']),
             frames: Schema.optionalKey(AutomationError.Result(Schema.Array(Frame))),
             events: omitDefault.list(Event.InstanceEvent),
             ...condition,

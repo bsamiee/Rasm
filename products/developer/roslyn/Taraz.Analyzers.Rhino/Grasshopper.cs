@@ -70,6 +70,7 @@ public sealed class UiThreadReadAnalyzer() : RuleAnalyzer(Descriptors.s_uiThread
                 return (scheduled is not null ? call.Arguments.SelectMany(argument => graph.Delegates(argument.Value)) : graph.Invoked(call))
                     .Select(target => (target, scheduled ?? onUi));
             }
+
             IEnumerable<(IOperation Operation, ISymbol Member, string What)> Reads(IMethodSymbol method)
                 => from operation in graph.Operations(method)
                    from member in Target(operation) is { } called && (Consumer(operation) is not { } parent || Target(parent) is not { } outer || Read(outer) is null)
@@ -79,7 +80,7 @@ public sealed class UiThreadReadAnalyzer() : RuleAnalyzer(Descriptors.s_uiThread
                    select (operation, member, what);
             IEnumerable<(IMethodSymbol Method, bool Ui)> roots = CallGraph.Implementations(compilation.Assembly.GlobalNamespace, process, implementations, token)
                 .Select(implementation => (implementation.Method, OnUi(implementation.Type)));
-            return ControlFlow.Trace<(IMethodSymbol Method, bool Ui), (IOperation Operation, ISymbol Member, string What)>(
+            return ControlFlow.Trace(
                     roots, current => (graph.Operations(current.Method).OfType<IInvocationOperation>().SelectMany(call => Entered(call, current.Ui)),
                         current.Ui ? [] : Reads(current.Method)), depthFirst: false, token)
                 .GroupBy(static read => read.Operation.Syntax)

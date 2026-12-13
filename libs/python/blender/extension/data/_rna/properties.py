@@ -1,6 +1,5 @@
 """`bpy.props` definitions and `EnumProperty` items copied from host properties, enum types, and module rows, and form registration with callbacks."""
 
-from collections import deque
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
 import enum
@@ -12,6 +11,7 @@ import zlib
 
 import bpy
 from expression import Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 from makefun import create_function
 import numpy
@@ -317,7 +317,7 @@ def declaring(form: type[bpy.types.PropertyGroup], callbacks: Mapping[str, Callb
 
         def declared(group: type[bpy.types.PropertyGroup], /) -> None:
             prior = vars(group).get("__annotations__")
-            stack.callback(delattr, group, "__annotations__") if prior is None else stack.callback(setattr, group, "__annotations__", prior)
+            stack.callback(partial(delattr, group, "__annotations__") if prior is None else partial(setattr, group, "__annotations__", prior))
             group.__annotations__ = {
                 **(prior if prior is not None else {}),
                 **{
@@ -327,7 +327,7 @@ def declaring(form: type[bpy.types.PropertyGroup], callbacks: Mapping[str, Callb
                 },
             }
 
-        deque(map(declared, groups), maxlen=0)
+        seq.iter(declared)(groups)
         yield groups
 
 
@@ -336,7 +336,7 @@ def hosting(form: type, /) -> Generator[None]:
     """Supplies native callback definitions while registration transfers callback ownership to the host."""
     prior = vars(form).get("__annotations__")
     with ExitStack() as stack:
-        stack.callback(delattr, form, "__annotations__") if prior is None else stack.callback(setattr, form, "__annotations__", prior)
+        stack.callback(partial(delattr, form, "__annotations__") if prior is None else partial(setattr, form, "__annotations__", prior))
         form.__annotations__ = {**(prior if prior is not None else {}), **{name: _hosted(definition) for name, definition in annotated(form).items()}}
         yield
 

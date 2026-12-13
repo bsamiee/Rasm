@@ -42,7 +42,7 @@ const fields = (sourceCode: SourceCode, input: ESTree.Node, parents: ReadonlySet
                   const getter = property.type === 'Property' && property.kind === 'get' ? Nodes.returned(property.value) : undefined;
                   const value = getter ?? (property.type === 'Property' && property.kind === 'init' ? property.value : property);
                   const prototype = property.type === 'Property' && !property.computed && !property.shorthand && !property.method && property.kind === 'init' && key === '__proto__';
-                  const member: Member | null = key === undefined ? null : { key, node: property, value, ...(getter !== undefined && mode === 'own' ? { accessor: true } : {}) };
+                  const member: Member | null = key === undefined ? null : { key, node: property, value, ...(getter !== undefined && mode === 'own' && { accessor: true }) };
                   return (property.type === 'SpreadElement' ? fields(sourceCode, property.argument, next, 'copy') : undefined) ?? (prototype ? [] : [member]);
               })
             : undefined;
@@ -60,7 +60,7 @@ const EXPORT_READERS: Partial<Record<ESTree.Statement['type'], (sourceCode: Sour
         const expression = statement.type === 'ExportDefaultDeclaration' ? statement.declaration : undefined;
         const binding = expression === undefined ? undefined : Scopes.resolve(sourceCode, Nodes.unwrap(expression));
         const declared = Scopes.definition(binding)?.node ?? expression;
-        return declared === undefined ? [] : [{ name: 'default', node: statement, declared, ...(binding === undefined ? {} : { binding }), typeOnly: isType(declared) }];
+        return declared === undefined ? [] : [{ name: 'default', node: statement, declared, ...(binding !== undefined && { binding }), typeOnly: isType(declared) }];
     },
     ExportNamedDeclaration: (sourceCode, statement) =>
         statement.type === 'ExportNamedDeclaration' && statement.source === null

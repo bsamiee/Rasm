@@ -1,6 +1,5 @@
 """Node editor edits: owned group insertion into an edited tree under rollback of links and selection, node-space measurement, and deferred layered placement of owned nodes."""
 
-from collections import deque
 from collections.abc import Callable, Generator, Hashable, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
@@ -12,7 +11,7 @@ from typing import ClassVar, Final
 
 import bpy
 from expression import NOTHING, Ok, Option
-from expression.collections import Block
+from expression.collections import Block, seq
 from expression.extra.result import traverse
 import msgspec
 
@@ -151,7 +150,7 @@ def inserted(
     resources = ExitStack()
 
     def reselected() -> None:
-        deque((setattr(node, "select", state) for node, state in selected), maxlen=0)
+        seq.iter(lambda row: setattr(row[0], "select", row[1]))(selected)
         tree.nodes.active = active
 
     def linked_into(target: bpy.types.NodeSocket, incoming: tuple[bpy.types.NodeLink | tuple[bpy.types.NodeSocket, bool], ...]) -> Outcome[None]:
@@ -168,9 +167,9 @@ def inserted(
                     case None:
                         pass
 
-            deque(map(tree.links.remove, links_of(target)), maxlen=0)
-            deque(map(restored, reversed(original)), maxlen=0)
-            deque((setattr(socket, "hide", state) for socket, state in hidden), maxlen=0)
+            seq.iter(tree.links.remove)(links_of(target))
+            seq.iter(restored)(reversed(original))
+            seq.iter(lambda row: setattr(row[0], "hide", row[1]))(hidden)
 
         def linked(each: bpy.types.NodeLink | tuple[bpy.types.NodeSocket, bool]) -> Outcome[bpy.types.NodeLink]:
             match each:
@@ -180,7 +179,7 @@ def inserted(
                     return linked_sockets(tree, source, target, verify_limits=False, handle_dynamic_sockets=True).bind(lambda link: written(link, ("is_muted",), muted).map(lambda _: link))
 
         resources.callback(relinked)
-        deque(map(tree.links.remove, filterfalse(incoming.__contains__, current)), maxlen=0)
+        seq.iter(tree.links.remove)(filterfalse(incoming.__contains__, current))
         return traverse(linked, Block.of_seq(incoming)).bind(lambda links: ordered(endpoints(links.head())[3], tuple(links)))
 
     def spliced(owned: bpy.types.NodeTree, node: bpy.types.Node) -> Outcome[bpy.types.Node]:

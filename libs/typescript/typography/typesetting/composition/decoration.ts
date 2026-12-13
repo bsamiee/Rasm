@@ -83,7 +83,7 @@ const Decoration = {
                 Order.Number,
             );
             const [last, drawn] = Array.mapAccum(cuts, band.minX, (start, cut) => [Math.max(start, cut.maxX + width), { start, end: Math.min(cut.minX - width, band.maxX) }] as const);
-            return [...drawn, { start: last, end: band.maxX }].filter(({ start, end }) => end > start).map((segment) => ({ ...segment, position, thickness: width }));
+            return [...drawn, { start: last, end: band.maxX }].flatMap(({ start, end }) => (end > start ? [{ start, end, position, thickness: width }] : []));
         });
     },
     emphasis: (paragraph: Pick<Paragraph, 'source' | 'text' | 'offset'>, line: Line, { mark, position }: { readonly mark: string; readonly position: keyof typeof PLACEMENTS }) => {

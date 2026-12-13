@@ -49,7 +49,7 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
                 const found = Option.getOrUndefined(shortcuts);
                 return {
                     tools: Array.reduce([...(found?.rows ?? []), ...catalogued], HashMap.empty<string, HashMap.HashMap.Value<ToolSpecs['tools']>>(), (acc, [key, tool]) => HashMap.set(acc, key, { ...tool, ...acc.pipe(HashMap.get(key), Option.getOrUndefined) })),
-                    ...(found?.toolbar === undefined ? {} : { toolbar: found.toolbar }),
+                    ...(found?.toolbar !== undefined && { toolbar: found.toolbar }),
                 } satisfies ToolSpecs;
             }),
             { capacity: 64, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },

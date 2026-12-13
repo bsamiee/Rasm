@@ -197,7 +197,6 @@ describe('worker evaluate pool', () => {
             loaded: ['app/vite.config.ts', 'app/sub/index.ts', 'extra/helper.ts'],
             packages: ['vite'],
             codegen: 'codegen',
-            declared: { codegen: { executor: 'nx:noop' } },
         });
 
         expect(plan.dependsOn).toStrictEqual(['codegen', '^codegen']);

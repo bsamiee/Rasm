@@ -126,9 +126,7 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
                     ],
                     Struct.get('start'),
                     Order.Number,
-                )
-                    .filter((span) => span.overlaps(item.span))
-                    .map((span) => ({ span: Span.make({ start: Math.max(span.start, item.span.start), end: Math.min(span.end, item.span.end) }), word, cut: span.start < item.span.start }));
+                ).flatMap((span) => (span.overlaps(item.span) ? [{ span: Span.make({ start: Math.max(span.start, item.span.start), end: Math.min(span.end, item.span.end) }), word, cut: span.start < item.span.start }] : []));
             });
         const [, grouped] = Array.mapAccum(pieces, { group: 0, end: -1 }, (open, piece) => {
             const group = open.end === piece.span.start && !clusters.has(piece.span.start) ? open.group : open.group + 1;

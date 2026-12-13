@@ -77,7 +77,7 @@ const typesetting = (dialogs: Effect.Effect<void, ObjectModelError, Scope.Scope 
                         paragraph: {
                             kashida: Match.value(tag).pipe(
                                 Match.when('None', () => ParagraphStyle.fields.kashida.schema.cases.None.make({})),
-                                Match.orElse((stretch) => ParagraphStyle.fields.kashida.schema.cases[stretch].make({ ...(isElongated(kashida) ? Struct.omit(kashida, ['_tag']) : {}), lower, upper: lower })),
+                                Match.orElse((stretch) => ParagraphStyle.fields.kashida.schema.cases[stretch].make({ ...(isElongated(kashida) && Struct.omit(kashida, ['_tag'])), lower, upper: lower })),
                             ),
                         },
                     })),

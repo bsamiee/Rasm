@@ -93,8 +93,12 @@ fn leaf(owner: &Assembly, index: u32) -> Option<(usize, &Pose, &SharedShape, Aab
 
 fn clash(element: (usize, &Pose, &SharedShape, Aabb), candidate: (usize, &Pose, &SharedShape, Aabb), contact: Option<Contact>) -> Option<Clash> {
     fn enclosed_witness(pose: &Pose, shape: &dyn Shape, (outer_pose, outer_shape, outer_aabb): (&Pose, &SharedShape, Aabb)) -> Option<Vector> {
-        match shape.as_composite_shape() {
-            Some(parts) => {
+        shape.as_composite_shape().map_or_else(
+            || {
+                let bounds = shape.compute_aabb(pose);
+                outer_aabb.contains(&bounds).then(|| shape.project_point(pose, bounds.maxs, false).point).filter(|&point| outer_shape.contains_point(outer_pose, point))
+            },
+            |parts| {
                 let local = outer_aabb.transform_by(&pose.inverse());
                 parts.bvh().leaves(|node| local.intersects(&node.aabb())).find_map(|part| {
                     parts
@@ -104,12 +108,8 @@ fn clash(element: (usize, &Pose, &SharedShape, Aabb), candidate: (usize, &Pose, 
                         })
                         .flatten()
                 })
-            }
-            None => {
-                let bounds = shape.compute_aabb(pose);
-                outer_aabb.contains(&bounds).then(|| shape.project_point(pose, bounds.maxs, false).point).filter(|&point| outer_shape.contains_point(outer_pose, point))
-            }
-        }
+            },
+        )
     }
 
     let witness = |Contact { point1, point2, normal1, dist, subshape1, subshape2, .. }: Contact| Interference::Contact {

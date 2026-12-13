@@ -5,7 +5,7 @@ import { ExtensionError } from '@rasm/web-extension/errors';
 import { ExtensionEvents } from '@rasm/web-extension/events';
 import { Scripting } from '@rasm/web-extension/scripting';
 import { Storage } from '@rasm/web-extension/storage';
-import { Array, Clock, Data, Duration, Effect, Fiber, FiberHandle, Function, MutableRef, Option, Record, Result, Schema, Stream, SynchronizedRef, UndefinedOr } from 'effect';
+import { Array, Clock, Data, Duration, Effect, FiberHandle, Function, MutableRef, Number, Option, Record, Result, Schema, Stream, SynchronizedRef, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import type { RateLimiter } from 'effect/persistence';
 import { Capture } from '#/capture';
@@ -26,6 +26,7 @@ const BACKDROPS = [Color.of(Color.gamuts.sRGB.space, [0, 0, 0]), Color.of(Color.
 const SyncChanges = Schema.Record(Schema.String, Schema.Unknown);
 const decodeSubframeRelease = Schema.decodeUnknownOption(Message.SubframeRelease);
 const UNBOUNDED = { concurrency: 'unbounded', discard: true } as const;
+const elapsedMillis = Clock.monotonicTimeNanos.pipe(Effect.map((at) => Duration.toMillis(Duration.nanos(at))));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,7 +36,7 @@ class Session extends Data.Class<{
     readonly hostWindowId: number;
     readonly by: number;
     readonly lastTapAt: number;
-    readonly phase: Data.TaggedEnum<{ Arming: { readonly armFiber: Fiber.Fiber<void, never> }; Holding: object; Latched: object }>;
+    readonly phase: Data.TaggedEnum<{ Arming: { readonly deadline: number }; Holding: object; Latched: object }>;
     readonly host: Option.Option<{ readonly send: (message: typeof Message.HostIn.Type) => Effect.Effect<void>; readonly close: Effect.Effect<void> }>;
     readonly view: Option.Option<{ readonly send: (message: typeof Message.ViewIn.Type) => Effect.Effect<void>; readonly close: Effect.Effect<void>; readonly port: chrome.runtime.Port }>;
 }> {
@@ -50,16 +51,12 @@ const Phase = Data.taggedEnum<Session['phase']>();
 
 const sendChannel = <A>(channel: Option.Option<{ readonly send: (message: A) => Effect.Effect<void> }>, payload: A): Effect.Effect<void> => Option.match(channel, { onNone: () => Effect.void, onSome: ({ send }) => send(payload) });
 const closeChannel = <A>(channel: Option.Option<{ readonly send: (message: A) => Effect.Effect<void>; readonly close: Effect.Effect<void> }>, farewell: A): Effect.Effect<void> => Option.match(channel, { onNone: () => Effect.void, onSome: ({ send, close }) => send(farewell).pipe(Effect.andThen(close)) });
-const interruptArm = (phase: Session['phase']): Effect.Effect<void> => Phase.$match(phase, { Arming: ({ armFiber }) => Fiber.interrupt(armFiber), Holding: () => Effect.void, Latched: () => Effect.void });
 const injectRelease = (tabId: number, key: string) => Scripting.inject({ tabId, allFrames: true }, { kind: 'injection', func: release, args: [key] }).pipe(Effect.ignoreCause, Effect.forkDetach, Effect.asVoid);
 const tabIdOrNone = (tab: Option.Option<chrome.tabs.Tab>): number => Option.match(tab, { onNone: () => browser.tabs.TAB_ID_NONE, onSome: ({ id }) => id ?? browser.tabs.TAB_ID_NONE });
 const pair = (light: Color, dark: Color): string => `light-dark(${light.toCss()}, ${dark.toCss()})`;
 
 const closeSession = (s: Session): Effect.Effect<void> =>
-    Effect.all(
-        [interruptArm(s.phase), closeChannel(s.host, Message.HostIn.cases.Close.make({ key: s.key })), closeChannel(s.view, Message.ViewIn.cases.Close.make({})), Effect.ignoreCause(ExtensionError.call('close subframe release', () => browser.tabs.sendMessage(s.hostTabId, { _tag: 'Close', key: s.key })))],
-        UNBOUNDED,
-    );
+    Effect.all([closeChannel(s.host, Message.HostIn.cases.Close.make({ key: s.key })), closeChannel(s.view, Message.ViewIn.cases.Close.make({})), Effect.ignoreCause(ExtensionError.call('close subframe release', () => browser.tabs.sendMessage(s.hostTabId, { _tag: 'Close', key: s.key })))], UNBOUNDED);
 
 const openMissingShortcuts = ExtensionError.call('extension commands', () => browser.commands.getAll(), { _tag: 'Unreadable' }).pipe(
     Effect.flatMap((cmds) => (cmds.some(({ name = '', shortcut }) => shortcut === '' && Record.has<string, number>(DIRECTIONS, name)) ? ExtensionError.call('shortcuts page', () => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })) : Effect.void)),
@@ -150,7 +147,7 @@ const main = Effect.gen(function* () {
         const { key, previous } = yield* SynchronizedRef.modifyEffect(
             active,
             Effect.fnUntraced(function* (current) {
-                const now = yield* Clock.currentTimeMillis;
+                const now = yield* elapsedMillis;
                 return yield* current.pipe(
                     Option.filter((s) => s.hostTabId === hostTabId),
                     Option.match({
@@ -161,15 +158,11 @@ const main = Effect.gen(function* () {
                             yield* Effect.all([sendChannel(s.view, Message.ViewIn.cases.Step.make({ by })), held && Phase.$is('Latched')(s.phase) ? injectRelease(hostTabId, s.key) : Effect.void], UNBOUNDED);
                             return [Option.none<{ readonly key: string; readonly previous: Option.Option<Session> }>(), Option.some(s.with({ by: nextBy, lastTapAt: now, phase: nextPhase }))] as const;
                         }),
-                        onNone: Effect.fnUntraced(function* () {
+                        onNone: () => {
                             const minted = SecureRandom.uuidV7Unsafe();
-                            const reveal = modifySession(
-                                (i) => i.key === minted && Phase.$is('Arming')(i.phase),
-                                (i) => [Effect.all([sendChannel(i.host, Message.HostIn.cases.Reveal.make({ key: minted })), sendChannel(i.view, Message.ViewIn.cases.Reveal.make({}))], UNBOUNDED), Option.some(i.with({ phase: Phase.Holding() }))],
-                            );
-                            const phase = held ? Phase.Arming({ armFiber: yield* Duration.millis(Defaults.armDelayMs).pipe(Effect.sleep, Effect.andThen(reveal), Effect.forkDetach) }) : Phase.Latched();
-                            return [Option.some({ key: minted, previous: current }), Option.some(new Session({ key: minted, hostTabId, hostWindowId: tab.windowId, by, lastTapAt: now, phase, host: Option.none(), view: Option.none() }))] as const;
-                        }),
+                            const phase = held ? Phase.Arming({ deadline: now + Defaults.armDelayMs }) : Phase.Latched();
+                            return Effect.succeed([Option.some({ key: minted, previous: current }), Option.some(new Session({ key: minted, hostTabId, hostWindowId: tab.windowId, by, lastTapAt: now, phase, host: Option.none(), view: Option.none() }))] as const);
+                        },
                     }),
                 );
             }),
@@ -259,8 +252,29 @@ const main = Effect.gen(function* () {
                                       ),
                                   ).pipe(Effect.filterOrElse(Function.identity, () => closePort));
                               }, Effect.catchNoSuchElement),
+                    Painted: Effect.fnUntraced(function* () {
+                        const current = yield* SynchronizedRef.get(active);
+                        yield* current.pipe(
+                            Option.filter(owns),
+                            Option.map(({ phase }) => phase),
+                            Option.filter(Phase.$is('Arming')),
+                            Option.map(({ deadline }) =>
+                                elapsedMillis.pipe(
+                                    Effect.flatMap((now) => Effect.sleep(Duration.millis(Number.max(0, deadline - now)))),
+                                    Effect.andThen(
+                                        modifySession(
+                                            (s) => owns(s) && Phase.$is('Arming')(s.phase),
+                                            (s) => [sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })).pipe(Effect.andThen(send(Message.ViewIn.cases.Reveal.make({})))), Option.some(s.with({ phase: Phase.Holding() }))],
+                                        ),
+                                    ),
+                                    Effect.forkScoped,
+                                ),
+                            ),
+                            Effect.transposeOption,
+                        );
+                    }),
                     Resize: ({ panelBlock }) => sendVar('--panel-block', `${panelBlock}px`, owns),
-                    Latched: () => modifySession(owns, (s) => [interruptArm(s.phase).pipe(Effect.andThen(Phase.$is('Arming')(s.phase) ? sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })) : Effect.void)), Option.some(s.with({ phase: Phase.Latched() }))]),
+                    Latched: () => modifySession(owns, (s) => [Phase.$is('Arming')(s.phase) ? sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })) : Effect.void, Option.some(s.with({ phase: Phase.Latched() }))]),
                     Unlatched: () =>
                         modifySession(
                             (s) => owns(s) && Phase.$is('Latched')(s.phase),

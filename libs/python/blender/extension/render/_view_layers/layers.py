@@ -285,39 +285,38 @@ def view_layer_solo(call: Call[Empty]) -> Outcome[Answer]:
     return rooted(bpy.types.ViewLayer, call.context).map(lambda layer: Done() if soloed(layer) else Unchanged(reason=f"{layer.name} renders alone"))
 
 
-def _renamed(grammar: OutputName, scene: bpy.types.Scene) -> Outcome[int]:
-    """Renames scene layers to composed names, freeing occupied targets before assignment and breaking cycles with one temporary name."""
-    layers = tuple(scene.view_layers)
-    occupied = {layer.name: index for index, layer in enumerate(layers)}
-
-    def stepped(names: tuple[str, ...]) -> Outcome[int]:
-        graph: networkx.DiGraph[int, dict[str, object], dict[str, object]] = networkx.DiGraph()
-        graph.add_nodes_from(range(len(layers)))
-        graph.add_edges_from((holder, index) for index, name in enumerate(names) if (holder := occupied.get(name, index)) != index)
-        groups = tuple(networkx.strongly_connected_components(graph))
-        steps = (
-            step
-            for group in networkx.topological_sort(networkx.condensation(graph, groups))
-            for first in (min(groups[group]),)
-            for order in (tuple(networkx.dfs_preorder_nodes(graph.subgraph(groups[group]), first)),)
-            for step in (*(((first, "." if layers[first].name.startswith("_") else "_", False),) if len(order) > 1 else ()), *((index, names[index], True) for index in (*order[1:], first)))
-        )
-        return reduce(lambda done, step: done.bind(lambda count: written(layers[step[0]], ("name",), step[1]).map(lambda prior: count + (step[2] and prior.is_some()))), steps, Ok(0))
-
-    return accumulated(
-        grammar.compose(
-            Fields(
-                texts={TextKey.LAYER: grammar.parse(layer.name).to_option().bind(lambda fields: option.of_optional(fields.texts.get(TextKey.LAYER))).default_value(layer.name)},
-                numbers={NumberKey.ORDER: index + 1},
-            )
-        )
-        for index, layer in enumerate(layers)
-    ).bind(stepped)
-
-
 @Operator.of(Renaming)
 def view_layer_rename(call: Call[Renaming]) -> Outcome[Answer]:
     """Name view layers by list position and base name."""
+
+    def renamed(grammar: OutputName, scene: bpy.types.Scene) -> Outcome[int]:
+        layers = tuple(scene.view_layers)
+        occupied = {layer.name: index for index, layer in enumerate(layers)}
+
+        def stepped(names: tuple[str, ...]) -> Outcome[int]:
+            graph: networkx.DiGraph[int, dict[str, object], dict[str, object]] = networkx.DiGraph()
+            graph.add_nodes_from(range(len(layers)))
+            graph.add_edges_from((holder, index) for index, name in enumerate(names) if (holder := occupied.get(name, index)) != index)
+            groups = tuple(networkx.strongly_connected_components(graph))
+            steps = (
+                step
+                for group in networkx.topological_sort(networkx.condensation(graph, groups))
+                for first in (min(groups[group]),)
+                for order in (tuple(networkx.dfs_preorder_nodes(graph.subgraph(groups[group]), first)),)
+                for step in (*(((first, "." if layers[first].name.startswith("_") else "_", False),) if len(order) > 1 else ()), *((index, names[index], True) for index in (*order[1:], first)))
+            )
+            return reduce(lambda done, step: done.bind(lambda count: written(layers[step[0]], ("name",), step[1]).map(lambda prior: count + (step[2] and prior.is_some()))), steps, Ok(0))
+
+        return accumulated(
+            grammar.compose(
+                Fields(
+                    texts={TextKey.LAYER: grammar.parse(layer.name).to_option().bind(lambda fields: option.of_optional(fields.texts.get(TextKey.LAYER))).default_value(layer.name)},
+                    numbers={NumberKey.ORDER: index + 1},
+                )
+            )
+            for index, layer in enumerate(layers)
+        ).bind(stepped)
+
     scenes: Outcome[tuple[bpy.types.Scene, ...]]
     match _RenameScope[call.properties.scope]:
         case _RenameScope.SCENE:
@@ -327,7 +326,7 @@ def view_layer_rename(call: Call[Renaming]) -> Outcome[Answer]:
 
     return (
         paired(OutputName.of(call.properties.template), scenes)
-        .bind(lambda pair: accumulated(_renamed(pair[0], scene) for scene in pair[1]))
+        .bind(lambda pair: accumulated(renamed(pair[0], scene) for scene in pair[1]))
         .map(sum)
         .map(lambda count: Done(notes=(("INFO", f"Renamed {count} view layers"),)) if count else Unchanged(reason="View layers hold their composed names"))
     )
@@ -371,25 +370,26 @@ def view_layer_split(call: Call[Splitting]) -> Outcome[Answer]:
     return rooted(bpy.types.Scene, call.context).bind(split)
 
 
-def _overridden(layer: bpy.types.ViewLayer, setup: Clay | Utility, identity: Identity) -> Outcome[None]:
-    """Toggles layer material override to owned setup material, the data setup writing layer role with it."""
-
-    def toggled(held: bpy.types.Material) -> Outcome[None]:
-        on = layer.material_override != held
-        layer.material_override = held if on else None
-        match setup:
-            case Utility():
-                return LAYER_TAG.read(identity, layer).bind(lambda group: written(group, ("role",), (Role.DATA if on else Role.BEAUTY).name)).map(lambda _: None)
-            case Clay():
-                return Ok(None)
-
-    return material(setup, identity).bind(toggled)
-
-
 @Operator.of(Overriding)
 def view_layer_override(call: Call[Overriding]) -> Outcome[Answer]:
     """Toggle a setup material override on the active layer, the data setup writing the layer's data role with it."""
-    return rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: _overridden(layer, _Setup[call.properties.setup].value, call.identity)).map(lambda _: Done())
+
+    def overridden(layer: bpy.types.ViewLayer) -> Outcome[None]:
+        setup: Utility | Clay = _Setup[call.properties.setup].value
+        identity = call.identity
+
+        def toggled(held: bpy.types.Material) -> Outcome[None]:
+            on = layer.material_override != held
+            layer.material_override = held if on else None
+            match setup:
+                case Utility():
+                    return LAYER_TAG.read(identity, layer).bind(lambda group: written(group, ("role",), (Role.DATA if on else Role.BEAUTY).name)).map(lambda _: None)
+                case Clay():
+                    return Ok(None)
+
+        return material(setup, identity).bind(toggled)
+
+    return rooted(bpy.types.ViewLayer, call.context).bind(overridden).map(lambda _: Done())
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

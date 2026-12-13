@@ -1,19 +1,36 @@
 @import '@rasm/web-ui/styles/index.css';
 @import '@rasm/web-media/view/picture.css';
 
+@custom-media --compact-index (width < 850px);
+@custom-media --phone (width < 37.5rem);
+@custom-media --short-landscape (height <= 500px) and (orientation: landscape);
+
 /* --- [TOKENS] ----------------------------------------------------------------------- */
 
 @layer tokens {
     :root {
-        --accent-active: if(media(forced-colors: active): Highlight; else: var(--color-accent));
-        --header-height: if(media(width < 850px): 4.75rem; else: 5.75rem);
+        --accent-active: var(--color-accent);
+        --header-height: 5.75rem;
         --index-width: clamp(11rem, 12vi, 18rem);
-        --line: 1px solid if(media(prefers-contrast: more): var(--color-control-border); else: var(--color-border));
+        --line: 1px solid var(--color-border);
         --media-card: 11.25rem;
         --media-preview: 17.5rem;
-        --page-gutter: if(media(width < 850px): var(--space-m); else: var(--space-l));
+        --page-gutter: var(--space-l);
         --sticky-height: 0px;
         --target: 2.75rem;
+
+        @media (forced-colors: active) {
+            --accent-active: Highlight;
+        }
+
+        @media (--compact-index) {
+            --header-height: 4.75rem;
+            --page-gutter: var(--space-m);
+        }
+
+        @media (prefers-contrast: more) {
+            --line: 1px solid var(--color-control-border);
+        }
     }
 
     @property --media-ratio {
@@ -39,8 +56,12 @@
 
 @layer base {
     html {
-        scroll-behavior: if(media(prefers-reduced-motion: reduce): auto; else: smooth);
+        scroll-behavior: smooth;
         scroll-padding-block-start: calc(var(--sticky-height) + var(--space-m));
+
+        @media (prefers-reduced-motion: reduce) {
+            scroll-behavior: auto;
+        }
     }
 
     :is(h1, h2, h3, h4, p, figcaption),
@@ -136,9 +157,14 @@
 
     .lead {
         max-inline-size: 55ch;
-        font-size: if(media(width < 37.5rem): var(--text-0); else: var(--text-1));
-        line-height: if(media(width < 37.5rem): var(--leading-0); else: var(--leading-1));
+        font-size: var(--text-1);
+        line-height: var(--leading-1);
         white-space: pre-line;
+
+        @media (--phone) {
+            font-size: var(--text-0);
+            line-height: var(--leading-0);
+        }
     }
 
     :is(.ordinal, .work-index [data-section-nav-link]) {
@@ -165,10 +191,14 @@
         color: var(--color-inverse);
         white-space: nowrap;
         background: var(--color-foreground);
-        border: if(media(forced-colors: active): 1px solid ButtonText; else: 0);
+        border: 0;
         transition:
             color var(--duration-effects-1) var(--ease-effects),
             background var(--duration-effects-1) var(--ease-effects);
+
+        @media (forced-colors: active) {
+            border: 1px solid ButtonText;
+        }
 
         &:is(:disabled, [data-disabled]) {
             opacity: 0.45;
@@ -211,20 +241,28 @@
 
     .site-header {
         flex-wrap: nowrap;
-        gap: if(media(width < 850px): var(--space-s); else: var(--space-m));
+        gap: var(--space-m);
         min-block-size: var(--header-height);
         padding-block: var(--space-s);
         margin-inline: var(--page-gutter);
         border-block-end: var(--line);
+
+        @media (--compact-index) {
+            gap: var(--space-s);
+        }
     }
 
     .site-name {
         flex-wrap: nowrap;
         gap: var(--space-s);
-        max-inline-size: if(media(width < 850px): 65%; else: 45%);
+        max-inline-size: 45%;
         font-size: var(--text-3);
         line-height: 1.1;
         letter-spacing: -0.04em;
+
+        @media (--compact-index) {
+            max-inline-size: 65%;
+        }
     }
 
     .sticky-bar {
@@ -233,12 +271,16 @@
         z-index: var(--layer-sticky);
 
         label[data-surface] {
-            display: if(media(width < 850px): flex; else: none);
+            display: none;
             gap: var(--space-s);
             padding-block: var(--space-2xs);
             padding-inline: var(--page-gutter);
             border: 0;
             border-block-end: var(--line);
+
+            @media (--compact-index) {
+                display: flex;
+            }
         }
 
         select {
@@ -252,7 +294,11 @@
     }
 
     :is(.preview-bar, .site-footer) span {
-        inline-size: if(media(width < 37.5rem): 100%; else: auto);
+        inline-size: auto;
+
+        @media (--phone) {
+            inline-size: 100%;
+        }
     }
 
     .preview-bar {
@@ -262,10 +308,14 @@
         padding-inline: var(--space-m);
 
         .button-outline {
-            margin-inline-start: if(media(width < 37.5rem): 0; else: auto);
+            margin-inline-start: auto;
+
+            @media (--phone) {
+                margin-inline-start: 0;
+            }
         }
 
-        @media (width < 37.5rem) {
+        @media (--phone) {
             flex-wrap: wrap;
             gap: var(--space-3xs);
             padding-inline: var(--space-s);
@@ -276,9 +326,13 @@
         position: fixed;
         inset-block: calc(var(--header-height) + var(--space-xl)) var(--space-l);
         inset-inline-start: var(--page-gutter);
-        display: if(media(width < 850px): none; else: flex);
+        display: flex;
         flex-direction: column;
         inline-size: var(--index-width);
+
+        @media (--compact-index) {
+            display: none;
+        }
 
         > a {
             align-self: start;
@@ -314,8 +368,16 @@
 
     .site-content {
         max-inline-size: 112.5rem;
-        margin-inline: if(media(width < 850px): var(--page-gutter); media(width >= 1900px): calc(var(--page-gutter) + var(--index-width) + clamp(var(--space-l), 4vi, var(--space-xl))) 6%; else: calc(var(--page-gutter) + var(--index-width) + clamp(var(--space-l), 4vi, var(--space-xl))) var(--page-gutter));
+        margin-inline: calc(var(--page-gutter) + var(--index-width) + clamp(var(--space-l), 4vi, var(--space-xl))) var(--page-gutter);
         container-type: inline-size;
+
+        @media (width >= 1900px) {
+            margin-inline-end: 6%;
+        }
+
+        @media (--compact-index) {
+            margin-inline: var(--page-gutter);
+        }
     }
 
     .site-introduction {
@@ -323,8 +385,12 @@
         grid-template-columns: minmax(0, 1fr);
         gap: var(--space-l);
         align-items: end;
-        padding-block-start: if(media(width < 850px): var(--space-m); else: var(--space-xl));
+        padding-block-start: var(--space-xl);
         container-type: inline-size;
+
+        @media (--compact-index) {
+            padding-block-start: var(--space-m);
+        }
 
         .introduction-text > div {
             align-items: start;
@@ -349,7 +415,11 @@
 
     .hero-placeholder {
         position: relative;
-        block-size: if(media(width < 850px): clamp(15rem, 52vi, 26.25rem); else: clamp(17.5rem, 36vi, 36.25rem));
+        block-size: clamp(17.5rem, 36vi, 36.25rem);
+
+        @media (--compact-index) {
+            block-size: clamp(15rem, 52vi, 26.25rem);
+        }
 
         &[data-surface] {
             border: var(--line);
@@ -390,7 +460,11 @@
     }
 
     :is(.site-work, .chapter) {
-        padding-block: if(media(width < 850px): var(--space-l); else: var(--space-xl));
+        padding-block: var(--space-xl);
+
+        @media (--compact-index) {
+            padding-block: var(--space-l);
+        }
     }
 
     .site-work {
@@ -414,20 +488,34 @@
     }
 
     .work-empty {
-        padding-block: if(media(width < 37.5rem): var(--space-l) 0; else: var(--space-xl) var(--space-xs));
+        padding-block: var(--space-xl) var(--space-xs);
+
+        @media (--phone) {
+            padding-block: var(--space-l) 0;
+        }
 
         h3 {
-            font-size: if(media(width < 37.5rem): var(--text-1); else: var(--text-2));
-            line-height: if(media(width < 37.5rem): var(--leading-1); else: var(--leading-2));
+            font-size: var(--text-2);
+            line-height: var(--leading-2);
             letter-spacing: var(--tracking-2);
+
+            @media (--phone) {
+                font-size: var(--text-1);
+                line-height: var(--leading-1);
+            }
         }
     }
 
     .site-footer {
-        flex-wrap: if(media(width < 37.5rem): wrap; else: nowrap);
-        gap: if(media(width < 37.5rem): var(--space-2xs) var(--space-m); else: var(--space-m));
+        flex-wrap: nowrap;
+        gap: var(--space-m);
         padding-block: var(--space-m) var(--space-l);
         border-block-start: var(--line);
+
+        @media (--phone) {
+            flex-wrap: wrap;
+            gap: var(--space-2xs) var(--space-m);
+        }
     }
 
     :is(.site-footer a:last-child, .viewer-controls > .quiet-link) {
@@ -514,10 +602,15 @@
     }
 
     .chapter-details {
-        flex-wrap: if(media(width < 37.5rem): wrap; else: nowrap);
-        gap: if(media(width < 37.5rem): var(--space-m); else: var(--space-xl));
+        flex-wrap: nowrap;
+        gap: var(--space-xl);
         margin-block-start: var(--space-l);
         white-space: pre-line;
+
+        @media (--phone) {
+            flex-wrap: wrap;
+            gap: var(--space-m);
+        }
     }
 
     [data-overlay-popup]:has(> .overview-list) {
@@ -582,8 +675,12 @@
         }
 
         &[data-presentation='expandable'] {
-            min-block-size: if(media(width < 37.5rem): 0; else: 32svb);
+            min-block-size: 32svb;
             padding-block: var(--space-xs);
+
+            @media (--phone) {
+                min-block-size: 0;
+            }
         }
 
         &[data-presentation='preview'] {
@@ -591,8 +688,12 @@
             --media-base-wide: var(--media-preview);
             --media-base-compact: 13.125rem;
 
-            padding: if(media(width < 37.5rem): var(--space-xs); else: var(--space-s));
+            padding: var(--space-s);
             border: var(--line);
+
+            @media (--phone) {
+                padding: var(--space-xs);
+            }
         }
     }
 
@@ -707,19 +808,34 @@
     /* --- [VIEWER] */
 
     [data-overlay-viewport][data-overlay-presentation='fullscreen'] {
-        padding: if(media((width < 37.5rem) or ((height <= 500px) and (orientation: landscape))): 0; else: var(--space-s));
+        @media (--phone), (--short-landscape) {
+            padding: 0;
+        }
     }
 
     [data-overlay-popup][data-overlay-presentation='fullscreen'] {
-        padding-block: if(media(width < 37.5rem): max(var(--space-s), env(safe-area-inset-top)) max(var(--space-s), env(safe-area-inset-bottom)); else: var(--space-s));
-        border: if(media((width < 37.5rem) or ((height <= 500px) and (orientation: landscape))): 0; else: var(--line));
+        border: var(--line);
+
+        @media (--phone) {
+            padding-block: max(var(--space-s), env(safe-area-inset-top)) max(var(--space-s), env(safe-area-inset-bottom));
+        }
+
+        @media (--phone), (--short-landscape) {
+            border: 0;
+        }
 
         &:has(> [data-overlay-description]) {
-            grid-template-rows: if(media((height <= 500px) and (orientation: landscape)): auto minmax(0, 1fr) auto; else: auto auto minmax(0, 1fr) auto);
+            grid-template-rows: auto auto minmax(0, 1fr) auto;
+
+            @media (--short-landscape) {
+                grid-template-rows: auto minmax(0, 1fr) auto;
+            }
         }
 
         > [data-overlay-description] {
-            display: if(media((height <= 500px) and (orientation: landscape)): none; else: block);
+            @media (--short-landscape) {
+                display: none;
+            }
         }
     }
 
@@ -732,8 +848,12 @@
         flex-shrink: 0;
         gap: var(--space-3xs) var(--space-2xs);
         max-block-size: 40dvb;
-        padding-block: if(media((height <= 500px) and (orientation: landscape)): var(--space-3xs); else: var(--space-2xs));
+        padding-block: var(--space-2xs);
         border-block: var(--line);
+
+        @media (--short-landscape) {
+            padding-block: var(--space-3xs);
+        }
 
         [role='toolbar'] {
             flex-wrap: nowrap;

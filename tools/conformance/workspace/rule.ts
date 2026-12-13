@@ -18,7 +18,11 @@ const COLLECTION_FIELDS = ['executors', 'generators'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PackageCollections = Schema.Struct(Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.String)));
+const PackageManifest = Schema.Struct({
+    ...Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.String)),
+    keywords: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+    nx: Schema.optionalKey(Schema.Struct({ tags: Schema.String.pipe(Schema.Array, Schema.optionalKey) })),
+});
 
 const CollectionManifest = Schema.Struct(Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))));
 
@@ -88,18 +92,26 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                 Array.groupBy(({ data }) => data.version),
                 Record.collect((version, held) => `${version} (${Array.dedupe(held.map(({ data }) => data.packageName)).join(', ')})`),
             );
-            const collections = nodes.flatMap(({ name, data: { root } }) => {
-                const file = joinPathFragments(root, 'package.json');
-                return Option.fromNullishOr(tree.isFile(file) ? tree.read(file, 'utf-8') : null).pipe(
-                    Option.flatMap((text) => Result.getSuccess(decodeJson(text, PackageCollections))),
-                    Option.toArray,
-                    Array.flatMap((manifest) => COLLECTION_FIELDS.flatMap((field) => Array.fromNullishOr(manifest[field]).map((entry) => ({ name, field, file: joinPathFragments(root, entry) })))),
-                );
-            });
+            const manifests = Record.fromEntries(
+                nodes.flatMap(({ name, data: { root } }) => {
+                    const file = joinPathFragments(root, 'package.json');
+                    return Option.fromNullishOr(tree.isFile(file) ? tree.read(file, 'utf-8') : null).pipe(
+                        Option.flatMap((text) => Result.getSuccess(decodeJson(text, PackageManifest))),
+                        Option.map((manifest) => [name, manifest] as const),
+                        Option.toArray,
+                    );
+                }),
+            );
+            const collections = nodes.flatMap(({ name, data: { root } }) => COLLECTION_FIELDS.flatMap((field) => Array.fromNullishOr(manifests[name]?.[field]).map((entry) => ({ name, field, file: joinPathFragments(root, entry) }))));
             const violations: ConformanceViolation[] = [
                 ...schemaViolations,
                 ...(installed.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${installed.join('; ')}, move each to one version` }] : []),
-                ...nodes.flatMap(({ name, data: { tags = [] } }) => tags.filter((tag) => !allowedTags.has(tag)).map((tag) => ({ sourceProject: name, message: `carries unapproved tag ${tag}, use an allowed tag or project metadata instead` }))),
+                ...nodes.flatMap(({ name, data: { tags = [] } }) => {
+                    const manifest = manifests[name];
+                    const declared = new Set(manifest?.nx?.tags);
+                    const inferred = new Set(manifest?.keywords?.map((keyword) => `npm:${keyword}`));
+                    return tags.filter((tag) => !allowedTags.has(tag) && (declared.has(tag) || !inferred.has(tag))).map((tag) => ({ sourceProject: name, message: `carries unapproved tag ${tag}, use an allowed tag or project metadata instead` }));
+                }),
                 ...Array.filterMap(nodes, ({ name, data: { metadata = {} } }) => Result.flip(decodeMetadata(metadata)).pipe(Result.map(({ message }) => ({ sourceProject: name, message: `states invalid metadata, ${message}` })))),
                 ...collections.flatMap(({ name, field, file }) =>
                     Option.fromNullishOr(tree.isFile(file) ? tree.read(file, 'utf-8') : null).pipe(

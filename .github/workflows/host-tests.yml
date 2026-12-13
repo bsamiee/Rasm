@@ -64,14 +64,16 @@ jobs:
                   install: skip
                   dev-shell: ${{ inputs.suite }}
             - name: Prepare host test workspace
-              run: dev-setup
+              run: |-
+                  dev-setup
+                  node -p "'NODE_PLATFORM=' + process.platform" >> "${GITHUB_ENV}"
             - name: Configure native project graph
               if: ${{ inputs.suite == 'metal' }}
               run: nx run-many --targets=configure --configuration=xcode
             - name: Run host tests
               run: &host-tests |-
                   nx graph --file="${RUNNER_TEMP}/graph.json"
-                  projects=$(jq -er -L .github 'include "ci"; host_projects' "${RUNNER_TEMP}/graph.json")
+                  projects=$(jq -er -L .github --arg platform "${NODE_PLATFORM}" 'include "ci"; host_projects' "${RUNNER_TEMP}/graph.json")
                   nx run-many --projects="${projects#PROJECTS=}" --targets=test-host ${CONFIGURATION:+--configuration="${CONFIGURATION}"} --parallel=1
             - name: Run Blender UI tests
               if: ${{ inputs.suite == 'blender' }}
@@ -82,7 +84,7 @@ jobs:
             - name: Build and check host benchmarks
               if: ${{ !cancelled() }}
               run: |-
-                  projects=$(jq -er -L .github 'include "ci"; host_benchmarks' "${RUNNER_TEMP}/graph.json")
+                  projects=$(jq -er -L .github --arg platform "${NODE_PLATFORM}" 'include "ci"; host_benchmarks' "${RUNNER_TEMP}/graph.json")
                   nx run-many --projects="${projects#PROJECTS=}" --targets=build,check
             - &reports
               name: Upload host test reports

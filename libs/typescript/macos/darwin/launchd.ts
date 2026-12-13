@@ -54,7 +54,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
     make: Effect.gen(function* () {
         const [{ ffi, functions, failPosix }, cf, files] = yield* Effect.all([Ffi, CoreFoundation, FileSystem.FileSystem]);
         const failInvalid = ({ method, pathOrDescriptor, description, cause }: { readonly method: string; readonly pathOrDescriptor: string; readonly description: string; readonly cause?: unknown }): PlatformError.PlatformError =>
-            PlatformError.systemError({ _tag: 'InvalidData', module: Launchd.key, method, pathOrDescriptor, description, ...(cause === undefined ? {} : { cause }) });
+            PlatformError.systemError({ _tag: 'InvalidData', module: Launchd.key, method, pathOrDescriptor, description, ...(cause !== undefined && { cause }) });
         const failNotFound = (method: string, pathOrDescriptor: string, description: string): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Launchd.key, method, pathOrDescriptor, description });
         const activateSocket = Effect.fnUntraced(function* (name: string): Effect.fn.Return<Option.Option<readonly number[]>, PlatformError.PlatformError> {
             const socket = yield* Option.liftPredicate(name, (text) => !text.includes('\0')).pipe(Effect.fromOption(() => PlatformError.badArgument({ module: Launchd.key, method: 'activateSocket', description: 'socket name contains NUL byte' })));

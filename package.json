@@ -64,7 +64,6 @@
         "css-tree": "catalog:",
         "effect": "catalog:",
         "eslint": "catalog:",
-        "eslint-plugin-de-morgan": "catalog:",
         "eslint-plugin-playwright": "catalog:",
         "eslint-plugin-regexp": "catalog:",
         "html-validate": "catalog:",

@@ -1,14 +1,14 @@
 """Entry inputs by declaration path with their typed reads, captures, restores, defaults, and writes, hidden inputs derived from scene values, the camera frame, the shell an effect graph reads and the result it answers, entry colors kept in the working space, and scene holds."""
 
-from collections import deque
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack, nullcontext
+from dataclasses import dataclass
 from functools import partial
 from typing import Final, Self
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import Block
+from expression.collections import seq
 import msgspec
 import numpy
 import OpenImageIO
@@ -185,10 +185,15 @@ class ResultOverBase(msgspec.Struct, frozen=True, kw_only=True):
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
+@dataclass(slots=True)
+class _PreviousSpace:
+    name: str | None = None
+
+
 class _WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Entry color inputs kept in the working space across its changes, each scene stamped with the space its entry colors hold, the session's previous space read for a scene holding no stamp."""
 
-    previous: Resource[deque[str]] = msgspec.field(default_factory=lambda: Resource(made=lambda _identity: nullcontext(deque(maxlen=1))))
+    previous: Resource[_PreviousSpace] = msgspec.field(default_factory=lambda: Resource(made=lambda _identity: nullcontext(_PreviousSpace())))
 
     @contextmanager
     def acquisitions(self, identity: Identity) -> Generator[Acquisitions]:
@@ -196,7 +201,7 @@ class _WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def start(stamp: Stored[str], scene: bpy.types.Scene, target: str) -> Outcome[str]:
             previous = self.previous[identity]
-            return stamp.read(scene).map(lambda found: found.or_else(Block.of_seq(previous).try_head()).default_value(target))
+            return stamp.read(scene).map(lambda found: found.or_else(option.of_optional(previous.name)).default_value(target))
 
         def recolored(stamp: Stored[str]) -> Outcome[Option[str]]:
             target = bpy.data.colorspace.working_space
@@ -211,7 +216,11 @@ class _WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     for owner in interface_input(entry, socket.identifier).to_option().to_list()
                     for descriptor in Descriptor.resolve(owner, ("value",), bpy.types.FloatProperty).to_option().to_list()
                 )
-                deque((cpu.applyRGB(values[:3]) for _, values in held), maxlen=0)
+
+                def recolor(values: numpy.ndarray[tuple[int], numpy.dtype[numpy.float32]]) -> None:
+                    cpu.applyRGB(values[:3])
+
+                seq.iter(recolor)(values for _, values in held)
                 return accumulated(written(owner, ("value",), tuple(values.tolist())).map(lambda wrote: wrote.is_some()) for owner, values in held).map(any)
 
             def each(scene: bpy.types.Scene, source: str) -> Outcome[bool]:
@@ -226,7 +235,7 @@ class _WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 )
 
             counted = accumulated(start(stamp, scene, target).bind(partial(each, scene)) for scene in bpy.data.scenes)
-            self.previous[identity].append(target)
+            self.previous[identity].name = target
             return counted.map(lambda wrote: Some("Convert Effect Colors") if any(wrote) else NOTHING)
 
         with ExitStack() as scope:
@@ -235,7 +244,7 @@ class _WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 later = scope.enter_context(identity.reports.deferred(lambda: recolored(stamp)))
 
                 def seeded() -> Outcome[None]:
-                    self.previous[identity].append(bpy.data.colorspace.working_space)
+                    self.previous[identity].name = bpy.data.colorspace.working_space
                     return Ok(None)
 
                 def checked(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:

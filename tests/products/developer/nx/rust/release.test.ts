@@ -73,7 +73,7 @@ describe('pack', () => {
         const graph = await workspace.write(sealed).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile'], { cwd: join(workspace.root, 'rust') }));
 
-        const accepted = CLOSURES.filter(([, selected]) => spawnSync(...workspace.spawned('cargo', ['package', ...selected, '--no-verify', '--locked'], { cwd: join(workspace.root, 'rust') })).status === 0).map(([project]) => project);
+        const accepted = CLOSURES.flatMap(([project, selected]) => (spawnSync(...workspace.spawned('cargo', ['package', ...selected, '--no-verify', '--locked'], { cwd: join(workspace.root, 'rust') })).status === 0 ? [project] : []));
 
         expect(
             Record.keys(graph.nodes)

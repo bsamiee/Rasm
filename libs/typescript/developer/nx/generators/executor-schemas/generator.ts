@@ -37,7 +37,7 @@ const generate = (tree: Tree) =>
                             includeAnnotationKey: (key) => key.startsWith('$') || key.startsWith('x-') || key === 'hidden',
                         }),
                     );
-                    const document: object = { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, version: 2, ...schema, ...(Record.isEmptyRecord(definitions) ? {} : { definitions }) };
+                    const document = { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, version: 2, ...schema, ...(!Record.isEmptyRecord(definitions) && { definitions }) };
                     return { collection, executor, row, stated: { ...Struct.omit({ ...row, hidden: undefined }, ['hidden']), description: schema['description'], ...(schema['hidden'] === true && { hidden: true }) }, at: path.join(folder, row.schema), document };
                 }),
             );

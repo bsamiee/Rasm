@@ -382,7 +382,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                             name: property['@name'],
                             evaluateName: expression,
                             ...describeVariable({ frame, object: Option.some(expression), value: property['#value'], type: property['@type'] }),
-                            ...(property['@readonly'] ? { presentationHint: { attributes: ['readOnly'] } } : {}),
+                            ...(property['@readonly'] && { presentationHint: { attributes: ['readOnly'] } }),
                         };
                     }),
                 };
@@ -472,8 +472,8 @@ const buildBreakpointSet = (session: SessionState, engine: string) => ({
                         '@file': file,
                         '@line': target,
                         '@enabled': true as const,
-                        ...(expressions.length > 0 ? { '#value': expressions.join(' && ') } : {}),
-                        ...(hitCondition === undefined ? {} : { '@hits': hitCondition, '@count': 0 as const }),
+                        ...(expressions.length > 0 && { '#value': expressions.join(' && ') }),
+                        ...(hitCondition !== undefined && { '@hits': hitCondition, '@count': 0 as const }),
                     };
                 }),
             ),

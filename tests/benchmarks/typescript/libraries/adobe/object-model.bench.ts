@@ -63,7 +63,7 @@ const layerTree = (nodes: number, random: RandomSource) => {
                         ...leaf,
                         opacity: Number.isNaN(opacity) ? null : opacity,
                         bounds: Array.map(bounds, (value) => (Number.isFinite(value) ? value : null)),
-                        ...(style === undefined ? {} : { style }),
+                        ...(style !== undefined && { style }),
                     })),
                 })),
             })),

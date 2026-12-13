@@ -1,5 +1,6 @@
 """RNA property definitions, their kinds, stored values, native writes, and write order."""
 
+from base64 import b64encode
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 import inspect
@@ -320,7 +321,7 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
         """Compares floats by float32 bits, other values exactly."""
         match self.prop, desired:
             case bpy.types.StringProperty(subtype="BYTE_STRING"), bytes():
-                return held == msgspec.to_builtins(desired)
+                return held == b64encode(desired).decode("ascii")
             case bpy.types.StringProperty(), bytes():
                 return held == os.fsdecode(desired)
             case bpy.types.FloatProperty() as prop, _:
@@ -442,7 +443,11 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
 
 def custom_read(struct: Struct, name: str) -> Result[object, TypeError | ReferenceError]:
     """Returns an existing custom value or None, preserving native lookup failures."""
-    match catch(struct.get, exception=Exception)(name):
+
+    def read() -> object:
+        return struct.get(name)
+
+    match catch(read, exception=Exception)():
         case Ok(value):
             return Ok(value)
         case Error((TypeError() | ReferenceError()) as error):
@@ -576,7 +581,8 @@ def converted_value[T](value: object, kind: TypeForm[T], subject: object) -> Out
 
     @catch(exception=msgspec.ValidationError)
     def decoded() -> T:
-        return msgspec.convert(value, kind)
+        converted: T = msgspec.convert(value, kind)
+        return converted
 
     return decoded().map_error(lambda error: Fault.of(Reason.OUTSIDE, subject, error, member=kind))
 

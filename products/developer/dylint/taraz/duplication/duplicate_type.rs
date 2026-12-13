@@ -177,42 +177,39 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
         let recorded: Option<()> = try {
             (!expanded_externally(cx, expr.span)).then_some(())?;
             let typeck = cx.typeck_results();
-            let (conversions, key, pairs, retyped) = match expr.kind {
-                ExprKind::Match(scrutinee, arms, MatchSource::Normal) => {
-                    let source = typeck.expr_ty_adjusted(scrutinee).peel_refs().ty_adt_def().filter(|adt| adt.is_enum() && arms.len() == adt.variants().len())?;
-                    let mapped = arms.iter().map(|arm| matched(cx, arm, source)).collect::<Option<Vec<_>>>()?;
-                    let (first, rest) = mapped.split_first()?;
-                    (first.target.did() != source.did()
-                        && first.target.variants().len() == arms.len()
-                        && rest.iter().all(|other| other.target == first.target)
-                        && (first.target.all_fields().next().is_none() || mapped.iter().all(|arm| arm.copied_payload.is_some()))
-                        && mapped.iter().map(|arm| arm.source).all_unique()
-                        && mapped.iter().map(|arm| arm.built).all_unique())
-                    .then_some(())?;
-                    let pairs = mapped.iter().map(|arm| (arm.built, arm.source)).collect();
-                    (&mut self.matches, (source.did(), first.target.did()), pairs, mapped.iter().any(|arm| arm.copied_payload == Some(true)))
-                }
-                _ => {
-                    let (variant, assigned) = constructed(typeck, expr)?;
-                    let built = typeck.expr_ty(expr).ty_adt_def().filter(|adt| adt.is_struct())?;
-                    (!variant.fields.is_empty() && assigned.len() == variant.fields.len()).then_some(())?;
-                    let reads = assigned
-                        .map(|(field, value)| {
-                            let read = converted(cx, value);
-                            let base = match read.kind {
-                                ExprKind::Field(base, _) => Some(base),
-                                _ => None,
-                            }?;
-                            Some((field.did, accessed_field(typeck, read)?, base.res_local_id()?, typeck.expr_ty_adjusted(base).peel_refs(), typeck.expr_ty(value) != typeck.expr_ty(read)))
-                        })
-                        .collect::<Option<Vec<_>>>()?;
-                    let (&(_, _, binding, owner, _), rest) = reads.split_first()?;
-                    let source = owner
-                        .ty_adt_def()
-                        .filter(|adt| adt.is_struct() && adt.did() != built.did() && rest.iter().all(|&(_, _, other_binding, other_owner, _)| other_binding == binding && other_owner == owner))?;
-                    let pairs = reads.iter().map(|&(target, read, ..)| (target, read)).collect();
-                    (&mut self.copies, (built.did(), source.did()), pairs, reads.iter().any(|&(.., retyped)| retyped))
-                }
+            let (conversions, key, pairs, retyped) = if let ExprKind::Match(scrutinee, arms, MatchSource::Normal) = expr.kind {
+                let source = typeck.expr_ty_adjusted(scrutinee).peel_refs().ty_adt_def().filter(|adt| adt.is_enum() && arms.len() == adt.variants().len())?;
+                let mapped = arms.iter().map(|arm| matched(cx, arm, source)).collect::<Option<Vec<_>>>()?;
+                let (first, rest) = mapped.split_first()?;
+                (first.target.did() != source.did()
+                    && first.target.variants().len() == arms.len()
+                    && rest.iter().all(|other| other.target == first.target)
+                    && (first.target.all_fields().next().is_none() || mapped.iter().all(|arm| arm.copied_payload.is_some()))
+                    && mapped.iter().map(|arm| arm.source).all_unique()
+                    && mapped.iter().map(|arm| arm.built).all_unique())
+                .then_some(())?;
+                let pairs = mapped.iter().map(|arm| (arm.built, arm.source)).collect();
+                (&mut self.matches, (source.did(), first.target.did()), pairs, mapped.iter().any(|arm| arm.copied_payload == Some(true)))
+            } else {
+                let (variant, assigned) = constructed(typeck, expr)?;
+                let built = typeck.expr_ty(expr).ty_adt_def().filter(|adt| adt.is_struct())?;
+                (!variant.fields.is_empty() && assigned.len() == variant.fields.len()).then_some(())?;
+                let reads = assigned
+                    .map(|(field, value)| {
+                        let read = converted(cx, value);
+                        let base = match read.kind {
+                            ExprKind::Field(base, _) => Some(base),
+                            _ => None,
+                        }?;
+                        Some((field.did, accessed_field(typeck, read)?, base.res_local_id()?, typeck.expr_ty_adjusted(base).peel_refs(), typeck.expr_ty(value) != typeck.expr_ty(read)))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let (&(_, _, binding, owner, _), rest) = reads.split_first()?;
+                let source = owner
+                    .ty_adt_def()
+                    .filter(|adt| adt.is_struct() && adt.did() != built.did() && rest.iter().all(|&(_, _, other_binding, other_owner, _)| other_binding == binding && other_owner == owner))?;
+                let pairs = reads.iter().map(|&(target, read, ..)| (target, read)).collect();
+                (&mut self.copies, (built.did(), source.did()), pairs, reads.iter().any(|&(.., retyped)| retyped))
             };
             let held = conversions.entry(key).and_modify(|held| held.pairs = held.pairs.take().filter(|earlier| *earlier == pairs)).or_insert_with(|| Conversion {
                 pairs: Some(pairs),
@@ -817,7 +814,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                         .filter(|duplicate| !matches!(duplicate, Duplicate::Generalized(other, _) if same.contains(&(*other, item.to_def_id()))));
                     found
                         .as_ref()
-                        .and_then(|duplicate| match duplicate {
+                        .and_then(|candidate| match candidate {
                             Duplicate::Same(other, _) => Some(*other),
                             Duplicate::Generalized(..) | Duplicate::Subset(..) | Duplicate::Kind(..) | Duplicate::Parallel(..) => None,
                         })

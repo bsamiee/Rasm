@@ -92,7 +92,7 @@ const runCargo = executor.batch(
                             [...command.args, ...Record.collect(folders, (name, folder) => `--package=${command.args[0] === 'insta' ? name : `${pathToFileURL(folder).href}#${name}`}`), ...Array.match(command.passthroughArgs ?? [], { onEmpty: Array.empty<string>, onNonEmpty: Array.prepend('--') }), ...__unparsed__],
                             {
                                 cwd: resolve(root, cwd),
-                                env: { ...(moduleFilesEnvPrefixes === undefined ? {} : Record.fromEntries(Array.cartesianWith(moduleFilesEnvPrefixes, Record.toEntries(yield* rustFiles), (prefix, [project, files]) => [`${prefix}${project}`, hash('sha256', files.join('\n'))] as const))), ...command.env },
+                                env: { ...(moduleFilesEnvPrefixes !== undefined && Record.fromEntries(Array.cartesianWith(moduleFilesEnvPrefixes, Record.toEntries(yield* rustFiles), (prefix, [project, files]) => [`${prefix}${project}`, hash('sha256', files.join('\n'))] as const))), ...command.env },
                                 extendEnv: true,
                                 detached: false,
                                 stdin: 'inherit',

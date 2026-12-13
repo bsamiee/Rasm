@@ -176,12 +176,8 @@ fn claims_report_each_unsupported_identification() -> Result<(), Failure> {
             <rdf:Description xmlns:u="http://www.aiim.org/pdfua/ns/id/" u:part="7"/>
         </rdf:RDF>"#,
     )?;
-    let errors = match claims(&fixture).err().ok_or(Failure::Missing(Missing::UnsupportedIdentificationRefusals))? {
-        PdfError::Refused(errors) => Ok(errors),
-        error => Err(error),
-    }?;
-    assert_eq!(errors.len().get(), 2);
-    assert_matches!(&errors[0], (rasm_pdf::Subject::Metadata, PdfError::Claim { family: rasm_pdf::Family::Archival, claim }) if claim.as_ref() == "99Z");
-    assert_matches!(&errors[1], (rasm_pdf::Subject::Metadata, PdfError::Claim { family: rasm_pdf::Family::Accessibility, claim }) if claim.as_ref() == "7");
+    assert_matches!(claims(&fixture).err(), Some(PdfError::Refused(errors)) if errors.len().get() == 2
+        && matches!(&errors[0], (rasm_pdf::Subject::Metadata, PdfError::Claim { family: rasm_pdf::Family::Archival, claim }) if claim.as_ref() == "99Z")
+        && matches!(&errors[1], (rasm_pdf::Subject::Metadata, PdfError::Claim { family: rasm_pdf::Family::Accessibility, claim }) if claim.as_ref() == "7"));
     Ok(())
 }

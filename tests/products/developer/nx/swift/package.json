@@ -23,6 +23,7 @@
                 "inputs": [
                     "...",
                     "{workspaceRoot}/.config/metal.cfg",
+                    "xcode",
                     {
                         "runtime": "xcrun metal --version"
                     }

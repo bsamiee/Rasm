@@ -201,6 +201,31 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         const RAW_IDENTIFIER_PREFIX: &str = "r#";
+        struct Walk<'tcx> {
+            tcx: TyCtxt<'tcx>,
+            seen: FxHashSet<BytePos>,
+            modules: FxHashMap<BytePos, bool>,
+        }
+        impl<'tcx> Visitor<'tcx> for Walk<'tcx> {
+            type NestedFilter = nested_filter::All;
+
+            fn maybe_tcx(&mut self) -> TyCtxt<'tcx> { self.tcx }
+
+            fn visit_ident(&mut self, ident: Ident) { self.seen.insert(ident.span.lo()); }
+
+            fn visit_item(&mut self, i: &'tcx Item<'tcx>) {
+                self.modules.extend(match i.kind {
+                    ItemKind::Mod(_, module)
+                        if !module.spans.inner_span.is_dummy()
+                            && let file = self.tcx.sess.source_map().lookup_source_file(module.spans.inner_span.lo())
+                            && !file.contains(i.span.lo()) =>
+                        Some((file.start_pos, find_attr!(self.tcx, i.hir_id(), Path(..)))),
+                    _ => None,
+                });
+                intravisit::walk_item(self, i);
+            }
+        }
+
         let module_paths = |psess: &ParseSess, name: FileName, file: &Path, relative, source: &str| {
             fn explicit_paths(directory: &Path, paths: &mut Vec<PathBuf>, attribute: &rustc_ast::MetaItem) {
                 if attribute.has_name(sym::path) {
@@ -269,30 +294,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 (Ok(_), Some(_)) | (Err(FatalError), _) => None,
             }
         };
-        struct Walk<'tcx> {
-            tcx: TyCtxt<'tcx>,
-            seen: FxHashSet<BytePos>,
-            modules: FxHashMap<BytePos, bool>,
-        }
-        impl<'tcx> Visitor<'tcx> for Walk<'tcx> {
-            type NestedFilter = nested_filter::All;
-
-            fn maybe_tcx(&mut self) -> TyCtxt<'tcx> { self.tcx }
-
-            fn visit_ident(&mut self, ident: Ident) { self.seen.insert(ident.span.lo()); }
-
-            fn visit_item(&mut self, i: &'tcx Item<'tcx>) {
-                self.modules.extend(match i.kind {
-                    ItemKind::Mod(_, module)
-                        if !module.spans.inner_span.is_dummy()
-                            && let file = self.tcx.sess.source_map().lookup_source_file(module.spans.inner_span.lo())
-                            && !file.contains(i.span.lo()) =>
-                        Some((file.start_pos, find_attr!(self.tcx, i.hir_id(), Path(..)))),
-                    _ => None,
-                });
-                intravisit::walk_item(self, i);
-            }
-        }
         let tcx = cx.tcx;
         let mut walk = Walk { tcx, seen: FxHashSet::default(), modules: FxHashMap::default() };
         tcx.hir_walk_toplevel_module(&mut walk);
@@ -372,8 +373,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 });
                 Some(source.zip(sibling_modules).map_or(Some(()), |(source, sibling_modules)| {
                     let relative = source_path.file_stem().filter(|_| !sibling_modules).and_then(OsStr::to_str).map(Ident::from_str);
-                    module_paths(&parser, source_file.name.clone(), &source_path, relative, source)?.into_iter().try_for_each(|(candidate, siblings)| {
-                        let id = match identity(&candidate, siblings) {
+                    module_paths(&parser, source_file.name.clone(), &source_path, relative, source)?.into_iter().try_for_each(|(candidate, uses_sibling_modules)| {
+                        let id = match identity(&candidate, uses_sibling_modules) {
                             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
                             resolved => resolved.map(Some),
                         }
@@ -382,7 +383,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         id.map_or(Some(()), |id| {
                             shared.extend((!walked).then(|| starts.get(&id.0).copied()).flatten());
                             match known.insert(id).then(|| map.load_file(&candidate)) {
-                                Some(Ok(file)) => Some(pending.push((file, candidate, Some(siblings), walked))),
+                                Some(Ok(file)) => {
+                                    pending.push((file, candidate, Some(uses_sibling_modules), walked));
+                                    Some(())
+                                }
                                 Some(Err(error)) if error.kind() != ErrorKind::NotFound => {
                                     failed(&error);
                                     None
@@ -450,8 +454,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         });
                     let enumerated = |subject: &Expr<'_>| {
                         let outside = tcx.typeck(tcx.hir_enclosing_body_owner(subject.hir_id)).expr_ty(subject);
-                        let declared = |part: Ty<'_>| part.ty_adt_def().is_some_and(|adt| adt.is_enum() && workspace_def(cx, adt.did()));
-                        declared(outside.peel_refs()) || (!co_located && outside.walk().filter_map(GenericArg::as_type).any(declared))
+                        let owned_enum = |part: Ty<'_>| part.ty_adt_def().is_some_and(|adt| adt.is_enum() && workspace_def(cx, adt.did()));
+                        owned_enum(outside.peel_refs()) || (!co_located && outside.walk().filter_map(GenericArg::as_type).any(owned_enum))
                     };
                     let (scoped, recursive) = tcx.hir_maybe_body_owned_by(target).map_or((false, false), |body| match body.value.kind {
                         ExprKind::Block(block, _) => block.stmts.iter().fold((false, false), |(scoped, recursive), statement| match statement.kind {
@@ -539,7 +543,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                                 intravisit::walk_pat(self, p);
                             }
                         }
-                        let tcx = cx.tcx;
                         let home = tcx.parent_module_from_def_id(target);
                         let held = match tcx.def_kind(target) {
                             DefKind::Fn | DefKind::AssocFn => Either::Left(signature(tcx, target.to_def_id()).inputs_and_output.iter()),

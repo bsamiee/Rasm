@@ -112,9 +112,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     _ => None,
                 })
                 .last()
-                .is_some_and(|root| match root.res_local_id() {
+                .is_some_and(|base| match base.res_local_id() {
                     Some(binding) => scope(binding) != Some(update),
-                    None => matches!(&root.kind, ExprKind::Path(path) if cx.qpath_res(path, root.hir_id).opt_def_id().is_some_and(|item| cx.tcx.is_static(item))),
+                    None => matches!(&base.kind, ExprKind::Path(path) if cx.qpath_res(path, base.hir_id).opt_def_id().is_some_and(|item| cx.tcx.is_static(item))),
                 })
             };
             let mut pending = vec![root];
@@ -142,12 +142,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                             method.filter(|method| self.effects.contains(method) && !expanded_externally(cx, expr.span) && published(receiver)),
                         _ => None,
                     };
-                    effect.into_iter().for_each(|method| {
+                    effect.into_iter().for_each(|publish| {
                         let span = match expr.kind {
                             ExprKind::MethodCall(segment, ..) => segment.ident.span,
                             _ => expr.span,
                         };
-                        emit(cx, EFFECT_IN_RCU, expr.hir_id, span.source_callsite(), format!("`{}` publishes inside an ArcSwap update that may retry", cx.tcx.item_name(method)), |diag| {
+                        emit(cx, EFFECT_IN_RCU, expr.hir_id, span.source_callsite(), format!("`{}` publishes inside an ArcSwap update that may retry", cx.tcx.item_name(publish)), |diag| {
                             diag.help("publish after the update succeeds, using the snapshot returned by `rcu` to identify the committed change");
                         });
                     });

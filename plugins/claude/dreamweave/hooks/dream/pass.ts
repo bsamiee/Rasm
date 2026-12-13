@@ -59,7 +59,7 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                         tools: ['Read', 'Write', 'Edit', 'Grep', 'Glob', ...Option.toArray(Record.get(engine.plugin.tools, 'memory_remove'))],
                         permissionMode: 'acceptEdits',
                         model: 'inherit',
-                        ...(config.dream_effort === 'session' ? {} : { effort: config.dream_effort }),
+                        ...(config.dream_effort !== 'session' && { effort: config.dream_effort }),
                         maxTurns: 24,
                         background: true,
                     });
@@ -78,7 +78,7 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                                 DreamProbes.format(probe),
                                 'Consolidate in place and reply with ONE concise summary line naming changes and any graduation candidates.',
                             ].join('\n'),
-                            ...(config.dream_model === 'session' ? {} : { model: config.dream_model }),
+                            ...(config.dream_model !== 'session' && { model: config.dream_model }),
                         })
                         .pipe(Effect.ensuring(memories.unregisterRole('dream')));
                     const indexed = yield* memories.reindex(folder, { source: 'dream', since: Option.getOrUndefined(since) });

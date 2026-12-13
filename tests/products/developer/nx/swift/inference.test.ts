@@ -101,7 +101,7 @@ describe('SwiftPM packages as swift package describe reports them', () => {
 
     test('hashes every source file SwiftPM compiles for a package and each local package it depends on, and no source of another package', ({ fixture: { graph, workspace } }) => {
         const compiled = [...compiledBy(workspace, 'packages/consumer'), ...compiledBy(workspace, 'packages/kit')];
-        const inputs = (graph.nodes['Consumer']?.data.targets?.['build']?.inputs ?? []).filter(Predicate.isString).map((input) => input.replace(/^\{workspaceRoot\}\//u, ''));
+        const inputs = (graph.nodes['Consumer']?.data.targets?.['build']?.inputs ?? []).flatMap((input) => (Predicate.isString(input) ? [input.replace(/^\{workspaceRoot\}\//u, '')] : []));
         const covered = (file: string) => inputs.some((input) => matchesGlob(file, input));
 
         expect({ compiled: compiled.length, uncovered: compiled.filter((file) => !covered(file)), foreign: ['apps/Tool/main.swift', 'packages/signer/Sources/Signer/main.swift'].filter(covered) }).toStrictEqual({ compiled: 2, uncovered: [], foreign: [] });
@@ -516,7 +516,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
             filterUsingGlobPatterns(
                 'Suite.xcworkspace',
                 shaderFiles,
-                inputs.filter(Predicate.isString).map((input) => input.replace(/^(?<negation>!?)\{workspaceRoot\}\//u, '$<negation>')),
+                inputs.flatMap((input) => (Predicate.isString(input) ? [input.replace(/^(?<negation>!?)\{workspaceRoot\}\//u, '$<negation>')] : [])),
             ).map(({ file }) => file);
 
         const runner = ['node', relative(workspace.root, fileURLToPath(new URL('metal.ts', import.meta.resolve('@rasm/nx-swift')))), '--config=.config/metal.cfg', '--trigger=nx.json', '--trigger=Package.swift'];
@@ -535,7 +535,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
         }).toStrictEqual({
             dependencies: ['analyze'],
             suiteRuns: [],
-            analysisFiles: shaderFiles.map(({ file }) => file).filter((file) => file !== SHARED && !file.endsWith('ignored.metal') && !file.endsWith('shaders.json')),
+            analysisFiles: shaderFiles.flatMap(({ file }) => (file !== SHARED && !file.endsWith('ignored.metal') && !file.endsWith('shaders.json') ? [file] : [])),
             parallel: true,
             range: ['NX_METAL_INPUTS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'].map((name) => ({ env: name })),
             analysisRuns: [
@@ -557,8 +557,8 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
             ],
             interfaceOwners: ['MetalSuite-Package'],
             viewerHasXcrunMetal: false,
-            suiteCheckFiles: shaderFiles.map(({ file }) => file).filter((file) => file !== 'libs/cpp/rhino/interactive/ignored.metal' && !file.endsWith('shaders.json')),
-            suiteBuildFiles: shaderFiles.map(({ file }) => file).filter((file) => !file.startsWith('tests/') && file !== 'libs/cpp/rhino/interactive/ignored.metal'),
+            suiteCheckFiles: shaderFiles.flatMap(({ file }) => (file !== 'libs/cpp/rhino/interactive/ignored.metal' && !file.endsWith('shaders.json') ? [file] : [])),
+            suiteBuildFiles: shaderFiles.flatMap(({ file }) => (!file.startsWith('tests/') && file !== 'libs/cpp/rhino/interactive/ignored.metal' ? [file] : [])),
         });
     });
 });

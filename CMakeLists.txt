@@ -40,11 +40,16 @@ enable_testing()
 
 add_subdirectory(libs/cpp/data/handles)
 
-add_subdirectory(libs/cpp/graphics/effects)
 add_subdirectory(libs/cpp/graphics/shading)
 add_subdirectory(libs/cpp/graphics/imaging)
-add_subdirectory(libs/cpp/graphics/vector)
 add_subdirectory(libs/cpp/graphics/denoising)
+
+include(CheckIncludeFileCXX)
+check_include_file_cxx(simd/vector_types.h HAVE_SIMD_VECTOR_TYPES)
+if(HAVE_SIMD_VECTOR_TYPES)
+    add_subdirectory(libs/cpp/graphics/effects)
+    add_subdirectory(libs/cpp/graphics/vector)
+endif()
 
 add_subdirectory(libs/cpp/rhino/core)
 add_subdirectory(libs/cpp/rhino/modeling)

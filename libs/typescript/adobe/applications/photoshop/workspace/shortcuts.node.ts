@@ -45,7 +45,7 @@ const readPhotoshopShortcuts = Effect.fnUntraced(function* (product: Parameters<
     return {
         rows: Array.map(tools, ({ attributes: { name, key }, children }) => {
             const shortcut = Option.getOrUndefined(Array.head(children));
-            return [key, { label: name, ...(shortcut === undefined ? {} : { shortcut }) }] as const;
+            return [key, { label: name, ...(shortcut !== undefined && { shortcut }) }] as const;
         }),
         toolbar: Array.flatMap(groups, ({ descriptor }) =>
             Array.map(

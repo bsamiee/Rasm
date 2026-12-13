@@ -220,6 +220,7 @@ const element = (tree: Tree, parent: Parent, object: PDFObject): Result.Result<E
         ),
         found: Result.all(
             [...PdfObject.items(object.get('C')).flatMap((held) => PdfObject.named(held).pipe(Option.match({ onNone: () => [], onSome: (key) => PdfObject.items(tree.structure.get('ClassMap', key)) }))), ...PdfObject.items(object.get('A'))]
+                .values()
                 .filter((candidate) => candidate.isDictionary())
                 .map((dictionary) => {
                     const owner = PdfObject.named(dictionary.get('O'));
@@ -228,7 +229,8 @@ const element = (tree: Tree, parent: Parent, object: PDFObject): Result.Result<E
                         Option.map((decoded) => Attribute.make({ owner: decoded, values: Record.remove(Record.fromEntries(PdfObject.entries(dictionary).map(([key, item]) => [key, value(item, visited(dictionary, HashSet.empty()))])), 'O') })),
                         Result.fromOption(() => PdfError.of(MALFORMED, owner.pipe(Option.match({ onNone: () => 'structure attribute owner', onSome: (held) => `structure attribute owner ${held}` })))),
                     );
-                }),
+                })
+                .toArray(),
         ),
     }).pipe(
         Result.map(({ kids, found }) =>

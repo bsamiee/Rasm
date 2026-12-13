@@ -131,6 +131,8 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
             match bool(subject.any()):
                 case False:
                     return NOTHING
+                case True:
+                    pass
             levels = numpy.where(covered, numpy.maximum(samples.luminance, Samples.floor), numpy.nan)
             found = levels[subject]
             colors, raw = samples.color[subject].astype(numpy.float64), samples.luminance[subject]

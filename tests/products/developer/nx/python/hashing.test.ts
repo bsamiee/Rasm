@@ -163,12 +163,12 @@ describe('python task hashing', () => {
 
     test.for([
         ['PYTEST_ADDOPTS', '-k smoke'],
-        ['UV_CACHE_DIR', 'tmp/alternate-native-cache'],
+        ['UV_PYTHON_PREFERENCE', 'only-managed'],
     ] as const)('changes the pytest hash of a member once %s changes', async ([name, value], { workspace }) => {
         uv.lock(workspace, { ...uv.workspace(['pytest>=8']), ...uv.tested });
         const graph = await workspace.graph(python);
         const before = await workspace.hashed({ graph, project: 'library', target: 'test' });
-        vi.stubEnv(name, name === 'UV_CACHE_DIR' ? join(workspace.root, value) : value);
+        vi.stubEnv(name, value);
 
         const after = await workspace.hashed({ graph, project: 'library', target: 'test' });
 

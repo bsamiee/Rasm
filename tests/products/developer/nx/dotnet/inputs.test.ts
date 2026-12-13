@@ -75,7 +75,7 @@ describe('task hashes', () => {
                         test: true,
                         inputs: ['.globalconfig', 'Directory.Build.props'],
                         testInputs: ['Directory.Build.props'],
-                        references: [{ root: 'libs/Lib', declared: 'tests/Tests/Tests.csproj', linked: true }],
+                        references: [{ root: 'libs/Lib', declared: 'tests/Tests/Tests.csproj', linked: true, analyzer: false }],
                         evaluated: { outputs: ['out/Tests'] },
                     },
                 }),

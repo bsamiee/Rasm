@@ -63,12 +63,20 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
     static readonly #observe = (want: Want, key: string, alarm: string) => {
         const { promise, resolve, reject } = Promise.withResolvers<void>();
         const raised = () =>
-            [...document.querySelectorAll(alarm)]
+            document
+                .querySelectorAll(alarm)
+                .values()
                 .filter((node) => node.checkVisibility())
                 .map((node) => node.textContent.trim())
                 .filter((text) => text.length > 0);
         const before = new Set(raised());
-        const showing = () => new Set([...document.querySelectorAll('[role=status], [aria-live]')].filter((node) => node.textContent.trim() === want.value));
+        const showing = () =>
+            new Set(
+                document
+                    .querySelectorAll('[role=status], [aria-live]')
+                    .values()
+                    .filter((node) => node.textContent.trim() === want.value),
+            );
         const held = { stale: showing() };
         const shows = {
             Said: () => {

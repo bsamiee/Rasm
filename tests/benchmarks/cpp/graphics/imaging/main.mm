@@ -9,7 +9,6 @@
 
 #include "bench/runner.hpp"
 #include "cases.hpp"
-#include "metal/compute.hpp"
 #include "metal/gpu_case.hpp"
 
 namespace {
@@ -34,7 +33,7 @@ auto sized(benchmark::Benchmark& registered) -> void {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto rasm::bench::register_benchmarks() -> void {
-    test::metal::select_device().transform(record_gpu_context);
+    record_gpu_context();
     std::ranges::for_each(std::array{false, true}, [](bool tiled) {
         std::ranges::for_each(std::array{3U, 5U, 9U},
             [tiled](std::uint32_t side) { sized(*benchmark::RegisterBenchmark(std::format("imaging/convolution{}/{}x{}", tiled ? "_tiled" : "", side, side), imaging::convolution, side, tiled)); });

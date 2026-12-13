@@ -12,6 +12,7 @@ from time import perf_counter
 
 import bpy
 from expression import Error, NOTHING, Ok, Option
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import OpenImageIO
@@ -73,7 +74,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
         return next(
             (
                 tiles
-                for path in self.folder(scene).glob(f"{frame}-*.exr")
+                for path in sorted(self.folder(scene).glob(f"{frame}-*.exr"))
                 if digested(path) == Ok(path.stem.rpartition("-")[2])
                 if (tiles := Multilayer.read(path).bind(lambda file: self._tiles(file, scene, frame)).to_option()).is_some()
             ),
@@ -87,7 +88,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
         def published() -> None:
             target = folder / f"{frame}-{_digest(path)}.exr"
             path.replace(target)
-            deque((stale.unlink(missing_ok=True) for stale in folder.glob(f"{frame}-*.exr") if stale != target), maxlen=0)
+            seq.iter(lambda stale: stale.unlink(missing_ok=True))(stale for stale in folder.glob(f"{frame}-*.exr") if stale != target)
 
         return (
             Multilayer

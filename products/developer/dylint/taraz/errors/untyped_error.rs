@@ -154,13 +154,13 @@ impl<'tcx> Pass<'tcx> {
                 let mut source = |value: &'tcx Expr<'tcx>| {
                     let mut visited = Vec::new();
                     let proof = iter::successors(Some(ControlFlow::Continue(value)), |resolved| match *resolved {
-                        ControlFlow::Continue(value) => match known.get(&value.hir_id).copied() {
-                            Some(proof) => proof.map(ControlFlow::Break),
-                            None => {
-                                visited.push(value.hir_id);
-                                step(value)
-                            }
-                        },
+                        ControlFlow::Continue(candidate) => known.get(&candidate.hir_id).copied().map_or_else(
+                            || {
+                                visited.push(candidate.hir_id);
+                                step(candidate)
+                            },
+                            |cached| cached.map(ControlFlow::Break),
+                        ),
                         ControlFlow::Break(_) => None,
                     })
                     .find_map(ControlFlow::break_value);

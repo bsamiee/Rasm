@@ -1,15 +1,16 @@
 """Darkroom metering: the scene meter written into the earliest Exposure entry, a meter region picked or dragged over the image, and viewport following through the inverse of the shown formation."""
 
-from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, nullcontext
 from functools import partial
 import math
+from operator import delitem
 from typing import Annotated, ClassVar, Final
 
 from bl_ui.properties_render import RENDER_PT_color_management
 import bpy
 from expression import NOTHING, Nothing, Ok, Option, option, Some
+from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
@@ -245,7 +246,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
             sources = dict.fromkeys(at.window.scene for at in filter(composited, viewports))
             active = tuple((scene, entries) for scene in sources for entries in (AutoExposure.viewport_entries(identity, scene),) if entries)
             following, readings = frozenset(Handle.of(at.window.scene) for at in located), _READINGS[identity]
-            deque(map(readings.pop, readings.keys() - following), maxlen=0)
+            seq.iter(partial(delitem, readings))(readings.keys() - following)
             sampled = frozenset(Handle.of(scene) for scene, _ in active)
             return (_SIGNAL[identity].fired() if held.cleared(lambda request: request.scene not in sampled) else Ok(None)).bind(
                 lambda _: accumulated(AutoExposure.requested(config, scene, entries, viewed(scene)).map(queued) for scene, entries in active).map(
@@ -267,6 +268,8 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                 case False:
                     _READINGS[identity].pop(Handle.of(scene), None)
                     return Ok(NOTHING)
+                case True:
+                    pass
             view, composited = viewed(scene), _COMPOSITED.holds(bpy.context)
             entries = AutoExposure.viewport_entries(identity, scene) if composited else ()
             inverse = (
@@ -317,6 +320,8 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                 match agreed:
                     case True:
                         step(state.scene, token)
+                    case False:
+                        pass
             case Nothing():
                 previous.pop(state.scene, None)
 
@@ -327,7 +332,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
         """Redraws the viewports of followed window scenes each interval."""
 
         def redrawn(located: tuple[Located, ...]) -> Option[float]:
-            deque((at.area.tag_redraw() for at in located), maxlen=0)
+            seq.iter(bpy.types.Area.tag_redraw)(at.area for at in located)
             return Some(0.12)
 
         return AutoExposure.followed(identity, bpy.context).map(redrawn)

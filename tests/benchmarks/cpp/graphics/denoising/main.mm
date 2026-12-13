@@ -14,7 +14,6 @@
 
 #include "bench/runner.hpp"
 #include "cases.hpp"
-#include "metal/compute.hpp"
 #include "metal/gpu_case.hpp"
 
 namespace {
@@ -39,7 +38,7 @@ auto sized(benchmark::Benchmark& registered, std::span<const std::array<std::int
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto rasm::bench::register_benchmarks() -> void {
-    test::metal::select_device().transform(record_gpu_context);
+    record_gpu_context();
     const auto clock = std::ref(std::chrono::steady_clock::now);
     sized(*benchmark::RegisterBenchmark("denoising/execute/fast", denoising::execute, rasm_metal_denoise_quality_fast)->UseManualTime());
     sized(*benchmark::RegisterBenchmark("denoising/execute/balanced", denoising::execute, rasm_metal_denoise_quality_balanced)->UseManualTime());

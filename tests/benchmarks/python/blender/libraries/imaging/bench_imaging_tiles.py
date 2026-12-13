@@ -30,7 +30,7 @@ def _tile(side: int, /) -> NDArray[numpy.float32]:
 
 def _kernel(config: PyOpenColorIO.Config, shape: tuple[int, int], /) -> NDArray[numpy.float32]:
     pupil = Pupil(iris=Aperture(blades=7, roundness=0.2, obstruction=0.15), core=0.05)
-    frame = Region(right=1.0, top=shape[0] / shape[1])
+    frame = Region(top=shape[0] / shape[1])
     (psf,) = settled(pupil.kernel(config, Raster(bounds=frame, shape=shape), camera=Raster(bounds=frame, shape=(shape[0] * 2, shape[1] * 2)))).to_list()
     return psf
 

@@ -1,16 +1,16 @@
 """Darkroom tone response: the render-enabled tone and formation entries sampled through the compositor at middle gray across the compositing log window, charted over the Viewer image under a header switch."""
 
-from collections import deque
 from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
 from functools import partial
 import math
+from operator import delitem
 from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_image import IMAGE_HT_header
 import bpy
 from expression import NOTHING, Ok, Option, option, Some, try_downcast
-from expression.collections import Block
+from expression.collections import Block, seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -121,7 +121,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
         def prepared(windows: tuple[bpy.types.Window, ...]) -> Outcome[tuple[Job, ...]]:
             screens = frozenset(Handle.of(window.screen) for window in windows)
-            deque(map(columns.pop, columns.keys() - screens), maxlen=0)
+            seq.iter(partial(delitem, columns))(columns.keys() - screens)
             sources = dict.fromkeys((window.scene, size) for window in windows if (size := columns.get(Handle.of(window.screen))) is not None)
             active = tuple(
                 (scene, entries, tuple(size for owner, size in sources if owner == scene))

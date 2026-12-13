@@ -7,16 +7,18 @@ use std::sync::Arc;
 use itertools::Itertools as _;
 use kurbo::{Affine, Point, Rect};
 use manifold_rust::cancel::{self, CancelToken};
-use nalgebra::{Isometry3, Matrix3, Matrix4, Orthographic3, Perspective3, Point3, Quaternion, Translation3, UnitQuaternion, Vector2, Vector3, Vector4};
+use nalgebra::{Isometry3, Matrix3, Matrix4, Orthographic3, Perspective3, Point3, Quaternion, Translation3, UnitQuaternion, Vector2, Vector3, Vector4, distance_squared};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
+use parry3d_f64::math::Vector;
 use parry3d_f64::partitioning::BvhBuildStrategy;
-use parry3d_f64::shape::{SharedShape, TopologyError, TriMesh, TriMeshFlags};
+use parry3d_f64::shape::{SharedShape, TopoHalfEdge, TopologyError, TriMesh, TriMeshFlags};
 use rasm_drawing::{Class, Deflection, EdgeKind, LineworkError};
 use rasm_mesh::{MeshError, Solid, Source, Trim, export, trim};
 use rasm_proximity::{Assembly, ProximityError};
 use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator as _, ParallelIterator as _};
 use spade::InsertionError;
 use typed_floats::tf64::StrictlyPositiveFinite;
+use uom::si::angle::radian;
 use validated::Validated;
 
 use crate::visibility::Lines;
@@ -203,6 +205,57 @@ fn ray(frame: &Frame, ndc: Point) -> (Point3<f64>, Vector3<f64>) {
 fn depth(frame: &Frame, point: &Point3<f64>) -> f64 { frame.plane.inverse_transform_point(point).z }
 
 fn outline(frame: &Frame, scene: &Scene, crease: Deflection, tolerance: StrictlyPositiveFinite) -> Result<Lines, ViewsError> {
+    let features = |prepared: &Prepared| -> Vec<Feature> {
+        let Prepared { mesh, sources, .. } = prepared;
+        let viewpoint = frame.inverse * Vector4::new(0.0, 0.0, -1.0, 0.0);
+        let noise = f64::EPSILON.sqrt();
+        let point = |vertex: u32| Point3::from(mesh.vertices()[vertex.strict_cast::<usize>()]);
+        let facet = |face: u32| {
+            let triangle = mesh.triangle(face);
+            let scaled = triangle.robust_scaled_normal();
+            let [first, second, third] = triangle.edges_scaled_directions().map(Vector::length_squared);
+            (sources[face.strict_cast::<usize>()], scaled.try_normalize().filter(|_| scaled.length() > noise * first.max(second).max(third)).map(Vector3::from))
+        };
+        mesh.topology().map_or_default(|topology| {
+            let half_edges = &topology.half_edges;
+            let span = |half: &TopoHalfEdge| [point(half.vertex), point(half_edges[half.next.strict_cast::<usize>()].vertex)];
+            let side = |half: &TopoHalfEdge| {
+                let own = facet(half.face);
+                match own {
+                    (_, Some(_)) => own,
+                    (_, None) => iter::successors(Some(half), |turn| Some(&half_edges[turn.next.strict_cast::<usize>()]))
+                        .take(3)
+                        .map(|turn| {
+                            let [start, end] = span(turn);
+                            (turn, distance_squared(&start, &end))
+                        })
+                        .max_by(|(_, left), (_, right)| left.total_cmp(right))
+                        .and_then(|(longest, _)| half_edges.get(longest.twin.strict_cast::<usize>()).map(|partner| facet(partner.face)))
+                        .unwrap_or(own),
+                }
+            };
+            half_edges
+                .par_iter()
+                .enumerate()
+                .filter_map(|(index, half)| {
+                    let twin = half.twin.strict_cast::<usize>();
+                    let ends @ [start, _] = (index < twin).then(|| span(half))?;
+                    half_edges.get(twin).map_or(Some(Feature { ends, kind: Some(EdgeKind::Boundary) }), |partner| {
+                        let toward = viewpoint.xyz() - start.coords.scale(viewpoint.w);
+                        let facing = |normal: &Vector3<f64>| normal.dot(&toward) > noise * toward.norm();
+                        let kind = match [side(half), side(partner)] {
+                            [(None, _), (None, _)] => None,
+                            [(None, _), (Some(_), _)] | [(Some(_), _), (None, _)] => Some(Some(EdgeKind::Cut)),
+                            [(Some(_), Some(left)), (Some(_), Some(right))] if facing(&left) != facing(&right) => Some(Some(EdgeKind::Silhouette)),
+                            [(Some(_), Some(left)), (Some(_), Some(right))] if left.angle(&right) > crease.into_inner().get::<radian>() => Some(Some(EdgeKind::Crease)),
+                            [(Some(left), _), (Some(right), _)] => (left != right).then_some(None),
+                        }?;
+                        Some(Feature { ends, kind })
+                    })
+                })
+                .collect()
+        })
+    };
     let cuts = |prepared: &Prepared| -> Vec<Feature> {
         let reach = tolerance.get();
         let side = |offset: f64| match offset {
@@ -236,7 +289,7 @@ fn outline(frame: &Frame, scene: &Scene, crease: Deflection, tolerance: Strictly
             })
             .collect()
     };
-    let features = scene.bodies.par_iter().flat_map_iter(|prepared| iter::chain(edges::features(frame, prepared, crease), prepared.surface.then(|| cuts(prepared)).into_iter().flatten()));
+    let features = scene.bodies.par_iter().flat_map_iter(|prepared| iter::chain(features(prepared), prepared.surface.then(|| cuts(prepared)).into_iter().flatten()));
     visibility::lines(frame, scene, features.collect(), tolerance)
 }
 

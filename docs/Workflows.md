@@ -11,6 +11,7 @@ CI runs on pull requests, pushes to `main`, and dispatches. Dispatch input `unca
 
 - CI compares a PR with its merge base, and a push with the newest of its last 100 commits holding a successful CI run, else the root commit
 - Each row filters Nx projects by target and project metadata, and a newer `main` push cancels the rows of the run before it
+- Nx hashes the `xcode` input from the toolchain, SDK and OS build. Its consumers and their dependents run where the Apple action selected an SDK
 - Native rows configure CMake before graph selection. Rows with `checks` run `nx sync:check` and `nx conformance:check`
 - Unreal CI runs on pushes and dispatches on Derby’s container runner, with one row per selected engine version in tracked `.uproject` files
 - Required check `CI` passes when every scheduled job passes

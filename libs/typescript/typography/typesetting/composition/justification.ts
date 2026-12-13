@@ -436,6 +436,7 @@ const spacing = (item: Item, { line, bounds }: { readonly line: Array.NonEmptyRe
         features: [
             ...(contextual ? [new Feature('chws', 1, span.start, span.end)] : []),
             ...units
+                .values()
                 .filter(
                     (unit, at) =>
                         halving &&

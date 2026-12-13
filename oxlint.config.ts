@@ -6,7 +6,7 @@ import taraz from 'oxlint-plugin-taraz/plugin.config';
 
 export default defineConfig({
     plugins: ['typescript', 'unicorn', 'oxc', 'import', 'promise', 'node', 'effecttsgo'],
-    jsPlugins: ['@adobe/eslint-plugin-premierepro', '@e18e/eslint-plugin', 'eslint-plugin-de-morgan', 'eslint-plugin-regexp'],
+    jsPlugins: ['@adobe/eslint-plugin-premierepro', '@e18e/eslint-plugin', 'eslint-plugin-regexp'],
     settings: { playwright: { globalAliases: { test: ['it', 'portfolio'] } } },
     extends: [taraz],
     categories: { correctness: 'error', suspicious: 'error', pedantic: 'error', perf: 'error', style: 'error', restriction: 'error', nursery: 'error' },
@@ -22,11 +22,6 @@ export default defineConfig({
                 .filter(([, { meta }]) => meta.docs?.requiresTypeChecking !== true)
                 .map(([name]) => [`@adobe/premierepro/${name}`, 'error']),
         ),
-
-        // --- [DE_MORGAN]
-
-        'de-morgan/no-negated-conjunction': 'error',
-        'de-morgan/no-negated-disjunction': 'error',
 
         // --- [E18E]
 
@@ -259,7 +254,6 @@ export default defineConfig({
         'typescript/method-signature-style': 'off',
         'typescript/no-base-to-string': ['error', { checkUnknown: true }],
         'typescript/no-confusing-void-expression': ['error', { ignoreArrowShorthand: true }],
-        'typescript/no-deprecated': ['error', { allow: [{ from: 'package', package: '@opentelemetry/semantic-conventions', name: ['ATTR_GEN_AI_OPERATION_NAME', 'ATTR_GEN_AI_PROMPT_NAME', 'ATTR_GEN_AI_TOOL_NAME', 'ATTR_MCP_METHOD_NAME', 'ATTR_MCP_RESOURCE_URI', 'METRIC_MCP_SERVER_OPERATION_DURATION'] }] }],
         'typescript/no-generated-empty-object-type': 'off',
         'typescript/no-inferrable-types': ['error', { ignoreParameters: true }],
         'typescript/no-invalid-void-type': 'off',

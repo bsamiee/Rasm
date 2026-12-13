@@ -1,10 +1,10 @@
 """Outer CLI launcher (`rasm-blender-pytest`): creates one isolated Blender profile, installs the archive once, and runs native pytest inside Blender."""
 
 import argparse
-from collections import deque
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from enum import StrEnum
+from functools import partial
 import os
 from pathlib import Path
 import re
@@ -17,6 +17,7 @@ from tempfile import mkdtemp, TemporaryDirectory
 import tomllib
 from types import MappingProxyType, TracebackType
 
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import psutil
@@ -114,7 +115,11 @@ def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, 
         held.suspend()
         with ExitStack() as cleanup:
             cleanup.callback(lambda: catch(held.kill, exception=psutil.NoSuchProcess)().map(lambda _: terminated.append(held)))
-            deque(map(stop, catch(held.children, exception=psutil.NoSuchProcess)().default_value([])), maxlen=0)
+
+            def stop_child(child: psutil.Process, /) -> None:
+                stop(child)
+
+            seq.iter(stop_child)(catch(held.children, exception=psutil.NoSuchProcess)().default_value([]))
 
     with log.open("wb") as stream, subprocess.Popen(arguments, cwd=cwd, env=environment, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT) as command:
 
@@ -130,7 +135,11 @@ def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, 
             command.kill()
             command.wait()
             _, pending = psutil.wait_procs(terminated, timeout=5)
-            deque(map(failure.add_note, (f"Blender descendants still visible after termination: {pending}",) if pending else ()), maxlen=0)
+            match pending:
+                case []:
+                    pass
+                case _:
+                    failure.add_note(f"Blender descendants still visible after termination: {pending}")
 
         with ExitStack() as cleanup:
             cleanup.push(terminate)
@@ -148,7 +157,13 @@ def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
     """Copies profile `.log` and `.crash.txt` files into `artifacts/profile-logs` and returns every crash or severity >= 17 log record."""
     logs, crashes = (tuple(sorted(profile.rglob(kind))) for kind in ("*.log", "*.crash.txt"))
     copies = {source: artifacts / "profile-logs" / source.relative_to(profile) for source in (*logs, *crashes)}
-    deque(((destination.parent.mkdir(parents=True, exist_ok=True), shutil.copyfile(source, destination)) for source, destination in copies.items()), maxlen=0)
+
+    def copy_log(pair: tuple[Path, Path], /) -> None:
+        source, destination = pair
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+
+    seq.iter(copy_log)(copies.items())
     return (
         *(str(copies[source]) for source in crashes),
         *(f"{copies[source]}: {line}" for source in logs for line in source.read_text(encoding="utf-8", errors="replace").splitlines() if _SEVERITY_FAULT.search(line)),
@@ -196,7 +211,7 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
     with TemporaryDirectory(prefix="rasm-blender-pytest-") as temporary:
         profile = Path(temporary).resolve()
         resources, system = profile / "user", profile / "system-extensions"
-        deque((directory.mkdir(parents=True) for directory in (resources / "config", resources / "extensions" / "user_default", system)), maxlen=0)
+        seq.iter(partial(Path.mkdir, parents=True))((resources / "config", resources / "extensions" / "user_default", system))
         environment = {
             **{key: value for key, value in os.environ.items() if not key.startswith(("BLENDER_", "PYTHON")) and key not in _STRIPPED_ENV_KEYS},
             "BLENDER_USER_RESOURCES": str(resources),
@@ -206,7 +221,7 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
         }
         artifacts = options.artifacts.resolve() if options.artifacts is not None else Path(mkdtemp(prefix="rasm-blender-evidence-"))
         artifacts.mkdir(parents=True, exist_ok=True)
-        deque(((artifacts / stale).unlink(missing_ok=True) for stale in ("session-exit.json", "metrics.json")), maxlen=0)
+        seq.iter(partial(Path.unlink, missing_ok=True))(map(artifacts.joinpath, ("session-exit.json", "metrics.json")))
         profile_faults: list[str] = []
 
         def installed(source_archive: Path, /) -> Path:

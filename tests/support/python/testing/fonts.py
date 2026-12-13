@@ -1,12 +1,13 @@
 """Drawn in-memory TrueType probes with deterministic metrics and OpenType features."""
 
-from collections import deque
 from collections.abc import Iterable, Mapping
 from io import BytesIO
 
 from expression import Some
+from expression.collections import seq
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib.tables._g_l_y_f import Glyph
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -57,12 +58,6 @@ def _polygon(contour: _Contour, /) -> tuple[tuple[int, int], ...]:
             return contour
 
 
-def _glyph(contours: Iterable[tuple[tuple[int, int], ...]], /) -> TTGlyphPen:
-    pen = TTGlyphPen(None)
-    deque(((pen.moveTo(head), deque(map(pen.lineTo, tail), maxlen=0), pen.closePath()) for head, *tail in contours), maxlen=0)
-    return pen
-
-
 def draw_ttf(
     glyphs: Mapping[str, tuple[int, tuple[_Contour, ...]]], cmap: Mapping[int, str], features: str = "", /, *, family: str = "Probe", style: str = "Regular", ascent: int = 800, descent: int = -300
 ) -> bytes:
@@ -75,11 +70,23 @@ def draw_ttf(
     order = list(drawings)
     polygons = {name: tuple(map(_polygon, contours)) for name, (_, contours) in drawings.items()}
 
+    def glyph(contours: Iterable[tuple[tuple[int, int], ...]], /) -> Glyph:
+        pen = TTGlyphPen(None)
+
+        def draw(contour: tuple[tuple[int, int], ...], /) -> None:
+            head, *tail = contour
+            pen.moveTo(head)
+            seq.iter(pen.lineTo)(tail)
+            pen.closePath()
+
+        seq.iter(draw)(contours)
+        return pen.glyph()
+
     builder = FontBuilder(1000, isTTF=True)
     builder.setupHead(unitsPerEm=1000, created=2082844800, modified=2082844800)
     builder.setupGlyphOrder(order)
     builder.setupCharacterMap(dict(cmap))
-    builder.setupGlyf({name: _glyph(contours).glyph() for name, contours in polygons.items()})
+    builder.setupGlyf({name: glyph(contours) for name, contours in polygons.items()})
     builder.setupHorizontalMetrics({name: (advance, min((x for contour in polygons[name] for x, _ in contour), default=0)) for name, (advance, _) in drawings.items()})
     builder.setupHorizontalHeader(ascent=ascent, descent=descent)
     builder.setupNameTable({"familyName": family, "styleName": style})

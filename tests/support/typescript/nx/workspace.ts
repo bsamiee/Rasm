@@ -298,8 +298,8 @@ class Workspace {
                 new LoadedNxPlugin(
                     {
                         name: 'plugin-under-test',
-                        ...(createNodes === undefined ? {} : { createNodes: [createNodes[0], (matched, _, context) => createNodes[1](matched, options, context)] }),
-                        ...(createDependencies === undefined ? {} : { createDependencies: (_, context) => createDependencies(options, context) }),
+                        ...(createNodes !== undefined && { createNodes: [createNodes[0], (matched, _, context) => createNodes[1](matched, options, context)] }),
+                        ...(createDependencies !== undefined && { createDependencies: (_, context) => createDependencies(options, context) }),
                     },
                     'plugin-under-test',
                 ),
@@ -371,7 +371,7 @@ class Workspace {
             isVerbose: false,
             projectName: project,
             targetName: target,
-            ...(configuration === undefined ? {} : { configurationName: configuration }),
+            ...(configuration !== undefined && { configurationName: configuration }),
             projectGraph: graph,
             ...(target in (graph.nodes[project]?.data.targets ?? {}) && { taskGraph: Workspace.taskGraph({ graph, projects: [project], targets: [target], configuration }) }),
             projectsConfigurations: readProjectsConfigurationFromProjectGraph(graph),

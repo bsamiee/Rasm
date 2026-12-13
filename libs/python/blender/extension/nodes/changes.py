@@ -1,6 +1,6 @@
 """Desired graph reconciliation onto node trees: owned groups, node change rows that write themselves, and write phases over them and the interface rows."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Mapping
 from functools import cache, partial, reduce
 from types import MappingProxyType
@@ -8,6 +8,7 @@ from typing import override
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -205,10 +206,7 @@ def changes(desired: Graph | NodeGroup, tree: bpy.types.NodeTree, identity: Iden
         for a current tree. `Error` of `absent` or `outside` for content member node class lacks, `unregistered` for refused attachment name.
     """
     graph, interface = (desired.graph, desired.interface) if isinstance(desired, NodeGroup) else (desired, Interface())
-    return _read(graph, interface, OwnedNodes.of(tree, identity, graph.contents), identity)
-
-
-def _read(graph: Graph, interface: Interface, keyed: OwnedNodes, identity: Identity) -> Outcome[Changes]:
+    keyed = OwnedNodes.of(tree, identity, graph.contents)
     addressed, marked = keyed.interface, keyed.nodes
     tree = addressed.tree
     placed = graph.placed
@@ -340,14 +338,14 @@ def _read(graph: Graph, interface: Interface, keyed: OwnedNodes, identity: Ident
         joined_ends = {link: (ends[outlet], ends[inlet]) for link in tree.links for source, outlet, target, inlet in (endpoints(link),) if source in owners and target in owners}
         existing = tuple(sorted(joined_ends, key=lambda link: link.multi_input_sort_id, reverse=True))
         present: defaultdict[End, list[End]] = defaultdict(list)
-        deque((present[target].append(source) for source, target in map(joined_ends.__getitem__, existing)), maxlen=0)
+        seq.iter(lambda pair: present[pair[1]].append(pair[0]))(map(joined_ends.__getitem__, existing))
         matched = matched_items(
             (((source, target), link) for link in existing for source, target in (joined_ends[link],) if retained(source, output=True) and retained(target, output=False)),
             ((addressed_end(link.source, output=True), addressed_end(link.target, output=False)) for link in wanted),
         )
         kept_links = frozenset(matched)
         desired_links: defaultdict[End, list[End]] = defaultdict(list)
-        deque((desired_links[declared.target].append(declared.source) for declared in wanted), maxlen=0)
+        seq.iter(lambda declared: desired_links[declared.target].append(declared.source))(wanted)
         return (
             tuple(Removed(item=link) for link in existing if link not in kept_links),
             tuple(Connected(link=link) for link, found in zip(reversed(wanted), reversed(matched), strict=True) if found is None),

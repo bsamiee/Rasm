@@ -1,10 +1,10 @@
 """Node group construction and reconciliation of `rasm.blender.nodes`: a cold nested build, a pass finding nothing to change beside unowned groups, and a ten-percent change."""
 
-from collections import deque
 from functools import partial
 
 import bpy
 from expression import Some
+from expression.collections import seq
 import pytest
 
 from rasm.blender.data import Identity
@@ -114,7 +114,11 @@ def test_made(benchmark: BenchmarkFixture, identity: Identity, nodes: int, depth
 @pytest.mark.parametrize("groups", [pytest.param(0, id="groups=0"), pytest.param(500, id="groups=500")])
 def test_reconciled_unchanged(benchmark: BenchmarkFixture, identity: Identity, nodes: int, depth: int, sockets: int, groups: int) -> None:
     """Measures a reconciliation finding nothing to change in a file holding `groups` unowned node groups, each read for its ownership mark."""
-    deque((bpy.data.node_groups.new(f"Bystander {index:03d}", bpy.types.GeometryNodeTree.__name__) for index in range(groups)), maxlen=0)
+
+    def bystander(index: int, /) -> None:
+        bpy.data.node_groups.new(f"Bystander {index:03d}", bpy.types.GeometryNodeTree.__name__)
+
+    seq.iter(bystander)(range(groups))
     group = _nested("unchanged", nodes, depth, sockets)
     tree = settled(made(group, identity))
     expected = _verified(group, tree, identity)

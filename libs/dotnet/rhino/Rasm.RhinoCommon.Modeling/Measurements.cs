@@ -73,12 +73,15 @@ public static class Measurements {
                    return Moved.Filter(_ => subject.Placements.Exists(Similar)).Match(
                            Some: move => from computed in use(Compute(source, index))
                                          select fun((Transform xform) => Similar(xform)
-                                             ? Products.Acquired(Products.Of(() => Weighted([computed], [1d]))).Bind(copy => IO.lift(move(copy, xform))).BracketFail()
+                                             ? MovedCopy(computed, move, xform)
                                              : Recomputed(source, xform, index)),
                            None: () => IO.pure(fun((Transform xform) => Recomputed(source, xform, index))))
                        .Bind(place => Products.Each(subject.Placements.Map(place)));
                })
                .Bracket();
+
+        private IO<T> MovedCopy(T computed, Func<T, Transform, Fin<T>> move, Transform xform)
+            => Products.Acquired(Products.Of(() => Weighted([computed], [1d]))).Bind(copy => IO.lift(move(copy, xform))).BracketFail();
 
         private IO<T> Recomputed(GeometryBase source, Transform xform, int index)
             => use(Edits.Transformed(source, xform)).Bind(placed => Compute(placed, index)).Bracket();

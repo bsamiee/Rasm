@@ -114,13 +114,13 @@ const lowerElement = <R>(table: Partial<Record.ReadonlyRecord<ElementName, { mak
           })
         : build({
               ...Struct.omit(node, ['_tag', 'children']),
-              ...(children === undefined ? {} : { children }),
+              ...(children !== undefined && { children }),
               ...Match.value(node).pipe(
                   Match.tags({
                       Button: ({ onPress }) => ({ onPress: (e: UiPressArgument) => runHandler(run, e, onPress(e)) }),
                       Markdown: ({ onLinkPress }) => (onLinkPress === undefined ? {} : { onLinkPress: (link: PressedLink, e: UiPressArgument) => runHandler(run, e, onLinkPress(link, e)) }),
                       Input: ({ onInput, onSubmit }) => ({
-                          ...(onInput === undefined ? {} : { onInput: (value: string, e: UiInputArgument) => fire(e, onInput(value, e)) }),
+                          ...(onInput !== undefined && { onInput: (value: string, e: UiInputArgument) => fire(e, onInput(value, e)) }),
                           onSubmit: (value: string, e: UiInputArgument) => fire(e, onSubmit(value, e)),
                       }),
                       Select: ({ onSelect }) => ({ onSelect: (value: string, e: UiSelectArgument) => fire(e, onSelect(value, e)) }),

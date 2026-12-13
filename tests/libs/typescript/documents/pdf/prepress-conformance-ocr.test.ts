@@ -64,7 +64,7 @@ const MOVED_TABLE_SCHEMA = Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const kuraRejection = (errorCode: string, { password, suggestedLevel, target = '2b' }: { readonly password?: string; readonly suggestedLevel?: string; readonly target?: Standard } = {}) =>
-    Kura.make(() => Effect.succeed({ ok: false, errorCode, error: errorCode, ...(suggestedLevel === undefined ? {} : { suggestedLevel }) })).pipe(
+    Kura.make(() => Effect.succeed({ ok: false, errorCode, error: errorCode, ...(suggestedLevel !== undefined && { suggestedLevel }) })).pipe(
         Effect.flatMap(({ check }) => check(new Uint8Array(), Option.some(target), password === undefined ? {} : { password })),
         Effect.flip,
     );

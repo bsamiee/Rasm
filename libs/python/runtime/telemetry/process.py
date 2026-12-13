@@ -1,7 +1,7 @@
 """Process instrumentation for a process entry alone: entries of every logger written to one log, the OpenTelemetry SDK the process environment configures with its release bounded, process and runtime metrics, Python warnings, unhandled exceptions, and fatal errors."""
 
 import atexit
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Callable, Generator, Sequence
 from contextlib import closing, contextmanager, ExitStack
 from datetime import timedelta
@@ -10,7 +10,7 @@ from functools import partial
 from heapq import nlargest
 from importlib import import_module
 from importlib.metadata import EntryPoint
-from itertools import count, starmap
+from itertools import count
 import logging
 import os
 from pathlib import Path
@@ -20,6 +20,7 @@ import threading
 import time
 from typing import Final, IO, TextIO
 
+from expression.collections import seq
 from opentelemetry import context, metrics, propagate, trace
 from opentelemetry.distro import OpenTelemetryConfigurator
 from opentelemetry.logs import get_logger, get_logger_provider
@@ -103,12 +104,13 @@ def instrumented(
         flushes = {held.shutdown: threading.Thread(target=held.shutdown, daemon=True) for held in providers if isinstance(held, TracerProvider | MeterProvider | LoggerProvider)}
         ends = time.monotonic() + release.total_seconds()
 
-        def start(shutdown: Callable[[], object], flush: threading.Thread, /) -> None:
+        def start(task: tuple[Callable[[], object], threading.Thread], /) -> None:
+            shutdown, flush = task
             atexit.unregister(shutdown)
             flush.start()
 
-        deque(starmap(start, flushes.items()), maxlen=0)
-        deque((flush.join(max(ends - time.monotonic(), 0.0)) for flush in flushes.values()), maxlen=0)
+        seq.iter(start)(flushes.items())
+        seq.iter(lambda flush: flush.join(max(ends - time.monotonic(), 0.0)))(flushes.values())
         return logging.getLogger(_SDK.name).addHandler(logging.NullHandler()) if any(map(threading.Thread.is_alive, flushes.values())) else None
 
     with ExitStack() as stack:
@@ -142,12 +144,14 @@ def instrumented(
         def reload(held: LogSettings, /) -> None:
             levels.close()
 
-            def leveled(logger: logging.Logger, level: int, /) -> None:
+            def leveled(row: tuple[str, int], /) -> None:
+                name, level = row
+                logger = logging.getLogger(name)
                 levels.callback(logger.setLevel, logger.level)
                 logger.setLevel(level)
 
             wanted = {root.name: logging.WARNING, **dict.fromkeys(scopes, held.severity), **held.overrides}
-            deque((leveled(logging.getLogger(name), level) for name, level in wanted.items()), maxlen=0)
+            seq.iter(leveled)(wanted.items())
 
         reload(settings)
         stack.callback(partial(structlog.configure, **structlog.get_config()) if structlog.is_configured() else structlog.reset_defaults)
@@ -162,7 +166,7 @@ def instrumented(
             measured.instrument()
             stack.callback(measured.uninstrument)
 
-        deque(map(instrument, entry_points(group="opentelemetry_instrumentor", name="system_metrics")), maxlen=0)
+        seq.iter(instrument)(entry_points(group="opentelemetry_instrumentor", name="system_metrics"))
         stack.callback(context.detach, context.attach(propagate.extract(os.environ, context.get_current(), getter=EnvironmentGetter())))
         dumped: IO[bytes] | TextIO
         match sink:
@@ -188,7 +192,7 @@ def instrumented(
                 named, current = re.compile(rf"{re.escape(service)}\.\d+\.crash\.log"), crashed()
                 ended = {path: held for path in folder.iterdir() if named.fullmatch(path.name) and path != current for held in abandoned(path)}
                 kept = nlargest(settings.files, (path for path, held in ended.items() if held.st_size), key=lambda path: ended[path].st_mtime_ns)
-                deque((path.unlink(missing_ok=True) for path in ended.keys() - kept), maxlen=0)
+                seq.iter(lambda path: path.unlink(missing_ok=True))(ended.keys() - kept)
                 stack.callback(emptied)
                 dumped = stack.enter_context(locked())
                 getattr(os, "register_at_fork", lambda **_: None)(after_in_child=forked)

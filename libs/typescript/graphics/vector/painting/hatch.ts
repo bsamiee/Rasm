@@ -32,11 +32,7 @@ const Line = Schema.String.pipe(
         Schema.Array(Schema.String),
         SchemaTransformation.transform({
             decode: (line): readonly string[] => String.split(line, ',').map(String.trim),
-            encode: (fields) =>
-                [fields.slice(0, 1), fields.slice(1, 3), fields.slice(3, 5), fields.slice(5)]
-                    .filter(Array.isReadonlyArrayNonEmpty)
-                    .map((group) => group.join(','))
-                    .join(', '),
+            encode: (fields) => [fields.slice(0, 1), fields.slice(1, 3), fields.slice(3, 5), fields.slice(5)].flatMap((group) => (group.length === 0 ? [] : [group.join(',')])).join(', '),
         }),
     ),
     Schema.decodeTo(Schema.TupleWithRest(Schema.Tuple([Numeral.pipe(Schema.decodeTo(Path.Angle)), Numeral, Numeral, Numeral, Numeral]), [Numeral]), SchemaTransformation.passthroughSupertype()),
@@ -66,6 +62,7 @@ class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatc
                     const [orphans, headed] = Array.span(
                         text
                             .split(LINE_BREAK)
+                            .values()
                             .map(String.trim)
                             .filter((line) => line !== '' && !line.startsWith(';')),
                         (line) => !line.startsWith('*'),
@@ -77,7 +74,7 @@ class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatc
                                     const [name, ...rest] = String.split(header.slice(1), ',');
                                     const [families, next] = Array.span(lines, (line) => !line.startsWith('*'));
                                     const description = String.trim(rest.join(','));
-                                    return [[String.trim(name), { families, ...(description === '' ? {} : { description }) }] as const, next];
+                                    return [[String.trim(name), { families, ...(String.isNonEmpty(description) && { description }) }] as const, next];
                                 }),
                                 Array.dedupeWith((a, b) => a[0] === b[0]),
                                 Record.fromEntries,

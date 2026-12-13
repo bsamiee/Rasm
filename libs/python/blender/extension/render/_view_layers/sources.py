@@ -143,8 +143,11 @@ def _named(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> tuple[tuple[s
     roots: dict[bpy.types.Object, bpy.types.Object] = {}
 
     def root(item: bpy.types.Object) -> bpy.types.Object:
-        ancestors = itertools.accumulate(itertools.repeat(None), lambda current, _: current.parent if current is not None and current not in roots else None, initial=item)
-        path = tuple(ancestor for ancestor in itertools.takewhile(lambda current: current is not None, ancestors) if ancestor is not None)
+        def climb(current: Option[bpy.types.Object], _: None) -> Option[bpy.types.Object]:
+            return current.filter(lambda parent: parent not in roots).bind(lambda parent: option.of_optional(parent.parent))
+
+        ancestors = itertools.accumulate(itertools.repeat(None), climb, initial=Some(item))
+        path = tuple(parent for ancestor in itertools.takewhile(option.is_some, ancestors) for parent in ancestor.to_list())
         top = roots.get(path[-1], path[-1])
         roots.update(dict.fromkeys(path, top))
         return top

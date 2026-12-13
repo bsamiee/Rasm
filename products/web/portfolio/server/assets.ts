@@ -226,7 +226,7 @@ const complete = HttpApiBuilder.handler(
             (object) => Effect.map(storage.head(object.key), (stat) => ({ object, stat })),
             { concurrency: 'unbounded' },
         );
-        const missing = held.filter(({ stat }) => Option.isNone(stat)).map(({ object }) => object.key);
+        const missing = held.flatMap(({ object, stat }) => (Option.isNone(stat) ? [object.key] : []));
         yield* Option.liftPredicate(missing, Array.isArrayNonEmpty).pipe(
             Option.map((keys) => Api.UploadRefusedError.of({ _tag: 'Missing', keys })),
             Effect.transposeOption,

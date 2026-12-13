@@ -1,4 +1,5 @@
-import { ATTR_ERROR_TYPE, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_PROMPT_NAME, ATTR_GEN_AI_TOOL_NAME, ATTR_MCP_METHOD_NAME, ATTR_MCP_RESOURCE_URI, ERROR_TYPE_VALUE_OTHER, GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL, METRIC_MCP_SERVER_OPERATION_DURATION } from '@opentelemetry/semantic-conventions/incubating';
+import { ATTR_ERROR_TYPE, ERROR_TYPE_VALUE_OTHER } from '@opentelemetry/semantic-conventions';
+import { GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL } from '@opentelemetry/semantic-conventions/incubating';
 import { Column } from '@rasm/database/schema/column';
 import { Problem } from '@rasm/http/message/problem';
 import { OriginPolicy } from '@rasm/http/policy/origin';
@@ -129,7 +130,7 @@ class HandleStore extends Context.Service<
 
 const operationMetrics = OperationMetrics.make({
     duration: {
-        name: METRIC_MCP_SERVER_OPERATION_DURATION,
+        name: 'mcp.server.operation.duration',
         description: 'MCP request or notification duration as observed on the receiver from the time it was received until the result or ack is sent.',
     },
     exitAttributes: Exit.match({
@@ -139,10 +140,15 @@ const operationMetrics = OperationMetrics.make({
         }),
     }),
 });
+const targets = {
+    tool: (name: string) => ({ 'gen_ai.tool.name': name }),
+    resource: (uri: string) => ({ 'mcp.resource.uri': uri }),
+    prompt: (name: string) => ({ 'gen_ai.prompt.name': name }),
+};
 const operations: Readonly<Partial<Record<McpServer.MiddlewareMethod, (target: string) => Readonly<Record<string, string>>>>> = {
-    'tools/call': (target) => ({ [ATTR_GEN_AI_TOOL_NAME]: target, [ATTR_GEN_AI_OPERATION_NAME]: GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL }),
-    'resources/read': (target) => ({ [ATTR_MCP_RESOURCE_URI]: target }),
-    'prompts/get': (target) => ({ [ATTR_GEN_AI_PROMPT_NAME]: target }),
+    'tools/call': (target) => ({ ...targets.tool(target), 'gen_ai.operation.name': GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL }),
+    'resources/read': targets.resource,
+    'prompts/get': targets.prompt,
     'completion/complete': () => ({}),
 };
 const handleMiddleware = McpServer.middleware<{ provides: Handle }>()((effect) => Effect.provideService(effect, Handle, handleState));
@@ -150,7 +156,7 @@ const metricsMiddleware = McpServer.middleware(
     (effect, { method, target }) =>
         UndefinedOr.match(operations[method], {
             onUndefined: () => effect,
-            onDefined: (attributing) => operationMetrics.measure(effect, { [ATTR_MCP_METHOD_NAME]: method, ...attributing(target) }),
+            onDefined: (attributing) => operationMetrics.measure(effect, { 'mcp.method.name': method, ...attributing(target) }),
         }),
     { global: true },
 );
@@ -311,19 +317,17 @@ const exposeTool = (state: ServerState) => (tool: McpSchema.Tool) =>
     McpSchema.Tool.make({
         ...tool,
         inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, ...state.handleProperties } },
-        ...(isToolJson(tool.outputSchema)
-            ? {
-                  outputSchema: {
-                      ...Struct.omit(tool.outputSchema, ['required']),
-                      properties: { ...LEADING_PROPERTIES, ...tool.outputSchema.properties },
-                      ...(Array.isReadonlyArrayNonEmpty(tool.outputSchema.required ?? []) ? { anyOf: [{ required: tool.outputSchema.required }, { required: ['early'] satisfies (keyof typeof Leading.fields)[] }] } : {}),
-                  },
-              }
-            : {}),
+        ...(isToolJson(tool.outputSchema) && {
+            outputSchema: {
+                ...Struct.omit(tool.outputSchema, ['required']),
+                properties: { ...LEADING_PROPERTIES, ...tool.outputSchema.properties },
+                ...(Array.isReadonlyArrayNonEmpty(tool.outputSchema.required ?? []) && { anyOf: [{ required: tool.outputSchema.required }, { required: ['early'] satisfies (keyof typeof Leading.fields)[] }] }),
+            },
+        }),
     });
 const admitTool = (state: ServerState) => (tool: McpSchema.Tool) => {
     const reserved = [...Array.intersection(Record.keys(state.handleProperties), Record.keys(tool.inputSchema.properties ?? {})), ...Array.intersection(Record.keys(LEADING_PROPERTIES), isToolJson(tool.outputSchema) ? Record.keys(tool.outputSchema.properties ?? {}) : [])];
-    return Array.isReadonlyArrayNonEmpty(reserved) ? Effect.logError(`unregistered, server adds ${reserved.join(', ')} to every tool`).pipe(Effect.annotateLogs({ [ATTR_GEN_AI_TOOL_NAME]: tool.name }), Effect.as(false)) : Effect.succeed(true);
+    return Array.isReadonlyArrayNonEmpty(reserved) ? Effect.logError(`unregistered, server adds ${reserved.join(', ')} to every tool`).pipe(Effect.annotateLogs(targets.tool(tool.name)), Effect.as(false)) : Effect.succeed(true);
 };
 const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementError>(
     state: ServerState,
@@ -530,7 +534,7 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
     const served = McpServer.McpServer.of({
         ...state.server,
         addTool: (options) =>
-            visibilityServices(state, { [ATTR_GEN_AI_TOOL_NAME]: options.tool.name }, options).pipe(
+            visibilityServices(state, targets.tool(options.tool.name), options).pipe(
                 Effect.flatMap((services) =>
                     state.server.addTool({
                         ...options,
@@ -548,9 +552,9 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
                 list: Effect.flatMap(options.list, (tools) => Effect.map(Effect.filter(tools, admitTool(state)), Array.map(exposeTool(state)))),
                 call: (name, payload) => runToolCall(state, { tool: name, payload, invoke: (args) => Effect.catchTag(options.call(name, args), 'InvalidParams', invalidParamsResult) }),
             }),
-        addResource: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_MCP_RESOURCE_URI]: options.resource.uri }, options), (services) => state.server.addResource({ ...options, services })),
-        addResourceTemplate: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_MCP_RESOURCE_URI]: options.template.uriTemplate }, options), (services) => state.server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
-        addPrompt: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_GEN_AI_PROMPT_NAME]: options.prompt.name }, options), (services) => state.server.addPrompt({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
+        addResource: (options) => Effect.flatMap(visibilityServices(state, targets.resource(options.resource.uri), options), (services) => state.server.addResource({ ...options, services })),
+        addResourceTemplate: (options) => Effect.flatMap(visibilityServices(state, targets.resource(options.template.uriTemplate), options), (services) => state.server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
+        addPrompt: (options) => Effect.flatMap(visibilityServices(state, targets.prompt(options.prompt.name), options), (services) => state.server.addPrompt({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
     });
     return service;
 });

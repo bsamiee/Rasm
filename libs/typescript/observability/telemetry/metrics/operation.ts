@@ -1,5 +1,5 @@
 import { ATTR_ERROR_TYPE, ERROR_TYPE_VALUE_OTHER, METRIC_RPC_CLIENT_CALL_DURATION, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
-import { METRIC_MCP_SERVER_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
+import { METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { Array, Cause, Clock, Data, Duration, Effect, Exit, Match, Metric, Option, Predicate, Result, Stream, String, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,7 +25,7 @@ const advisedBoundaries = {
     [METRIC_MESSAGING_PROCESS_DURATION]: messagingDuration,
     [METRIC_RPC_CLIENT_CALL_DURATION]: rpcDuration,
     [METRIC_RPC_SERVER_CALL_DURATION]: rpcDuration,
-    [METRIC_MCP_SERVER_OPERATION_DURATION]: [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300],
+    'mcp.server.operation.duration': [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300],
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------

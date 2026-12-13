@@ -64,7 +64,7 @@ fn shape<'tcx>(cx: &LateContext<'tcx>, root: &'tcx Pat<'tcx>) -> impl Iterator<I
         let (position, pat, required) = pending.pop()?;
         let held = pending.len();
         let stepped = |step: Either<DefId, usize>| iter::chain(position.iter().copied(), [step]).collect::<Vec<_>>();
-        let part = match pat.kind {
+        let shaped = match pat.kind {
             PatKind::Wild | PatKind::Binding(.., None) => Some((position, Pattern::CatchAll(pat.span))),
             PatKind::Binding(.., Some(inner)) | PatKind::Ref(inner, ..) => {
                 pending.push((position, inner, required));
@@ -102,7 +102,7 @@ fn shape<'tcx>(cx: &LateContext<'tcx>, root: &'tcx Pat<'tcx>) -> impl Iterator<I
             PatKind::Missing | PatKind::Never | PatKind::Guard(..) | PatKind::Range(..) | PatKind::Slice(..) | PatKind::Err(_) => None,
         };
         pending[held..].reverse();
-        Some(part)
+        Some(shaped)
     })
     .flatten()
 }

@@ -328,11 +328,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     let end = uses.ends[&written];
                     let stop = match uses.mutations.get(&binding) {
                         Some(_) if cx.tcx.hir_parent_iter(written).any(repeating) => end,
-                        Some(sites) => sites.iter().map(|site| uses.ends[site]).filter(|&position| position > end).min().unwrap_or(uses.reads.len()),
+                        Some(sites) => sites.iter().map(|mutation| uses.ends[mutation]).filter(|&position| position > end).min().unwrap_or(uses.reads.len()),
                         None => uses.reads.len(),
                     };
-                    let reads = uses.reads[end..stop].iter().filter_map(|&(local, read)| (local == binding).then_some(read)).collect::<Vec<_>>();
-                    reads.into_iter().find_map(|read| sink(cx, pass, visited, source, (read, rendering)))
+                    (end..stop).find_map(|index| {
+                        let (local, read) = pass.uses[&root].reads[index];
+                        (local == binding).then(|| sink(cx, pass, visited, source, (read, rendering))).flatten()
+                    })
                 }
                 ControlFlow::Break(found) => (matches!(rendering, Rendering::Produced(_))
                     && match found {

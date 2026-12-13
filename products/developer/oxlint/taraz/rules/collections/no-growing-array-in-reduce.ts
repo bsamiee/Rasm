@@ -83,6 +83,14 @@ const noGrowingArrayInReduce = Rule.make(import.meta.url, {
                     }),
                 ),
             ].map((node) => ({ node, messageId: 'concat' })),
+        CallExpression: (node, { sourceCode }) => {
+            const receiver = node.callee.type === 'MemberExpression' && Nodes.key(node.callee) === 'concat' && node.arguments.length > 0 ? node.callee.object : undefined;
+            const callback = receiver?.type === 'Identifier' ? reduction(sourceCode, node) : undefined;
+            const call = callback?.parent;
+            const seed = call?.type === 'CallExpression' ? call.arguments.at(call.arguments[0] === callback ? 1 : -2) : undefined;
+            const variable = receiver === undefined ? undefined : Scopes.resolve(sourceCode, receiver);
+            return seed !== undefined && Scopes.array(sourceCode, seed) && variable !== undefined && Scopes.definition(variable)?.name === callback?.params[0] && alternatives(node).every((value) => Scopes.resolve(sourceCode, value) === variable) ? [{ node, messageId: 'growing' }] : [];
+        },
         SpreadElement: (node, { sourceCode }) => {
             const { parent } = node;
             const expanding = parent.type === 'ArrayExpression' && parent.elements.length > 1 && parent.elements.every((element) => element !== null) ? parent : undefined;

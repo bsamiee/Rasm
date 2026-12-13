@@ -3,9 +3,9 @@ import { posix } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import type boundaries from '@nx/conformance/enforce-project-boundaries';
 import { DependencyType } from '@nx/devkit';
-import { fileDataDepTarget } from '@nx/devkit/internal';
+import { checkCircularPath, fileDataDepTarget } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Equal, Function, Option, Record, Struct } from 'effect';
+import { Array, Equal, Filter, Function, Option, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,6 +16,7 @@ type DepConstraint = NonNullable<Parameters<typeof boundaries.default.implementa
 const EPHEMERAL_TAG = /^(?:layer|scope):/u;
 const UNCONSTRAINED_TAG = 'layer:';
 const PUBLIC_PRIVATE_CONSTRAINT = { sourceTag: 'npm:public', notDependOnProjectsWithTags: ['npm:private'] };
+const isCompilerDependencies = Schema.is(Schema.Array(Schema.String));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -46,8 +47,12 @@ const rule = createConformanceRule<{
             return [folder, { folder, dependsOn: dependsOn.map(NxWorkspace.normalizeRoot), notDependsOn: notDependsOn.map(NxWorkspace.normalizeRoot), scoped, allowApps }];
         });
         const folders = new Set([...Record.keys(rows), ...Record.values(rows).flatMap(({ dependsOn, notDependsOn }) => [...dependsOn, ...notDependsOn])]);
-        const folderList = [...folders];
-        const expandLayer = (target: string): readonly string[] => folderList.filter((folder) => NxWorkspace.isContained(posix.relative(target, folder))).map((folder) => `layer:${folder}`);
+        const expandLayer = (target: string): readonly string[] =>
+            folders
+                .values()
+                .filter((folder) => NxWorkspace.isContained(posix.relative(target, folder)))
+                .map((folder) => `layer:${folder}`)
+                .toArray();
         const projectRoots = new Set(Record.values(nodes).map(({ data }) => NxWorkspace.normalizeRoot(data.root)));
         const classified = Record.map(nodes, (node) => {
             const root = NxWorkspace.normalizeRoot(node.data.root);
@@ -79,6 +84,28 @@ const rule = createConformanceRule<{
         });
         const constraints = Record.getSomes(Record.map(classified, Struct.get('constraint')));
         const depConstraints: DepConstraint[] = Array.dedupe([...Record.values(constraints), { sourceTag: UNCONSTRAINED_TAG, onlyDependOnProjectsWithTags: ['*'] }, PUBLIC_PRIVATE_CONSTRAINT, ...(context.ruleOptions.depConstraints ?? [])]);
+        const dependenciesByRole = Record.map(dependencies, (edges, source) => {
+            const roots: unknown = nodes[source]?.data.metadata?.['compilerDependencies'];
+            return isCompilerDependencies(roots)
+                ? Array.partition(
+                      edges,
+                      Filter.fromPredicate(({ target, type }) => {
+                          const node = nodes[target];
+                          return Equal.equals(type, DependencyType.implicit) && node !== undefined && node.type !== 'e2e' && roots.includes(node.data.root);
+                      }),
+                  )
+                : ([[], edges] as const);
+        });
+        const compilerCycles = Record.collect(dependenciesByRole, (sourceProject, [edges]) =>
+            edges.flatMap(({ target }) =>
+                Option.all([Record.get(nodes, sourceProject), Record.get(nodes, target)]).pipe(
+                    Option.map(([source, targetNode]) => checkCircularPath(context.projectGraph, source, targetNode)),
+                    Option.filter((cycle) => cycle.length > 0),
+                    Option.map((cycle) => ({ sourceProject, message: `Circular dependency detected: ${cycle.map(Struct.get('name')).join(' <-> ')}` })),
+                    Option.toArray,
+                ),
+            ),
+        ).flat();
         const appViolations = Record.collect(dependencies, (sourceProject, edges) =>
             Option.toArray(Record.get(classified, sourceProject)).flatMap(({ allowApps, constraint }) =>
                 edges
@@ -102,9 +129,10 @@ const rule = createConformanceRule<{
             projectGraph: {
                 ...context.projectGraph,
                 nodes: Record.map(classified, ({ node }) => (node.type === 'app' ? { ...node, type: 'lib' } : node)),
+                dependencies: Record.map(dependenciesByRole, ([, edges]) => edges),
             },
             ruleOptions: { depConstraints },
-        }).then(({ details }) => ({ severity: 'high', details: { ...details, violations: [...appViolations, ...details.violations] } }));
+        }).then(({ details }) => ({ severity: 'high', details: { ...details, violations: [...appViolations, ...compilerCycles, ...details.violations] } }));
     },
 });
 

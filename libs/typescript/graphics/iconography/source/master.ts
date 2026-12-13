@@ -143,6 +143,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
                       )),
                 ...(element.localName === 'image' || element.localName === 'feImage'
                     ? Array.getSomes([Xml.attribute(element, '', 'href'), Xml.attribute(element, 'http://www.w3.org/1999/xlink', 'href')])
+                          .values()
                           .map(String.trim)
                           .filter((href) => String.isNonEmpty(href) && Option.match(Option.fromNullOr(URL.parse(href)), { onNone: () => !URL.canParse(href, 'about:blank'), onSome: ({ protocol }) => !Option.exists(decodeScheme(protocol), ([scheme]) => scheme === 'data') }))
                           .map((href) => Finding.cases.ExternalImage.make({ href }))
@@ -173,7 +174,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
 
     optimize(options?: { readonly floatPrecision?: number; readonly removeTitle?: boolean }) {
         return runTransform(this, [
-            { name: 'preset-default', params: { ...(options?.floatPrecision === undefined ? {} : { floatPrecision: options.floatPrecision }), overrides: { inlineStyles: false, cleanupIds: false, removeUnknownsAndDefaults: { defaultAttrs: false } } } },
+            { name: 'preset-default', params: { ...(options?.floatPrecision !== undefined && { floatPrecision: options.floatPrecision }), overrides: { inlineStyles: false, cleanupIds: false, removeUnknownsAndDefaults: { defaultAttrs: false } } } },
             ...SCRIPTS,
             ...(options?.removeTitle === true ? ['removeTitle' as const] : []),
         ]);
@@ -190,7 +191,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
                         enter: (node, parentNode) => {
                             Object.assign(node, {
                                 attributes: {
-                                    ...(parentNode.type === 'root' ? { viewBox } : {}),
+                                    ...(parentNode.type === 'root' && { viewBox }),
                                     ...(Option.exists(Record.get(node.attributes, 'class'), String.hasNonWhitespace) ? node.attributes : Record.map(node.attributes, (value, key) => Option.match(Record.get(REPAINT, key), { onNone: () => value, onSome: (repainted) => repainted(value) }))),
                                 },
                             });

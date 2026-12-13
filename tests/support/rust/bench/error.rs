@@ -32,6 +32,8 @@ pub(crate) enum Fault {
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     #[error("process hardware counters are unavailable on this platform")]
     CounterUnsupported,
+    #[error("{id} sample is not a numeric record: {source}")]
+    Sample { id: Id, source: serde_path_to_error::Error<serde_json::Error> },
     #[error("no case matches filter {filter}")]
     Unmatched { filter: String },
     #[error(transparent)]

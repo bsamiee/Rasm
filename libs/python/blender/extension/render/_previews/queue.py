@@ -1,6 +1,5 @@
 """Preview feeds and jobs under one timer budget, held demands, and source request generations with native invalidation."""
 
-from collections import deque
 from collections.abc import Callable, Generator, Hashable, Iterable
 from contextlib import contextmanager, ExitStack, nullcontext
 from enum import auto, Enum, IntEnum
@@ -12,6 +11,7 @@ import uuid
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 import msgspec
 
 from rasm.records import accumulated, ContentHash, Outcome
@@ -205,7 +205,7 @@ class Latest[K: Hashable, R, V]:
     def cleared(self, stale: Callable[[R], bool] = lambda _request: True) -> bool:
         """Removes matching requests and values, returning whether any source changed."""
         dropped = tuple(slot for slot, (request, _token, _value) in self.held.items() if stale(request))
-        deque(map(self.held.__delitem__, dropped), maxlen=0)
+        seq.iter(self.held.__delitem__)(dropped)
         return bool(dropped)
 
     @staticmethod
@@ -222,7 +222,11 @@ class Latest[K: Hashable, R, V]:
         with identity.reports.deferred(lambda: notify().map(lambda _: NOTHING)) as later:
 
             def cleared(predicate: Callable[[R], bool]) -> Outcome[None]:
-                resource[identity].cleared(predicate) and later()
+                match resource[identity].cleared(predicate):
+                    case True:
+                        later()
+                    case False:
+                        pass
                 return Ok(None)
 
             yield (

@@ -74,8 +74,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 {
                     let field = accessed_field(typeck, field)?;
                     let declaration = cx.tcx.hir_span_with_body(cx.tcx.local_def_id_to_hir_id(local));
-                    let source = cx.tcx.sess.source_map().span_to_snippet(declaration).ok()?;
-                    let mut parser = new_parser_from_source_str(&cx.tcx.sess.psess, FileName::anon_source_code(&source), source, StripTokens::Nothing).map_or_else(
+                    let snippet = cx.tcx.sess.source_map().span_to_snippet(declaration).ok()?;
+                    let mut parser = new_parser_from_source_str(&cx.tcx.sess.psess, FileName::anon_source_code(&snippet), snippet, StripTokens::Nothing).map_or_else(
                         |errors| {
                             errors.into_iter().for_each(Diag::cancel);
                             None
@@ -124,11 +124,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     .into_iter()
                     .flatten();
                 let generic = match sourced {
-                    Source::Field { source, .. } if source.has_type_flags(ty::TypeFlags::HAS_TY_PARAM) => Some(source),
+                    Source::Field { source: field_type, .. } if field_type.has_type_flags(ty::TypeFlags::HAS_TY_PARAM) => Some(field_type),
                     Source::Field { .. } | Source::Default => None,
                 };
-                let source_bounds = generic.into_iter().flat_map(|source| {
-                    [ty::TraitRef::new(tcx, error_trait, [source]).upcast(tcx), ty::Binder::dummy(ty::ClauseKind::TypeOutlives(ty::OutlivesClause(source, tcx.lifetimes.re_static))).upcast(tcx)]
+                let source_bounds = generic.into_iter().flat_map(|field_type| {
+                    [
+                        ty::TraitRef::new(tcx, error_trait, [field_type]).upcast(tcx),
+                        ty::Binder::dummy(ty::ClauseKind::TypeOutlives(ty::OutlivesClause(field_type, tcx.lifetimes.re_static))).upcast(tcx),
+                    ]
                 });
                 let declared = tcx.clauses_of(adt.did()).instantiate_own(tcx, arguments).map(|(clause, _)| clause.skip_normalization());
                 let required = elaborate(tcx, declared.chain(owner_bounds).chain(source_bounds)).collect::<FxHashSet<_>>();

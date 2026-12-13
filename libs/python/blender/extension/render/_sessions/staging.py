@@ -1,6 +1,5 @@
 """CPU compositor stages with captured inputs, prepared groups, replayed passes, and native rendering."""
 
-from collections import deque
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial, reduce
@@ -128,7 +127,11 @@ class _Job:
             (entry, tree) for source in self.sources for entry in source.compositor_effects if entry.enable_for_render and isinstance(tree := entry.node_group, bpy.types.CompositorNodeTree)
         )
         copies: dict[bpy.types.NodeTree, bpy.types.CompositorNodeTree] = {tree: copy for tree in nested(tree for _, tree in entries) for copy in option.of_optional(tree.copy()).to_list()}
-        deque((scope.callback(bpy.data.node_groups.remove, copy) for copy in copies.values()), maxlen=0)
+
+        def release(copy: bpy.types.NodeTree) -> None:
+            scope.callback(bpy.data.node_groups.remove, copy)
+
+        seq.iter(release)(copies.values())
 
         def rerouted(pair: tuple[bpy.types.CompositorNodeGroup, bpy.types.NodeTree]) -> None:
             live, child = pair
@@ -423,7 +426,10 @@ class _Job:
         images = tuple((name, image) for name, image, _, _ in plan if image is not None)
 
         def owned(group: bpy.types.NodeTree) -> bpy.types.NodeTree:
-            deque((self.scope.callback(bpy.data.node_groups.remove, tree) for tree in nested((group,)) if tree.is_runtime_data), maxlen=0)
+            def release(tree: bpy.types.NodeTree) -> None:
+                self.scope.callback(bpy.data.node_groups.remove, tree)
+
+            seq.iter(release)(tree for tree in nested((group,)) if tree.is_runtime_data)
             return group
 
         def grouped(image: Option[bpy.types.Image]) -> Outcome[bpy.types.NodeTree]:

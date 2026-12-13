@@ -61,6 +61,7 @@ const Msg = UiSchema.TaggedEnum({
     Committed: { key: Schema.Option(Schema.String), reason: Schema.Literals(['enter', 'click']) },
     Cancelled: { reason: Schema.Literals(['escape', 'blur']) },
     FocusedWindow: {},
+    BlurredWindow: {},
     ActionsChanged: { query: Schema.Option(Schema.String) },
     ToggleSplit: {},
     RanAction: { action: ActionId },
@@ -119,19 +120,19 @@ const scrollIfPopup = (mode: typeof Message.Mode.Type, activeId: Option.Option<s
 
 const ACTIONS_KEYS = HtmlKeyboard.shortcuts(
     ([false, true] as const).flatMap((alt) => [
-        { key: 'Escape', ...(alt ? { alt } : {}), whileTyping: true, message: Msg.ActionsChanged({ query: Option.none() }) },
-        { key: 'k', mod: true, ...(alt ? { alt } : {}), whileTyping: true, message: Msg.ActionsChanged({ query: Option.none() }) },
+        { key: 'Escape', alt, whileTyping: true, message: Msg.ActionsChanged({ query: Option.none() }) },
+        { key: 'k', mod: true, alt, whileTyping: true, message: Msg.ActionsChanged({ query: Option.none() }) },
     ]),
 );
 
 const BASE_KEYS = HtmlKeyboard.shortcuts([
     ...([false, true] as const).flatMap((alt) => [
-        { key: 'Escape', ...(alt ? { alt } : {}), whileTyping: true, message: Msg.Cancelled({ reason: 'escape' }) },
-        { key: 'k', mod: true, ...(alt ? { alt } : {}), whileTyping: true, message: Msg.ActionsChanged({ query: Option.some('') }) },
-        ...([false, true] as const).map((shift) => ({ key: 'Tab', ...(alt ? { alt } : {}), shift, whileTyping: true, repeat: true, message: Msg.Stepped({ by: shift ? -1 : 1, kind: alt ? 'unlatch' : 'keep' }) })),
-        ...(['ArrowDown', 'ArrowUp'] as const).map((key) => ({ key, ...(alt ? { alt } : {}), whileTyping: true, repeat: true, message: Msg.Stepped({ by: key === 'ArrowDown' ? 1 : -1, kind: 'keep' }) })),
-        ...Record.collect({ m: 'mute', p: 'pin', d: 'duplicate', s: 'freeze', w: 'close' } as const, (key, action) => ({ key, ctrl: true, ...(alt ? { alt } : {}), whileTyping: true, message: Msg.RanAction({ action }) })),
-        ...Array.range(1, 9).map((ordinal) => ({ key: `${ordinal}`, mod: true, ...(alt ? { alt } : {}), whileTyping: true, message: Msg.Jumped({ ordinal }) })),
+        { key: 'Escape', alt, whileTyping: true, message: Msg.Cancelled({ reason: 'escape' }) },
+        { key: 'k', mod: true, alt, whileTyping: true, message: Msg.ActionsChanged({ query: Option.some('') }) },
+        ...([false, true] as const).map((shift) => ({ key: 'Tab', alt, shift, whileTyping: true, repeat: true, message: Msg.Stepped({ by: shift ? -1 : 1, kind: alt ? 'unlatch' : 'keep' }) })),
+        ...(['ArrowDown', 'ArrowUp'] as const).map((key) => ({ key, alt, whileTyping: true, repeat: true, message: Msg.Stepped({ by: key === 'ArrowDown' ? 1 : -1, kind: 'keep' }) })),
+        ...Record.collect({ m: 'mute', p: 'pin', d: 'duplicate', s: 'freeze', w: 'close' } as const, (key, action) => ({ key, ctrl: true, alt, whileTyping: true, message: Msg.RanAction({ action }) })),
+        ...Array.range(1, 9).map((ordinal) => ({ key: `${ordinal}`, mod: true, alt, whileTyping: true, message: Msg.Jumped({ ordinal }) })),
     ]),
     { key: 'Enter', alt: true, whileTyping: true, message: Msg.ToggleSplit() },
     { key: 'Enter', whileTyping: true, message: Msg.Committed({ key: Option.none(), reason: 'enter' }) },
@@ -159,7 +160,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
     subscriptions: ({ model, props }) => [
         PortSubscription,
         HtmlSubscription.onWindow('focus', Msg.FocusedWindow()),
-        model.mode === 'overlay' && model.focused && !KeyboardSession.State.guards.Arming(model.session) && HtmlSubscription.onWindow('blur', Msg.Cancelled({ reason: 'blur' })),
+        model.mode === 'overlay' && model.focused && !KeyboardSession.State.guards.Arming(model.session) && HtmlSubscription.onWindow('blur', Msg.BlurredWindow()),
         HtmlSubscription.onDocument(
             'keydown',
             (p) => {
@@ -235,7 +236,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
             Incoming: ({ event }) =>
                 Message.ViewIn.match(event, {
                     Init: ({ hostTabId, hostWindowId, by, phase, tabs, closed }) => {
-                        const base = { ...$.model, hostTabId, pool: { open: tabs, closed, hostWindowId }, session: initSession($.model.mode === 'popup' ? 'Latched' : phase), query: '', ready: false, focused: false };
+                        const base = { ...$.model, hostTabId, pool: { open: tabs, closed, hostWindowId }, session: initSession($.model.mode === 'popup' ? 'Latched' : phase), query: '', ready: false };
                         const keys = searchModel(base).map(({ entry }) => Rank.entryKey(entry));
                         const activeId = Array.match(keys, { onEmpty: () => undefined, onNonEmpty: (p) => p[(((by > 0 && tabs[0]?.id !== hostTabId ? by - 1 : by) % p.length) + p.length) % p.length] });
                         const strip = reduceStrip(base, FocusStrip.Action.Synced({ activeId }));
@@ -243,14 +244,14 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
                         return $.set({ ...base, strip }).run(painted, ...(phase === 'Arming' && $.model.mode === 'overlay' ? [] : [focusQuery]), ...scrollIfPopup($.model.mode, strip.activeId));
                     },
                     Step: ({ by }) => step(by, 'external'),
-                    Reveal: () => applySession(KeyboardSession.Event.cases.ArmElapsed.make({ at: Defaults.armDelayMs })),
+                    Reveal: () => (KeyboardSession.State.guards.Arming($.model.session) ? $.evolve({ session: stepSession($.model.session, KeyboardSession.Event.cases.ArmElapsed.make({ at: Defaults.armDelayMs })) }).run(focusQuery) : $.model),
                     Released: () => applySession(KeyboardSession.Event.cases.ModifierReleased.make({})),
                     Theme: () => $.model,
                     Updated: ({ tabs, closed }) => syncWith({ pool: { ...$.model.pool, open: tabs, closed } }, true),
                     Thumb: ({ url, blob }) => $.evolve({ thumbs: { ...$.model.thumbs, [url]: blob } }),
                     Close: () => ($.model.mode === 'popup' ? $.run(closeSelf.make({})) : $.model),
                 }),
-            Painted: () => $.evolve({ ready: true }),
+            Painted: () => $.evolve({ ready: true }).run(...(KeyboardSession.State.guards.Arming($.model.session) ? [send(Message.ViewOut.cases.Painted.make({}))] : [])),
             Measured: ({ width }) => syncWith({ stripWidth: width }, false),
             Stepped: ({ by, kind }) => step(by, kind),
             StripAction: ({ action }) => {
@@ -263,7 +264,8 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
             TypedChar: ({ char }) => setQuery(`${$.model.query}${char}`, true),
             ResolveKey: ({ code }) => $.run(Command.map(ResolveKey.make({ code }), Option.match({ onNone: () => Component.noop, onSome: (char) => (PRINTABLE.test(char) ? Msg.TypedChar({ char }) : Component.noop) }))),
             Committed: ({ key, reason }) => commit(key.pipe(Option.orElse(() => $.model.strip.activeId)), reason),
-            Cancelled: ({ reason }) => cancel(reason),
+            BlurredWindow: () => $.evolve({ focused: false }).run(HtmlCommand.waitForPaint(() => Msg.Cancelled({ reason: 'blur' }))),
+            Cancelled: ({ reason }) => (reason === 'blur' && $.model.focused ? $.model : cancel(reason)),
             FocusedWindow: () => $.evolve({ focused: true }).run(Option.match($.model.actions, { onNone: () => focusQuery, onSome: () => focusActions })),
             ActionsChanged: ({ query }) => {
                 const opening = Option.isSome(query) && Option.isNone($.model.actions);

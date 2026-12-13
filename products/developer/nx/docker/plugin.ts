@@ -1,7 +1,7 @@
 import { join, posix, resolve } from 'node:path';
 import { detectPackageManager, escapeGlob } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
-import { Plugin, type TargetRow } from '@rasm/nx/plugin';
+import { type CleanContribution, Plugin, type TargetRow } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Match, Option, Record, Schema, Struct } from 'effect';
 
@@ -53,12 +53,12 @@ const plugin = Plugin({
                         ],
                         clean: {
                             commands: [{ command: ['docker', 'system', 'prune', '--all', '--force'], when: ['colima', 'status'] }],
-                            configurations: { cache: { commands: [['colima', 'delete', '--data', '--force'], ...Option.toArray(context.env('COLIMA_CACHE_HOME')).map(() => ['colima', 'prune', '--force'])] } },
+                            configurations: { cache: { commands: [['colima', 'delete', '--data', '--force'], ...Option.toArray(context.env('COLIMA_CACHE_HOME')).map(() => ['colima', 'prune', '--force'] as const)] } },
                             metadata: {
                                 description: 'Prunes unused images, build cache, stopped containers, and networks of a running workspace VM, leaving a stopped VM untouched, or under the cache configuration deletes the workspace VM with its data and prunes the downloads COLIMA_CACHE_HOME names',
                                 help: Plugin.help('colima delete --help'),
                             },
-                        },
+                        } satisfies CleanContribution,
                     },
                 },
                 {

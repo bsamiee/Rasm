@@ -81,7 +81,12 @@ const plugin = Plugin({
                         },
                     );
                     const planned = [...configures.map((configure) => workflows.find((workflow) => workflow.name === configure && workflow.configure === configure) ?? plainPlan(configure)), ...aliases];
-                    const testable = new Set(planned.filter(({ test }) => test !== undefined).map(Struct.get('configure')));
+                    const testable = new Set(
+                        planned
+                            .values()
+                            .filter(({ test }) => test !== undefined)
+                            .map(Struct.get('configure')),
+                    );
                     const readings = Array.getSomes(
                         yield* Effect.forEach(
                             configures,
@@ -201,15 +206,19 @@ const plugin = Plugin({
                     const named = top === undefined || /\$(?:ENV|CACHE)?\{/u.test(top.value) ? basename(dirname(join(workspaceRoot, file))).toLowerCase() : top.value;
                     const roots = new Map([tree, ...readings.flatMap(({ members }) => members.map(Struct.get('root')))].map((root) => [root, root] as const));
                     const configurations = planned.flatMap((plan) =>
-                        readings
-                            .filter(({ preset }) => preset === plan.configure)
-                            .map((reading) => ({
-                                ...reading,
-                                ...plan,
-                                outside: reading.memberInputs.filter((input) => (findProjectForPath(input, roots) ?? tree) === tree),
-                                testEnvironment: plan.test === undefined ? [] : presets.testEnvironment(plan.test, plan.configure),
-                                step: { configure: plan.configure, build: plan.build === undefined ? Array.make(locate(tree, reading.folder)) : Array.make('--preset', plan.build) },
-                            })),
+                        readings.flatMap((reading) =>
+                            reading.preset === plan.configure
+                                ? [
+                                      {
+                                          ...reading,
+                                          ...plan,
+                                          outside: reading.memberInputs.filter((input) => (findProjectForPath(input, roots) ?? tree) === tree),
+                                          testEnvironment: plan.test === undefined ? [] : presets.testEnvironment(plan.test, plan.configure),
+                                          step: { configure: plan.configure, build: plan.build === undefined ? Array.make(locate(tree, reading.folder)) : Array.make('--preset', plan.build) },
+                                      },
+                                  ]
+                                : [],
+                        ),
                     );
                     const memberships = configurations.flatMap((configuration) => configuration.members.map((member) => ({ configuration, member })));
                     const installRoots = new Map(
@@ -230,6 +239,7 @@ const plugin = Plugin({
                     const projects = Record.fromIterableWith(roots.keys(), (root) => {
                         const clangTidy = [...NxWorkspace.ancestors(root).map((at) => NxWorkspace.fileset(at, '.clang-tidy')), NxWorkspace.fileset(root, '**', '.clang-tidy')];
                         const rows = memberships
+                            .values()
                             .filter(({ member }) => member.root === root)
                             .map(({ configuration, member }) => ({
                                 configuration,
@@ -237,8 +247,9 @@ const plugin = Plugin({
                                 test: member.tested ? configuration.test : undefined,
                                 builtStep: { configure: configuration.configure, ...(member.targets.length > 0 && { build: configuration.step.build }) },
                                 inputs: [...configuration.outside, ...configuration.memberInputs.filter((at) => findProjectForPath(at, roots) === member.root), ...member.inputs],
-                                tidyFiles: configuration.tidy.flatMap(({ config }) => Option.match(config, { onNone: () => clangTidy, onSome: (at) => [at].filter(NxWorkspace.isContained).map((held) => NxWorkspace.fileset(held)) })),
-                            }));
+                                tidyFiles: configuration.tidy.flatMap(({ config }) => Option.match(config, { onNone: () => clangTidy, onSome: (at) => (NxWorkspace.isContained(at) ? [NxWorkspace.fileset(at)] : []) })),
+                            }))
+                            .toArray();
                         const name = rows[0]?.member.name ?? named;
                         const contained = rows.filter(({ configuration }) => NxWorkspace.isContained(configuration.folder));
                         const runnable = contained.filter(({ configuration }) => configuration.tidy.length === 0).toSorted((left, right) => Number(right.test !== undefined) - Number(left.test !== undefined));

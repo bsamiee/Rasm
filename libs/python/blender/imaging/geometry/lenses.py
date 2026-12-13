@@ -81,6 +81,8 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
                     return numpy.array((thickness * (outer - thickness / 2.0),))
                 case _, 0.0:
                     return numpy.zeros(1, dtype=numpy.float64)
+                case _:
+                    pass
             cuts = sorted({0.0, 1.0, min(1.0, softness / thickness), max(0.0, 1.0 - softness / thickness)})
 
             def piece(first: float, last: float) -> float:
@@ -101,6 +103,8 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         match self.obstruction:
             case 1.0:
                 return numpy.zeros((max(0, len(yedges) - 1), max(0, len(xedges) - 1)), dtype=numpy.float64)
+            case _:
+                pass
         sector = self.sector
         x = numpy.stack((xedges[:-1], xedges[1:]))
         y = numpy.stack((yedges[:-1], yedges[1:]))
@@ -119,6 +123,8 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         match len(rows):
             case 0:
                 return result
+            case _:
+                pass
         xmin = x.min(axis=0)[columns]
         xmax = x.max(axis=0)[columns]
         ymin = y.min(axis=0)[rows]

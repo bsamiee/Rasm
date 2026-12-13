@@ -24,7 +24,7 @@ const readBatches = FileSystem.FileSystem.use((fs) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const benchmarkProvider = (probe: Parameters<typeof Sampler.measure<unknown, never>>[1]['probe'] = () => Sampler.bare): BenchmarkProvider => ({
+const benchmarkProvider = <E>(probe: Parameters<typeof Sampler.measure<E, never>>[1]['probe']): BenchmarkProvider => ({
     run: (group) =>
         Effect.gen(function* () {
             const smoke = BenchEnvironment.isSmoke();
@@ -33,7 +33,11 @@ const benchmarkProvider = (probe: Parameters<typeof Sampler.measure<unknown, nev
                 smoke,
                 batches: held,
                 format: (value) => inspect(value, { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity, customInspect: false }),
-                probe: (subject) => (timing) => Effect.zipWith(probe(subject)(timing), HeapProfiler.measure(subject), ([value, counted], metrics) => [value, { host: counted.host, metrics: { ...counted.metrics, ...metrics } }] as const),
+                probe: (subject) => (timing) =>
+                    timing.pipe(
+                        probe(subject),
+                        Effect.zipWith(HeapProfiler.measure(subject), ([value, counted], metrics) => [value, { host: counted.host, metrics: { ...counted.metrics, ...metrics } }] as const),
+                    ),
             });
             yield* FileSystem.FileSystem.use((fs) => Option.match(smoke ? Option.none() : batchFile, { onNone: () => Effect.void, onSome: (file) => fs.writeFileString(file, Formatter.formatJson({ ...held, ...measured.batches })) }));
             yield* Sampler.record(group, { ...measured, host: BenchEnvironment.host() });

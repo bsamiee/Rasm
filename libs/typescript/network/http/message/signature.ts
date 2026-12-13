@@ -146,7 +146,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
             const extra = Headers.fromInput({ 'content-digest': Option.getOrUndefined(digested) });
             const descriptor: MessageDescriptor = HttpClientRequest.isHttpClientRequest(message)
                 ? { ...requestOf(message), fields: fieldsOf(Headers.merge(message.headers, extra)) }
-                : { kind: 'response', status: message.status, fields: fieldsOf(Headers.merge(message.headers, extra)), ...(options.request === undefined ? {} : { request: requestOf(options.request) }) };
+                : { kind: 'response', status: message.status, fields: fieldsOf(Headers.merge(message.headers, extra)), ...(options.request !== undefined && { request: requestOf(options.request) }) };
             const signed = yield* Effect.forEach(keys, (key, index) =>
                 bridge<SignatureFields, CryptoError.CryptoError | Cause.IllegalArgumentError>((run) =>
                     createSignature(descriptor, {
@@ -154,11 +154,11 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                         components: this.#covered,
                         parameters: {
                             created,
-                            ...(this.expires === undefined ? {} : { expires: created + Math.floor(Duration.toSeconds(this.expires)) }),
+                            ...(this.expires !== undefined && { expires: created + Math.floor(Duration.toSeconds(this.expires)) }),
                             alg: key.algorithm,
-                            ...(key.keyid === undefined ? {} : { keyid: key.keyid }),
-                            ...(this.tag === undefined ? {} : { tag: this.tag }),
-                            ...(options.nonce === undefined ? {} : { nonce: options.nonce }),
+                            ...(key.keyid !== undefined && { keyid: key.keyid }),
+                            ...(this.tag !== undefined && { tag: this.tag }),
+                            ...(options.nonce !== undefined && { nonce: options.nonce }),
                         },
                         signer: { algorithm: key.algorithm, sign: (data) => run(key.sign(data)) },
                     }),

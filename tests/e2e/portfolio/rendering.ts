@@ -83,7 +83,10 @@ const carouselPosition = () => {
         ? null
         : {
               selected: carousel?.querySelector('[data-carousel-slide]:not([inert])')?.getAttribute('aria-label') ?? null,
-              within: [...(carousel?.querySelectorAll('[data-carousel-slide]') ?? [])].filter((slide) => slide.getBoundingClientRect().right > box.left + 1 && slide.getBoundingClientRect().left < box.right - 1).map((slide) => slide.getAttribute('aria-label')),
+              within: [...(carousel?.querySelectorAll('[data-carousel-slide]') ?? [])].flatMap((slide) => {
+                  const { left, right } = slide.getBoundingClientRect();
+                  return right > box.left + 1 && left < box.right - 1 ? [slide.getAttribute('aria-label')] : [];
+              }),
               centre: middle?.closest('[data-carousel-slide]')?.getAttribute('aria-label') ?? null,
               spill: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           };
@@ -195,7 +198,7 @@ const drawn = {
                         .slice(0, 9)
                         .map((composition) => ({ scale: composition.dataset['scale'], align: composition.dataset['align'], width: composition.firstElementChild?.getBoundingClientRect().width ?? 0 }));
                     const narrowing = measured.toSorted((narrow, wide) => narrow.width - wide.width);
-                    const along = (align: string) => narrowing.filter((composition) => composition.align === align).map(({ scale }) => scale);
+                    const along = (edge: string) => narrowing.flatMap(({ align, scale }) => (align === edge ? [scale] : []));
                     return { left: along('left'), center: along('center'), right: along('right') };
                 },
                 expected: { left: ['small', 'medium', 'full'], center: ['small', 'medium', 'full'], right: ['small', 'medium', 'full'] },

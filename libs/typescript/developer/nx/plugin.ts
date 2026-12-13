@@ -641,9 +641,9 @@ const Plugin = Object.assign(
                                                                         ...(earlier.executor !== undefined &&
                                                                             earlier.executor === target.executor && {
                                                                                 ...((earlier.parallelism === false || target.parallelism === false) && { parallelism: false }),
-                                                                                ...(earlier.dependsOn !== undefined || target.dependsOn !== undefined ? { dependsOn: Array.dedupe([...(earlier.dependsOn ?? []), ...(target.dependsOn ?? [])]) } : {}),
-                                                                                ...(earlier.syncGenerators !== undefined || target.syncGenerators !== undefined ? { syncGenerators: Array.dedupe([...(earlier.syncGenerators ?? []), ...(target.syncGenerators ?? [])]) } : {}),
-                                                                                ...(earlier.inputs !== undefined || target.inputs !== undefined ? { inputs: Array.dedupe([...(earlier.inputs ?? []), ...(target.inputs ?? [])]) } : {}),
+                                                                                ...((earlier.dependsOn !== undefined || target.dependsOn !== undefined) && { dependsOn: Array.dedupe([...(earlier.dependsOn ?? []), ...(target.dependsOn ?? [])]) }),
+                                                                                ...((earlier.syncGenerators !== undefined || target.syncGenerators !== undefined) && { syncGenerators: Array.dedupe([...(earlier.syncGenerators ?? []), ...(target.syncGenerators ?? [])]) }),
+                                                                                ...((earlier.inputs !== undefined || target.inputs !== undefined) && { inputs: Array.dedupe([...(earlier.inputs ?? []), ...(target.inputs ?? [])]) }),
                                                                                 options: { ...baseOptions, ...ownOptions, ...joinLists(baseOptions, ownOptions) },
                                                                                 ...(Struct.keys(configured).length > 0 && {
                                                                                     configurations: Record.map(configured, (_, configuration) => {
@@ -802,7 +802,7 @@ const Plugin = Object.assign(
                                                                         resolveTargetName(raw, verb),
                                                                         {
                                                                             executor: 'nx:noop',
-                                                                            dependsOn: [{ target: `${verb}${TOOL_SEPARATOR}*`, ...(NON_FORWARDING_VERBS.has(verb) ? {} : { params: 'forward' as const }) }],
+                                                                            dependsOn: [{ target: `${verb}${TOOL_SEPARATOR}*`, ...(!NON_FORWARDING_VERBS.has(verb) && { params: 'forward' as const }) }],
                                                                             inputs: [
                                                                                 ...Array.dedupe(['...', ...otherInputs.map((entry) => (Predicate.hasProperty(entry, 'dependentTasksOutputFiles') ? { ...entry, transitive: true } : entry))]),
                                                                                 ...(packages.length === 0 ? [] : [{ externalDependencies: Array.dedupe(packages.flat()) }]),

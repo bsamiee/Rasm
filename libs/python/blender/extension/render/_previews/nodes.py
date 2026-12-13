@@ -419,7 +419,11 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def forgotten(switch: Callable[[NodePreviews], bool]) -> Outcome[None]:
             def cleared(settings: NodePreviews) -> None:
-                switch(settings) and NODE_STATES[identity].demands.forgotten()
+                match switch(settings):
+                    case True:
+                        NODE_STATES[identity].demands.forgotten()
+                    case False:
+                        pass
 
             return NODE_PREVIEWS.read(identity).map(cleared)
 

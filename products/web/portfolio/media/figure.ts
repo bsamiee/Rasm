@@ -134,7 +134,7 @@ const MediaFigure = Html.component({
                                                       id: popupId,
                                                       presentation: 'fullscreen',
                                                       title: viewer.kind === 'pdf' ? viewer.asset.name : Labels.placementTitle(viewer),
-                                                      ...(viewer.kind === 'image' ? { description: 'Pinch, Control-scroll, or press + and − to zoom. Drag or press arrow keys to move' } : {}),
+                                                      ...(viewer.kind === 'image' && { description: 'Pinch, Control-scroll, or press + and − to zoom. Drag or press arrow keys to move' }),
                                                   },
                                                   onEmit: { RequestedClose: () => MediaFigureMessage.RequestedClose(), Settled: () => undefined },
                                                   slots: {

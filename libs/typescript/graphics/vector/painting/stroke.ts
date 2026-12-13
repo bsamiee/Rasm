@@ -140,7 +140,7 @@ const outlines = Function.memoize((stroke: Stroke) =>
             Profile.match(stroke.profile, {
                 Uniform: () => CurveKernel.values(path.contours),
                 Variable: ({ stops }) =>
-                    Array.zipWith(CurveKernel.values(path.contours), PathMeasure.of(path).contours, (values, { length }): ProfilePath => ({ ...values, profile: stops.map(({ at, angle, ...pen }) => ({ ...pen, offset: at * length, ...(angle === undefined ? {} : { angle: angle / Path.Angle.degree }) })) })),
+                    Array.zipWith(CurveKernel.values(path.contours), PathMeasure.of(path).contours, (values, { length }): ProfilePath => ({ ...values, profile: stops.map(({ at, angle, ...pen }) => ({ ...pen, offset: at * length, ...(angle !== undefined && { angle: angle / Path.Angle.degree }) })) })),
             }),
             { width: stroke.width, cap: stroke.cap, ...CurveKernel.corner(stroke.join), ...Dash.match(stroke.pattern, { Solid: () => ({}), Dashed: ({ array, offset, alignment }) => ({ dashArray: [...array], dashOffset: offset, dashAlignment: alignment }) }) },
         );

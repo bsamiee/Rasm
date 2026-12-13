@@ -146,10 +146,14 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
         match {prerequisite for job in self.jobs for prerequisite in job.prerequisites}.difference(range(len(self.jobs))):
             case unknown if unknown:
                 raise ValueError(unknown)
+            case _:
+                pass
         TopologicalSorter({part: job.prerequisites for part, job in enumerate(self.jobs)}).prepare()
         match tuple(source for job in self.jobs if (source := job.raw_source) is not None and (source not in job.prerequisites or not self.jobs[source].raw_frames)):
             case orphaned if orphaned:
                 raise ValueError("raw sources must be producer prerequisites", orphaned)
+            case _:
+                pass
 
     @property
     def key(self) -> ContentHash:

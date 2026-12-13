@@ -38,6 +38,7 @@ const Message = {
     }),
     ViewOut: Schema.TaggedUnion({
         Ready: { ...KEYED, mode: Mode },
+        Painted: {},
         Resize: Struct.Record(['panelBlock'], Schema.Finite),
         Latched: {},
         Unlatched: {},

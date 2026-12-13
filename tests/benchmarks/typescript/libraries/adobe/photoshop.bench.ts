@@ -60,7 +60,7 @@ describe('@rasm/photoshop', () => {
                             work: () => run(read),
                             validate: (shortcuts) =>
                                 assert.deepStrictEqual<unknown>(shortcuts, {
-                                    rows: Array.map(entries, ({ tag, letter, unbound, name }) => [`$${tag}`, { label: name, ...(unbound ? {} : { shortcut: { key: letter, modifiers: [] } }) }]),
+                                    rows: Array.map(entries, ({ tag, letter, unbound, name }) => [`$${tag}`, { label: name, ...(!unbound && { shortcut: { key: letter, modifiers: [] } }) }]),
                                     toolbar: Array.map(
                                         groups,
                                         Array.map((tag) => `$${tag}`),

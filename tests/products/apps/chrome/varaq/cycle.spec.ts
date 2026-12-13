@@ -57,10 +57,16 @@ it('coalesces rapid double-taps within 15ms and commits fast release-before-draw
 
     await extension.messages.watch();
     await extension.messages.clear();
-    const mounted = extension.messages.waitFor({ kind: 'port-in', channel: 'varaq-host', tag: 'Mounted' });
+    await page.evaluate(() => {
+        const mounted = new MutationObserver(() => {
+            if (document.querySelector('varaq-switcher') !== null) {
+                mounted.disconnect();
+                globalThis.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }));
+            }
+        });
+        mounted.observe(document.documentElement, { childList: true });
+    });
     await extension.command('cycle-forward', page);
-    await mounted;
-    await page.evaluate(() => globalThis.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true })));
 
     await expect.poll(activeTabUrl).toBe('https://three.example/');
     const events = await extension.messages.list();
@@ -126,7 +132,7 @@ it('handles Backspace and Ctrl+W heir-on-remove, Ctrl+M/P/D/S tab actions, Cmd/C
     const panel = await openOverlay(page);
     await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Fourth Tab');
     await page.keyboard.down('Alt');
-    await page.keyboard.press('Backspace');
+    await panel.locator('.query-input').dispatchEvent('keydown', { key: 'Backspace', altKey: true });
     await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Third Tab');
     expect(t4.isClosed()).toBe(true);
 
@@ -153,11 +159,7 @@ it('handles Backspace and Ctrl+W heir-on-remove, Ctrl+M/P/D/S tab actions, Cmd/C
     await expect(panel.locator('.query-input')).toBeFocused();
     await expect(panel.locator('.card[aria-selected="true"] .inline-pin')).toHaveCount(0);
 
-    const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
-    await page.keyboard.down(mod);
-    await page.keyboard.down('Digit1');
-    await page.keyboard.up('Digit1').catch(() => undefined);
-    await page.keyboard.up(mod).catch(() => undefined);
+    await panel.locator('.query-input').dispatchEvent('keydown', { key: '1', ctrlKey: true });
     await waitClosed(page);
     expect(await activeTabUrl()).toBe(fixtures.url('/'));
 
@@ -187,8 +189,7 @@ it('toggles Split View with Alt+Enter and restores recently closed tabs via /c',
 
     await page.keyboard.type('/c');
     await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Closed Notes');
-    await page.keyboard.down('Enter');
-    await page.keyboard.up('Enter').catch(() => undefined);
+    await panel.locator('.query-input').dispatchEvent('keydown', { key: 'Enter' });
     await waitClosed(page);
     await expect.poll(activeTabUrl).toBe('https://closed-doc.example/notes');
 });

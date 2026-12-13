@@ -20,22 +20,26 @@ const nugetConfig = (feed: string) => `<configuration><packageSources><clear /><
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('project references', () => {
-    test('records a reference the project file states as static on that file, and one an import states as implicit', async ({ workspace }) => {
+    test('preserves direct links, imported links, and imported compiler tools in the graph', async ({ workspace }) => {
         const graph = await workspace
             .write({
-                'Directory.Build.props': '<Project>\n  <ItemGroup Condition="\'$(MSBuildProjectName)\' == \'App\'">\n    <ProjectReference Include="$(MSBuildThisFileDirectory)libs/Shared/Shared.csproj" />\n  </ItemGroup>\n</Project>\n',
+                'Directory.Build.props':
+                    '<Project>\n  <ItemGroup Condition="\'$(MSBuildProjectName)\' == \'App\'">\n    <ProjectReference Include="$(MSBuildThisFileDirectory)libs/Shared/Shared.csproj" />\n    <ProjectReference Include="$(MSBuildThisFileDirectory)tools/Checks/Checks.csproj" ReferenceOutputAssembly="false" OutputItemType="Analyzer" />\n  </ItemGroup>\n</Project>\n',
                 'apps/App/App.csproj': project(['../../libs/Core/Core.csproj']),
                 'libs/Core/Core.csproj': project([]),
                 'libs/Shared/Shared.csproj': project([]),
+                'tools/Checks/Checks.csproj': project([]),
             })
             .graph(plugin);
 
-        expect(new Set(graph.dependencies['App'])).toStrictEqual(
+        expect([new Set(graph.dependencies['App']), graph.nodes['App']?.data.metadata?.['compilerDependencies']]).toStrictEqual([
             new Set([
                 { source: 'App', target: 'Core', type: 'static' },
                 { source: 'App', target: 'Shared', type: 'implicit' },
+                { source: 'App', target: 'Checks', type: 'implicit' },
             ]),
-        );
+            ['tools/Checks'],
+        ]);
     });
 
     test('links an NxImplicitDependency item to the project it names where another project sits in a folder of that name', async ({ workspace }) => {

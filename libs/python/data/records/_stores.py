@@ -1,6 +1,5 @@
 """Record files, atomic writes, content hashes, and mirror paths."""
 
-from collections import deque
 from collections.abc import Callable, Generator, Iterable
 from contextlib import ExitStack
 from datetime import datetime
@@ -16,6 +15,7 @@ from typing import Annotated, Final, Protocol
 
 import cbor2
 from expression import Error, NOTHING, Ok, Option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -138,7 +138,7 @@ def _flushed(*paths: Path) -> None:
                 case _:
                     os.fsync(descriptor)
 
-    deque((synced(path) for path in paths if path.is_file() or (posix and path.is_dir())), maxlen=0)
+    seq.iter(synced)(path for path in paths if path.is_file() or (posix and path.is_dir()))
 
 
 def no_clobber_move(source: Path, target: Path, /) -> None:
@@ -234,7 +234,7 @@ def content_hash(
         data = cbor2.dumps(value, canonical=True, encoders=encoders)
         return len(data).to_bytes(8), data
 
-    def buffered(array: NDArray[numpy.generic], /) -> Generator[bytes | memoryview]:
+    def buffered(array: numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.generic[object]]], /) -> Generator[bytes | memoryview]:
         dtype = numpy.promote_types(array.dtype, numpy.int64 if numpy.can_cast(array.dtype, numpy.int64) else numpy.uint64).newbyteorder("<")
         yield from framed((dtype.str, array.shape))
         yield (array.size * dtype.itemsize).to_bytes(8)
@@ -247,7 +247,7 @@ def content_hash(
         chain.from_iterable(map(buffered, arrays)),
         (part for module in providers for part in framed((module.__name__, module.__version__))),
     )
-    deque(map(hasher.update, data), maxlen=0)
+    seq.iter(hasher.update)(data)
     return hasher.digest()
 
 

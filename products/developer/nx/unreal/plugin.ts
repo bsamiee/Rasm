@@ -75,8 +75,8 @@ const plugin = Plugin({
                         const loaders = Array.sortWith(graph.reach([descriptor]).filter(Descriptor.$is('Project')), Struct.get('file'), Order.String);
                         const hosts = Descriptor.$match(descriptor, { Project: (project) => [project], Plugin: () => uses.filter(({ used, contained }) => used === descriptor && contained).map(Struct.get('user')) });
                         const users = loaders.filter((loader) => !hosts.includes(loader));
-                        const installs = Array.dedupe(dependencies.filter(({ contained }) => !contained).map(({ used }) => used.name)).toSorted();
-                        const builds = [Array.dedupe(hosts.map(Struct.get('name'))).toSorted()].filter(Array.isArrayNonEmpty).map((projects) => ({ projects, target: build }));
+                        const installs = Array.dedupe(dependencies.flatMap(({ contained, used }) => (contained ? [] : [used.name]))).toSorted();
+                        const builds = Array.match(Array.dedupe(hosts.map(Struct.get('name'))).toSorted(), { onEmpty: () => [], onNonEmpty: (projects) => [{ projects, target: build }] });
                         const digests = Array.dedupe(loaders.flatMap(({ probe }) => probe.engine.pipe(Option.map(Struct.get('digest')), Option.toArray))).toSorted();
                         const engines = Array.dedupe([...loaders.flatMap((loader) => Option.match(loader.probe.engine, { onSome: ({ version }) => [version], onNone: () => majorMinor(loader.manifest.EngineAssociation) })), ...majorMinor(manifest.EngineVersion)]).toSorted();
                         const resolved = resolveOutput(options.outputPath, root, name);

@@ -5,6 +5,7 @@ from collections.abc import Callable
 from functools import cache
 from typing import Final, override
 
+from expression.collections import seq
 from opentelemetry.sdk.resources import get_aggregated_resources, Resource, SERVICE_NAME, SERVICE_VERSION
 from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
@@ -65,7 +66,7 @@ def provider(service: str, version: str, /, *processors: SpanProcessor) -> Trace
     It shuts its processors down once: at its owner's `shutdown`, else at interpreter exit as every SDK provider does.
     """
     held = TracerProvider(resource=detected(service, version))
-    deque(map(held.add_span_processor, processors), maxlen=0)
+    seq.iter(held.add_span_processor)(processors)
     return held
 
 

@@ -29,7 +29,7 @@ class ObjectStorageError extends Schema.TaggedError<ObjectStorageError, { readon
                 reason,
                 operation,
                 key: Option.fromUndefinedOr(key),
-                ...(cause === undefined ? {} : { cause }),
+                ...(cause !== undefined && { cause }),
                 message: [
                     operation,
                     ...Array.fromNullishOr(key),

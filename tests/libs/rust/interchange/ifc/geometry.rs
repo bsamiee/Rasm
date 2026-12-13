@@ -51,10 +51,16 @@ fn usd_row_vector_transform_mesh_and_curve_are_encoded_in_wire_coordinates() -> 
     assert_eq!(insts.len(), 2);
     let moved = mesh.placement.world.transform_point(&Point3::new(2.0, 3.0, 4.0));
     assert_abs_diff_eq!((moved - Point3::new(7.0, 22.0, 34.0)).norm(), 0.0, epsilon = 1.0e-12);
-    let Shape::Mesh(triangles) = &mesh.shape else { return Err(Failure::Missing(Missing::Mesh)) };
+    let triangles = match &mesh.shape {
+        Shape::Mesh(value) => Ok(value),
+        _ => Err(Failure::Missing(Missing::Mesh)),
+    }?;
     assert_eq!(triangles.vertices(), &[Vector::ZERO, Vector::new(1.0, 0.0, 0.0), Vector::new(0.0, 1.0, 0.0)]);
     assert_eq!(triangles.indices(), &[[0, 1, 2]]);
-    let Shape::Curve(polyline) = &curve.shape else { return Err(Failure::Missing(Missing::Curve)) };
+    let polyline = match &curve.shape {
+        Shape::Curve(value) => Ok(value),
+        _ => Err(Failure::Missing(Missing::Curve)),
+    }?;
     assert_eq!(polyline.vertices(), &[Vector::ZERO, Vector::new(2.0, 0.0, 0.0), Vector::new(2.0, 2.0, 0.0)]);
     assert_eq!(polyline.indices(), &[[0, 1], [1, 2]]);
     let (m_id, m_val) = shape_attribute(&path("Box")?, &mesh.shape)?;
@@ -76,8 +82,11 @@ fn base64_points_decode_little_endian_float32_positions_and_colors(#[case] data_
     node.attributes.insert("points::base64".into(), Some(json!({ "positions": BASE64.encode(&positions), "colors": BASE64.encode(&colors) })));
     let model = composed(layer("b64", schemas, vec![node]))?;
     let insts = instances(&model, None, TriMeshFlags::empty())?;
-    let [instance] = &insts else { return Err(Failure::Missing(Missing::SinglePointsInstance)) };
-    let Shape::Points(pts) = &instance.shape else { return Err(Failure::Missing(Missing::ShapePoints)) };
+    let [instance] = insts.as_array().ok_or(Failure::Missing(Missing::SinglePointsInstance))?;
+    let pts = match &instance.shape {
+        Shape::Points(value) => Ok(value),
+        _ => Err(Failure::Missing(Missing::ShapePoints)),
+    }?;
     assert_eq!(**pts, Points::Colored(vec![(Point3::new(1.0, 2.0, 3.0), color::OpaqueColor::new([1.0, 0.5, 0.0])), (Point3::new(4.0, 5.0, 6.0), color::OpaqueColor::new([0.0, 1.0, 0.25])),]));
     Ok(())
 }
@@ -104,10 +113,16 @@ fn pcd_decodes_pcl_packed_float_rgb_and_coordinates(#[case] encoding: pcd_rs::Da
     schemas.insert("pcd::base64".into(), schema(data_type));
     let model = composed(layer("pcd", schemas, vec![node]))?;
     let insts = instances(&model, None, TriMeshFlags::empty())?;
-    let [instance] = &insts else { return Err(Failure::Missing(Missing::SinglePcdInstance)) };
-    let Shape::Points(pts) = &instance.shape else { return Err(Failure::Missing(Missing::PcdPoints)) };
-    let Points::Colored(colored) = pts.as_ref() else { return Err(Failure::Missing(Missing::ColoredPcdPoints)) };
-    let [(point, tint)] = colored else { return Err(Failure::Missing(Missing::SinglePcdRecord)) };
+    let [instance] = insts.as_array().ok_or(Failure::Missing(Missing::SinglePcdInstance))?;
+    let pts = match &instance.shape {
+        Shape::Points(value) => Ok(value),
+        _ => Err(Failure::Missing(Missing::PcdPoints)),
+    }?;
+    let colored = match pts.as_ref() {
+        Points::Colored(value) => Ok(value),
+        _ => Err(Failure::Missing(Missing::ColoredPcdPoints)),
+    }?;
+    let [(point, tint)] = colored.as_array().ok_or(Failure::Missing(Missing::SinglePcdRecord))?;
     let rgba = tint.to_rgba8();
     assert_eq!((*point, (rgba.r, rgba.g, rgba.b)), (Point3::new(1.0, 2.0, 3.0), (255, 128, 64)));
     Ok(())
@@ -148,7 +163,7 @@ fn opacity_and_diffuse_color_inherit_independently(
     child.attributes.insert("usd::usdgeom::mesh".into(), Some(json!({ "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], "faceVertexIndices": [0, 1, 2] })));
     let model = composed(layer("op", geom_schemas(), vec![parent, child]))?;
     let insts = instances(&model, None, TriMeshFlags::empty())?;
-    let [instance] = &insts else { return Err(Failure::Missing(Missing::SingleChildInstance)) };
+    let [instance] = insts.as_array().ok_or(Failure::Missing(Missing::SingleChildInstance))?;
     assert_eq!(instance.path, path("Parent/child")?);
     let col = instance.placement.color.ok_or(Failure::Missing(Missing::InheritedColorWithChildOpacity))?;
     assert_abs_diff_eq!(col.components[0], 1.0, epsilon = 1.0e-6);
@@ -177,7 +192,7 @@ fn geometry_instances_inherit_parent_placement_visibility_and_gltf_material_unde
     let model = composed(layer("assembly", geom_schemas(), vec![root, part]))?;
     let scope = [path("Assembly/part")?];
     let instances = instances(&model, Some(&scope), TriMeshFlags::empty())?;
-    let [instance] = &instances else { return Err(Failure::Missing(Missing::ScopedChildInstance)) };
+    let [instance] = instances.as_array().ok_or(Failure::Missing(Missing::ScopedChildInstance))?;
     assert_eq!((&instance.path, &instance.node, instance.placement.visible), (&scope[0], &path("Part")?, false));
     assert_abs_diff_eq!((instance.placement.world.transform_point(&Point3::origin()) - Point3::new(7.0, 22.0, 34.0)).norm(), 0.0, epsilon = 1.0e-12);
     let material = instance.placement.material.as_deref().ok_or(Failure::Missing(Missing::InheritedMaterial))?;

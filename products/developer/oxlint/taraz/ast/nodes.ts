@@ -15,6 +15,8 @@ const isBound = is('ThisExpression', 'Super');
 const isPaused = is('AwaitExpression', 'YieldExpression');
 const isScoped = is('ClassDeclaration', 'ClassExpression', 'FunctionDeclaration', 'FunctionExpression');
 const isKeyed = is('MemberExpression', 'MethodDefinition', 'Property', 'PropertyDefinition');
+const equality = new Set(['===', '!==', '==', '!=']);
+const isConstant = (node: ESTree.Node): boolean => (node.type === 'Literal' && !('regex' in node)) || (node.type === 'TemplateLiteral' && node.expressions.length === 0);
 
 const children = (sourceCode: SourceCode, node: ESTree.Node): readonly ESTree.Node[] =>
     (sourceCode.visitorKeys[node.type] ?? []).flatMap((key): unknown => Object.getOwnPropertyDescriptor(node, key)?.value).filter((value): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string');
@@ -37,6 +39,11 @@ const Nodes = {
         node.test.object.meta.name === 'import' &&
         node.test.object.property.name === 'meta',
     isLiteral: (node: ESTree.Node | null | undefined, value: string | number | boolean): boolean => node?.type === 'Literal' && node.value === value,
+    compared: (node: ESTree.Node): ESTree.Node | undefined => (node.type === 'BinaryExpression' && equality.has(node.operator) ? ((isConstant(node.left) ? node.right : undefined) ?? (isConstant(node.right) ? node.left : undefined)) : undefined),
+    tagSubject: (node: ESTree.Node): ESTree.Expression | undefined => {
+        const member = node.type === 'SwitchStatement' ? node.discriminant : Nodes.compared(node);
+        return member?.type === 'MemberExpression' && Nodes.key(member) === '_tag' ? member.object : undefined;
+    },
     isUndefined: (node: ESTree.Node | null | undefined): boolean => node?.type === 'Identifier' && node.name === 'undefined',
     isSuspended: (sourceCode: SourceCode, node: ESTree.Node): boolean => (!isScoped(node) && Nodes.has(sourceCode, node, { matches: isBound, enters: (child) => !isScoped(child) })) || (!Nodes.isCallable(node) && Nodes.has(sourceCode, node, { matches: isPaused, enters: (child) => !Nodes.isCallable(child) })),
     equal: (sourceCode: SourceCode, left: ESTree.Node, right: ESTree.Node): boolean => {

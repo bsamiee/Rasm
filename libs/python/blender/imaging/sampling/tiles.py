@@ -51,6 +51,8 @@ class Pupil(msgspec.Struct, frozen=True, kw_only=True):
         match self.core, self.iris.obstruction:
             case (0.0, _) | (_, 1.0):
                 return Ok(NOTHING)
+            case _:
+                pass
         height, width = data.shape
         shape = (2 * height - 1, 2 * width - 1, 3)
         rows = observer()

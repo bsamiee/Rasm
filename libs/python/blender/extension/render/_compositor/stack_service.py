@@ -1,6 +1,5 @@
 """Layer stacks held in scene compositor entries: the stack service selecting, reading, editing, and persisting each stack with its input values, and the node group it plans with every layer and composite filed to one multilayer data frame."""
 
-from collections import deque
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
@@ -9,7 +8,7 @@ from typing import Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import Block
+from expression.collections import Block, seq
 import msgspec
 import PyOpenColorIO
 
@@ -95,7 +94,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
     identity: Identity
     rows: OfferedEffects
     filtering: Option[TermFiltering]
-    store: Stored[dict[Key, StoredLayer]]
+    store: Stored[Mapping[Key, StoredLayer]]
     layer_rows: Attached[LayerRows]
     view: Attached[StackView]
     flags: PassFlags
@@ -122,7 +121,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         """Joins the layer rows, which own each layer's name, flags, and order, with the structure the group stores under each row's key, an empty stack before the first store."""
         rows = tuple(self.layer_rows.struct(tree).layers)
 
-        def joined(stored: dict[Key, StoredLayer]) -> LayerStack:
+        def joined(stored: Mapping[Key, StoredLayer]) -> LayerStack:
             return LayerStack(
                 layers=tuple(
                     StackLayer(key=row.key, name=row.name, visible=row.visible, solo=row.solo, matte=row.matte, source=part.source, effects=part.effects, blend=part.blend)
@@ -145,8 +144,8 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
             def added(key: Key) -> None:
                 layers.add().key = key
 
-            deque((layers.remove(index) for index in reversed(range(len(current))) if current[index] not in desired), maxlen=0)
-            deque(map(added, filter(missing.__contains__, desired)), maxlen=0)
+            seq.iter(layers.remove)(index for index in reversed(range(len(current))) if current[index] not in desired)
+            seq.iter(added)(filter(missing.__contains__, desired))
             ordered_items((row.key for row in layers), desired, layers.move)
             return accumulated(assigned(row, {("name",): layer.name, ("visible",): layer.visible, ("solo",): layer.solo, ("matte",): layer.matte}) for row, layer in zip(layers, desired.values())).map(
                 lambda _: None

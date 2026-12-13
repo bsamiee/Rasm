@@ -1,3 +1,5 @@
+/// <reference types="node" />
+
 import { execFile } from 'node:child_process';
 import { constants, statSync, watch } from 'node:fs';
 import { glob, open, readFile } from 'node:fs/promises';
@@ -38,16 +40,7 @@ const cooldown = Number.isFinite(rawCooldown) && rawCooldown > 0 ? Math.round(ra
 const execDir = validDir(env.ANTIGRAVITY_EXECUTABLE_DATA_DIR);
 const execParent = execDir === null ? undefined : /^(?<parent>.*)\/sidecar_data(?:\/|$)/u.exec(execDir)?.groups?.parent;
 const roots =
-    process.platform === 'darwin'
-        ? [
-              ...new Set(
-                  [validDir(env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR), execParent === '' ? '/' : execParent]
-                      .filter(Boolean)
-                      .map((dir) => join(dir, 'brain'))
-                      .concat(['antigravity', 'antigravity-cli', 'antigravity-ide'].map((name) => join(homedir(), '.gemini', name, 'brain'))),
-              ),
-          ]
-        : [];
+    process.platform === 'darwin' ? [...new Set([validDir(env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR), execParent === '' ? '/' : execParent].flatMap((dir) => (dir ? [join(dir, 'brain')] : [])).concat(['antigravity', 'antigravity-cli', 'antigravity-ide'].map((name) => join(homedir(), '.gemini', name, 'brain'))))] : [];
 
 const decoder = new TextDecoder();
 const controller = new AbortController();
@@ -141,26 +134,27 @@ const refreshRoot = async (root, initial) => {
         const info = statSync(root, { bigint: true, throwIfNoEntry: false });
         const anchor = nearest(dirname(root));
         hold(guards, root, signal.aborted ? null : anchor, () => ({
-            watcher: watch(anchor, { signal }, () => refreshRoot(root, false)),
+            watcher: watch(anchor, { signal }, () => {
+                refreshRoot(root, false).catch(report(`failed watching ${root}`));
+            }),
         }));
         return await hold(rootWatchers, root, signal.aborted || !info?.isDirectory() ? null : (info.dev << 64n) | info.ino, () => {
-            const watcher = watch(root, { recursive: true, signal }, async (_event, filename) => {
-                try {
-                    await rootWatchers.get(root)?.opened;
-                    const depth = filename ? filename.split(sep).length : 0;
-                    const path = join(root, filename ?? '');
-                    await Promise.all(
-                        (rootWatchers.get(root)?.watcher === watcher ? boardLayouts : [])
-                            .values()
-                            .filter((layout) => !filename || (depth <= layout.length && matchesGlob(filename, join(...layout.slice(0, depth)))))
-                            .map((layout) => {
-                                const remaining = layout.slice(depth);
-                                return remaining.length > boardTail.length ? scanRoot(path, false, join(...remaining)) : inspectBoard(join(path, ...remaining));
-                            }),
-                    );
-                } catch (error) {
-                    report(`failed scanning ${root}`)(error);
-                }
+            const watcher = watch(root, { recursive: true, signal }, (_event, filename) => {
+                Promise.resolve(rootWatchers.get(root)?.opened)
+                    .then(() => {
+                        const depth = filename ? filename.split(sep).length : 0;
+                        const path = join(root, filename ?? '');
+                        return Promise.all(
+                            (rootWatchers.get(root)?.watcher === watcher ? boardLayouts : [])
+                                .values()
+                                .filter((layout) => !filename || (depth <= layout.length && matchesGlob(filename, join(...layout.slice(0, depth)))))
+                                .map((layout) => {
+                                    const remaining = layout.slice(depth);
+                                    return remaining.length > boardTail.length ? scanRoot(path, false, join(...remaining)) : inspectBoard(join(path, ...remaining));
+                                }),
+                        );
+                    })
+                    .catch(report(`failed scanning ${root}`));
             });
             return { watcher, opened: scanRoot(root, initial) };
         });

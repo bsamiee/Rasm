@@ -91,6 +91,7 @@ const classifyNode = Match.type<{ readonly registered: boolean; readonly name: s
     Match.orElse(() => 'project' as const),
 );
 
+const executableFiles = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 const isPublishable = (manifest: Partial<PackageJson>): boolean => manifest.version !== undefined && manifest.private !== true;
 
 const isForeign = ({ os = [] }: { readonly os?: readonly string[] }): boolean => os.includes(`!${platform}`) || (!os.includes(platform) && os.some((system) => !system.startsWith('!')));
@@ -681,6 +682,9 @@ const plugin = Plugin({
             project: Effect.fnUntraced(function* (file: string, root: string) {
                 const manifest = manifestRoots.has(root) ? manifestOf(root) : undefined;
                 const publishable = manifest !== undefined && isPublishable(manifest);
+                const buildFiles = executableFiles(manifest?.publishConfig?.['executableFiles'])
+                    .pipe(Option.getOrElse(Array.empty<string>))
+                    .map((at) => posix.join(root, at));
                 const platforms = (manifest?.os ?? []).filter((system) => !system.startsWith('!'));
                 const hasTs = tsRoots.has(root);
                 const publint = publishable && !hasTs ? NxWorkspace.findManifest('publint', join(workspaceRoot, file)) : undefined;
@@ -751,7 +755,7 @@ const plugin = Plugin({
                         projects: {
                             [root]: {
                                 ...(publishable && { release: {} }),
-                                metadata: { ...(technologies.length > 0 && { technologies }), ...(platforms.length > 0 && { platforms }) },
+                                metadata: { ...(technologies.length > 0 && { technologies }), ...(platforms.length > 0 && { platforms }), ...(buildFiles.length > 0 && { buildFiles }) },
                                 targets,
                             },
                         },

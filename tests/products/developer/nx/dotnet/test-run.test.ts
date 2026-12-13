@@ -41,7 +41,13 @@ const it = test.extend('built', { scope: 'file' }, async ({ fileWorkspace }) => 
 
 it('cleans passing run directories on repeated runs while keeping non-empty failing reports outside the test hash', async ({ built: { workspace, graph } }) => {
     const run = (words: readonly string[]) => workspace.execute(runTests, { graph, ...RELEASE_TEST }, { __unparsed__: words });
-    const reports = () => [...workspace.files()].map(normalizePath).filter((file) => file.startsWith(`${RESULTS}/Release/run-`));
+    const reports = () =>
+        workspace
+            .files()
+            .values()
+            .map(normalizePath)
+            .filter((file) => file.startsWith(`${RESULTS}/Release/run-`))
+            .toArray();
 
     const firstRun = await run(['--filter-method', '*AlwaysRuns']);
     const afterFirst = reports();

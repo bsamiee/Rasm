@@ -1,12 +1,13 @@
 """Restoration: native value captures, operation before and after values stored by ID, decoded against current IDs, and restored where live values still match."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Callable, Iterable
 from functools import partial
 from itertools import groupby
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, snd, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -82,7 +83,7 @@ class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
                     for struct, descriptor in Descriptor.located(root, (*path, *name)).to_option().to_list()
                 )
             )
-            deque((curve.update() for curve in dict.fromkeys(struct for struct, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile))), maxlen=0)
+            seq.iter(lambda curve: curve.update())(dict.fromkeys(struct for struct, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile)))
             return accumulated((*missing, *(capture.map(lambda _: None) for _, _, capture in captures), *(outcome for _, outcome in writes))).map(lambda _: None)
 
         return _decoded(self.before).bind(lambda before: option.of_optional(self.after).map(_decoded).default_with(lambda: live(before)).bind(partial(reverted, before)))
@@ -185,7 +186,7 @@ def _decoded(tree: _StoredTree) -> Outcome[NativeTree]:
 
     def rekeyed(rows: tuple[tuple[RnaPath, tuple[tuple[bpy.types.ID, RnaPath], Value | Struct | NativeTree]], ...]) -> NativeTree:
         owners: defaultdict[RnaPath, dict[RnaPath, NativeValue]] = defaultdict(dict)
-        deque((owners[block.session_uid, *path].__setitem__(name, value) for name, value in rows for block, path in (value[0],)), maxlen=0)
+        seq.iter(lambda row: owners[row[0]].__setitem__(row[1], row[2]))(((block.session_uid, *path), name, value) for name, value in rows for block, path in (value[0],))
         return Tree(roots=tuple(owners), rows=tuple((key, Owner[NativeValue, RnaPath, RnaPath](rows=tuple(values.items()))) for key, values in owners.items()))
 
     return accumulated(

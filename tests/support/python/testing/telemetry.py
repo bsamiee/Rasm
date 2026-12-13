@@ -1,11 +1,11 @@
 """Fixtures isolating process logging and OpenTelemetry globals."""
 
-from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 import logging
 import os
 
+from expression.collections import seq
 from opentelemetry.test.globals_test import reset_logging_globals, reset_metrics_globals, reset_trace_globals
 import pytest
 import structlog
@@ -38,11 +38,11 @@ def isolated_telemetry(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[],
     handlers, level = root.handlers.copy(), root.level
 
     def restore() -> None:
-        deque(map(os.environ.__delitem__, tuple(filter(_telemetry_name, os.environ))), maxlen=0)
+        seq.iter(os.environ.__delitem__)(tuple(filter(_telemetry_name, os.environ)))
         root.handlers, root.level = handlers, level
         _reset()
 
-    deque(map(monkeypatch.delenv, tuple(filter(_telemetry_name, os.environ))), maxlen=0)
+    seq.iter(monkeypatch.delenv)(tuple(filter(_telemetry_name, os.environ)))
     _reset()
     with ExitStack() as stack:
         stack.callback(restore)

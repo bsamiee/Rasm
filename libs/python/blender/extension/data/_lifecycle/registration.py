@@ -12,11 +12,11 @@ from itertools import chain, starmap
 import sys
 from threading import Event
 from types import MappingProxyType
-from typing import ClassVar, Final, NoReturn, Protocol, runtime_checkable, TypeIs
+from typing import ClassVar, Final, NoReturn, Protocol, runtime_checkable
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import Block
+from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 
@@ -151,7 +151,7 @@ class Handler(msgspec.Struct, frozen=True, kw_only=True, eq=False):  # type: ign
 
             def dispatcher(*arguments: object) -> None:
                 """Runs each joined call in join order, a call leaving during the pass skipped."""
-                deque((each(*arguments) for each in tuple(joined) if each in joined), maxlen=0)
+                seq.of_iterable(each for each in tuple(joined) if each in joined).pipe(seq.iter(lambda each: each(*arguments)))
 
             bpy.app.handlers.persistent(dispatcher)
             self.handlers.append(dispatcher)
@@ -379,7 +379,7 @@ class Registration:
 
             def declared(declaration: Declaration | Gathering, answer: _Answer) -> Outcome[Acquisitions]:
                 declarations.append(declaration)
-                held = stack.enter_context(answer) if _scoped_answer(answer) else answer
+                held = stack.enter_context(answer) if isinstance(answer, AbstractContextManager) else answer
                 return Ok(held) if isinstance(held, tuple) else held
 
             def built(row: Declaration | Gathering | type | tuple[Tier, _Acquisition]) -> Outcome[None]:
@@ -463,11 +463,6 @@ def _prerequisites(row: object, /) -> tuple[Declaration, ...]:
     return row.prerequisites if isinstance(row, _Dependent) else ()
 
 
-def _scoped_answer(answer: _Answer, /) -> TypeIs[AbstractContextManager[Acquisitions | Outcome[Acquisitions]]]:
-    """Whether obtaining the acquisitions first enters a scope that stays open through registration."""
-    return isinstance(answer, AbstractContextManager)
-
-
 # --- [CLASSES]
 
 
@@ -507,6 +502,8 @@ def _registered(identity: Identity, stack: ExitStack, acquisition: _Acquisition,
                 match "bl_rna" in vars(cls):
                     case True:
                         bpy.utils.unregister_class(cls)  # ty: ignore[invalid-argument-type]
+                    case False:
+                        pass
 
             @catch(exception=Exception)
             def installed() -> None:
@@ -519,6 +516,8 @@ def _registered(identity: Identity, stack: ExitStack, acquisition: _Acquisition,
             match "bl_rna" in vars(cls):
                 case False:
                     stack.callback(released)
+                case True:
+                    pass
             match installed():
                 case Ok():
                     return Ok(None)

@@ -59,7 +59,7 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
             const config = yield* settings.current;
             const judged = yield* model.forkJson({
                 prompt: JUDGE_PROMPT,
-                ...(config.fork_effort === 'session' ? {} : { effort: config.fork_effort }),
+                ...(config.fork_effort !== 'session' && { effort: config.fork_effort }),
                 schema: JudgeVerdict,
             });
             const capture = yield* Model.ForkParsed.$match(judged, {
@@ -81,7 +81,7 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
                         tools: ['Read', 'Write', 'Edit', 'Grep', 'Glob', ...Option.toArray(Record.get(engine.plugin.tools, 'memory_remove'))],
                         permissionMode: 'acceptEdits',
                         model: 'inherit',
-                        ...(config.fork_writer_effort === 'session' ? {} : { effort: config.fork_writer_effort }),
+                        ...(config.fork_writer_effort !== 'session' && { effort: config.fork_writer_effort }),
                         maxTurns: 8,
                         background: true,
                     });
@@ -96,7 +96,7 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
                                 'Verified facts to capture:',
                                 ...verdict.facts.map(({ claim, evidence, expiry }, index) => `${index + 1}. Claim: ${claim} | Evidence: ${evidence} | Expiry: ${expiry}`),
                             ].join('\n'),
-                            ...(config.fork_model === 'session' ? {} : { model: config.fork_model }),
+                            ...(config.fork_model !== 'session' && { model: config.fork_model }),
                         })
                         .pipe(Effect.ensuring(memories.unregisterRole('fork')));
                     const indexed = yield* memories.reindex(folder, { source: 'fork', since: Option.getOrUndefined(since) });

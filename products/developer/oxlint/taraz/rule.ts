@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import type { Context, CreateOnceRule, Diagnostic, ESTree, FixFn, RuleMeta, SourceCode, Suggestion } from '@oxlint/plugins';
 import { Nodes } from '#/ast/nodes';
-import manifest from '#/package.json' with { type: 'json' };
+import { manifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,7 +19,6 @@ type Handler<N, M extends string> = { check(node: N, context: Context): Findings
 
 const CONTINUATIONS = new Set(['(', '[', '+', '-', '/']);
 const ROOT = new URL('.', import.meta.url).pathname;
-const PAGES = new URL(`blob/${manifest.name}@${manifest.version}/${manifest.repository.directory}/`, manifest.repository.url.replace(/^git\+(?<origin>.+)\.git$/u, '$<origin>/'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,7 +44,7 @@ const Rule = {
         return [
             name,
             {
-                meta: { ...meta, docs: { description, url: new URL(`${dir}/${name}.md`, PAGES).href } },
+                meta: { ...meta, docs: { description, url: manifest.page(`${dir}/${name}`) } },
                 createOnce: (context) => Object.fromEntries(Object.entries<Handler<ESTree.Node, keyof M & string> | undefined>(check).flatMap(([selector, handler]) => (handler === undefined ? [] : [[selector, (node: ESTree.Node) => reportFindings(handler(node, context), context.report)] as const]))),
             },
         ];

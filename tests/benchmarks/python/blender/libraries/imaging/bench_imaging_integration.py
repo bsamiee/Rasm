@@ -21,7 +21,7 @@ def _radial(points: NDArray[numpy.float64], /) -> Outcome[NDArray[numpy.float64]
 
 
 def _framed(shape: tuple[int, int], /) -> Raster:
-    return Raster(bounds=Region(right=1.0, top=shape[0] / shape[1]), shape=shape)
+    return Raster(bounds=Region(top=shape[0] / shape[1]), shape=shape)
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------

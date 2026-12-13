@@ -31,24 +31,6 @@ struct GraphModel {
     next_id: usize,
 }
 
-impl GraphModel {
-    fn connected(&self, edges: &[(usize, usize, usize)], inputs: Inputs) -> Option<Self> {
-        let replaced = match inputs {
-            Inputs::Extend => BTreeSet::new(),
-            Inputs::Replace => edges.iter().map(|&(_, target, _)| target).collect(),
-        };
-        let proposed = self
-            .edges
-            .iter()
-            .map(|(&id, &arc)| (id, arc))
-            .filter(|&(_, (_, target))| !replaced.contains(&target))
-            .chain(edges.iter().map(|&(source, target, id)| (id, (source, target))))
-            .collect::<BTreeMap<_, _>>();
-        (edges.iter().all(|&(source, target, _)| self.nodes.contains(&source) && self.nodes.contains(&target)) && !is_cyclic_directed(&DiGraphMap::<_, ()>::from_edges(proposed.values().copied())))
-            .then(|| Self { nodes: self.nodes.clone(), edges: proposed, next_id: self.next_id })
-    }
-}
-
 struct ModelRef;
 
 impl ReferenceStateMachine for ModelRef {
@@ -68,7 +50,22 @@ impl ReferenceStateMachine for ModelRef {
 
     fn apply(state: Self::State, transition: &Self::Transition) -> Self::State {
         match transition {
-            Step::Connect { edges, inputs } => GraphModel { next_id: state.next_id + edges.len(), ..state.connected(edges, *inputs).unwrap_or(state) },
+            Step::Connect { edges, inputs } => {
+                let replaced = match inputs {
+                    Inputs::Extend => BTreeSet::new(),
+                    Inputs::Replace => edges.iter().map(|&(_, target, _)| target).collect(),
+                };
+                let proposed = state
+                    .edges
+                    .iter()
+                    .filter(|&(_, (_, target))| !replaced.contains(target))
+                    .map(|(&id, &arc)| (id, arc))
+                    .chain(edges.iter().map(|&(source, target, id)| (id, (source, target))))
+                    .collect::<BTreeMap<_, _>>();
+                let valid = edges.iter().all(|&(source, target, _)| state.nodes.contains(&source) && state.nodes.contains(&target))
+                    && !is_cyclic_directed(&DiGraphMap::<_, ()>::from_edges(proposed.values().copied()));
+                GraphModel { next_id: state.next_id + edges.len(), edges: if valid { proposed } else { state.edges }, ..state }
+            }
             Step::Disconnect(index) => GraphModel { edges: state.edges.into_iter().enumerate().filter(|&(position, _)| position != *index).map(|(_, entry)| entry).collect(), ..state },
             Step::Remove(node) =>
                 GraphModel { nodes: &state.nodes - &BTreeSet::from([*node]), edges: state.edges.into_iter().filter(|&(_, (source, target))| source != *node && target != *node).collect(), ..state },

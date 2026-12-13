@@ -337,9 +337,13 @@ pub fn standard() -> io::Result<(impl AsyncRead + Send + Unpin + 'static, impl A
 pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
     cfg_select! {
         windows => {{
-            match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid.get()) } {
-                Err(error) if WIN32_ERROR::from_error(&error) == Some(ERROR_INVALID_PARAMETER) => Ok(()),
-                opened => try bikeshed io::Result<()> { Waiting::register(unsafe { OwnedHandle::from_raw_handle(opened?.0) })?.held.1.notified().await },
+            let watched = match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid.get()) } {
+                Err(error) if WIN32_ERROR::from_error(&error) == Some(ERROR_INVALID_PARAMETER) => None,
+                opened => Some(Waiting::register(unsafe { OwnedHandle::from_raw_handle(opened?.0) })?),
+            };
+            match watched {
+                Some(waiting) => Ok(waiting.held.1.notified().await),
+                None => Ok(()),
             }
         }}
         _ => {{

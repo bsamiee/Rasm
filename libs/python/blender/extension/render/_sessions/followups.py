@@ -77,12 +77,67 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
         """Declares producer and delivery scopes without writing authored scene data."""
         day = plan.moment.astimezone().date()
 
+        def validated(scene: bpy.types.Scene, scope: JobScope) -> Outcome[tuple[bpy.types.PointCache, ...]]:
+            frames = ranged(scene)
+            names = _cameras(scope.camera)
+            unfit = tuple(
+                name
+                for name in names
+                if name not in scene.objects or not isinstance(optics := scene.objects[name].data, bpy.types.Camera) or optics.type not in {"PERSP", "ORTHO"} or optics.stereo.use_spherical_stereo
+            )
+            strips = (strip for editor in option.of_optional(scene.sequence_editor).to_list() for strip in editor.strips if not strip.mute and not isinstance(strip, bpy.types.SoundStrip))
+
+            def baked(cache: bpy.types.PointCache) -> bool:
+                return cache.is_baked and cache.frame_start <= frames.start <= frames.end <= cache.frame_end
+
+            def simulated(owner: str, modifier: bpy.types.Modifier) -> tuple[Outcome[bpy.types.PointCache], ...]:
+                match modifier:
+                    case bpy.types.ClothModifier(point_cache=cache) | bpy.types.SoftBodyModifier(point_cache=cache):
+                        return (Ok(cache),)
+                    case bpy.types.DynamicPaintModifier(canvas_settings=bpy.types.DynamicPaintCanvasSettings(canvas_surfaces=surfaces)):
+                        return tuple(Ok(surface.point_cache) for surface in surfaces)
+                    case bpy.types.NodesModifier(node_group=bpy.types.NodeTree() as group) if not any(
+                        isinstance(node, bpy.types.GeometryNodeSimulationOutput) for tree in nested((group,)) for node in tree.nodes
+                    ):
+                        return ()
+                    case bpy.types.FluidModifier(domain_settings=bpy.types.FluidDomainSettings()) | bpy.types.NodesModifier(node_group=bpy.types.NodeTree()):
+                        return (Error(Fault.of(Reason.OUTSIDE, owner, modifier.name, member="temporal simulation with reproducible random access")),)
+                    case _:
+                        return ()
+
+            return (
+                Ok(unfit)
+                .filter_with(lambda refused: bool(names) and not refused, partial(Fault.of, Reason.OUTSIDE, scene, member="temporal perspective or orthographic camera"))
+                .map(lambda _: scene.render)
+                .filter_with(
+                    lambda render: render.engine in {"CYCLES", "BLENDER_EEVEE"}, lambda render: Fault.of(Reason.OUTSIDE, scene, render.engine, member="temporal renderer with a native Vector pass")
+                )
+                .filter_with(lambda render: not render.use_motion_blur, lambda _: Fault.of(Reason.UNMET, scene, member="Motion Blur off for the temporal Vector pass"))
+                .filter_with(
+                    lambda _: not scene.render.use_sequencer or all(strip.left_handle > frames.end or strip.right_handle <= frames.start for strip in strips),
+                    lambda _: Fault.of(Reason.UNMET, scene, member="temporal render without active video sequencer output"),
+                )
+                .bind(lambda _: Ok(used(scene)) if scope.layer is None else layer_of(scene, scope.layer).map(lambda layer: (layer,)))
+                .filter_with(bool, lambda _: Fault.of(Reason.ABSENT, scene, member="temporal view layer"))
+                .map(lambda layers: dict.fromkeys(obj for layer in layers for obj in layer.objects if not obj.hide_render))
+                .bind(
+                    lambda objects: accumulated(
+                        outcome.filter_with(baked, lambda _: Fault.of(Reason.UNMET, owner, member="temporal simulation cache baked over the scene range"))
+                        for owner, outcome in (
+                            *((scene.name, Ok(world.point_cache)) for world in option.of_optional(scene.rigidbody_world).to_list() if world.enabled),
+                            *((obj.name, Ok(particle.point_cache)) for obj in objects for particle in obj.particle_systems),
+                            *((obj.name, held) for obj in objects for modifier in obj.modifiers if modifier.show_render for held in simulated(obj.name, modifier)),
+                        )
+                    )
+                )
+            )
+
         def scoped(index: int, scope: JobScope, scene: bpy.types.Scene) -> Outcome[tuple[JobScope, ...]]:
             match self.settings.read(identity, scene).map(lambda settings: settings.enabled):
                 case Ok(True):
                     frames = ranged(scene)
                     return (
-                        _validated(scene, scope)
+                        validated(scene, scope)
                         .bind(lambda _: ScenePaths().bound(identity))
                         .bind(lambda pathed: pathed.path(scene, day))
                         .filter_with(lambda path: NumberKey.VERSION in path.name.keys, lambda _: Fault.of(Reason.ABSENT, scene, member="version field in temporal output template"))
@@ -178,61 +233,6 @@ def _cameras(bound: JobCamera) -> tuple[str, ...]:
             return (name,)
         case MarkedCamera(markers=markers):
             return tuple(dict.fromkeys(marker.camera for marker in markers))
-
-
-def _validated(scene: bpy.types.Scene, scope: JobScope) -> Outcome[object]:
-    """Checks that independent frame evaluation can produce compatible pixel vectors."""
-    frames = ranged(scene)
-    names = _cameras(scope.camera)
-    unfit = tuple(
-        name
-        for name in names
-        if name not in scene.objects or not isinstance(optics := scene.objects[name].data, bpy.types.Camera) or optics.type not in {"PERSP", "ORTHO"} or optics.stereo.use_spherical_stereo
-    )
-    strips = (strip for editor in option.of_optional(scene.sequence_editor).to_list() for strip in editor.strips if not strip.mute and not isinstance(strip, bpy.types.SoundStrip))
-
-    def baked(cache: bpy.types.PointCache) -> bool:
-        return cache.is_baked and cache.frame_start <= frames.start <= frames.end <= cache.frame_end
-
-    def simulated(owner: str, modifier: bpy.types.Modifier) -> tuple[Outcome[bpy.types.PointCache], ...]:
-        match modifier:
-            case bpy.types.ClothModifier(point_cache=cache) | bpy.types.SoftBodyModifier(point_cache=cache):
-                return (Ok(cache),)
-            case bpy.types.DynamicPaintModifier(canvas_settings=bpy.types.DynamicPaintCanvasSettings(canvas_surfaces=surfaces)):
-                return tuple(Ok(surface.point_cache) for surface in surfaces)
-            case bpy.types.NodesModifier(node_group=bpy.types.NodeTree() as group) if not any(
-                isinstance(node, bpy.types.GeometryNodeSimulationOutput) for tree in nested((group,)) for node in tree.nodes
-            ):
-                return ()
-            case bpy.types.FluidModifier(domain_settings=bpy.types.FluidDomainSettings()) | bpy.types.NodesModifier(node_group=bpy.types.NodeTree()):
-                return (Error(Fault.of(Reason.OUTSIDE, owner, modifier.name, member="temporal simulation with reproducible random access")),)
-            case _:
-                return ()
-
-    return (
-        Ok(unfit)
-        .filter_with(lambda refused: bool(names) and not refused, partial(Fault.of, Reason.OUTSIDE, scene, member="temporal perspective or orthographic camera"))
-        .map(lambda _: scene.render)
-        .filter_with(lambda render: render.engine in {"CYCLES", "BLENDER_EEVEE"}, lambda render: Fault.of(Reason.OUTSIDE, scene, render.engine, member="temporal renderer with a native Vector pass"))
-        .filter_with(lambda render: not render.use_motion_blur, lambda _: Fault.of(Reason.UNMET, scene, member="Motion Blur off for the temporal Vector pass"))
-        .filter_with(
-            lambda _: not scene.render.use_sequencer or all(strip.left_handle > frames.end or strip.right_handle <= frames.start for strip in strips),
-            lambda _: Fault.of(Reason.UNMET, scene, member="temporal render without active video sequencer output"),
-        )
-        .bind(lambda _: Ok(used(scene)) if scope.layer is None else layer_of(scene, scope.layer).map(lambda layer: (layer,)))
-        .filter_with(bool, lambda _: Fault.of(Reason.ABSENT, scene, member="temporal view layer"))
-        .map(lambda layers: dict.fromkeys(obj for layer in layers for obj in layer.objects if not obj.hide_render))
-        .bind(
-            lambda objects: accumulated(
-                outcome.filter_with(baked, lambda _: Fault.of(Reason.UNMET, owner, member="temporal simulation cache baked over the scene range"))
-                for owner, outcome in (
-                    *((scene.name, Ok(world.point_cache)) for world in option.of_optional(scene.rigidbody_world).to_list() if world.enabled),
-                    *((obj.name, Ok(particle.point_cache)) for obj in objects for particle in obj.particle_systems),
-                    *((obj.name, held) for obj in objects for modifier in obj.modifiers if modifier.show_render for held in simulated(obj.name, modifier)),
-                )
-            )
-        )
-    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -25,7 +25,7 @@ const toJsonSchema = <S extends Schema.Top>(schema: S, options: JsonOptions = {}
             includeAnnotationKey: (key) => ['confluent:tags', 'confluent:rules'].includes(key) || (options.includeAnnotationKey?.(key) ?? false),
         }),
     );
-    return { $schema: dialect.$schema, ...document.schema, ...Struct.pick(options, ['title']), ...(Record.isEmptyRecord(document.definitions) ? {} : { [dialect.definitions]: document.definitions }) };
+    return { $schema: dialect.$schema, ...document.schema, ...Struct.pick(options, ['title']), ...(!Record.isEmptyRecord(document.definitions) && { [dialect.definitions]: document.definitions }) };
 };
 
 const toSchemaInfo = <S extends Schema.Top>(schema: S, options: JsonOptions = {}) => Result.try({ try: () => toJsonSchema(schema, options), catch: SchemaRegistryError.fromForeign(JSON_TYPE) }).pipe(Result.flatMap((document) => ConfluentCodec.toSchemaInfo(JSON_TYPE)(document, options)));

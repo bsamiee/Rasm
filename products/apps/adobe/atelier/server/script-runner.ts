@@ -104,7 +104,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
         const execute = Effect.fnUntraced(function* (given: Record.ReadonlyRecord<string, Schema.Json>) {
             const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: given });
             const completion = yield* Effect.mapError(decodeCompletion(reply), ObjectModelError.refused(`${row.name} script reply`));
-            return { ...(yield* Completion.decode(ResultJson, label)(completion)), written, ...(released === undefined ? {} : { released }) };
+            return { ...(yield* Completion.decode(ResultJson, label)(completion)), written, ...(released !== undefined && { released }) };
         });
         const evaluate = (peer: EvaluationPeer) => peer.client.evaluate({ code: `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Base64.encode(map)}`, label });
         const exited = SubscriptionRef.changes(server.running).pipe(

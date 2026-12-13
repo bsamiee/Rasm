@@ -37,15 +37,9 @@ fn polygon(points: &[(f64, f64)]) -> Polygon<f64> { Polygon::new(LineString::fro
         |defect: &Defect| matches!(defect, Defect::Degenerate(_)),
     ],
 )]
-fn invalid_boundaries_accumulate_distinct_defects(#[case] geometry: MultiPolygon<f64>, #[case] required: &[fn(&Defect) -> bool]) -> Result<(), Failure> {
-    let defects = match Boundary::try_from(geometry) {
-        Err(SiteError::Geometry { defects }) => Ok(defects),
-        Err(error) => Err(Failure::from(error)),
-        Ok(_) => Err(Failure::Missing(Missing::GeometryRefusal)),
-    }?;
-    assert!(defects.iter().all(|defect| required.iter().any(|matched| matched(defect))), "unexpected defect in {defects:?}");
-    assert!(required.iter().all(|matched| defects.iter().any(matched)), "missing expected defect in {defects:?}");
-    Ok(())
+fn invalid_boundaries_accumulate_distinct_defects(#[case] geometry: MultiPolygon<f64>, #[case] required: &[fn(&Defect) -> bool]) {
+    assert_matches!(Boundary::try_from(geometry).err(), Some(SiteError::Geometry { defects })
+        if defects.iter().all(|defect| required.iter().any(|matched| matched(defect))) && required.iter().all(|matched| defects.iter().any(matched)));
 }
 
 #[rstest]

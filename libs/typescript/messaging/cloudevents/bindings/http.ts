@@ -70,7 +70,7 @@ const readBody = <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, maxBod
             const bytes = new Uint8Array(
                 yield* message.arrayBuffer.pipe(
                     Effect.provideService(HttpIncomingMessage.MaxBodySize, limit),
-                    Effect.catchIf((error) => HttpServerError.isHttpServerError(error) && error.reason._tag === 'RequestParseError' && error.reason.reason === 'BodyTooLarge', CloudEventError.from({ _tag: 'PayloadTooLarge', size: Option.none(), limit }, 'body')),
+                    Effect.catchIf((error) => HttpServerError.isHttpServerError(error) && Predicate.isTagged(error.reason, 'RequestParseError') && error.reason.reason === 'BodyTooLarge', CloudEventError.from({ _tag: 'PayloadTooLarge', size: Option.none(), limit }, 'body')),
                 ),
             );
             yield* refuse(ByteSize.bytes(bytes.byteLength));

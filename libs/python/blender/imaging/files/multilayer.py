@@ -184,6 +184,8 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
             match display:
                 case Some(frame):
                     spec.x, spec.y, spec.full_x, spec.full_y, spec.full_width, spec.full_height = -frame.xbegin, -frame.ybegin, 0, 0, frame.width, frame.height
+                case _:
+                    pass
             spec.channelnames = names
             return Subimage(spec=spec, attributes=(), pixels=lambda: Ok(array))
 
@@ -219,6 +221,8 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
         match jobs:
             case ():
                 return Ok(())
+            case _:
+                pass
         refused = (
             Error(Fault.of(Reason.OUTSIDE, f"{file.path}:{index}", multiview, member="per-part view metadata"))
             for index, spec in file.parts.items()
