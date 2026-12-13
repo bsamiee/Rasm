@@ -126,7 +126,8 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `cloudflare.config.ts` projects `hosting` via `cloudflareConfig` (`compatibilityDate: '2026-11-27'`) with assets binding and `APP_ENVIRONMENT`
 - `AWS_*` text bindings sign against miniflare route `CorePaths.R2_S3`, replaced on deploy with an issued R2 token
 - Worker and Node load one `server/main.ts` importing `hosting.config.ts`; `tsconfig.json` references app, node, and worker programs
-- `nx install @rasm/portfolio` applies `portfolio-preview.local.rasm.localhost`; `deploy` deploys production from a revision on `origin/main` and a preview otherwise
+- `nx install @rasm/portfolio` applies `portfolio-preview.local.rasm.localhost`
+- `deploy` deploys production from a revision on `origin/main` and a preview otherwise
 - `dry-run` previews over Build Output on disk; `--operation=destroy` empties preview buckets and deletes Cloudflare resources
 - Stack `<app>.cloudflare` creates D1 databases, R2 buckets with lifecycle rules, and Cloudflare Access on sign-in
 

@@ -13,7 +13,9 @@ Mezrab's toolbar button and keyboard shortcut run one action:
 - Toasts keep Chrome's 4px from each side of a viewport too narrow for their pill, with the whole Share link button inside
 - Toasts set Chrome's 13px type on a 24px line, whatever font size Chrome's setting or the page sets
 - Chrome's minimum font size setting raises that type to its own size on the same 24px line, inside the 48px pill
-- Toasts paint the fill of Chrome's toast at its default theme: `#062E6F` under `#F2F2F2` text in a light scheme, `#ECF3FE` under `#1F1F1F` text in a dark one
+- Toasts paint the fill of Chrome's toast at its default theme:
+  - `#062E6F` under `#F2F2F2` text in a light scheme
+  - `#ECF3FE` under `#1F1F1F` text in a dark scheme
 - Toasts in an Incognito window paint that dark pair in a light scheme too, as Chrome's toasts do there
 - Toasts paint a `CanvasText` background under `Canvas` text when `prefers-contrast: more` matches
 - Toasts draw a solid border under forced colors and none without them
@@ -35,7 +37,9 @@ Mezrab's toolbar button and keyboard shortcut run one action:
 - Share link buttons draw the 28px circle of Chrome's toast menu button, 12px after the text and 10px from the pill's end, in a 50px by 48px target
 - Share link buttons lay toast text color at 12.8% over their circle under a hovering pointer, fading over 250ms
 - Share link buttons add a 17.5% layer of toast text color over that hover layer while pressed
-- Keyboard focus draws a 2px ring around the unfilled circle in Chrome's inverse focus ring color, `#A8C7FA` in a light scheme and `#0B57D0` in a dark one
+- Keyboard focus draws a 2px ring around the unfilled circle in Chrome's inverse focus ring color:
+  - `#A8C7FA` in a light scheme
+  - `#0B57D0` in a dark scheme
 - Tab after a page's last field reaches the Share link button while its toast holds
 - Share link buttons draw `ios_share` on macOS, `share_windows` on Windows, and `share` elsewhere
 - Each click or Enter on a Share link button shares the tab's URL once through a system share sheet, with a page title where one is set

@@ -10,22 +10,35 @@ Varaq's shortcuts open a frosted glass monolith over the page holding keyboard f
 - `chrome://extensions/shortcuts` refuses Tab as a typed key, and a cleared `Option+Tab` returns once Varaq is removed and added again
 - First presses select the previous tab, each further press steps through recent order, and releasing the modifier switches
 - Backward presses step the other way, starting at the oldest tab
-- Rapid taps within 15 ms coalesce without resetting the 80 ms arm delay or dropping a step, and taps released before the panel draws switch straight to the target tab without flashing
+- Rapid taps within 15 ms coalesce without resetting the 80 ms arm delay or dropping a step
+- Taps released before the panel draws switch straight to the target tab without flashing
 - Toolbar button presses open the panel latched with no modifier held
-- On pages that cannot host content scripts (`chrome://`, Chrome Web Store, `view-source:`, other extensions' pages, or `file:` while Allow access to file URLs is off), the shortcut opens the vertical latched popup fallback (`popup.html`), degrading to direct MRU switching if the popup cannot open
-- When focus rests in the address bar, developer tools, or other browser UI, or on non-HTML documents (SVG/XML), Varaq degrades straight to MRU switching without trapping keystrokes
+- Shortcuts on pages that cannot host content scripts open the latched vertical popup (`popup.html`), or switch MRU directly when it cannot open:
+  - `chrome://`, Chrome Web Store, `view-source:`, and other extensions' pages
+  - `file:` pages while Allow access to file URLs is off
+- Focus in the address bar, developer tools, other browser UI, or a non-HTML document (SVG, XML) degrades Varaq to MRU switching without trapping keys
 - Held releases on Windows are known from Chromium's source alone
 
-The switcher supports Type-to-Latch filtering, search scopes, Split View, Recently Closed tabs, and an inline Action Sheet:
-- Typing any printable letter, digit, or symbol while holding the modifier latches the panel and filters using the active keyboard layout; clicking the search bar also latches
+Switcher supports Type-to-Latch filtering, search scopes, Split View, Recently Closed tabs, and an inline Action Sheet:
+- Typing a printable letter, digit, or symbol while holding the modifier latches the panel and filters by active keyboard layout
+- Clicking the search bar latches the panel too
 - Pressing `Alt+Tab` while latched in overlay mode unlatches back into held cycling; in popup mode the panel stays latched
 - `Escape` closes the panel in a single stage (or closes the `⌘K` Action Sheet when open), restoring focus to the prior page element
 - `Enter` or a card click switches to the selected tab (or restores a selected closed tab); `⌘1–9` (`Ctrl+1–9`) jumps directly to slots 1–9
-- `Tab`, `Down`, `Shift+Tab`, and `Up` step through matching cards; `Left` and `Right` step in reading direction while the query is empty or held, and move the caret otherwise
-- Search ranks tabs across title, host, group title, and URL path with recency bias, and supports scopes `/w` (current window), `/a` (audio/muted), `/p` (pinned), `/g` (grouped), `/dup` (duplicates), `/z` (asleep), and `/c` (recently closed tabs via Chrome Sessions)
-- `Alt+Enter` (`⌥⏎`) opens the selected tab alongside the current tab in Chrome Split View when eligible, or separates an existing Split View; coupled Split View pairs render a connecting bridge indicator
-- `⌘K` (`Ctrl+K`) toggles the inline Action Sheet (`switch`/`restore`, `Split View`, `mute`, `pin`, `duplicate`, `sleep`, `copy URL`, `close`) inside the width-locked monolith
-- Direct shortcuts act on the selected card: `Backspace`/`Delete` closes in held mode, `Ctrl+W`/`⌘⌫` closes in any mode, `Ctrl+M` mutes, `Ctrl+P` pins, `Ctrl+D` duplicates, `Ctrl+S` puts to sleep, and `⌘C` copies the URL when the query is empty
+- `Tab`, `Down`, `Shift+Tab`, and `Up` step through matching cards
+- `Left` and `Right` step in reading direction while the query is empty or held, and move the caret otherwise
+- Search ranks tabs across title, host, group title, and URL path with recency bias
+- Search scopes:
+  - `/w` current window, `/a` audio or muted, `/p` pinned, `/g` grouped
+  - `/dup` duplicates, `/z` asleep, `/c` recently closed tabs from Chrome Sessions
+- `Alt+Enter` (`⌥⏎`) opens the selected tab beside the current tab in Chrome Split View when eligible, or separates an existing Split View
+- Coupled Split View pairs draw a connecting bridge indicator
+- `⌘K` (`Ctrl+K`) toggles the inline Action Sheet inside the width-locked monolith
+- Action Sheet holds `switch`/`restore`, `Split View`, `mute`, `pin`, `duplicate`, `sleep`, `copy URL`, and `close`
+- Direct shortcuts act on the selected card:
+  - `Backspace`/`Delete` closes in held mode, and `Ctrl+W`/`⌘⌫` closes in any mode
+  - `Ctrl+M` mutes, `Ctrl+P` pins, `Ctrl+D` duplicates, and `Ctrl+S` puts to sleep
+  - `⌘C` copies the URL when the query is empty
 - Clicks outside the monolith and focus leaving the overlay close it; keys composed by an input method do not trigger shortcuts
 
 Cards list open tabs of every normal window in most recent order (or recently closed tabs under `/c`):
@@ -35,10 +48,13 @@ Cards list open tabs of every normal window in most recent order (or recently cl
 - Incognito windows run in split mode with isolated history, thumbnails, and dark glass appearance
 
 Panels derive their palette from `@rasm/color` in the service worker and follow Chrome and OS preferences:
-- Options configure the panel seed color and the ring/caret accent color; the service worker precomputes contrast-verified `Material.glass` and `Material.scrim` tokens into session storage
+- Options configure the panel seed color and the ring and caret accent color
+- Service worker precomputes contrast-verified `Material.glass` and `Material.scrim` tokens into session storage
 - Panels maintain constant visual size across page zoom levels and track live zoom changes while open
 - Layouts mirror in right-to-left languages while tab titles keep their own direction
-- `prefers-reduced-transparency` uses opaque glass and scrim fills, `prefers-contrast: more` and `forced-colors: active` switch to system colors and borders, and `prefers-reduced-motion` disables transitions
+- `prefers-reduced-transparency` uses opaque glass and scrim fills
+- `prefers-contrast: more` and `forced-colors: active` switch to system colors and borders
+- `prefers-reduced-motion` disables transitions
 
 ## [02]-[NOTICES]
 

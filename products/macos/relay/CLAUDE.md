@@ -66,16 +66,18 @@ Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_
 - Switch refuses to run while the desktop app runs, otherwise stops each affected server and moves `auth.json`
 - Sign-in runs in a fresh home, subscribes before `account/login/start`, and cancels a pending login by its returned `loginId`
 - Reauthentication installs the result only for the intended user and workspace. A browser wait holds no provider turn
-- Usage reads prefer weekly limits. A partial response retains omitted meters as previous readings for the same user and workspace. A response missing every window leaves the whole reading stale
+- Usage reads prefer weekly limits:
+  - Partial responses keep omitted meters as previous readings for the same user and workspace
+  - Responses missing every window leave the whole reading stale
 - Each quota retains its reported duration. An exhausted shorter window stays visible beside a longer window in its bucket
-- A quota from a different workspace leaves existing meters stale and never marks the login invalid
+- Quotas from a different workspace leave existing meters stale and never mark the login invalid
 - Lines read with no length limit, since a `config/read` reply holds the whole effective configuration and outgrows the 128 KiB Subprocess default
 
 ## [04]-[ANTIGRAVITY]
 
 Antigravity supplies the email, plan and quota together through the CLI status line:
 - Readings of a CLI login Relay does not track register its account, as active stores do for Claude and OpenAI
-- The first menu open with tracked Antigravity accounts checks the CLI login, and later opens use recent live readings
+- First menu opens with tracked Antigravity accounts check the CLI login, and later opens use recent live readings
 - Later opens recheck once a reading is due or the last login check is 30 minutes old, at most every 3 minutes
 - Sign-in starts `agy acp` with an empty `--gemini-dir` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`
 - ACP `authenticate` with `oauth-personal` opens Google sign-in and lets `agy` receive its callback
@@ -86,7 +88,7 @@ Antigravity supplies the email, plan and quota together through the CLI status l
 - Switches save the outgoing credential under its Relay account before updating the native `gemini` / `antigravity` Keychain item
 - Switches and automatic restoration insert an absent shared item without replacing a login created concurrently
 - Relay remembers the account it selects and restores its saved credential when `agy /logout` clears the shared Keychain item
-- An external sign-in to another account or removal of the selected account ends automatic restoration
+- External sign-ins to another account, or removal of the selected account, end automatic restoration
 - Relay leaves running sessions alone; `agy --conversation <id>` reopens a saved local conversation after a switch
 - Interactive sessions report their own email and quota through the capture helper and can keep reporting after an account switch
 - Changed quota reaches Relay at once, and repeats of the displayed quota advance its observation time at most once a minute per account
@@ -112,8 +114,9 @@ Menu bar extra uses a `StatusItemSession` popover with `OverlayCanvas` and a fit
 - Past sign-in expiry shows as the card note, a future one as the card date
 - Cards marked for sign-in state the cause: no login, a login the tool ended, or another account
 - Cards marked for sign-in or past sign-in expiry swap the provider glyph for an account symbol that starts browser sign-in
-- A populated menu keeps Add Account in the footer. Sign-in progress, cancellation, refusal or confirmation takes precedence over an Antigravity notice and the add action
-- The confirmation names the account added and disappears when dismissed or when the menu closes
+- Populated menus keep Add Account in the footer
+- Sign-in progress, cancellation, refusal, or confirmation takes precedence over an Antigravity notice and the add action
+- Confirmations name the account added and disappear when dismissed or when the menu closes
 - Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
 - Card context menus place Move Up and Move Down above a divider, Remove Account above the next divider, then Add Account, a divider, and Quit Relay
 - Status item context menu contains Add Account and a divider when Relay has a store, followed by Quit Relay
