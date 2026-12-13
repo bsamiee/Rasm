@@ -72,25 +72,28 @@ fn edits(structure: &lopdf::Document, ocgs: &[(ObjectId, Group)], application: &
     let split = ocgs.iter().find(|(_, group)| group.print != group.view);
     split.filter(|_| forbids).map_or(Ok(()), |(_, group)| Err(PdfError::Named { name: Arc::clone(&group.name), refusal: Refusal::Usage }))?;
     let subdictionary = |document: &lopdf::Document, parent: &Dictionary, key: &[u8]| crate::nested(document, parent, &[key]).map(|found| found.cloned().unwrap_or_default());
-    let updated = ocgs.iter().map(|&(id, ref group)| {
-        let reference = Object::Reference(id);
-        let (resolved, object) = structure.dereference(&reference)?;
-        let mut ocg = object.as_dict()?.clone();
-        let mut usage = subdictionary(structure, &ocg, USAGE)?;
-        [(PRINT, PRINT_STATE, group.print), (VIEW, VIEW_STATE, group.view)].into_iter().try_for_each(|(category, key, visibility)| {
-            let state = match visibility {
-                Visibility::Visible => ON,
-                Visibility::Hidden => OFF,
-            };
-            let mut stated = subdictionary(structure, &usage, category)?;
-            stated.set(key, Object::Name(state.to_vec()));
-            usage.set(category, stated);
-            Ok::<_, lopdf::Error>(())
-        })?;
-        ocg.set(NAME, text_string(&group.name));
-        ocg.set(USAGE, usage);
-        Ok::<_, lopdf::Error>((resolved.unwrap_or(id), Object::Dictionary(ocg)))
-    }).try_collect::<Vec<_>>()?;
+    let updated = ocgs
+        .iter()
+        .map(|&(id, ref group)| {
+            let reference = Object::Reference(id);
+            let (resolved, object) = structure.dereference(&reference)?;
+            let mut ocg = object.as_dict()?.clone();
+            let mut usage = subdictionary(structure, &ocg, USAGE)?;
+            [(PRINT, PRINT_STATE, group.print), (VIEW, VIEW_STATE, group.view)].into_iter().try_for_each(|(category, key, visibility)| {
+                let state = match visibility {
+                    Visibility::Visible => ON,
+                    Visibility::Hidden => OFF,
+                };
+                let mut stated = subdictionary(structure, &usage, category)?;
+                stated.set(key, Object::Name(state.to_vec()));
+                usage.set(category, stated);
+                Ok::<_, lopdf::Error>(())
+            })?;
+            ocg.set(NAME, text_string(&group.name));
+            ocg.set(USAGE, usage);
+            Ok::<_, lopdf::Error>((resolved.unwrap_or(id), Object::Dictionary(ocg)))
+        })
+        .try_collect::<Vec<_>>()?;
     let all = ocgs.iter().map(|&(id, _)| Object::Reference(id)).collect::<Vec<_>>();
     let shown = |visibility: Visibility| ocgs.iter().filter(|(_, group)| group.view == visibility).map(|&(id, _)| Object::Reference(id)).collect::<Vec<_>>();
     let root = structure.trailer.get(ROOT)?;

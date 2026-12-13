@@ -44,7 +44,8 @@ const selectVariant = Match.fn((node: selectorParser.Node, _includeNthOfType: bo
     }),
     Match.when(selectorParser.isPseudo, (pseudo, _node, includeNthOfType) => {
         const name = pseudo.value.toLowerCase();
-        const items = POSITION.has(name) || (includeNthOfType && TYPE_POSITION.has(name)) ? Value.significant(Value.parse(pseudo.nodes.join(','))) : [];
+        const indexed = selectorParser.isRoot(pseudo.parent?.parent) && (POSITION.has(name) || (includeNthOfType && TYPE_POSITION.has(name)));
+        const items = indexed ? Value.significant(Value.parse(pseudo.nodes.join(','))) : [];
         const [only] = items;
         return items.length === 1 && only !== undefined && isTokenNode(only) && isTokenNumber(only.value) && only.value[4].type === NumberType.Integer && Number.isSafeInteger(only.value[4].value) && only.value[4].value > 0 ? Option.some({ wildcard: `${name}(*)`, variant: only.value[4].value }) : Option.none();
     }),
@@ -94,7 +95,7 @@ const REPORTS = {
             return count < 2 ? [] : [{ node: rule, message: 'attribute' as const, args: [count, family] as const }];
         });
     },
-    number: (family: string, members: readonly Member[], { minRun }: Pick<Schema.Struct<typeof OPTIONS>['Type'], 'minRun'>) =>
+    number: (family: string, members: readonly Member[], minRun: number) =>
         Map.groupBy(
             members.values().flatMap(({ node, ast, variant, rule }) => {
                 const compound = Selector.compound(node);
@@ -102,7 +103,7 @@ const REPORTS = {
                 const last = selector?.last;
                 const name = selectorParser.isPseudo(node) ? node.value.toLowerCase() : '';
                 const counter = last !== undefined && compound.includes(last) && compound.every((part) => !selectorParser.isPseudoElement(part) || ORIGIN_PSEUDO_ELEMENTS.has(part.value.toLowerCase())) ? POSITION.get(name) : undefined;
-                return typeof variant === 'number' && node.parent === selector
+                return typeof variant === 'number'
                     ? Sheet.declarations(rule)
                           .values()
                           .filter((decl) => Option.isNone(Sheet.customProperty(decl)))
@@ -181,7 +182,7 @@ const noVariantLadder = LintRule.make(import.meta.url, {
             .flatMap(([family, members]) =>
                 Array.match(members, {
                     onEmpty: Array.empty,
-                    onNonEmpty: ([{ variant }]) => [...(typeof variant === 'number' ? REPORTS.number(family, members, options) : REPORTS.string(family, members))],
+                    onNonEmpty: ([{ variant }]) => [...(typeof variant === 'number' ? REPORTS.number(family, members, options.minRun) : REPORTS.string(family, members))],
                 }),
             );
     },

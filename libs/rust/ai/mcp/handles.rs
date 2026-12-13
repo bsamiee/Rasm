@@ -78,22 +78,21 @@ where
     }
 
     pub fn hold(self: &Arc<Self>, handle: K, value: V) {
-        let handles = Arc::downgrade(self);
-        drop(self.store.with_mut(|store| {
+        drop(self.store.with_mut(|entries| {
             let expires = time::sleep(self.retention.unsigned_abs()).deadline();
-            let idle = stream::unfold(Some((handles, handle, expires)), async |waiting| {
-                let (handles, key, at) = waiting?;
+            let idle = stream::unfold((Arc::downgrade(self), handle, expires), async |(handles, key, at)| {
                 time::sleep_until(at).await;
-                let (renewed, expired) = handles.upgrade().map(|held| held.store.with_mut(|store| match store.live.get(&key) {
+                let held = handles.upgrade()?;
+                let (renewed, removed) = held.store.with_mut(|store| match store.live.get(&key) {
                     Some((_, deadline, _)) if *deadline > Instant::now() => (Some(*deadline), None),
                     Some(_) => (None, store.end(key, Ending::Idle(held.retention))),
                     None => (None, None),
-                })).unwrap_or_default();
-                drop(expired);
-                renewed.map(|deadline| ((), Some((handles, key, deadline))))
+                });
+                drop(removed);
+                renewed.map(|deadline| ((), (handles, key, deadline)))
             })
             .for_each(ready);
-            store.live.insert(handle, (value, expires, AbortOnDropHandle::new(self.tracker.spawn(idle))))
+            entries.live.insert(handle, (value, expires, AbortOnDropHandle::new(self.tracker.spawn(idle))))
         }));
     }
 

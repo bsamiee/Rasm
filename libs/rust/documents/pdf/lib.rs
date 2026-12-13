@@ -332,7 +332,8 @@ where
         };
         let mut pieces = nested(&prior, sheet, &[PIECE_INFO])?.cloned().unwrap_or_default();
         let fields = fields.borrow();
-        let written = (!fields.is_empty()).then(|| dictionary! { LAST_MODIFIED => stamp.clone(), PRIVATE => fields.iter().map(|(key, value)| (key.as_bytes(), text_string(value))).collect::<Dictionary>() });
+        let written =
+            (!fields.is_empty()).then(|| dictionary! { LAST_MODIFIED => stamp.clone(), PRIVATE => fields.iter().map(|(key, value)| (key.as_bytes(), text_string(value))).collect::<Dictionary>() });
         match (pieces.has(application), written) {
             (false, None) => (),
             (_, written) => {

@@ -45,25 +45,36 @@ impl<'de> Deserialize<'de> for Wrapped {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn decoded(text: &str) -> Result<Port, serde_json::Error> { Port::deserialize(&mut serde_json::Deserializer::from_str(text)) } //~ decode_without_path
+//~| trailing_json
 
 fn qualified(text: &str) -> Result<Reply, serde_json::Error> { <Reply as Deserialize>::deserialize(&mut serde_json::Deserializer::from_str(text)) } //~ decode_without_path
+//~| trailing_json
 
 fn converted(value: serde_json::Value) -> Result<Port, serde_json::Error> { Port::deserialize(value) } //~ decode_without_path
 
 fn text(value: &serde_json::Value) -> Result<&str, serde_json::Error> { <&str>::deserialize(value) }
 
-fn tracked(text: &str) -> Result<Wrapped, serde_path_to_error::Error<serde_json::Error>> { serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(text)) }
+fn tracked(text: &str) -> Result<Wrapped, serde_path_to_error::Error<serde_json::Error>> { serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(text)) } //~ trailing_json
 
-fn dynamic(bytes: &[u8]) -> Result<serde_json::Value, serde_json::Error> { serde_json::Value::deserialize(&mut serde_json::Deserializer::from_slice(bytes)) }
+fn dynamic(bytes: &[u8]) -> Result<serde_json::Value, serde_json::Error> { serde_json::Value::deserialize(&mut serde_json::Deserializer::from_slice(bytes)) } //~ trailing_json
 
 fn manually_tracked(text: &str) -> Result<Port, serde_json::Error> {
     let mut track = serde_path_to_error::Track::new();
-    Port::deserialize(serde_path_to_error::Deserializer::new(&mut serde_json::Deserializer::from_str(text), &mut track))
+    Port::deserialize(serde_path_to_error::Deserializer::new(&mut serde_json::Deserializer::from_str(text), &mut track)) //~ trailing_json
 }
+
+fn complete(bytes: &[u8]) -> Result<Port, serde_json::Error> {
+    let mut input = serde_json::Deserializer::from_slice(bytes);
+    let mut track = serde_path_to_error::Track::new();
+    Port::deserialize(serde_path_to_error::Deserializer::new(&mut input, &mut track)).and_then(|port| input.end().map(|()| port))
+}
+
+fn sequence(bytes: &[u8]) -> Result<Vec<Port>, serde_json::Error> { serde_json::Deserializer::from_slice(bytes).into_iter().collect() }
 
 fn keyword(text: &str) -> Result<Keyword, value::Error> { Keyword::deserialize(value::StrDeserializer::new(text)) }
 
 fn keyword_json(text: &str) -> Result<Keyword, serde_json::Error> { Keyword::deserialize(&mut serde_json::Deserializer::from_str(text)) } //~ decode_without_path
+//~| trailing_json
 
 fn scalar_record(text: &str) -> Result<Port, value::Error> { Port::deserialize(value::StrDeserializer::new(text)) } //~ decode_without_path
 
@@ -86,6 +97,8 @@ fn main() {
         text(&serde_json::Value::Null).map(str::len),
         dynamic(b"null"),
         manually_tracked("{}").map(read),
+        complete(b"{\"number\":42} trailing").map(read),
+        sequence(b"{\"number\":1}{\"number\":2}"),
         keyword("READY"),
         keyword("FINISHED"),
         keyword("unknown"),
