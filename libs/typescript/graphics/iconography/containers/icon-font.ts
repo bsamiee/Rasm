@@ -41,9 +41,7 @@ class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>
             Effect.fnUntraced(function* ([name, ink]: readonly [string, Ink]) {
                 const decoded = yield* Schema.decodeEffect(Name)(name).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'glyph', value: name }, name)));
                 const components = codePoints(decoded).length;
-                if (components > COMPONENTS) {
-                    return yield* IconographyError.of({ _tag: 'Bounds', quantity: 'ligature components', received: components, minimum: 1, maximum: COMPONENTS }, name);
-                }
+                yield* components > COMPONENTS ? IconographyError.of({ _tag: 'Bounds', quantity: 'ligature components', received: components, minimum: 1, maximum: COMPONENTS }, name) : Effect.void;
                 const codepoint = yield* Record.get(codepoints, name).pipe(
                     Option.map((value) => Schema.decodeEffect(Codepoint)(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'codepoint', value: `${value}` }, name)))),
                     Effect.transposeOption,
@@ -82,9 +80,7 @@ class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>
             }));
             return [next + own.length, { ...icon, glyph: base + index, own, layers }] as const;
         });
-        if (count > GLYPHS) {
-            return yield* IconographyError.of({ _tag: 'Bounds', quantity: 'glyphs', received: count, minimum: 1, maximum: GLYPHS }, family);
-        }
+        yield* count > GLYPHS ? IconographyError.of({ _tag: 'Bounds', quantity: 'glyphs', received: count, minimum: 1, maximum: GLYPHS }, family) : Effect.void;
         const { themes, schemes } = Match.value(theme).pipe(
             Match.when(Schema.is(Theme), (one) => ({ themes: Array.of(one), schemes: [] })),
             Match.orElse((pair) => ({ themes: Struct.keys(Theme.Schemes.fields).map((scheme) => pair[scheme]), schemes: Struct.keys(Theme.Schemes.fields) })),

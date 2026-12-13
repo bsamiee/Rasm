@@ -117,11 +117,8 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
     static readonly decode = Effect.fn('Icns.decode')(function* (bytes: Uint8Array, subject: string = 'icns') {
         const malformed = IconographyError.from({ _tag: 'Malformed', format: 'icns' }, subject);
         const chunks = yield* Effect.try({ try: () => IcnsFile.decode(bytes), catch: malformed });
-        const toc = Array.head(chunks).pipe(Option.filter(({ tag }) => Schema.is(Toc)(tag)));
-        const [versions, listed] = Array.partition(Array.drop(chunks, Option.isSome(toc) ? 1 : 0), (chunk) => (Schema.is(VersionTag)(chunk.tag) ? Result.succeed(chunk.payload) : Result.fail(chunk)));
-        if (versions.length > 1) {
-            return yield* IconographyError.of({ _tag: 'Conflict', key: VersionTag.literal }, subject);
-        }
+        const toc = Array.head(chunks).pipe(Option.filter(({ tag }) => tag === Toc.literal));
+        const [versions, listed] = Array.partition(Array.drop(chunks, Option.isSome(toc) ? 1 : 0), (chunk) => (chunk.tag === VersionTag.literal ? Result.succeed(chunk.payload) : Result.fail(chunk)));
         yield* Effect.when(
             malformed(),
             toc.pipe(
@@ -129,7 +126,7 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
                 Effect.succeed,
             ),
         );
-        const version = yield* Effect.try({ try: () => Array.head(versions).pipe(Option.map((payload) => Version.decode(payload))), catch: malformed });
+        const version = yield* versions.length > 1 ? IconographyError.of({ _tag: 'Conflict', key: VersionTag.literal }, subject) : Effect.try({ try: () => Array.head(versions).pipe(Option.map((payload) => Version.decode(payload))), catch: malformed });
         const icns = yield* Schema.decodeUnknownEffect(Icns)({
             entries: listed.map(({ tag, payload }) =>
                 decodeType(tag).pipe(

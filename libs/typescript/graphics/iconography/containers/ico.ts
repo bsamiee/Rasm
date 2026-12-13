@@ -77,10 +77,12 @@ const Ico = {
     }),
     decode: Effect.fn('Ico.decode')(function* (bytes: Uint8Array, subject: string = 'ico') {
         const malformed = IconographyError.from({ _tag: 'Malformed', format: 'ico' }, subject);
-        const [entries, end] = yield* Effect.try({ try: () => IcoDirectory.read(bytes, 0), catch: malformed });
-        if (Array.isReadonlyArrayEmpty(entries) || entries.some(({ size, offset }) => size === 0 || offset < end || offset + size > bytes.byteLength) || Array.window(Array.sortWith(entries, Struct.get('offset'), Order.Number), 2).some(([left, right]) => right.offset < left.offset + left.size)) {
-            return yield* malformed();
-        }
+        const [entries] = yield* Effect.try({ try: () => IcoDirectory.read(bytes, 0), catch: malformed }).pipe(
+            Effect.filterOrFail(
+                ([held, end]) => Array.isReadonlyArrayNonEmpty(held) && held.every(({ size, offset }) => size > 0 && offset >= end && offset + size <= bytes.byteLength) && Array.window(Array.sortWith(held, Struct.get('offset'), Order.Number), 2).every(([left, right]) => right.offset >= left.offset + left.size),
+                () => malformed(),
+            ),
+        );
         return yield* Effect.forEach(
             entries,
             ({ width, height, size, offset }) => {
@@ -114,9 +116,7 @@ const Ico = {
                           const xorStride = Math.ceil((width * bpp) / (8 * Dword.fixedSize)) * Dword.fixedSize;
                           const andStride = Math.ceil(width / (8 * Dword.fixedSize)) * Dword.fixedSize;
                           const andBase = xorBase + xorStride * height;
-                          if (andBase > data.byteLength) {
-                              return yield* malformedBmp();
-                          }
+                          yield* andBase > data.byteLength ? malformedBmp() : Effect.void;
                           const rows = Array.makeBy(height, (y) => (rawHeight < 0 ? y : height - 1 - y));
                           const samples = rows.flatMap((row) =>
                               Array.makeBy(width, (x) => {
@@ -124,10 +124,8 @@ const Ico = {
                                   return indexed ? ((data[bit >>> 3] ?? 0) >>> (8 - bpp - (bit & 7))) & (2 ** bpp - 1) : Number.sumAll(Array.makeBy(bpp / 8, (index) => (data[(bit >>> 3) + index] ?? 0) * 2 ** (8 * index)));
                               }),
                           );
-                          if (indexed && samples.some((index) => index >= palette)) {
-                              return yield* malformedBmp();
-                          }
-                          const colors = indexed ? samples.map((index) => Dword.decode(data, headerSize + index * Dword.fixedSize)) : samples;
+                          const swatches = Array.makeBy(palette, (index) => Dword.decode(data, headerSize + index * Dword.fixedSize));
+                          const colors = indexed ? yield* Effect.fromOption(Option.all(samples.map((index) => Array.get(swatches, index))), () => malformedBmp()) : samples;
                           const channel = (color: number, place: number) => Math.round((((color >>> (place * bits)) & (2 ** bits - 1)) * 255) / (2 ** bits - 1));
                           const straight = colors.map((color) => channel(color, 3));
                           const alphas =

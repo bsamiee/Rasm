@@ -127,10 +127,9 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
         const ink = yield* (yield* Renderer).ink(icon);
         const scale = extent / ink.canvas.width;
         const widths = Array.dedupe(Array.filterMap(ink.layers, Filter.tagged('Stroke')).map(({ stroke: { width } }) => width));
-        if (widths.length > 1) {
-            return yield* IconographyError.of({ _tag: 'Conflict', key: 'stroke-width' }, subject);
-        }
-        const weighted = Option.match(Array.head(widths), { onNone: () => ink, onSome: (reference) => ink.mapStrokes((held) => Stroke.make({ ...held, width: (held.width * stroke * ink.canvas.width) / reference })) });
+        const weighted = yield* widths.length > 1
+            ? IconographyError.of({ _tag: 'Conflict', key: 'stroke-width' }, subject)
+            : Effect.succeed(Array.head(widths).pipe(Option.match({ onNone: () => ink, onSome: (reference) => ink.mapStrokes((held) => Stroke.make({ ...held, width: (held.width * stroke * ink.canvas.width) / reference })) })));
         const schemes = Option.map(Option.fromUndefinedOr(theme), (given) => schemed(given, isTheme));
         const toned = yield* Effect.forEach(weighted.layers, (layer) => {
             const role = Ink.Layer.match(layer, { Stroke: () => 'stroke' as const, Fill: () => 'fill' as const, Text: () => 'fill' as const });
