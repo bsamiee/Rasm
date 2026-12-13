@@ -2,7 +2,7 @@ import { calc } from '@csstools/css-calc';
 import { type ComponentValue, isFunctionNode } from '@csstools/css-parser-algorithms';
 import { type CSSToken, isTokenDimension, isTokenPercentage } from '@csstools/css-tokenizer';
 import { Array, Option, Predicate, pipe, Record } from 'effect';
-import type { Declaration, Rule } from 'postcss';
+import { type Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
@@ -78,25 +78,21 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
                 .filter((rule) => Option.isSome(Selector.direction(rule)))
                 .flatMap((rule) => {
                     const ancestors = Sheet.ancestors(rule);
-                    const parent = ancestors.find((node) => node.type === 'rule');
-                    const refinesDirection = Option.exists(Selector.parse(rule), ({ nodes }) =>
-                        nodes.every(({ nodes: parts }) =>
-                            parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some((part) => selectorParser.isPseudo(part) && part.value.toLowerCase() === ':dir'),
-                        ),
-                    );
+                    const parent = ancestors.find((node) => node instanceof Rule);
+                    const refinesDirection = Option.exists(Selector.parse(rule), ({ nodes }) => nodes.every(({ nodes: parts }) => parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some((part) => selectorParser.isPseudo(part) && part.value.toLowerCase() === ':dir')));
                     const declarations = Sheet.declarations(rule).filter((decl) => Record.has(TRANSLATIONS, decl.prop.toLowerCase()) || Option.isSome(Sheet.customProperty(decl)));
-                    const families = refinesDirection && parent !== undefined
-                        ? [Selector.canonical(parent)]
-                        : Selector.families(rule, (node) =>
-                              selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' && node.parent?.type === 'selector' && node.parent.parent?.type === 'root'
-                                  ? Option.some({ wildcard: '', variant: node.value })
-                                  : Option.none(),
-                          ).map(({ family }) => family);
+                    const families =
+                        refinesDirection && parent !== undefined
+                            ? [Selector.canonical(parent)]
+                            : Selector.families(rule, (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' && node.parent?.type === 'selector' && node.parent.parent?.type === 'root' ? Option.some({ wildcard: '', variant: node.value }) : Option.none())).map(({ family }) => family);
                     const scope = ancestors.filter((node) => node.type === 'atrule' && !Sheet.at('layer')(node));
                     return families.flatMap((family) => declarations.map((decl) => ({ family, decl, scope })));
                 }),
         );
-        const overrides = Map.groupBy(directed.filter(({ decl }) => decl.root() === root), ({ family }) => family);
+        const overrides = Map.groupBy(
+            directed.filter(({ decl }) => decl.root() === root),
+            ({ family }) => family,
+        );
         const variables = Map.groupBy(
             directed.flatMap((entry) => Option.toArray(Sheet.customProperty(entry.decl)).map((name) => ({ name, ...entry }))),
             ({ name }) => name,
@@ -120,11 +116,7 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
                                     .filter(({ nodes }) =>
                                         pipe(
                                             Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] }),
-                                            (reads) =>
-                                                intent.moves(nodes, reads) &&
-                                                !reads.some((name) =>
-                                                    variables.get(name)?.some(({ family: source, scope }) => (source === family || source === ':root' || (sheet.shadow && source === ':host')) && scope.every((node) => ancestors.includes(node))),
-                                                ),
+                                            (reads) => intent.moves(nodes, reads) && !reads.some((name) => variables.get(name)?.some(({ family: source, scope }) => (source === family || source === ':root' || (sheet.shadow && source === ':host')) && scope.every((node) => ancestors.includes(node)))),
                                         ),
                                     )
                                     .map(({ at }) => ({ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.at(decl, Value.span(at)) })),

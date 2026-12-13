@@ -390,15 +390,15 @@ public final class Renderer: Sendable {
     }
 
     private static func encodePrepared(_ ordered: [PreparedPass], into graph: inout PassGraph, label: String? = nil) throws(RenderingError) {
-        for (encoding, passes) in ordered.chunked(on: \.encoding) {
+        for (encoding, passes) in ordered.lazy.chunked(on: \.encoding) {
             switch encoding {
-            case .compute: try encodeCompute(Array(passes), into: &graph, label: label)
+            case .compute: try encodeCompute(passes, into: &graph, label: label)
             case .standalone: for pass in passes { try pass.encode(into: &graph) }
             }
         }
     }
 
-    private static func encodeCompute(_ passes: [PreparedPass], into graph: inout PassGraph, label: String? = nil) throws(RenderingError) {
+    private static func encodeCompute(_ passes: ArraySlice<PreparedPass>, into graph: inout PassGraph, label: String?) throws(RenderingError) {
         let tables: [(any MTL4ArgumentTable)?] = try passes.map { pass throws(RenderingError) in
             switch pass {
             case .dispatch(let dispatch): try dispatch.arguments.makeTable(in: &graph)

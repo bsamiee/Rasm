@@ -7,11 +7,10 @@ from textwrap import dedent
 
 from hypothesis import example, given, strategies
 import pytest
-lazy from refurb.error import Error
-
 from refurb_taraz.flattening import ErrorChainFlattening
 from refurb_taraz.frozen_mappings import ErrorLiteralMappingProxy
 from refurb_taraz.subscripts import ErrorUnsubscriptableBuiltin
+lazy from refurb.error import Error
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -60,14 +59,21 @@ CASES = frozendict(
             return {key: value for row in rows for key, value in row.items()}
     """),
     proxied=dedent("""\
+        from collections.abc import Mapping
         from types import MappingProxyType
 
-        def tables(held: dict[str, int]) -> tuple[MappingProxyType[str, int], ...]:
-            return (
-                MappingProxyType({"a": 1}),  # expect: 3.15 TRZ108 `frozendict(<mapping>)`
-                MappingProxyType({key: len(key) for key in held}),  # expect: 3.15 TRZ108 `frozendict(<mapping>)`
-                MappingProxyType(held),
-            )
+        def known(held: dict[str, int]) -> Mapping[str, int]:
+            literal: Mapping[str, int] = MappingProxyType({"a": 1})  # expect: 3.15 TRZ108 `frozendict(<mapping>)`
+            live: Mapping[str, int] = MappingProxyType(held)
+            return MappingProxyType({key: len(key) for key in literal if key not in live})  # expect: 3.15 TRZ108 `frozendict(<mapping>)`
+
+        def copied() -> dict[str, int]:
+            editable = MappingProxyType({"a": 1}).copy()
+            editable["b"] = 2
+            return editable
+
+        def exported() -> MappingProxyType[str, int]:
+            return MappingProxyType({"a": 1})
     """),
     subscripted=dedent("""\
         import ctypes

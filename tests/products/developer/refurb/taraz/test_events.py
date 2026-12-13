@@ -6,11 +6,10 @@ from textwrap import dedent
 
 from mypy.nodes import ArgKind, CallExpr, MemberExpr, NameExpr, OpExpr, StrExpr
 import pytest
+from refurb_taraz.events import check, ErrorLostLogField
+from refurb_taraz.findings import fullname
 import structlog
 lazy from refurb.error import Error
-
-from refurb_taraz.findings import fullname
-from refurb_taraz.events import check, ErrorLostLogField
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

@@ -7,10 +7,9 @@ import tempfile
 
 from mypy.nodes import AssignmentStmt, AwaitExpr, CallExpr, FuncDef, GeneratorExpr, LambdaExpr, ListComprehension, MypyFile, NameExpr, Node, RefExpr, SetComprehension, TypeInfo
 from mypy.types import UnboundType
-
 from refurb.error import Error
 
-from .findings import called, fullname, Finding, spelled
+from .findings import called, Finding, fullname, spelled
 from .traversal import Collected, descended
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

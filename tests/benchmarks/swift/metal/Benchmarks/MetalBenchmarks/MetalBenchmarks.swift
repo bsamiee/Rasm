@@ -1,7 +1,6 @@
 internal import Benchmark
 internal import BenchmarkSupport
 internal import Effects
-internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
@@ -18,10 +17,6 @@ private struct Surface {
     let source: any MTLTexture
     let destination: any MTLTexture
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-@ErrorStorage private struct MetalBenchmarkError: DomainError { @ErrorReason enum Reason { case rendering(RenderingError) } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -47,37 +42,15 @@ private func scene(_ count: Int, width: Int, height: Int) -> VectorSceneData {
     VectorGeometry.buildScene(paths: paths(count, width: width, height: height), viewportWidth: UInt32(width), viewportHeight: UInt32(height))
 }
 
-private func surface(width: Int, height: Int) async throws(MetalBenchmarkError) -> Surface {
-    try await MetalBenchmarkError.catching(as: MetalBenchmarkError.Reason.rendering) { () async throws(RenderingError) in
-        let renderer = try Renderer.shared
-        let imaging = try renderer.imageContext()
-        let source = try imaging.makeTexture(width: width, height: height)
-        _ = try await renderer.run([.vector(scene(256, width: width, height: height), into: source)])
-        return Surface(ring: try FrameRing(device: renderer.device), source: source, destination: try imaging.makeTexture(width: width, height: height))
-    }
-}
-
-private func target(width: Int, height: Int) throws(MetalBenchmarkError) -> (renderer: Renderer, texture: any MTLTexture) {
-    try MetalBenchmarkError.catching(as: MetalBenchmarkError.Reason.rendering) { () throws(RenderingError) in
-        let renderer = try Renderer.shared
-        return (renderer, try renderer.imageContext().makeTexture(width: width, height: height))
-    }
+private func surface(width: Int, height: Int) async throws(RenderingError) -> Surface {
+    let renderer = try Renderer.shared
+    let imaging = try renderer.imageContext()
+    let source = try imaging.makeTexture(width: width, height: height)
+    _ = try await renderer.run([.vector(scene(256, width: width, height: height), into: source)])
+    return Surface(ring: try FrameRing(device: renderer.device), source: source, destination: try imaging.makeTexture(width: width, height: height))
 }
 
 // --- [WORKLOADS]
-
-private func encoded(_ effect: some ComputeEffect, on surface: Surface) async throws(MetalBenchmarkError) -> GPUCommitMetrics {
-    try await MetalBenchmarkError.catching(as: MetalBenchmarkError.Reason.rendering) { () async throws(RenderingError) in
-        let submission = try await surface.ring.submit { graph throws(RenderingError) in
-            try effect.encode(source: surface.source, destination: surface.destination, context: .idle, budget: .full, into: &graph)
-        }
-        return try await surface.ring.awaitCompletion(submission)
-    }
-}
-
-private func rasterized(_ scene: VectorSceneData, by renderer: Renderer, into texture: any MTLTexture) async throws(MetalBenchmarkError) -> GPUCommitMetrics {
-    try await MetalBenchmarkError.catching(as: MetalBenchmarkError.Reason.rendering) { () async throws(RenderingError) in try await renderer.run([.vector(scene, into: texture)]) }
-}
 
 private func record(_ metrics: GPUCommitMetrics, in benchmark: Benchmark) {
     benchmark.stopMeasurement()
@@ -100,7 +73,10 @@ let benchmarks: @Sendable () -> Void = {
         let resolution = "\(width)x\(height)"
         effects.forEach { label, effect in
             Benchmark("ComputeEffect.encode", configuration: measurement.configuration(tags: ["effect": label, "resolution": resolution], timing: [gpuTime])) { benchmark, surface in
-                record(try await encoded(effect, on: surface), in: benchmark)
+                let submission = try await surface.ring.submit { graph throws(RenderingError) in
+                    try effect.encode(source: surface.source, destination: surface.destination, context: .idle, budget: .full, into: &graph)
+                }
+                record(try await surface.ring.awaitCompletion(submission), in: benchmark)
             } setup: {
                 try await surface(width: width, height: height)
             }
@@ -113,9 +89,10 @@ let benchmarks: @Sendable () -> Void = {
                 paths(count, width: width, height: height)
             }
             Benchmark("Pass.vector", configuration: measurement.configuration(tags: tags, timing: [gpuTime])) { benchmark, fixture in
-                record(try await rasterized(fixture.scene, by: fixture.target.renderer, into: fixture.target.texture), in: benchmark)
+                record(try await fixture.renderer.run([.vector(fixture.scene, into: fixture.texture)]), in: benchmark)
             } setup: {
-                (scene: scene(count, width: width, height: height), target: try target(width: width, height: height))
+                let renderer = try Renderer.shared
+                return (scene: scene(count, width: width, height: height), renderer: renderer, texture: try renderer.imageContext().makeTexture(width: width, height: height))
             }
         }
     }

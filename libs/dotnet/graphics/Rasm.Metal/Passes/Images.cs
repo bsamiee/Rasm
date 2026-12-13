@@ -14,46 +14,47 @@ namespace Rasm.Metal.Passes;
 
 internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
     private readonly Lock _gate = new();
-    private readonly Dictionary<(Type Kind, MPSImageEdgeMode Edge), MPSKernel> _kernels = [];
+    private readonly Dictionary<(Type Kind, MPSImageEdgeMode Edge), MPSUnaryImageKernel> _kernels = [];
 
-    internal T Get<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create) where T : MPSKernel {
-        lock (_gate) {
-            if (_kernels.TryGetValue((typeof(T), edge), out MPSKernel? held))
-                return (T)held;
+    internal MPSUnaryImageKernel Get<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create) where T : MPSUnaryImageKernel {
+        lock (_gate)
+            return _kernels.GetValueOrDefault((typeof(T), edge)) ?? Added();
+
+        T Added() {
             T made = create(device);
-            if (made is MPSUnaryImageKernel unary)
-                unary.EdgeMode = edge;
-            _kernels[(typeof(T), edge)] = made;
+            made.EdgeMode = edge;
+            _kernels.Add((typeof(T), edge), made);
             return made;
         }
     }
 
     internal Unit Encode(MPSUnaryImageKernel kernel, CommandStream buffer, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps) {
-        lock (_gate) {
-            bool tiled = regions.Count > 1;
+        lock (_gate)
+            return regions.Count > 1 ? Tiled() : regions.Iter(EncodeRegion);
+
+        void EncodeRegion(MTLRegion region) {
+            ignore(buffer.Spent(region.Size.Width * region.Size.Height * taps));
+            kernel.EncodeToCommandBuffer(buffer, source, destination);
+        }
+
+        Unit Tiled() {
             (MTLRegion clip, MPSOffset offset) = (kernel.ClipRect, kernel.Offset);
             try {
                 return regions.Iter(region => {
-                    ignore(buffer.Spent(region.Size.Width * region.Size.Height * taps));
-                    if (tiled) {
-                        kernel.ClipRect = region;
-                        kernel.Offset = new MPSOffset { X = offset.X + region.Origin.X, Y = offset.Y + region.Origin.Y, Z = offset.Z };
-                    }
-                    kernel.EncodeToCommandBuffer(buffer, source, destination);
+                    kernel.ClipRect = region;
+                    kernel.Offset = new MPSOffset { X = offset.X + region.Origin.X, Y = offset.Y + region.Origin.Y, Z = offset.Z };
+                    EncodeRegion(region);
                 });
             } finally {
-                if (tiled) {
-                    kernel.ClipRect = clip;
-                    kernel.Offset = offset;
-                }
+                kernel.ClipRect = clip;
+                kernel.Offset = offset;
             }
         }
     }
 
     public void Dispose() {
         lock (_gate) {
-            foreach (MPSKernel kernel in _kernels.Values)
-                kernel.Dispose();
+            _kernels.Values.Iter(static kernel => kernel.Dispose());
             _kernels.Clear();
         }
     }
@@ -94,11 +95,7 @@ internal static class Images {
     }
 
     extension(MPSTemporaryImage image) {
-        internal Unit Free() {
-            if (image.ReadCount > 0)
-                image.ReadCount = 0;
-            return unit;
-        }
+        internal Unit Free() => image.ReadCount > 0 ? ignore(image.ReadCount = 0) : unit;
     }
 
     extension(CommandScope scope) {

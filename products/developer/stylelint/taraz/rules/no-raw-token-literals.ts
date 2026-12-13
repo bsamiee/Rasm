@@ -42,17 +42,24 @@ const noRawTokenLiterals = LintRule.make(import.meta.url, {
                 Value.match<readonly ComponentValue[]>(node, {
                     onOther: () => [],
                     onBlock: ({ value }) => literals(value),
-                    onToken: ({ value }) =>
-                        (colors && Option.exists(Value.color(node), (data) => !ignored.has(Value.colorKind(data)))) || (isTokenNumeric(value) && other.some((type) => Value.matches(result, type, [node]))) ? [node] : [],
+                    onToken: ({ value }) => ((colors && Option.exists(Value.color(node), (data) => !ignored.has(Value.colorKind(data)))) || (isTokenNumeric(value) && other.some((type) => Value.matches(result, type, [node]))) ? [node] : []),
                     onFunction: (fn) =>
                         Match.value(fn.getName().toLowerCase()).pipe(
                             Match.when('url', () => []),
                             Match.when('if', () => Value.branches(fn).flatMap(({ value }) => literals(value))),
-                            Match.when((name) => SUBSTITUTIONS.has(name), () => Value.args(fn).slice(1).flatMap(literals)),
+                            Match.when(
+                                (name) => SUBSTITUTIONS.has(name),
+                                () => Value.args(fn).slice(1).flatMap(literals),
+                            ),
                             Match.orElse((name) => {
                                 const kind = colors ? Option.map(Value.color(fn), Value.colorKind) : Option.none<Kind>();
                                 const colorCall = colors && colorFunctions.has(`${name}()`);
-                                const relative = Option.contains(kind, 'relative') || (colorCall && Value.significant(fn.value).slice(0, 1).some((part) => Option.contains(Value.ident(part), 'from')));
+                                const relative =
+                                    Option.contains(kind, 'relative') ||
+                                    (colorCall &&
+                                        Value.significant(fn.value)
+                                            .slice(0, 1)
+                                            .some((part) => Option.contains(Value.ident(part), 'from')));
                                 const raw = Option.contains(kind, 'literal') || (colorCall && !relative && Value.matches(result, 'color-function', [fn]));
                                 return raw || (relative && !allowRelativeColors) || other.some((type) => Value.matches(result, type, [fn])) ? [fn] : literals(fn.value);
                             }),

@@ -141,6 +141,7 @@ async fn handle_get_resets_idle_ttl_and_expires_after_exact_retention() -> Resul
 
     time::advance(Duration::from_secs(7)).await;
     assert_eq!(handles.get(key)?, "alive", "reset TTL extends lifetime past original deadline");
+    assert_eq!(tracker.len(), 1, "renewal leaves one tracked expiry even before canceled tasks could be polled");
 
     let renewed = time::Instant::now();
     tracker.close();

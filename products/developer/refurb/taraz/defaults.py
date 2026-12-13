@@ -29,11 +29,10 @@ from mypy.nodes import (
     Var,
 )
 from mypy.types import CallableType, FunctionLike, get_proper_type, Instance, Type
-
 from refurb.checks.common import extract_typeinfo, get_mypy_type, is_bool_literal, is_equivalent, is_none_literal, stringify
 from refurb.error import Error
 
-from .findings import fullname, Finding
+from .findings import Finding, fullname
 from .traversal import Collected
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

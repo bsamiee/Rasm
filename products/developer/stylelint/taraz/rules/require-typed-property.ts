@@ -23,7 +23,7 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
     options: { registeredProperties: LintRule.Patterns },
     check: ({ result, sheet, resolved, options }) => {
         const lexer = Value.lexer(result);
-        const isTyped = (name: string): boolean => options.registeredProperties(name) || resolved.registered.get(name) === true;
+        const isTyped = (name: string): boolean => options.registeredProperties(name) || resolved.typedProperties.has(name);
         return [
             ...sheet.atRules
                 .values()

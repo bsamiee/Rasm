@@ -1,14 +1,10 @@
 # [NO_NESTED_CALC]
 
-`taraz/no-nested-calc` reports `calc()` written directly inside another math function in declarations and at-rule preludes, and `stylelint --fix` removes the inner `calc()`. Reference: [CSS Values calc syntax](https://drafts.csswg.org/css-values-4/#calc-syntax).
+`taraz/no-nested-calc` reports redundant `calc()` wrappers inside math functions and `calc-size()` in declarations and at-rule preludes. See [CSS calculation syntax](https://drafts.csswg.org/css-values-4/#calc-syntax) and [intrinsic size calculations](https://drafts.csswg.org/css-sizing-4/#calc-size).
 
 ## [01]-[REPORTS]
 
-Math functions (`calc()`, `min()`, `max()`, `clamp()`, and the rest) take calc sums directly, so the fix rewrites by position:
-- `calc()` filling a whole argument -> its contents
-- `calc()` inside a longer expression -> its contents in parentheses
-
-Takes no options.
+Math functions take calc sums directly. A complete sum that fills an argument can drop its wrapper. Existing parentheses group a single operand. In other positions, the fix keeps parentheses around the sum to preserve precedence and contain runtime substitutions such as `var()`.
 
 ## [02]-[EXAMPLES]
 
@@ -17,6 +13,7 @@ Rejected:
 ```css
 .a { inline-size: clamp(10rem, calc(50% - 2rem), 40rem); }
 .b { padding: calc(1rem + calc(2vw * 2)); }
+.c { block-size: calc-size(auto, (calc(size + 1rem))); }
 ```
 
 Fixed:
@@ -24,4 +21,5 @@ Fixed:
 ```css
 .a { inline-size: clamp(10rem, 50% - 2rem, 40rem); }
 .b { padding: calc(1rem + (2vw * 2)); }
+.c { block-size: calc-size(auto, (size + 1rem)); }
 ```

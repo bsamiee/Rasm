@@ -1,7 +1,6 @@
 """Literal mappings wrapped in `types.MappingProxyType` where Python 3.15 `frozendict` holds them."""
 
 from mypy.nodes import ArgKind, CallExpr, DictExpr, DictionaryComprehension, RefExpr
-
 from refurb.error import Error
 from refurb.settings import Settings
 

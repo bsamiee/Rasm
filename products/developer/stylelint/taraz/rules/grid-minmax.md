@@ -8,7 +8,7 @@ Grid track properties (`grid-template-*`, `grid-auto-*`, `grid`, `grid-template`
 - `fr` track outside `minmax()` -> `minmax(0, <track>)`, as a bare `fr` track takes its content's min-content size as its minimum
 - Fixed minimum inside an `auto-fill` or `auto-fit` `repeat()` -> `min(100%, <minimum>)`, as a minimum wider than the container overflows it
 
-Flexible tracks stay unreported inside `minmax()`, `fit-content()`, and line names. Checks follow tracks in `repeat()` and `if()`, and fallbacks in `var()`, `env()`, and `attr()`.
+Flexible tracks stay unreported inside `minmax()`, `fit-content()`, and line names. Checks follow tracks and auto-repeat minima through `if()` and fallbacks in `var()`, `env()`, and `attr()`. A math expression reports as a fixed minimum when it evaluates to a positive length.
 
 ## [02]-[OPTIONS]
 

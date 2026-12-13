@@ -4,12 +4,11 @@ from itertools import chain
 
 from mypy.nodes import ArgKind, CallExpr, DictionaryComprehension, Expression, GeneratorExpr, ListComprehension, MemberExpr, MypyFile, NameExpr, RefExpr, SetComprehension, TupleExpr
 from mypy.types import get_proper_type, Instance, TupleType, Type
-
 from refurb.checks.common import extract_typeinfo, get_mypy_type
 from refurb.error import Error
 from refurb.settings import Settings
 
-from .findings import fullname, Finding
+from .findings import Finding, fullname
 from .traversal import Collected
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

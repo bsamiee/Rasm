@@ -3,7 +3,6 @@
 from mypy.nodes import CallExpr, OpExpr, RefExpr, TupleExpr, TypeAlias, TypeInfo
 from mypy.patterns import ClassPattern
 from mypy.types import flatten_nested_unions, get_proper_type, Instance
-
 from refurb.error import Error
 
 from .findings import Finding

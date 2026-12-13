@@ -34,11 +34,10 @@ from mypy.nodes import (
     Var,
 )
 from mypy.types import CallableType, get_proper_type, Instance, NoneType, TupleType, Type, UnionType
-
 from refurb.checks.common import extract_typeinfo, get_mypy_type
 from refurb.error import Error
 
-from .findings import fullname, Finding, spelled
+from .findings import Finding, fullname, spelled
 from .traversal import Collected, descended
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

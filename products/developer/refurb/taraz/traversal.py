@@ -9,7 +9,6 @@ from typing import override
 from expression import NOTHING, Some
 from expression.collections import Seq
 from mypy.nodes import Expression, Node, OpExpr, TemplateStrExpr, TypeFormExpr
-
 from refurb.error import Error
 from refurb.settings import Settings
 from refurb.visitor import RefurbVisitor, TraverserVisitor

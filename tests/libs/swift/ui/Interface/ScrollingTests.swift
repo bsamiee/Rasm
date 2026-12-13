@@ -1,8 +1,9 @@
 internal import AppKit
-internal import Interface
 internal import CustomDump
 internal import SwiftUI
 internal import Testing
+
+@testable internal import Interface
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -92,32 +93,14 @@ internal import Testing
         #expect(beganRetry)
     }
 
-    @Test func scrollHostLayoutHandlesOppositeEdgeOverlayNoSlotClampingAndResizeAnchor() {
-        expectNoDifference(ScrollHostLayout.effectiveVerticalScrollerSide(edge: .opposite, layoutDirection: .leftToRight), .leading)
-        expectNoDifference(ScrollHostLayout.effectiveVerticalScrollerSide(edge: .opposite, layoutDirection: .rightToLeft), .trailing)
-
-        let bounds = CGRect(x: 0, y: 0, width: 300, height: 200)
-        let overlayLayout = ScrollHostLayout.clipFrame(
-            in: bounds, insets: NSEdgeInsets(top: 10, left: 20, bottom: 0, right: 0), scrollerWidth: 15, scrollerChrome: .overlayNoSlot, scrollerEdge: .opposite, layoutDirection: .leftToRight,
-            hasVerticalScroller: true, hasHorizontalScroller: false, indicatorInsets: NSEdgeInsets())
-        expectNoDifference(overlayLayout.clipFrame, CGRect(x: 20, y: 10, width: 280, height: 190))
-        expectNoDifference(overlayLayout.verticalScrollerFrame, CGRect(x: 20, y: 10, width: 15, height: 190))
-
-        let systemLayout = ScrollHostLayout.clipFrame(
-            in: bounds, insets: NSEdgeInsets(), scrollerWidth: 15, scrollerChrome: .system, scrollerEdge: .opposite, layoutDirection: .leftToRight, hasVerticalScroller: true,
-            hasHorizontalScroller: false, indicatorInsets: NSEdgeInsets())
-        expectNoDifference(systemLayout.clipFrame, CGRect(x: 15, y: 0, width: 285, height: 200))
-
-        expectNoDifference(ScrollHostLayout.fittedHeight(contentHeight: 400, maximumHeight: 240, verticalInsets: 16), 240)
-        expectNoDifference(ScrollHostLayout.fittedHeight(contentHeight: 120, maximumHeight: 240, verticalInsets: 16), 136)
-
-        let clamped = ScrollHostLayout.clampedBoundsRect(CGRect(x: -20, y: 500, width: 100, height: 100), documentSize: CGSize(width: 200, height: 300), elasticity: .clamped)
-        expectNoDifference(clamped, CGRect(x: 0, y: 200, width: 100, height: 100))
-
-        let anchor = ScrollHostLayout.normalizedAnchor(origin: CGPoint(x: 50, y: 150), contentSize: CGSize(width: 200, height: 400), viewportSize: CGSize(width: 100, height: 100))
-        expectNoDifference(anchor, CGPoint(x: 0.5, y: 0.5))
-        let restored = ScrollHostLayout.restoredOrigin(anchor: anchor, contentSize: CGSize(width: 400, height: 600), viewportSize: CGSize(width: 100, height: 100))
-        expectNoDifference(restored, CGPoint(x: 150, y: 250))
+    @Test func scrollProximityUsesViewportDistanceAndLogicalEdges() {
+        let geometry = ScrollGeometry(contentOffset: CGPoint(x: 20, y: 350), contentSize: CGSize(width: 400, height: 500), contentInsets: EdgeInsets(), containerSize: CGSize(width: 100, height: 100))
+        #expect(geometry.isNear(.leading, within: 0.25))
+        #expect(!geometry.isNear(.leading, within: 0.25, layoutDirection: .rightToLeft))
+        #expect(geometry.isNear(.trailing, within: 0.25, layoutDirection: .rightToLeft))
+        #expect(!geometry.isNear(.bottom, within: 0.49))
+        #expect(geometry.isNear(.bottom, within: 0.5))
+        #expect(!geometry.isNear(.bottom, within: .infinity))
     }
 
     @Test func scrollTokenDeliversWriteOncePerGeneration() {
@@ -132,73 +115,26 @@ internal import Testing
         expectNoDifference(token.consume(lastObserved: &lastObserved)?.target, nil)
     }
 
-    @Test func scrollChromeValueConfigValidatesFittedSizingAndPalette() {
-        let style = ScrollViewportStyle.fitted(maxHeight: -10, scrollerChrome: .overlayNoSlot, elasticity: .clamped)
-        expectNoDifference(style.sizing.fitsContent, true)
-        expectNoDifference(style.sizing.maxHeight, nil)
-
-        let theme = Theme.default
-        let palette = ScrollerPalette(theme: theme, colorScheme: .dark, contrast: .increased)
-        expectNoDifference(palette.knob, theme.colors.muted.color(for: .dark, contrast: .increased))
-        expectNoDifference(palette.knobHover, theme.colors.secondary.color(for: .dark, contrast: .increased))
-        expectNoDifference(palette.track, theme.colors.canvas.color(for: .dark, contrast: .increased))
-        expectNoDifference(palette.trackBorder, theme.colors.borderSubtle.color(for: .dark, contrast: .increased))
-    }
-
-    @MainActor @Test func nativeScrollViewPreventsTileDriftAndSupportsFittedClampedAndAccessoryModes() async {
-        final class IntrinsicDocumentView: NSView {
-            var intrinsicSize: NSSize
-            init(intrinsicSize: NSSize) {
-                self.intrinsicSize = intrinsicSize
-                super.init(frame: CGRect(origin: .zero, size: intrinsicSize))
-            }
-
-            @available(*, unavailable) required init?(coder _: NSCoder) { nil }
-
-            override var fittingSize: NSSize { intrinsicSize }
-        }
-
-        final class AccessoryView: NSView {
-            var fixedSize: NSSize
-            init(size: NSSize) {
-                fixedSize = size
-                super.init(frame: CGRect(origin: .zero, size: size))
-            }
-
-            @available(*, unavailable) required init?(coder _: NSCoder) { nil }
-
-            override var fittingSize: NSSize { fixedSize }
-        }
-
-        let style = ScrollViewportStyle(
-            scrollerChrome: .overlayNoSlot, scrollerEdge: .opposite, elasticity: .clamped, sizing: .fitted(maxHeight: 220), axes: .vertical, floatingAccessories: [.leadingGutter, .topHeader])
-        let scrollView = NativeScrollView(style: style)
-        scrollView.frame = CGRect(x: 0, y: 0, width: 300, height: 220)
-        scrollView.leadingAccessoryView = AccessoryView(size: NSSize(width: 40, height: 200))
-        scrollView.topAccessoryView = AccessoryView(size: NSSize(width: 300, height: 30))
-
-        let document = IntrinsicDocumentView(intrinsicSize: NSSize(width: 260, height: 500))
+    @MainActor @Test func editorRetilingPreservesGutterAndClampedScrollPosition() {
+        let scrollView = EditorScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 220))
+        let gutter = NSHostingView(rootView: Color.clear.frame(width: 40, height: 220))
+        let document = NSTextView(frame: CGRect(x: 0, y: 0, width: 260, height: 500))
+        scrollView.leadingGutterView = gutter
         scrollView.documentView = document
         scrollView.tile()
 
-        expectNoDifference(scrollView.insetClipView.frame, CGRect(x: 40, y: 30, width: 260, height: 190))
-        expectNoDifference(scrollView.intrinsicContentSize.height, 220)
-
-        let maxScrollY: CGFloat = 500 - 190
-        scrollView.insetClipView.scroll(to: CGPoint(x: 0, y: maxScrollY))
-        scrollView.reflectScrolledClipView(scrollView.insetClipView)
-        scrollView.tile()
-        scrollView.tile()
-        expectNoDifference(scrollView.insetClipView.bounds.origin.y, maxScrollY)
-
-        let clampedNeg = scrollView.insetClipView.constrainBoundsRect(CGRect(x: -10, y: -30, width: 260, height: 190))
-        expectNoDifference(clampedNeg.origin, .zero)
-
+        let clip = scrollView.contentView
+        expectNoDifference(clip.frame, CGRect(x: 40, y: 0, width: 260, height: 220))
+        let maxScrollY = document.bounds.maxY - clip.bounds.height
         let token = ScrollToken()
         scrollView.attachToken(token)
-        token.scrollTo(.top)
-        await Task.yield()
-        await Task.yield()
-        expectNoDifference(scrollView.insetClipView.bounds.origin.y, 0)
+        token.scrollTo(.point(CGPoint(x: -20, y: 600)))
+        scrollView.attachToken(token)
+        expectNoDifference(clip.bounds.origin, CGPoint(x: 0, y: maxScrollY))
+
+        scrollView.tile()
+        scrollView.tile()
+        expectNoDifference(clip.bounds.origin, CGPoint(x: 0, y: maxScrollY))
+        expectNoDifference(clip.frame.minX, gutter.frame.maxX)
     }
 }

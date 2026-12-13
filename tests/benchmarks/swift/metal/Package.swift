@@ -24,7 +24,7 @@ let package = Package(
             name: "MetalBenchmarks",
             dependencies: [
                 .product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport"), .product(name: "Effects", package: "Rasm"),
-                .product(name: "Encoding", package: "Rasm"), .product(name: "Rendering", package: "Rasm")
+                .product(name: "Rendering", package: "Rasm")
             ], path: "Benchmarks/MetalBenchmarks", swiftSettings: swiftSettings, linkerSettings: [.linkedFramework("Metal"), .unsafeFlags(["-Xlinker", "-fatal_warnings"])],
             plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
     ])

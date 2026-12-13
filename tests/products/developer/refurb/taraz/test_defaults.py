@@ -6,9 +6,8 @@ from io import StringIO
 from textwrap import dedent
 
 import pytest
-lazy from refurb.error import Error
-
 from refurb_taraz.defaults import ErrorRestatedDefault
+lazy from refurb.error import Error
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

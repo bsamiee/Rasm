@@ -290,28 +290,25 @@ where R: AsyncRead + Unpin {
     stream::try_unfold((BufReader::new(reader), Vec::new(), deliver), async |(mut buffered, mut line, mut emit)| {
         let chunk = buffered.fill_buf().await?;
         let consumed = chunk.len();
-        match chunk {
-            [] => {
-                emit(&line);
-                Ok::<_, io::Error>(None)
-            }
-            [_, ..] => {
-                iter::chain([0], memchr_iter(b'\n', chunk).map(|newline| newline + 1))
-                    .chain([consumed])
-                    .map_windows(|&[start, end]| &chunk[start..end])
-                    .for_each(|part| match (line.is_empty(), part.last()) {
-                        (true, Some(b'\n')) => emit(part),
-                        (_, ending) => {
-                            line.extend_from_slice(&part[..part.len().min(kept.saturating_sub(line.len()))]);
-                            (ending == Some(&b'\n')).then(|| {
-                                emit(&line);
-                                line.clear();
-                            });
-                        }
-                    });
-                buffered.consume(consumed);
-                Ok(Some(((), (buffered, line, emit))))
-            }
+        if chunk.is_empty() {
+            emit(&line);
+            Ok::<_, io::Error>(None)
+        } else {
+            iter::chain([0], memchr_iter(b'\n', chunk).map(|newline| newline + 1))
+                .chain([consumed])
+                .map_windows(|&[start, end]| &chunk[start..end])
+                .for_each(|part| match (line.is_empty(), part.last()) {
+                    (true, Some(b'\n')) => emit(part),
+                    (_, ending) => {
+                        line.extend_from_slice(&part[..part.len().min(kept.saturating_sub(line.len()))]);
+                        (ending == Some(&b'\n')).then(|| {
+                            emit(&line);
+                            line.clear();
+                        });
+                    }
+                });
+            buffered.consume(consumed);
+            Ok(Some(((), (buffered, line, emit))))
         }
     })
     .try_collect::<()>()

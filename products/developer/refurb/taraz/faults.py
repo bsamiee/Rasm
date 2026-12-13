@@ -31,11 +31,10 @@ from mypy.nodes import (
 from mypy.subtypes import is_subtype
 from mypy.typeops import type_object_type
 from mypy.types import AnyType, CallableType, flatten_nested_unions, FunctionLike, get_proper_type, Instance, is_named_instance, TupleType, Type, TypeAliasType, TypeOfAny, UnionType, UnpackType
-
 from refurb.checks.common import get_mypy_type, stringify
 from refurb.error import Error
 
-from .findings import fullname, Finding
+from .findings import Finding, fullname
 from .traversal import Collected
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

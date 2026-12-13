@@ -4,11 +4,10 @@ import ctypes
 
 from mypy.nodes import AssignmentStmt, ClassDef, IndexExpr, RefExpr, TypeAlias
 from mypy.types import get_proper_type, Instance
-
 from refurb.error import Error
 from refurb.settings import Settings
 
-from .findings import fullname, Finding
+from .findings import Finding, fullname
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

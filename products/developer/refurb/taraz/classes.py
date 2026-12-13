@@ -32,11 +32,10 @@ from mypy.nodes import (
     Var,
 )
 from mypy.types import flatten_nested_unions, get_proper_type, Instance, OVERRIDE_DECORATOR_NAMES
-
 from refurb.checks.common import is_equivalent
 from refurb.error import Error
 
-from .findings import fullname, Finding, spelled
+from .findings import Finding, fullname, spelled
 from .traversal import Collected
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

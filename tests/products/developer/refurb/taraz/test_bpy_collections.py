@@ -7,9 +7,8 @@ from textwrap import dedent
 
 from mypy.nodes import ARG_POS, Block, CallExpr, ClassDef, Expression, NameExpr, OpExpr, SymbolTable, TupleExpr, TypeInfo
 import pytest
-lazy from refurb.error import Error
-
 from refurb_taraz.bpy_collections import check, ErrorCollectionTypeTest
+lazy from refurb.error import Error
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

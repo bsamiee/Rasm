@@ -3,7 +3,7 @@ use core::{convert, iter};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use hayro_syntax::object::dict::keys::{AS, BASE_STATE, D, NAME, OC, OCG, OCGS, OCPROPERTIES, OFF, ON, ORDER, PRINT, PRINT_STATE, PROPERTIES, TYPE, USAGE, VIEW, VIEW_STATE};
+use hayro_syntax::object::dict::keys::{AS, BASE_STATE, D, NAME, OC, OCG, OCGS, OCPROPERTIES, OFF, ON, ORDER, PRINT, PRINT_STATE, PROPERTIES, ROOT, TYPE, USAGE, VIEW, VIEW_STATE};
 use indexmap::IndexSet;
 use itertools::Either;
 use lopdf::content::{Content, Operation};
@@ -35,7 +35,8 @@ pub fn groups(document: &Document) -> Result<Vec<(ObjectId, Group)>, PdfError> {
 
 pub fn set<I>(document: &Document, application: &str, groups: I) -> Result<Document, PdfError>
 where I: IntoIterator<Item: Borrow<(ObjectId, Group)>> {
-    let held = self::groups(document)?;
+    let prior = crate::structure(document)?;
+    let held = entries(&prior)?;
     let present = held.iter().map(|&(id, _)| id).collect::<HashSet<_>>();
     let requested = groups
         .into_iter()
@@ -47,11 +48,20 @@ where I: IntoIterator<Item: Borrow<(ObjectId, Group)>> {
     let ocgs = held.into_iter().map(|(id, stated)| (id, requested.get(&id).cloned().unwrap_or(stated))).collect::<Vec<_>>();
     match &ocgs {
         [] => Ok(document.clone()),
-        ocgs => crate::revised(document, |structure| apply(structure, ocgs, application)),
+        ocgs => {
+            let edits = edits(&prior, ocgs, application)?;
+            crate::revised(document, prior, edits)
+        }
     }
 }
 
 pub(crate) fn apply(structure: &mut lopdf::Document, ocgs: &[(ObjectId, Group)], application: &str) -> Result<(), PdfError> {
+    let updates = edits(structure, ocgs, application)?;
+    structure.objects.extend(updates);
+    Ok(())
+}
+
+fn edits(structure: &lopdf::Document, ocgs: &[(ObjectId, Group)], application: &str) -> Result<impl Iterator<Item = (ObjectId, Object)> + use<>, PdfError> {
     let forbids = conformance::declared(structure)?.0.iter().any(|standard| match standard {
         Standard::Archival(level) => match level.part() {
             PdfAPart::Part1 | PdfAPart::Part2 | PdfAPart::Part3 => true,
@@ -62,8 +72,11 @@ pub(crate) fn apply(structure: &mut lopdf::Document, ocgs: &[(ObjectId, Group)],
     let split = ocgs.iter().find(|(_, group)| group.print != group.view);
     split.filter(|_| forbids).map_or(Ok(()), |(_, group)| Err(PdfError::Named { name: Arc::clone(&group.name), refusal: Refusal::Usage }))?;
     let subdictionary = |document: &lopdf::Document, parent: &Dictionary, key: &[u8]| crate::nested(document, parent, &[key]).map(|found| found.cloned().unwrap_or_default());
-    ocgs.iter().try_for_each(|(id, group)| {
-        let mut usage = subdictionary(structure, structure.get_dictionary(*id)?, USAGE)?;
+    let updated = ocgs.iter().map(|&(id, ref group)| {
+        let reference = Object::Reference(id);
+        let (resolved, object) = structure.dereference(&reference)?;
+        let mut ocg = object.as_dict()?.clone();
+        let mut usage = subdictionary(structure, &ocg, USAGE)?;
         [(PRINT, PRINT_STATE, group.print), (VIEW, VIEW_STATE, group.view)].into_iter().try_for_each(|(category, key, visibility)| {
             let state = match visibility {
                 Visibility::Visible => ON,
@@ -74,14 +87,16 @@ pub(crate) fn apply(structure: &mut lopdf::Document, ocgs: &[(ObjectId, Group)],
             usage.set(category, stated);
             Ok::<_, lopdf::Error>(())
         })?;
-        structure.get_dictionary_mut(*id).map(|ocg| {
-            ocg.set(NAME, text_string(&group.name));
-            ocg.set(USAGE, usage);
-        })
-    })?;
+        ocg.set(NAME, text_string(&group.name));
+        ocg.set(USAGE, usage);
+        Ok::<_, lopdf::Error>((resolved.unwrap_or(id), Object::Dictionary(ocg)))
+    }).try_collect::<Vec<_>>()?;
     let all = ocgs.iter().map(|&(id, _)| Object::Reference(id)).collect::<Vec<_>>();
     let shown = |visibility: Visibility| ocgs.iter().filter(|(_, group)| group.view == visibility).map(|&(id, _)| Object::Reference(id)).collect::<Vec<_>>();
-    let mut properties = subdictionary(structure, structure.catalog()?, OCPROPERTIES)?;
+    let root = structure.trailer.get(ROOT)?;
+    let (id, catalog) = structure.dereference(root)?;
+    let mut catalog = catalog.as_dict()?.clone();
+    let mut properties = subdictionary(structure, &catalog, OCPROPERTIES)?;
     let mut configuration = subdictionary(structure, &properties, D)?;
     let usage = (!forbids)
         .then(|| applications(structure, &configuration))
@@ -116,7 +131,8 @@ pub(crate) fn apply(structure: &mut lopdf::Document, ocgs: &[(ObjectId, Group)],
     }
     properties.set(OCGS, all);
     properties.set(D, configuration);
-    structure.catalog_mut().map(|catalog| catalog.set(OCPROPERTIES, properties)).map_err(PdfError::from)
+    catalog.set(OCPROPERTIES, properties);
+    Ok(updated.into_iter().chain(iter::once((id.unwrap_or(root.as_reference()?), Object::Dictionary(catalog)))))
 }
 
 pub(crate) fn bind(structure: &mut lopdf::Document, pages: &[Vec<Group>], application: &str) -> Result<(), PdfError> {

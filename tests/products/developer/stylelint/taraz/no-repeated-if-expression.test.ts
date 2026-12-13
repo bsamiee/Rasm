@@ -31,6 +31,10 @@ testRule({
             description: 'branches following else cannot evaluate their conditions',
             code: '.card { padding: if(else: 8px; media(width < 40rem): 1px); gap: if(else: 4px; media(width < 40rem): 2px); margin: if(else: 0; media(width < 40rem): 3px); }',
         },
+        {
+            description: 'a style query of the custom property being computed is cyclic',
+            code: '.card { --tone: if(style(--tone: dark): dark; else: light); color: if(style(--tone: dark): white); outline-color: if(style(--tone: dark): gold); }',
+        },
     ],
     reject: [
         {

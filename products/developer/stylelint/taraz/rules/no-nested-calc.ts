@@ -9,11 +9,11 @@ import { LintRule } from '#/lint-rule';
 const isCalc = Value.isCall('calc');
 const isCalcSize = Value.isCall('calc-size');
 
-const operands = (nodes: readonly ComponentValue[], result: PostcssResult): readonly { readonly calc: FunctionNode; readonly unwrap: boolean }[] => {
+const operands = (nodes: readonly ComponentValue[], result: PostcssResult, grouped = false): readonly { readonly calc: FunctionNode; readonly unwrap: boolean }[] => {
     const parts = Value.significant(nodes);
     return parts.flatMap((part) => {
-        const found = isCalc(part) && isTokenCloseParen(part.endToken) ? [{ calc: part, unwrap: parts.length === 1 && Value.matches(result, 'calc-sum', part.value) }] : [];
-        return isSimpleBlockNode(part) && isTokenOpenParen(part.startToken) ? operands(part.value, result) : found;
+        const found = isCalc(part) && isTokenCloseParen(part.endToken) ? [{ calc: part, unwrap: parts.length === 1 && (grouped || Value.matches(result, 'calc-sum', part.value)) }] : [];
+        return isSimpleBlockNode(part) && isTokenOpenParen(part.startToken) ? operands(part.value, result, true) : found;
     });
 };
 

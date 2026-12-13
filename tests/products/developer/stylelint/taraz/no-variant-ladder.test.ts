@@ -42,6 +42,13 @@ testRule({
     ],
     reject: [
         {
+            description: 'BEM element modifiers share the element family',
+            code: '.menu__row--compact { padding: 4px; gap: 4px; } .menu__row--wide { padding: 8px; gap: 8px; }',
+            message: `Found 2 variant rules on ".menu__row--*" duplicating standard CSS properties. Parameterize with custom properties, if(), typed attr(), or relative colors (${RULE_NAME})`,
+            line: 1,
+            column: 1,
+        },
+        {
             description: 'keeps attribute match flags in the selector family',
             code: '.badge[data-tone="info" i] { color: a; background: b; } .badge[data-tone="warn"] { color: c; background: d; } .badge[data-tone="danger"] { color: e; background: f; }',
             message: `Found 2 variant rules on ".badge[data-tone=*]" duplicating standard CSS properties. Parameterize with custom properties, if(), typed attr(), or relative colors (${RULE_NAME})`,
@@ -129,6 +136,13 @@ testRule({
         { description: 'equivalent decimal spellings give every index the same value', code: '.item:nth-child(1) { opacity: 0.4; } .item:nth-child(2) { opacity: .4; } .item:nth-child(3) { opacity: 4e-1; }' },
     ],
     reject: [
+        {
+            description: 'CSS math functions can supply known points of the progression',
+            code: '.item:nth-child(1) { inline-size: min(2em, 3em); } .item:nth-child(2) { inline-size: calc(2 * 2em); } .item:nth-child(3) { inline-size: 6em; }',
+            message: `Found 3 indexed rules assigning "inline-size" on ".item:nth-child(*)". Share the declaration with sibling-index() and retain the matching indices (${RULE_NAME})`,
+            line: 1,
+            column: 1,
+        },
         {
             description: 'uses exact decimal arithmetic for a linear sequence',
             code: '.item:nth-child(1) { opacity: 0.1; } .item:nth-child(2) { opacity: 0.2; } .item:nth-child(3) { opacity: 0.3; }',

@@ -43,10 +43,9 @@ from mypy.nodes import (
     TupleExpr,
     UnaryExpr,
 )
-
 from refurb.error import Error
 
-from .findings import called, fullname, Finding, spelled
+from .findings import called, Finding, fullname, spelled
 from .traversal import Collected, descended
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

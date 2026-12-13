@@ -41,3 +41,12 @@ rule:
                   kind: lambda_literal
                   has: { field: type, kind: lambda_function_type, has: { stopBy: end, kind: lambda_parameter, has: { field: name, pattern: _ } } }
 message: '`$M` drops its failure through a `_` closure parameter, name the error, recover only the host case the fallback answers (`DecodingError.typeMismatch`, `CancellationError`), and pass every other failure on'
+---
+id: no-untyped-throws
+language: swiftlang
+severity: error
+ignores: ['**/{Tests,tests}/**', '**/Package.swift']
+rule:
+    kind: throws
+    regex: '^throws$'
+message: 'Declare `throws(E)` with the failure type. Use `throws(any Error)` at a host boundary that erases the type'

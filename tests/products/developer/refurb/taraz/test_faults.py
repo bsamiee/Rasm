@@ -3,7 +3,6 @@
 from textwrap import dedent
 
 import pytest
-
 from refurb_taraz.faults import ErrorMisusedExpression
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

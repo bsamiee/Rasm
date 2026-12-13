@@ -21,7 +21,7 @@ const POSSIBLY_DISCRETE = new Set(['allow-discrete', 'inherit', 'revert', 'rever
 
 class Registry extends Data.Class<{
     readonly customProperties: ReadonlySet<string>;
-    readonly registered: ReadonlyMap<string, boolean>;
+    readonly typedProperties: ReadonlySet<string>;
     readonly customMedia: ReadonlySet<string>;
     readonly layers: { readonly declared: HashSet.HashSet<readonly string[]>; readonly scopes: HashSet.HashSet<readonly string[]> };
     readonly scrollStateContainer: boolean;
@@ -29,12 +29,7 @@ class Registry extends Data.Class<{
     // --- [CONSTRUCTION]
 
     static of(declarations: readonly Declaration[], atRules: readonly AtRule[]): Registry {
-        const registered = new Map(
-            atRules
-                .values()
-                .filter(Sheet.at('property'))
-                .flatMap((property) => Option.toArray(Sheet.registration(property)).flatMap(({ names, syntax }) => names.map((name) => [name, syntax !== undefined && syntax.text.length > 0 && syntax.text !== '*'] as const))),
-        );
+        const registrations = atRules.filter(Sheet.at('property')).flatMap((property) => Option.toArray(Sheet.registration(property)));
         const order = atRules
             .filter((atRule) => Sheet.at('layer')(atRule) && atRule.nodes === undefined && Sheet.ancestors(atRule).every((ancestor) => ancestor.type === 'root' || (Sheet.at('layer')(ancestor) && ancestor.params.length > 0)))
             .flatMap((atRule) => Sheet.layerNames(atRule).map((name) => Sheet.layerSteps(atRule, name)));
@@ -46,9 +41,9 @@ class Registry extends Data.Class<{
                         onSome: (name) => (Option.isNone(Sheet.enclosingFunction(decl)) ? [name] : []),
                     }),
                 ),
-                ...registered.keys(),
+                ...registrations.values().flatMap(({ names }) => names),
             ]),
-            registered,
+            typedProperties: new Set(registrations.values().filter(({ syntax }) => syntax !== undefined && syntax.text.length > 0 && syntax.text !== '*').flatMap(({ names }) => names)),
             customMedia: new Set(
                 Array.filterMap(
                     atRules,
@@ -69,7 +64,7 @@ class Registry extends Data.Class<{
         const each = <A>(read: (entry: Registry) => Iterable<A>) => registries.values().flatMap(read);
         return new Registry({
             customProperties: new Set(each((entry) => entry.customProperties)),
-            registered: new Map(each((entry) => entry.registered)),
+            typedProperties: new Set(each((entry) => entry.typedProperties)),
             customMedia: new Set(each((entry) => entry.customMedia)),
             layers: { declared: HashSet.fromIterable(each((entry) => entry.layers.declared)), scopes: HashSet.fromIterable(each((entry) => entry.layers.scopes)) },
             scrollStateContainer: registries.some((entry) => entry.scrollStateContainer),

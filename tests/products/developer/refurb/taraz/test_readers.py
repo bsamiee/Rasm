@@ -9,7 +9,6 @@ import pytest
 from refurb.error import Error, ErrorCode
 from refurb.main import run_refurb
 from refurb.settings import load_settings
-
 from refurb_taraz.readers import ErrorNameReaders
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

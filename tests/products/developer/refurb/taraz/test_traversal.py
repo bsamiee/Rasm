@@ -5,7 +5,6 @@ from sys import getrecursionlimit
 from typing import override
 
 from mypy.nodes import NameExpr, OpExpr
-
 from refurb_taraz.traversal import Traverser
 
 # --- [SERVICES] -------------------------------------------------------------------------

@@ -14,30 +14,20 @@ const ADAPTIVE = new Set(['color', 'image']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const alternatives = (result: PostcssResult, values: readonly (readonly ComponentValue[])[]): boolean =>
-    ADAPTIVE.values().some((type) => values.every((nodes) => Value.matches(result, type, nodes)));
+const alternatives = (result: PostcssResult, values: readonly (readonly ComponentValue[])[]): boolean => ADAPTIVE.values().some((type) => values.every((nodes) => Value.matches(result, type, nodes)));
 
 const propertyType = (node: DSNode | null | undefined): Option.Option<string> =>
     Option.match(Option.fromNullishOr(node), {
         onNone: Option.none,
         onSome: (syntax): Option.Option<string> =>
-            syntax.type === 'Type'
-                ? Option.liftPredicate(syntax.name, (name) => ADAPTIVE.has(name))
-                : Option.flatMap(
-                      syntax.type === 'Group' && syntax.terms.length === 1 ? Array.head(syntax.terms) : Option.liftPredicate(syntax, (part) => part.type === 'Multiplier').pipe(Option.map(({ term }) => term)),
-                      propertyType,
-                  ),
+            syntax.type === 'Type' ? Option.liftPredicate(syntax.name, (name) => ADAPTIVE.has(name)) : Option.flatMap(syntax.type === 'Group' && syntax.terms.length === 1 ? Array.head(syntax.terms) : Option.liftPredicate(syntax, (part) => part.type === 'Multiplier').pipe(Option.map(({ term }) => term)), propertyType),
     });
 
 const adaptive = (result: PostcssResult, decl: Declaration, values: readonly (readonly ComponentValue[])[]): boolean =>
     alternatives(result, values) ||
     Option.exists(
         Option.flatMap(Value.lexer(result), (lexer) => propertyType(lexer.getProperty(decl.prop)?.syntax)),
-        (type) =>
-            values.every((nodes) =>
-                Value.matches(result, type, nodes) ||
-                (Value.significant(nodes).length > 0 && Value.significant(nodes).every(Value.isCall('var'))),
-            ),
+        (type) => values.every((nodes) => Value.matches(result, type, nodes) || (Value.significant(nodes).length > 0 && Value.significant(nodes).every(Value.isCall('var')))),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -51,10 +41,11 @@ const preferLightDark = LintRule.make(import.meta.url, {
     check: ({ result, sheet }) => {
         const features = sheet
             .mediaFeatures()
-            .filter(({ node, feature }) =>
-                (node instanceof Declaration || Sheet.at('media')(node)) &&
-                feature.getName().toLowerCase() === 'prefers-color-scheme' &&
-                !Sheet.ancestors(node).some((ancestor) => Sheet.at('supports')(ancestor) && Value.collect(Value.of(ancestor), (part) => (Value.isCall('light-dark')(part) ? { emit: [part], recurse: false } : {})).length > 0),
+            .filter(
+                ({ node, feature }) =>
+                    (node instanceof Declaration || Sheet.at('media')(node)) &&
+                    feature.getName().toLowerCase() === 'prefers-color-scheme' &&
+                    !Sheet.ancestors(node).some((ancestor) => Sheet.at('supports')(ancestor) && Value.collect(Value.of(ancestor), (part) => (Value.isCall('light-dark')(part) ? { emit: [part], recurse: false } : {})).length > 0),
             );
         const media = new Set(features.map(({ node }) => node).filter(Sheet.at('media')));
         const affects = new Set(
@@ -69,14 +60,24 @@ const preferLightDark = LintRule.make(import.meta.url, {
                     node instanceof Declaration
                         ? Option.exists(Array.head(Value.significant(Value.of(node))), (part) => {
                               const branches = Value.isCall('if')(part) ? Value.branches(part) : [];
-                              return branches.length > 1 && adaptive(result, node, branches.map(({ value }) => value));
+                              return (
+                                  branches.length > 1 &&
+                                  adaptive(
+                                      result,
+                                      node,
+                                      branches.map(({ value }) => value),
+                                  )
+                              );
                           })
                         : affects.has(node),
                 )
                 .map(({ node, feature }) => ({ node, message: 'scheme' as const, args: [] as const, span: Value.at(node, Value.span(feature)) })),
             ...sheet.containers.flatMap((container) => {
                 const declarations = Sheet.declarations(container);
-                const props = Map.groupBy(declarations.flatMap((decl) => Option.toArray(Sheet.customProperty(decl)).map((prop) => ({ prop, decl }))), ({ prop }) => prop);
+                const props = Map.groupBy(
+                    declarations.flatMap((decl) => Option.toArray(Sheet.customProperty(decl)).map((prop) => ({ prop, decl }))),
+                    ({ prop }) => prop,
+                );
                 return props
                     .entries()
                     .flatMap(([prop, [light]]) =>

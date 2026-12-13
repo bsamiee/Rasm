@@ -4,7 +4,7 @@
 
 ## [01]-[REPORTS]
 
-Presence selectors report when the compound or nesting restricts every match to the listed elements.
+Presence selectors report when the compound or nesting restricts every match to the listed elements in the HTML namespace. Declare the namespace as the stylesheet default or name it on the type selector.
 
 | [INDEX] | [ATTRIBUTE]  | [PSEUDO]    | [ELEMENTS]           |
 | :-----: | :----------- | :---------- | :------------------- |
@@ -16,11 +16,15 @@ Checkedness can change independently of `[checked]`. Controls without a `[disabl
 ## [02]-[EXAMPLES]
 
 ```css
+@namespace "http://www.w3.org/1999/xhtml";
+
 details[open] > summary { font-weight: 600; }
 :is(select, textarea)[required] { outline-width: 2px; }
 ```
 
 ```css
+@namespace "http://www.w3.org/1999/xhtml";
+
 details:open > summary { font-weight: 600; }
 :is(select, textarea):required { outline-width: 2px; }
 ```

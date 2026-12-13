@@ -18,6 +18,7 @@ use core::num::NonZero;
 use core::str::Utf8Error;
 use core::{fmt, iter};
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::error::Report;
 use std::sync::Arc;
 
@@ -311,16 +312,44 @@ where
     I: IntoIterator<Item = (usize, F)>,
     F: Borrow<BTreeMap<Arc<str>, Arc<str>>>,
 {
-    revised(document, |structure| {
-        let sheets = structure.page_iter().collect::<Vec<_>>();
-        let placed = pages
-            .into_iter()
-            .map(|(index, fields)| sheets.get(index).map(|&sheet| (sheet, fields)).ok_or((Subject::Page(index), PdfError::Page { index, count: sheets.len() })))
-            .collect::<Validated<Vec<_>, _>>()
-            .ok()
-            .map_err(PdfError::Refused)?;
-        placed.iter().try_for_each(|(sheet, fields)| write_fields(structure, application, *sheet, fields.borrow(), modified)).map_err(PdfError::from)
-    })
+    let prior = structure(document)?;
+    let sheets = prior.page_iter().collect::<Vec<_>>();
+    let placed = pages
+        .into_iter()
+        .map(|(index, fields)| sheets.get(index).copied().map(|sheet| (sheet, fields)).ok_or((Subject::Page(index), PdfError::Page { index, count: sheets.len() })))
+        .collect::<Validated<Vec<_>, _>>()
+        .ok()
+        .map_err(PdfError::Refused)?;
+    let application = application.as_bytes();
+    let stamp = LazyCell::new(|| Object::string_literal(modified.strftime("D:%Y%m%d%H%M%SZ").to_string()));
+    let changed = placed.into_iter().try_fold(BTreeMap::<ObjectId, Dictionary>::new(), |mut changed, (page, fields)| {
+        let reference = Object::Reference(page);
+        let (resolved, original) = prior.dereference(&reference)?;
+        let id = resolved.unwrap_or(page);
+        let sheet = match changed.entry(id) {
+            Entry::Occupied(held) => held.into_mut(),
+            Entry::Vacant(vacant) => vacant.insert(original.as_dict()?.clone()),
+        };
+        let mut pieces = nested(&prior, sheet, &[PIECE_INFO])?.cloned().unwrap_or_default();
+        let fields = fields.borrow();
+        let written = (!fields.is_empty()).then(|| dictionary! { LAST_MODIFIED => stamp.clone(), PRIVATE => fields.iter().map(|(key, value)| (key.as_bytes(), text_string(value))).collect::<Dictionary>() });
+        match (pieces.has(application), written) {
+            (false, None) => (),
+            (_, written) => {
+                match written {
+                    Some(written) => pieces.set(application, written),
+                    None => _ = pieces.remove(application),
+                }
+                match pieces.is_empty() {
+                    true => _ = sheet.remove(PIECE_INFO),
+                    false => sheet.set(PIECE_INFO, pieces),
+                }
+                sheet.set(LAST_MODIFIED, stamp.clone());
+            }
+        }
+        Ok::<_, lopdf::Error>(changed)
+    })?;
+    revised(document, prior, changed.into_iter().map(|(id, sheet)| (id, Object::Dictionary(sheet))))
 }
 
 fn structure(document: &Document) -> Result<lopdf::Document, PdfError> {
@@ -348,14 +377,10 @@ fn saved(mut structure: lopdf::Document) -> Result<Document, PdfError> {
     Document::new(bytes, None)
 }
 
-fn revised(document: &Document, edit: impl FnOnce(&mut lopdf::Document) -> Result<(), PdfError>) -> Result<Document, PdfError> {
-    let prior = structure(document)?;
-    let mut edited = prior.clone();
-    edit(&mut edited)?;
-    let changed = edited.objects.into_iter().filter(|(id, object)| prior.objects.get(id) != Some(object)).collect::<Vec<_>>();
+fn revised(document: &Document, prior: lopdf::Document, edits: impl IntoIterator<Item = (ObjectId, Object)>) -> Result<Document, PdfError> {
+    let changed = edits.into_iter().filter(|(id, object)| prior.objects.get(id) != Some(object)).collect();
     let mut update = IncrementalDocument::create_from(document.data().as_ref().to_vec(), prior);
-    update.new_document.objects.extend(changed);
-    update.new_document.max_id = edited.max_id;
+    update.new_document.objects = changed;
     let mut bytes = Vec::new();
     update.save_to(&mut bytes).map_err(lopdf::Error::from)?;
     Document::new(bytes, document.password.as_ref())
@@ -433,24 +458,6 @@ where F: Fn(&Object) -> Result<K, lopdf::Error> {
         itertools::Itertools::flatten_ok(own.chain(kids)).try_collect()
     }
     walked(structure, root, list, key, &imbl::HashSet::new())
-}
-
-fn write_fields(structure: &mut lopdf::Document, application: &str, page: ObjectId, fields: &BTreeMap<Arc<str>, Arc<str>>, modified: Timestamp) -> Result<(), lopdf::Error> {
-    let application = application.as_bytes();
-    let stamp = || Object::string_literal(modified.strftime("D:%Y%m%d%H%M%SZ").to_string());
-    let pieces = nested(structure, structure.get_dictionary(page)?, &[PIECE_INFO])?.cloned().unwrap_or_default();
-    let written = (!fields.is_empty()).then(|| dictionary! { LAST_MODIFIED => stamp(), PRIVATE => fields.iter().map(|(key, value)| (key.as_bytes(), text_string(value))).collect::<Dictionary>() });
-    match (pieces.has(application), written) {
-        (false, None) => Ok(()),
-        (true, written) | (false, written @ Some(_)) => {
-            let kept = pieces.into_iter().filter(|(key, _)| key.as_slice() != application).chain(written.map(|data| (application.to_vec(), Object::Dictionary(data)))).collect::<Dictionary>();
-            let sheet = structure.get_dictionary_mut(page)?;
-            sheet.remove(PIECE_INFO);
-            sheet.as_hashmap_mut().extend((!kept.is_empty()).then(|| (PIECE_INFO.to_vec(), Object::Dictionary(kept))));
-            sheet.set(LAST_MODIFIED, stamp());
-            Ok(())
-        }
-    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

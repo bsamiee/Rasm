@@ -3,7 +3,6 @@
 from textwrap import dedent
 
 import pytest
-
 from refurb_taraz.searches import ErrorCollectedSearch
 from refurb_taraz.statements import ErrorStatementForm
 

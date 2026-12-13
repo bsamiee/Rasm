@@ -154,7 +154,7 @@ where
     R: RangeBounds<PositiveFinite> + Send,
     T: Default + Send,
 {
-    let answers = rays
+    let (answers, valid): (Vec<_>, Vec<_>) = rays
         .map(|(input, direction, interval)| {
             let start = match interval.start_bound().map(PositiveFinite::get) {
                 Bound::Included(start) => start,
@@ -166,14 +166,16 @@ where
                 Bound::Excluded(end) => end,
                 Bound::Unbounded => f64::INFINITY,
             };
-            origin(&input)
+            match origin(&input)
                 .map(|origin| origin + direction.into_inner() * start)
                 .filter(|origin| crate::representable(origin) && direction.iter().all(|coordinate| coordinate.is_finite()))
-                .map(|origin| if start < end { answer(&Ray::new(Vector::from(origin), Vector::from(direction.into_inner())), start, end - start, input) } else { Default::default() })
+            {
+                Some(origin) if start < end => (answer(&Ray::new(Vector::from(origin), Vector::from(direction.into_inner())), start, end - start, input), true),
+                valid => (T::default(), valid.is_some()),
+            }
         })
-        .collect::<Vec<_>>();
-    crate::finite(answers.iter().map(Option::is_some))?;
-    Ok(answers.into_iter().flatten().collect())
+        .unzip();
+    crate::finite(valid).map(|()| answers)
 }
 
 fn hit(ray: &Ray, start: f64, element: usize, RayIntersection { time_of_impact, normal, feature, subshape }: RayIntersection) -> Hit {
