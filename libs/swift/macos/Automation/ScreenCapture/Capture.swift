@@ -97,7 +97,8 @@ public struct Capture: Encodable, Sendable {
     // --- [IMAGES]
 
     public static func scale(_ data: Data, longestSide: LongestSide) async throws(AutomationError) -> CGImage {
-        try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(RenderingError) in try await ImageThumbnail.data(data).decode(maximumPixelDimension: longestSide.rawValue) }
+        try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(RenderingError) in try await ImageThumbnail.data(data).decode(maximumPixelDimension: longestSide.rawValue)
+        }
     }
 
     public static func png(of image: CGImage) throws(AutomationError) -> Data { try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try image.encodedData() } }
@@ -163,7 +164,8 @@ extension ApplicationSession {
                     let raw = captured.image
                     let sized: CGImage =
                         switch (reading, longestSide) {
-                        case (.some, let side?): try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
+                        case (.some, let side?):
+                            try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
                         case (nil, _), (.some, nil): raw
                         }
                     let recognized: Recognition? =

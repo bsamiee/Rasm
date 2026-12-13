@@ -459,8 +459,7 @@ extension InputRoute {
         case (nil, let front?, _, _, _): throw .init(.frontElsewhere(connection.processDisplayName(of: front)))
         case (nil, nil, let focus?, _, _): throw .init(.keyFocusElsewhere(connection.processDisplayName(of: focus)))
         case (nil, nil, nil, _?, _): throw .init(.outsideWindow)
-        case (nil, nil, nil, nil, let hit?):
-            throw .init(.covered(by: hit.owner.flatMap { owner in connection.processDisplayName(of: owner) }))
+        case (nil, nil, nil, nil, let hit?): throw .init(.covered(by: hit.owner.flatMap { owner in connection.processDisplayName(of: owner) }))
         case (nil, nil, nil, nil, nil): try Barrier.watching(Set(timeline.map(\.event.type)), stateID: stateID, ids: ids)
         }
     }

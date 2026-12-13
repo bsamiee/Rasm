@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 internal import CoreGraphics
@@ -181,11 +181,7 @@ extension AXUIElement {
 
     // --- [FAILURES]
 
-    func failure(_ error: AXError) -> AutomationError {
-        AutomationError(error, process: process) { status in
-            AutomationError(.accessibility(status))
-        }
-    }
+    func failure(_ error: AXError) -> AutomationError { AutomationError(error, process: process) { status in AutomationError(.accessibility(status)) } }
 
     func answered<Value>(_ answer: AXError, _ value: Value?) throws(AutomationError) -> Value? {
         switch answer {

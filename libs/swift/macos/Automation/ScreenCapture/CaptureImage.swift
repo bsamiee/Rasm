@@ -17,9 +17,7 @@ extension Capture {
         public init(
             fillColor: CGColor = CGColor(srgbRed: 1, green: 0.231, blue: 0.188, alpha: 1), textColor: CGColor = CGColor(gray: 1, alpha: 1), fontSize: CGFloat = 11,
             fallbackFontName: String = "SFMono-Semibold"
-        ) {
-            (self.fillColor, self.textColor, self.fontSize, self.fallbackFontName) = (fillColor, textColor, fontSize, fallbackFontName)
-        }
+        ) { (self.fillColor, self.textColor, self.fontSize, self.fallbackFontName) = (fillColor, textColor, fontSize, fallbackFontName) }
     }
 }
 

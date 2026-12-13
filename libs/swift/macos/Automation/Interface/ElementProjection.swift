@@ -1,6 +1,6 @@
 internal import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import CasePathsCore
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
@@ -79,7 +79,9 @@ extension ApplicationSession {
         let stopped = stopping.stream()
         let process = instance.process
         let clockStart = clock.now
-        let observing = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try AXObserverSession(pid: source.process ?? process.pid) { _, _, _ in continuation.yield() } }
+        let observing = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in
+            try AXObserverSession(pid: source.process ?? process.pid) { _, _, _ in continuation.yield() }
+        }
         defer {
             continuation.finish()
             observing.invalidate()

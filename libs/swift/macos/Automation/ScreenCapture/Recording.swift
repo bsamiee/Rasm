@@ -366,9 +366,8 @@ extension ApplicationSession {
                                 }
                             return SCRecordingOutput(configuration: file, delegate: output)
                         }
-                        return try await SCStream(filter: filter, configuration: configuration, delegate: output).capturing(
-                            output, recording: recorder, within: policy.recordingTimeout, label: label
-                        ) { opening async throws(AutomationError) -> Selection in
+                        return try await SCStream(filter: filter, configuration: configuration, delegate: output).capturing(output, recording: recorder, within: policy.recordingTimeout, label: label)
+                        { opening async throws(AutomationError) -> Selection in
                             try await Task.race(
                                 { () async throws(AutomationError) -> Selection in
                                     try AutomationError.checkCancellation()

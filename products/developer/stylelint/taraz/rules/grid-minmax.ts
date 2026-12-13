@@ -50,15 +50,12 @@ const inspectCall = Match.fn((track: FunctionNode, _result: PostcssResult, _repe
 );
 
 const autoMinimum = (track: ComponentValue | undefined, minimum: readonly ComponentValue[], result: PostcssResult): readonly Track[] => {
-    const [floor] = minimum;
-    const resolved = floor !== undefined && isFunctionNode(floor) && Value.isMath(floor) ? Value.significant(Value.parse(calc(floor.toString()))) : minimum;
+    const floor = minimum.length === 1 ? minimum[0] : undefined;
+    const resolved = isFunctionNode(floor) && Value.isMath(floor) ? Value.significant(Value.parse(calc(floor.toString()))) : minimum;
     const [length] = resolved;
-    const isLength = resolved.length === 1 && length !== undefined && isTokenNode(length) && isTokenDimension(length.value) && length.value[4].value > 0 && Value.matches(result, 'length', resolved);
-    return minimum.length === 1 && floor !== undefined
-        ? isLength
-            ? [{ message: 'rejectedAutoRepeat', track: track ?? floor, floor }]
-            : isFunctionNode(floor) ? alternatives(floor).flatMap((branch) => autoMinimum(undefined, Value.significant(branch), result)) : []
-        : [];
+    const fixed = floor !== undefined && resolved.length === 1 && isTokenNode(length) && isTokenDimension(length.value) && length.value[4].value > 0 && Value.matches(result, 'length', resolved);
+    const branches = isFunctionNode(floor) ? alternatives(floor) : [];
+    return fixed ? [{ message: 'rejectedAutoRepeat', track: track ?? floor, floor }] : branches.flatMap((branch) => autoMinimum(undefined, Value.significant(branch), result));
 };
 
 const inspect = Match.fn((track: ComponentValue, _result: PostcssResult, autoRepeat: boolean) => ({ track, autoRepeat })).pipe(

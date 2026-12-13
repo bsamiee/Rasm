@@ -27,15 +27,12 @@ public struct FinishingColorMatch: Sendable {
         try RenderingError.require((2...128).contains(size), .parameters)
         let side = Int(size)
         let allocator = ComputeEffectSession(device: graph.commandQueue.device)
-        let tables = try (0..<2).map { index throws(RenderingError) in
-            try allocator.makeTexture(width: side, height: side * side, pixelFormat: .rgba32Float, label: "Finishing.ColorMatch.\(index)")
-        }
+        let tables = try (0..<2).map { index throws(RenderingError) in try allocator.makeTexture(width: side, height: side * side, pixelFormat: .rgba32Float, label: "Finishing.ColorMatch.\(index)") }
         try FinishingPass.validate(output: tables[0], source: [source, reference], in: graph, matchingSize: false)
         let bins = configuration.histogramBins
         let curve = try allocator.makeTexture(width: bins, height: 1, pixelFormat: .r32Float, label: "Finishing.MatchQuantile")
         let histogram = try allocator.makeBuffer(length: 2 * bins * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Finishing.MatchHistogram")
-        let sampleSize = SIMD2<UInt32>(
-            UInt32(min(configuration.maxSampleExtent, max(source.width, reference.width))), UInt32(min(configuration.maxSampleExtent, max(source.height, reference.height))))
+        let sampleSize = SIMD2<UInt32>(UInt32(min(configuration.maxSampleExtent, max(source.width, reference.width))), UInt32(min(configuration.maxSampleExtent, max(source.height, reference.height))))
         let samples = Pass.Grid.threads(MTLSize(width: Int(sampleSize.x), height: Int(sampleSize.y), depth: 1))
         let prepare = EffectLibrary.pass("finishing_match_identity", textures: [tables[0]])
         let distributions: [[Pass]] = (0..<Int(rounds)).map { index in
@@ -60,8 +57,7 @@ public struct FinishingColorMatch: Sendable {
         try FinishingPass.validate(output: output, source: [lattice], in: graph, matchingSize: false)
         let images = [source, protection ?? source]
         try FinishingPass.validate(output: output, source: images, in: graph)
-        let pass = EffectLibrary.pass(
-            "finishing_match_apply", textures: [output, source, lattice, images[1]], buffers: [.value(SIMD4(simd_clamp(strength, 0, 1), protection == nil ? 0 : 1, 0, 0))])
+        let pass = EffectLibrary.pass("finishing_match_apply", textures: [output, source, lattice, images[1]], buffers: [.value(SIMD4(simd_clamp(strength, 0, 1), protection == nil ? 0 : 1, 0, 0))])
         try EffectLibrary.encode([pass], into: &graph)
     }
 }
@@ -101,13 +97,14 @@ public struct FinishingStipple: Equatable, Sendable {
         }
         let cells = try session.makeBuffer(length: pixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Finishing.StippleIndex")
         let sums = try session.makeBuffer(length: dotCount * 6 * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Finishing.StippleSums")
-        let labels = try (0..<2).map { index throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.StippleVoronoi.\(index)")
-        }
+        let labels = try (0..<2).map { index throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.StippleVoronoi.\(index)") }
         let columns = min(width, max((dotCount + height - 1) / height, Int((Double(dotCount) * Double(width) / Double(height)).squareRoot().rounded(.up))))
         let rows = (dotCount + columns - 1) / columns
         let parameters = Pass.Argument.array([SIMD4(UInt32(width), UInt32(height), 0, seed), SIMD4(UInt32(columns), UInt32(rows), 0, 0)])
         let maximumRadius = Float(max(width, height))
-        let style = Pass.Argument.array([SIMD4(min(radius.lowerBound, maximumRadius), min(radius.upperBound, maximumRadius), 0, 0), FinishingPass.premultiplied(ink, context), FinishingPass.premultiplied(paper, context)])
+        let style = Pass.Argument.array([
+            SIMD4(min(radius.lowerBound, maximumRadius), min(radius.upperBound, maximumRadius), 0, 0), FinishingPass.premultiplied(ink, context), FinishingPass.premultiplied(paper, context)
+        ])
         let dotGrid = Pass.Grid.threads(MTLSize(width: dotCount, height: 1, depth: 1))
         let initialize = EffectLibrary.pass("finishing_stipple_initialize", buffers: [.buffer(allocation.positions), .buffer(allocation.marker), parameters], grid: dotGrid)
         let scatter: [Pass] = [
@@ -117,9 +114,7 @@ public struct FinishingStipple: Equatable, Sendable {
         ]
         let exponent = Int.bitWidth - (max(width, height) - 1).leadingZeroBitCount
         let strides = (0..<exponent).reversed().map { Int32(1) << $0 } + (exponent > 0 ? [1] : [])
-        let neighbors = strides.enumerated().map { index, stride in
-            EffectLibrary.pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(stride)])
-        }
+        let neighbors = strides.enumerated().map { index, stride in EffectLibrary.pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(stride)]) }
         let field = labels[neighbors.count % 2]
         let gather: [Pass] = [
             EffectLibrary.pass("finishing_stipple_clear_sums", buffers: [.buffer(sums)], grid: .threads(MTLSize(width: dotCount * 6, height: 1, depth: 1))),

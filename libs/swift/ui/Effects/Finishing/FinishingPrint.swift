@@ -18,7 +18,9 @@ extension FinishingPass {
         let allocator = ComputeEffectSession(device: output.device)
         let dog = try allocator.makeTexture(width: output.width, height: output.height, pixelFormat: .rgba32Float, label: "Finishing.ContourResponse")
         let (tensor, tensorStages) = try structureTensor(source: source, coherence: coherence, configuration: configuration)
-        let settings = Pass.Argument.array([SIMD4(width, threshold, configuration.contourSharpnessScale / sharpness, simd_clamp(coherence, 0, 1)), premultiplied(ink, context), premultiplied(paper, context)])
+        let settings = Pass.Argument.array([
+            SIMD4(width, threshold, configuration.contourSharpnessScale / sharpness, simd_clamp(coherence, 0, 1)), premultiplied(ink, context), premultiplied(paper, context)
+        ])
         let draw = [
             EffectLibrary.pass("finishing_ink_dog", textures: [dog, source, tensor], buffers: [settings]),
             EffectLibrary.pass("finishing_ink_contours", textures: [output, source, dog], buffers: [settings])

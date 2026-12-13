@@ -171,8 +171,7 @@ public struct GlyphAtlas: Sendable {
 
     public static func build(_ outlines: [GlyphOutline], tile: SIMD2<UInt16>, columns: UInt16, distanceRange: Float, on device: any MTLDevice) throws(RenderingError) -> (atlas: Self, pass: Pass) {
         let pad = ceil(distanceRange) + 1
-        try RenderingError.require(
-            !outlines.isEmpty && columns > 0 && distanceRange.isFinite && distanceRange > 0 && Float(min(tile.x, tile.y)) > 2 * pad, .parameters)
+        try RenderingError.require(!outlines.isEmpty && columns > 0 && distanceRange.isFinite && distanceRange > 0 && Float(min(tile.x, tile.y)) > 2 * pad, .parameters)
         let wide = min(Int(columns), outlines.count)
         let high = (outlines.count - 1) / wide + 1
         try RenderingError.require(high <= Int(Int32.max) / Int(tile.y), .capacity(high, limit: Int(Int32.max) / Int(tile.y)))
@@ -414,7 +413,7 @@ public enum GlyphVisualization: Sendable {
                 let font = unsafe CFDictionaryGetValue(CTRunGetAttributes(run), key).map { unsafe Unmanaged<CTFont>.fromOpaque($0).takeUnretainedValue() }
                 let outlineFont = font.flatMap { CTFontGetSymbolicTraits($0).contains(.traitColorGlyphs) ? nil : $0 }
                 let range = CFRange(location: 0, length: count)
-                var glyphs = Array<CGGlyph>(repeating: 0, count: count)
+                var glyphs = [CGGlyph](repeating: 0, count: count)
                 var positions = Array(repeating: CGPoint.zero, count: count)
                 var indices = Array(repeating: kCFNotFound, count: count)
                 unsafe CTRunGetGlyphs(run, range, &glyphs)
@@ -543,8 +542,7 @@ public enum GlyphVisualization: Sendable {
             let bitmap = entry.0.bitmap
             return DrawInstance(extent: extent, transform: entry.0.transform, bitmapBounds: bitmap?.bounds ?? .zero, bitmap: SIMD4(UInt32(offset), bitmap?.size.x ?? 0, bitmap?.size.y ?? 0, 0))
         }
-        try RenderingError.require(
-            extents.allSatisfy { extent in extent.indices.allSatisfy { extent[$0].isFinite } && extent.z > 0 && extent.w > 0 }, .parameters)
+        try RenderingError.require(extents.allSatisfy { extent in extent.indices.allSatisfy { extent[$0].isFinite } && extent.z > 0 && extent.w > 0 }, .parameters)
         let indices = zip(zip(active, extents), packed.spans).flatMap { instance, span -> [[UInt32]] in
             let (entry, extent) = instance
             let curves = entry.0.outline?.renderCurves ?? []

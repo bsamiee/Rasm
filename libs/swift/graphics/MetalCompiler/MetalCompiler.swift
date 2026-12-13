@@ -178,8 +178,7 @@ private struct Library: Codable, Equatable, Sendable {
         let objects = try await sources.concurrentMap { source async throws(CompilerError) -> (object: Library.Object?, diagnostics: String) in
             switch reusable[source] {
             case let object?
-            where unchanged.contains(source) && changed.isDisjoint(with: object.headers) && FileManager.default.fileExists(atPath: file(object.id, in: cache).path(percentEncoded: false)):
-                (object, "")
+            where unchanged.contains(source) && changed.isDisjoint(with: object.headers) && FileManager.default.fileExists(atPath: file(object.id, in: cache).path(percentEncoded: false)): (object, "")
             default:
                 try await { () async throws(CompilerError) in
                     let id = UUID()
@@ -201,8 +200,8 @@ private struct Library: Codable, Equatable, Sendable {
     }
 
     private func finalize(
-        manager: FileManager, manifest: URL, pending: URL, previous: Library?, declared: Set<String>, inputs: [String: Data], driver: Data, invocation: [String],
-        reusable: [String: Library.Object], compiled: [Library.Object]
+        manager: FileManager, manifest: URL, pending: URL, previous: Library?, declared: Set<String>, inputs: [String: Data], driver: Data, invocation: [String], reusable: [String: Library.Object],
+        compiled: [Library.Object]
     ) async throws(CompilerError) -> Bool {
         let members = Dictionary(uniqueKeysWithValues: zip(sources, compiled))
         let dependenciesToHash = Set(compiled.flatMap(\.headers)).union(declared)
@@ -211,8 +210,7 @@ private struct Library: Codable, Equatable, Sendable {
         let signature: Data? =
             switch previous {
             case let state? where members == state.objects && existingOutput == state.output: state.output
-            default:
-                try await linkLibrary(manager: manager, pending: pending, reusable: reusable, compiled: compiled)
+            default: try await linkLibrary(manager: manager, pending: pending, reusable: reusable, compiled: compiled)
             }
         return switch signature {
         case nil: false

@@ -23,8 +23,7 @@ public struct SeriesSamples: Sendable {
     }
 
     fileprivate func reduce(_ range: Range<Int>, columns: Int, block: Int = 0) throws(RenderingError) -> (pass: Pass, output: any MTLBuffer) {
-        try RenderingError.require(
-            !range.isEmpty && range.lowerBound >= 0 && range.upperBound <= count && columns > 0 && columns <= Int(UInt32.max) / 2, .parameters)
+        try RenderingError.require(!range.isEmpty && range.lowerBound >= 0 && range.upperBound <= count && columns > 0 && columns <= Int(UInt32.max) / 2, .parameters)
         let output = try VisualizationStorage.buffer(on: buffer.device, length: 2 * columns * MemoryLayout<SIMD4<Float>>.stride, label: "SeriesColumns")
         return (
             Pass(
@@ -165,7 +164,8 @@ public enum ChartVisualization: Sendable {
         let reduced = try samples.reduce(requested, columns: count)
         let uniforms = [SIMD4(extent.x, extent.y, bounds.x, bounds.y), SIMD4(width * 0.5, baseline, VisualizationStorage.unit(fillOpacity), 0), color]
         let draw = Pass(
-            vertex: "chart_fullscreen", fragment: "series_line", into: target, vertexCount: 4, primitive: .triangleStrip, blend: .premultipliedAlpha, load: load, library: .bundle(EffectLibrary.bundle),
+            vertex: "chart_fullscreen", fragment: "series_line", into: target, vertexCount: 4, primitive: .triangleStrip, blend: .premultipliedAlpha, load: load,
+            library: .bundle(EffectLibrary.bundle),
             [
                 "columns": .buffer(reduced.output), "config": .buffer(try VisualizationStorage.shared(uniforms, on: target.device, label: "SeriesStyle")),
                 "ramp": .buffer(try VisualizationStorage.shared(fill.stops, on: target.device, label: "SeriesRamp")), "counts": .value(SIMD2(UInt32(count), fill.count))

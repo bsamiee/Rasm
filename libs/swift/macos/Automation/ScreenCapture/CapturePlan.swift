@@ -92,8 +92,7 @@ extension ApplicationSession {
         let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
         let targets: [Result<(row: InstanceState.Window?, crop: CGRect?), AutomationError>] =
             switch source {
-            case .windows(let numbers):
-                numbers.map { number in rows[number].map { row in .success((row: row, crop: nil)) } ?? .failure(AutomationError(.absent)) }
+            case .windows(let numbers): numbers.map { number in rows[number].map { row in .success((row: row, crop: nil)) } ?? .failure(AutomationError(.absent)) }
             case .element(let ref) where ref < 0: [.failure(stale(ref))]
             case .element(let ref):
                 [

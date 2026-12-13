@@ -38,8 +38,8 @@ public struct FlowTrails: Sendable {
         let particles = try VisualizationStorage.buffer(on: device, length: count * stride, label: "FlowParticles")
         let updating = try VisualizationStorage.buffer(on: device, length: count * stride, label: "FlowParticles")
         let spawn = Pass(
-            "flow_trails_seed", ["particles": .buffer(particles), "seed": .value(seed), "lifetime": .value(SIMD2(lifetime.lowerBound, lifetime.upperBound))],
-            library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(count)))
+            "flow_trails_seed", ["particles": .buffer(particles), "seed": .value(seed), "lifetime": .value(SIMD2(lifetime.lowerBound, lifetime.upperBound))], library: .bundle(EffectLibrary.bundle),
+            grid: .threads(VisualizationStorage.grid(count)))
         let clear = Pass(
             "flow_trails_fade", ["output": .texture(first), "previous": .texture(second), "retention": .value(Float(0))], library: .bundle(EffectLibrary.bundle),
             grid: .threads(VisualizationStorage.grid(first)))
@@ -52,8 +52,8 @@ public struct FlowTrails: Sendable {
         try VisualizationStorage.check(writing, reading: [velocity, texture])
         try RenderingError.require(!StorageIdentity.overlaps(velocity, texture), .disjointStorage)
         try RenderingError.require(
-            deltaTime.isFinite && deltaTime >= 0 && speed.isFinite && speed >= 0 && (deltaTime * speed).isFinite && persistence.isFinite
-                && persistence >= 0 && radius.isFinite && radius > 0 && colorReferenceStep.isFinite && colorReferenceStep > 0, .parameters)
+            deltaTime.isFinite && deltaTime >= 0 && speed.isFinite && speed >= 0 && (deltaTime * speed).isFinite && persistence.isFinite && persistence >= 0 && radius.isFinite && radius > 0
+                && colorReferenceStep.isFinite && colorReferenceStep > 0, .parameters)
         let tick = frame &+ 1
         let step = Pass(
             "flow_trails_step",
