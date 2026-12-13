@@ -2,7 +2,7 @@ import { OpenTuiHost } from '@effect/ui-opentui';
 import { type CliRenderer, CliRenderEvents, type CliRendererConfig, createCliRenderer } from '@opentui/core';
 import { registerBaseLayoutFallback } from '@opentui/keymap/addons/opentui';
 import { createDefaultOpenTuiKeymap } from '@opentui/keymap/opentui';
-import { Deferred, Effect, Exit, Layer } from 'effect';
+import { Deferred, Effect, Exit, Layer, Struct } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { AtomRegistry } from 'effect/reactivity';
 import { type Component, Renderer, type Router, RouterStack, type View } from 'effect/ui';
@@ -74,10 +74,7 @@ const TuiHost = {
         { theme, actions, renderer: { renderables, clipboard, ...config } = {}, ...mount }: RunOptions<V, RF, Events> = {},
     ) =>
         Effect.gen(function* () {
-            const { canPrompt } = yield* TerminalCapabilities.TerminalCapabilities;
-            if (!canPrompt) {
-                return yield* TuiError.of({ _tag: 'NotInteractive' }, 'terminal');
-            }
+            yield* TerminalCapabilities.TerminalCapabilities.pipe(Effect.filterOrFail(Struct.get('canPrompt'), () => TuiError.of({ _tag: 'NotInteractive' }, 'terminal')));
             const { renderer, closed } = yield* TuiHost.open(config);
             yield* Effect.annotateCurrentSpan({ 'tui.terminal': renderer.capabilities?.terminal.name, 'tui.multiplexer': renderer.capabilities?.multiplexer });
             const context = yield* Layer.build(TuiHost.layer(renderer, Theme.detect(renderer, theme), { renderables, clipboard, actions }));

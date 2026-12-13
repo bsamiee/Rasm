@@ -212,10 +212,8 @@ class Overlay extends Context.Service<
                                 };
                                 yield* Effect.acquireRelease(
                                     Effect.sync(() => {
-                                        const opener = Option.fromNullishOr(Kind.guards.Modal(kind) ? focused() : null);
-                                        if (Option.isSome(opener)) {
-                                            host.blur(opener.value);
-                                        }
+                                        const opener = Option.liftPredicate(kind, Kind.guards.Modal).pipe(Option.flatMapNullishOr(focused));
+                                        Option.toArray(opener).forEach((held) => host.blur(held));
                                         restack((stack) =>
                                             pipe(
                                                 Array.findFirstIndex(stack, (held) => Kind.guards.Notification(held.kind)),
@@ -229,9 +227,9 @@ class Overlay extends Context.Service<
                                     (opener) =>
                                         Effect.sync(() => {
                                             restack(Array.filter((held) => held.id !== id));
-                                            if (Option.isSome(opener) && !opener.value.isDestroyed) {
-                                                host.focus(opener.value);
-                                            }
+                                            Option.toArray(opener)
+                                                .filter((held) => !held.isDestroyed)
+                                                .forEach((held) => host.focus(held));
                                         }),
                                 );
                                 return yield* Deferred.await(done).pipe(Effect.flatMap(Schema.decodeUnknownEffect(result)), Effect.orDie);
@@ -288,16 +286,15 @@ class Overlay extends Context.Service<
                                 Option.flatMap((layer) => depth(layer).pipe(Option.zipWith(depth(node), (at, own) => at < own))),
                                 Option.getOrElse(() => true),
                             );
-                        const reclaim = (target: Renderable | null, previous: Renderable | null) => {
-                            if (target === null || !keymap.live(Option.some(id)) || !beneath(target)) {
-                                return;
-                            }
-                            if (previous === null || previous.isDestroyed || beneath(previous)) {
-                                target.blur();
-                                return;
-                            }
-                            previous.focus();
-                        };
+                        const reclaim = (target: Renderable | null, previous: Renderable | null) =>
+                            Array.fromNullishOr(target)
+                                .filter((held) => keymap.live(Option.some(id)) && beneath(held))
+                                .forEach((held) =>
+                                    Option.fromNullishOr(previous).pipe(
+                                        Option.filter((prior) => !prior.isDestroyed && !beneath(prior)),
+                                        Option.match({ onNone: () => held.blur(), onSome: (prior) => prior.focus() }),
+                                    ),
+                                );
                         node.ctx.on(CliRenderEvents.FOCUSED_RENDERABLE, reclaim);
                         reclaim(node.ctx.currentFocusedRenderable, null);
                         return reclaim;
