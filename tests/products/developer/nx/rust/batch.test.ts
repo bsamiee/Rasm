@@ -63,7 +63,13 @@ describe('cargo batch', () => {
     });
 
     test('compiles a crate reading the hash of its module files once over a batch of its dependent and a batch of both', async ({ workspace }) => {
-        const graph = await workspace.write({ ...crates, 'crates/two/src/lib.rs': 'pub const MODULES: Option<&str> = option_env!("MODULE_FILES_two");\n\npub fn two() -> u32 {\n    2\n}\n' }).graph(rust, { moduleFilesEnvPrefix: 'MODULE_FILES_' });
+        const graph = await workspace
+            .write({
+                ...crates,
+                'Cargo.toml': `${crates['Cargo.toml']}\n[workspace.metadata.dylint]\nlibraries = [{ path = "lints" }]\n`,
+                'crates/two/src/lib.rs': 'pub const MODULES: Option<&str> = option_env!("RASM_MODULE_FILES_two");\n\npub fn two() -> u32 {\n    2\n}\n',
+            })
+            .graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const compiled = () => globSync('target/debug/**/libtwo-*.rlib', { cwd: workspace.root }).map((file) => statSync(join(workspace.root, file)).mtimeMs);
         await workspace.batch(runCargo, { graph, projects: ['app'], target: 'build' });

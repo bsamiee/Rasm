@@ -97,6 +97,11 @@
             "type": "string",
             "description": "Environment variable prefix under which each project receives a SHA-256 digest of its sorted .rs files"
         },
+        "warnings": {
+            "type": "string",
+            "enum": ["warn", "allow", "deny"],
+            "description": "Cargo build.warnings policy in effect, where deny fails each crate a lint warning names"
+        },
         "outputs": {
             "type": "array",
             "description": "Paths declared as task outputs via {options.outputs.<n>}",

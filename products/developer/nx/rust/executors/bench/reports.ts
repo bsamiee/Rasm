@@ -15,7 +15,7 @@ const CriterionSample = Schema.fromJsonString(
 );
 const CriterionId = Schema.fromJsonString(Schema.Struct({ full_id: Schema.NonEmptyString }));
 const NativeMetrics: Record.ReadonlyRecord<
-    'alloc' | 'counters',
+    'alloc' | 'heap' | 'counters',
     Record.ReadonlyRecord<
         string,
         {
@@ -33,6 +33,12 @@ const NativeMetrics: Record.ReadonlyRecord<
         curr_bytes: { schema: Samples, budget: 'zero-tolerance', unit: 'bytes' },
         realloc_count: { schema: Schema.optionalKey(Samples), budget: 'ceiling' },
         live_bytes: { schema: Schema.optionalKey(Samples), budget: 'zero-tolerance', unit: 'bytes' },
+    },
+    heap: {
+        alloc_count: { schema: Samples, budget: 'ceiling' },
+        alloc_bytes: { schema: Samples, budget: 'ceiling', unit: 'bytes' },
+        peak_bytes: { schema: Samples, budget: 'ceiling', unit: 'bytes' },
+        curr_bytes: { schema: Samples, budget: 'zero-tolerance', unit: 'bytes' },
     },
     counters: {
         instructions: { schema: Samples, budget: 'instructions' },

@@ -28,7 +28,7 @@
                         },
                         "profile": {
                             "type": "string",
-                            "enum": ["timing", "alloc", "counters", "paired"]
+                            "enum": ["timing", "alloc", "heap", "counters", "paired"]
                         }
                     },
                     "required": ["name", "profile"],
@@ -45,7 +45,7 @@
                     },
                     "profile": {
                         "type": "string",
-                        "enum": ["timing", "alloc", "counters", "paired"]
+                        "enum": ["timing", "alloc", "heap", "counters", "paired"]
                     }
                 },
                 "required": ["name", "profile"],
@@ -59,7 +59,7 @@
         },
         "profile": {
             "type": "string",
-            "enum": ["timing", "alloc", "counters", "paired", "paired-baseline", "smoke"]
+            "enum": ["timing", "alloc", "heap", "counters", "paired", "paired-baseline", "smoke"]
         },
         "pairedBaseline": {
             "type": "string",
@@ -127,5 +127,5 @@
     },
     "required": ["cwd", "package", "targets", "outputDir"],
     "additionalProperties": true,
-    "description": "Runs isolated Criterion, allocation, counter, and Tango benchmarks with statistical regression gating"
+    "description": "Runs isolated Criterion, allocation, heap, counter, and Tango benchmarks with statistical regression gating"
 }

@@ -21,20 +21,21 @@ const crates = {
 
 describe('check', () => {
     test.for([
-        { case: 'crate holding only binary', project: 'app', files: {}, passed: true },
-        { case: 'library beside example target that cannot compile', project: 'kit', files: { 'crates/kit/examples/fixture.rs': 'compile_error!("a lint fixture");\n' }, passed: true },
-        { case: 'unwind-only library, no abort profile', project: 'kit', files: { 'crates/kit/src/lib.rs': '#[cfg(panic = "abort")]\ncompile_error!("unwinding required");\n\npub fn one() -> u32 {\n    1\n}\n' }, passed: true },
+        { case: 'crate holding only binary', project: 'app', files: {}, configuration: undefined, passed: true },
+        { case: 'library beside example target that cannot compile', project: 'kit', files: { 'crates/kit/examples/fixture.rs': 'compile_error!("a lint fixture");\n' }, configuration: undefined, passed: true },
+        { case: 'unwind-only library, no abort profile', project: 'kit', files: { 'crates/kit/src/lib.rs': '#[cfg(panic = "abort")]\ncompile_error!("unwinding required");\n\npub fn one() -> u32 {\n    1\n}\n' }, configuration: undefined, passed: true },
         {
-            case: 'unwind-only library in binary closure, abort profile',
+            case: 'unwind-only library in installable binary closure, abort profile configuration',
             project: 'kit',
             files: { 'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n\n[profile.release-abort]\ninherits = "release"\npanic = "abort"\n', 'crates/kit/src/lib.rs': '#[cfg(panic = "abort")]\ncompile_error!("unwinding required");\n\npub fn one() -> u32 {\n    1\n}\n' },
+            configuration: 'release-abort',
             passed: false,
         },
-    ])('reports ($passed) $case', async ({ project, files, passed }, { workspace }) => {
+    ])('reports ($passed) $case', async ({ project, files, configuration, passed }, { workspace }) => {
         const graph = await workspace.write({ ...crates, ...files }).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const { success } = await workspace.execute(runCargo, { graph, project, target: 'check' });
+        const { success } = await workspace.execute(runCargo, { graph, project, target: 'check', configuration });
 
         expect(success).toBe(passed);
     });

@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, findAllProjectNodeDependencies } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
-import { Array, Cause, Clock, Console, Effect, Equal, Match, Option, Order, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Clock, Console, Effect, Equal, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -12,10 +12,11 @@ import { ChildProcess, CommandLine } from 'effect/process';
 const decodeMessage = Schema.decodeOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
 
 const classifyEvent = Match.type<unknown>().pipe(
-    Match.when(Schema.is(Schema.Struct({ reason: Schema.Literal('compiler-message'), manifest_path: Schema.String, message: Schema.Struct({ level: Schema.String, rendered: Schema.NullOr(Schema.String) }) })), ({ manifest_path, message: { level, rendered } }) => ({
+    Match.when(Schema.is(Schema.Struct({ reason: Schema.Literal('compiler-message'), manifest_path: Schema.String, message: Schema.Struct({ level: Schema.String, code: Schema.optionalKey(Schema.NullOr(Schema.Unknown)), rendered: Schema.NullOr(Schema.String) }) })), ({ manifest_path, message: { level, code, rendered } }) => ({
         owner: dirname(manifest_path),
         failed: level.startsWith('error'),
         compileFailed: level.startsWith('error'),
+        linted: level === 'warning' && Predicate.isNotNullish(code),
         said: Array.fromNullishOr(rendered),
     })),
     Match.when(Schema.is(Schema.Struct({ reason: Schema.Literal('compiler-artifact'), manifest_path: Schema.String, target: Schema.Struct({ kind: Schema.Array(Schema.String) }) })), ({ manifest_path, target: { kind } }) => ({
@@ -56,6 +57,7 @@ const runCargo = executor.batch(
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         batchGroup: Schema.optionalKey(Schema.String).annotate({ description: 'Batched tasks with different group keys run in separate Cargo processes, preventing unintended feature unification' }),
         moduleFilesEnvPrefix: Schema.optionalKey(Schema.String).annotate({ description: 'Environment variable prefix under which each project receives a SHA-256 digest of its sorted .rs files' }),
+        warnings: Schema.optionalKey(Schema.Literals(['warn', 'allow', 'deny'])).annotate({ description: 'Cargo build.warnings policy in effect, where deny fails each crate a lint warning names' }),
         outputs: executor.outputs,
     }).annotate({
         description: 'Runs Cargo commands, batching tasks with matching invocations into one process and attributing compiler and nextest events per crate',
@@ -103,7 +105,7 @@ const runCargo = executor.batch(
                             Effect.zip(handle.exitCode, { concurrent: true }),
                         );
                         const ended = clock.currentTimeMillisUnsafe();
-                        const events = lines.map(({ at, message }) => ({ at, owner: '', failed: false, compileFailed: false, built: false, halted: false, tested: false, said: Array.empty<string>(), ...classifyEvent(message) }));
+                        const events = lines.map(({ at, message }) => ({ at, owner: '', failed: false, compileFailed: false, linted: false, built: false, halted: false, tested: false, said: Array.empty<string>(), ...classifyEvent(message) }));
                         const owned = Array.groupBy(events, ({ owner }) => folders[owner] ?? owner);
                         yield* Effect.forEach(Array.dedupe(Array.difference(Record.keys(owned), group.map(Struct.get('at'))).flatMap((folder) => (owned[folder] ?? []).flatMap(Struct.get('said')))), Console.log, { discard: true });
                         const failing = new Set(events.filter(Struct.get('compileFailed')).map(({ owner }) => folders[owner] ?? owner));
@@ -114,7 +116,7 @@ const runCargo = executor.batch(
                             const empty = code === 0 && !proven;
                             return {
                                 ...task,
-                                failed: empty || own.some(Struct.get('failed')),
+                                failed: empty || own.some(({ failed, linted }) => failed || (linted && task.warnings === 'deny')),
                                 passed: proven && (broken.size === 0 || broken.isDisjointFrom(new Set(findAllProjectNodeDependencies(task.project, projectGraph)))),
                                 said: Array.dedupe([...task.said, ...own.flatMap(Struct.get('said')), ...(empty ? [`${task.project}: no tests to run\n`] : [])]),
                                 startTime: Math.min(task.startTime, startTime),

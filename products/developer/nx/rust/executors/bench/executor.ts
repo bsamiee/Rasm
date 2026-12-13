@@ -11,8 +11,9 @@ import { Reports } from '#/executors/bench/reports';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Profile = Schema.Literals(['timing', 'alloc', 'counters', 'paired', 'paired-baseline', 'smoke']);
-const Targets = Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\\/]+$/u)), profile: Schema.Literals(['timing', 'alloc', 'counters', 'paired']) }));
+const Harness = Schema.Literals(['timing', 'alloc', 'heap', 'counters', 'paired']);
+const Profile = Schema.Literals([...Harness.literals, 'paired-baseline', 'smoke']);
+const Targets = Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\\/]+$/u)), profile: Harness }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -25,7 +26,7 @@ const bench = executor(
         profile: executor.defaulted(Profile, 'timing', 'Measurement profile'),
         pairedBaseline: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Existing baseline Tango binary built from the committed source, relative to the workspace root' }),
         ...BenchGate.options({ alpha: 0.01, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, noiseFloorNs: 1, tailRatio: 0.1 }),
-    }).annotate({ description: 'Runs isolated Criterion, allocation, counter, and Tango benchmarks with statistical regression gating' }),
+    }).annotate({ description: 'Runs isolated Criterion, allocation, heap, counter, and Tango benchmarks with statistical regression gating' }),
     function* ({ cwd, package: pkg, targets, outputDir, profile, pairedBaseline, __unparsed__: words, ...gating }, { root, project }) {
         const directory = resolve(root, cwd);
         const fs = yield* FileSystem.FileSystem;
@@ -86,7 +87,7 @@ const bench = executor(
                     ),
                     Match.orElse(() =>
                         run([...command, '--', ...words], { cwd: directory, env: { CRITERION_HOME: folder, RASM_BENCH_OUTPUT: json }, stdout: 'inherit', stderr: 'inherit' }).pipe(
-                            Effect.andThen(harness === 'alloc' || harness === 'counters' ? Reports.native(harness, json) : Reports.criterion(folder)),
+                            Effect.andThen(harness === 'timing' || harness === 'paired' ? Reports.criterion(folder) : Reports.native(harness, json)),
                             Effect.flatMap(measured),
                             Effect.asSome,
                         ),
