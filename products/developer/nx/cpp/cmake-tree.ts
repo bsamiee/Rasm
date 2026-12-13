@@ -435,7 +435,6 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                 .map(source)
                                 .filter(NxWorkspace.isContained),
                             manifest: Option.map(stated, ({ manifest, installed }) => ({ manifest: source(join(manifest, 'vcpkg.json')), configuration: join(manifest, 'vcpkg-configuration.json'), installed: source(installed) })),
-                            // CTest's show-only mode executes discovery hooks, which can launch stale binaries during graph construction
                             tested: Effect.forEach(
                                 directories.map(Struct.get('directory')),
                                 (directory) => {
@@ -529,7 +528,6 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
         ).pipe(Effect.map(Struct.get('value')));
     }
 
-    // Presets of one source tree can share a vcpkg installation. Hold the lock through the build and its consumers
     exclusive<A, E, R>(operation: Effect.Effect<A, E, R>) {
         const path = `${this.records}.lock`;
         return Effect.acquireUseRelease(
