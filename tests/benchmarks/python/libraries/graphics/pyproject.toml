@@ -6,11 +6,11 @@ version = "0.1.0"
 
 dependencies = [
     "expression",            # Results the typography operations answer in
-    "fonttools",             # Compiled font tables the plan and build oracles read
+    "fonttools",             # TrueType reads of constructed builds
     "msgspec",               # Records the plans and builds hold
     "pytest",                # Benchmark discovery, parametrization, and fixtures
-    "rasm-records",          # Fault results and content hashes
+    "rasm-records",          # Fault results and the record file the corpus is read through
     "rasm-testing[fonts]",   # Probe fonts and benchmark passes
-    "rasm-typography",       # Shaping, outlines, rules, coverage, and builds under test
+    "rasm-typography",       # Shaping, outlines, rules, requirements, and builds under test
     "uharfbuzz",             # Independent shaping oracle
 ]

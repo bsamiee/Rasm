@@ -18,7 +18,7 @@ dependencies = [
     "pytest",                    # Fixtures, markers, hooks, and in-Blender test execution
     "rasm-extension",            # Extension identity and scoped registration lifecycle
     "rasm-records",              # Fault and Outcome types
-    "rasm-testing[arrays,ocio]", # Common fixtures and oracles
+    "rasm-testing[arrays,bench,ocio]", # Common fixtures and oracles, and the counters the bootstrap reads in measured modes
 ]
 
 [project.scripts]

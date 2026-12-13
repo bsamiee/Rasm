@@ -1389,7 +1389,7 @@ dependencies = [
     { name = "pytest" },
     { name = "rasm-extension" },
     { name = "rasm-records" },
-    { name = "rasm-testing", extra = ["arrays", "ocio"] },
+    { name = "rasm-testing", extra = ["arrays", "bench", "ocio"] },
 ]
 
 [package.metadata]
@@ -1402,7 +1402,7 @@ requires-dist = [
     { name = "pytest" },
     { name = "rasm-extension" },
     { name = "rasm-records" },
-    { name = "rasm-testing", extras = ["arrays", "ocio"] },
+    { name = "rasm-testing", extras = ["arrays", "bench", "ocio"] },
 ]
 
 [[package]]
