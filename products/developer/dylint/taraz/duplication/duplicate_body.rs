@@ -7,7 +7,7 @@ use clippy_utils::visitors::{for_each_expr, is_const_evaluatable};
 use clippy_utils::{SpanlessHash, peel_blocks, peel_hir_expr_refs};
 use itertools::Itertools as _;
 use rustc_attr_ir::lang_items::LangItem;
-use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexMap, FxIndexSet};
+use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexSet};
 use rustc_errors::listify;
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::LocalDefId;
@@ -21,7 +21,7 @@ use rustc_trait_selection::regions::test_region_obligations;
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 use rustc_type_ir::Upcast as _;
 
-use super::{Bodies, owner, substitute_types};
+use super::{Bodies, ordered_groups, owner, substitute_types};
 use crate::{constructed, derived_impl, emit, expanded_externally, impl_owner, is_error, item_path, literal_or_const, parameter};
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -58,16 +58,14 @@ fn substantive(tcx: TyCtxt<'_>, function: LocalDefId) -> bool {
     .is_some()
 }
 
-fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> bool {
+fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> Option<()> {
     fn rebased<'tcx, T>(tcx: TyCtxt<'tcx>, value: T, arguments: GenericArgs<'tcx>, owner: Ty<'tcx>) -> T
     where T: TypeFoldable<TyCtxt<'tcx>> {
         substitute_types(tcx, EarlyBinder::bind(tcx, value).instantiate(tcx, arguments).skip_normalization(), |held| (held == owner).then_some(tcx.types.self_param))
     }
 
     let module = |item: LocalDefId| tcx.parent_module_from_def_id(item);
-    let Some(declaration) = tcx.trait_item_of(function).filter(|declaration| declaration.as_local().is_none_or(|declaration| module(declaration) == module(function))) else {
-        return false;
-    };
+    let declaration = tcx.trait_item_of(function).filter(|declaration| declaration.as_local().is_none_or(|declaration| module(declaration) == module(function)))?;
     let implementation = tcx.parent(function.to_def_id());
     let implemented = tcx.parent(declaration);
     let header = tcx.impl_trait_ref(implementation).instantiate_identity().skip_normalization();
@@ -75,10 +73,7 @@ fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> bool {
     let inherited = GenericArgs::identity_for_item(tcx, implementation)
         .iter()
         .map(|argument| iter::zip(header.args, declared).find_map(|(held, target)| (held == argument).then_some(target)))
-        .collect::<Option<Vec<_>>>();
-    let Some(inherited) = inherited else {
-        return false;
-    };
+        .collect::<Option<Vec<_>>>()?;
     let arguments = declared.rebase_onto(tcx, implemented, tcx.mk_args(&inherited));
     let original_owner = header.self_ty();
     let owner = tcx.type_of(implementation).instantiate(tcx, arguments).skip_normalization();
@@ -87,7 +82,7 @@ fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> bool {
     let param_env = tcx.param_env(declaration);
     let sized = tcx.require_lang_item(LangItem::Sized, tcx.def_span(function));
     let known = tcx.liberate_late_bound_regions(declaration, tcx.fn_sig(declaration).instantiate_identity().skip_normalization()).inputs_and_output.iter().collect();
-    rebased(tcx, header, arguments, owner) == TraitRef::identity(tcx, implemented)
+    (rebased(tcx, header, arguments, owner) == TraitRef::identity(tcx, implemented)
         && test_region_obligations(tcx, function, param_env, &known, |infcx| {
             let obligations = ObligationCtxt::new(infcx);
             let required = |clause: ty::Clause<'tcx>| Obligation::new(tcx, ObligationCause::dummy(), param_env, clause);
@@ -126,7 +121,8 @@ fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> bool {
             })
             .is_none();
             (available && obligations.evaluate_obligations_error_on_ambiguity().no_errors()).ok_or(())
-        })
+        }))
+    .then_some(())
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -198,39 +194,37 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             (!foreign && !traits.is_empty()).then_some((from, traits))
         }
 
-        fn duplicated(cx: &LateContext<'_>, group: &[LocalDefId]) {
+        fn duplicated(cx: &LateContext<'_>, group: &[LocalDefId]) -> Option<()> {
             let tcx = cx.tcx;
-            let [first, rest @ ..] = group else { return };
+            let (&first, rest) = group.split_first()?;
             let deletable = |function: LocalDefId| !matches!(tcx.assoc_parent(function.to_def_id()), Some((_, DefKind::Trait | DefKind::Impl { of_trait: true })));
             let pairs = group.iter().enumerate().filter(|&(_, &function)| deletable(function)).filter_map(|(index, &duplicate)| {
                 let (_, &kept) = group.iter().enumerate().find(|&(at, &kept)| (at < index || !deletable(kept)) && owner(tcx, kept) == owner(tcx, duplicate))?;
                 Some((duplicate, kept))
             });
-            for (duplicate, kept) in pairs {
+            pairs.for_each(|(duplicate, kept)| {
                 let [duplicate_path, kept_path] = [duplicate, kept].map(|function| item_path(cx, function.to_def_id()));
                 emit(cx, DUPLICATE_BODY, tcx.local_def_id_to_hir_id(duplicate), tcx.def_span(duplicate), format!("`{duplicate_path}` repeats the body and signature of `{kept_path}`"), |diag| {
                     _ = diag.span_note(tcx.def_span(kept), format!("`{kept_path}` declared here")).help(format!("delete `{duplicate_path}` and call `{kept_path}` at each call site"))
                 });
-            }
+            });
             let forwarded = group.iter().all(|&function| match peel_hir_expr_refs(value(tcx, function)).0.kind {
                 ExprKind::Field(base, _) => parameter(tcx.hir_body_owned_by(function), base) == Some(0),
                 ExprKind::Call(callee, _) =>
                     callee.res(tcx.typeck(function)).opt_def_id().is_some_and(|called| tcx.inherent_impl_of_assoc(called).is_some() && impl_owner(tcx, called) == owner(tcx, function)),
                 _ => false,
             });
-            let Some(declaration) = tcx.trait_item_of(*first).filter(|&declaration| !forwarded && rest.iter().all(|&function| tcx.trait_item_of(function) == Some(declaration))) else {
-                return;
-            };
+            let declaration = tcx.trait_item_of(first).filter(|&declaration| !forwarded && rest.iter().all(|&function| tcx.trait_item_of(function) == Some(declaration)))?;
             let implemented = tcx.parent(declaration);
             let [method, name] = [declaration, implemented].map(|item| tcx.item_name(item));
-            let defaultable = declaration.as_local().filter(|_| !tcx.defaultness(declaration).has_value() && group.iter().all(|&function| bound_to_trait(tcx, function)));
+            let defaultable = declaration.as_local().filter(|_| !tcx.defaultness(declaration).has_value() && group.iter().all(|&function| bound_to_trait(tcx, function).is_some()));
             let adt = |function: LocalDefId| owner(tcx, function).and_then(Ty::ty_adt_def);
-            let generic = adt(*first).filter(|common| !common.is_fundamental() && rest.iter().all(|&function| adt(function) == Some(*common)));
+            let generic = adt(first).filter(|common| !common.is_fundamental() && rest.iter().all(|&function| adt(function) == Some(*common)));
             let shared = |help: String| {
                 let owners = listify(&group.iter().filter_map(|&function| owner(tcx, function)).collect::<Vec<_>>(), |held| with_forced_trimmed_paths!(format!("`{held}`")))?;
-                Some((*first, format!("`{name}` impls for {owners} have the same `{method}` body"), rest, help))
+                Some((first, format!("`{name}` impls for {owners} have the same `{method}` body"), rest, help))
             };
-            let finding = match (defaultable, generic) {
+            let (function, message, repeats, help) = match (defaultable, generic) {
                 (Some(local), _) if tcx.local_trait_impls(implemented).len() == group.len() => Some((
                     local,
                     format!("every `{name}` impl has the same `{method}` body"),
@@ -241,10 +235,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 (None, _) if implemented.is_local() => None,
                 (None, Some(common)) => shared(format!("replace the impls with one `{name}` impl generic over `{}` type arguments", tcx.def_path_str(common.did()))),
                 (None, None) => shared(format!("replace the implementing types with one type holding what they differ by as a field and one `{name}` impl")),
-            };
-            if let Some((function, message, repeats, help)) = finding {
-                report(cx, DUPLICATE_BODY, function, message, repeats, help);
-            }
+            }?;
+            report(cx, DUPLICATE_BODY, function, message, repeats, help);
+            Some(())
         }
 
         let tcx = cx.tcx;
@@ -258,19 +251,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             })
             .filter_map(|function| Some((function, bodies.callable(tcx, function)?)))
             .collect::<Vec<_>>();
-        let mut by_signature = FxIndexMap::<_, Vec<LocalDefId>>::default();
-        for (function, contract) in &functions {
-            by_signature.entry(contract).or_default().push(*function);
-        }
         let literal_difference = |left_typeck: &TypeckResults<'tcx>, left_expr: &Expr<'_>, right_typeck: &TypeckResults<'tcx>, right_expr: &Expr<'_>| {
             literal_or_const(left_typeck, left_expr)
                 && literal_or_const(right_typeck, right_expr)
                 && tcx.erase_and_anonymize_regions(left_typeck.expr_ty(left_expr)) == tcx.erase_and_anonymize_regions(right_typeck.expr_ty(right_expr))
         };
         let mut compared = FxHashMap::default();
-        let groups = by_signature
-            .into_values()
-            .map(|bucket| {
+        let groups = ordered_groups(functions.iter().map(|(function, contract)| (contract, *function)))
+            .map(|(_, bucket)| {
                 clustered(tcx, bucket, |kept, function| {
                     let differences = bodies.equal(cx, kept, function, literal_difference, |first, second| first == second)?;
                     compared.entry((kept, function)).insert_entry(differences).get().is_empty().then_some(())
@@ -278,16 +266,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
-        for (group, _) in groups.iter().flatten().filter(|(group, _)| matches!(group, [first, _, ..] if !is_const_evaluatable(tcx, tcx.typeck(*first), value(tcx, *first)))) {
-            duplicated(cx, group);
-        }
+        groups
+            .iter()
+            .flatten()
+            .filter(|(group, _)| matches!(group, [first, _, ..] if !is_const_evaluatable(tcx, tcx.typeck(*first), value(tcx, *first))))
+            .for_each(|(group, _)| _ = duplicated(cx, group));
         let distinct = groups.iter().flatten().filter_map(|(group, _)| group.first()).collect::<FxHashSet<_>>();
-        let mut by_shape = FxIndexMap::<_, Vec<LocalDefId>>::default();
-        for (function, contract) in functions.iter().filter(|(function, _)| distinct.contains(function)) {
+        let shaped = functions.iter().filter(|(function, _)| distinct.contains(function)).map(|(function, contract)| {
             let mut hasher = SpanlessHash::new(cx);
             hasher.hash_body(tcx.hir_body_owned_by(*function).id());
-            by_shape.entry((hasher.finish(), contract.attributes)).or_default().push(*function);
-        }
+            ((hasher.finish(), contract.attributes), *function)
+        });
         let names = |listed: &[LocalDefId]| listify(listed, |&function| format!("`{}`", item_path(cx, function.to_def_id())));
         let valued = groups
             .iter()
@@ -306,9 +295,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                                 .iter()
                                 .all(|&(site, _)| matches!(tcx.parent_hir_node(site), Node::Expr(Expr { kind: ExprKind::Binary(operator, ..), .. }) if operator.node.is_comparison())))
                         .then_some(None),
-                        (Some(declaration), Some(other)) =>
-                            (other == declaration && [earlier_owner, later_owner].into_iter().flatten().all(fieldless) && [earlier, later].into_iter().all(|function| bound_to_trait(tcx, function)))
-                                .then(|| Some(tcx.parent(declaration))),
+                        (Some(declaration), Some(other)) => (other == declaration
+                            && [earlier_owner, later_owner].into_iter().flatten().all(fieldless)
+                            && [earlier, later].into_iter().all(|function| bound_to_trait(tcx, function).is_some()))
+                        .then(|| Some(tcx.parent(declaration))),
                     }
                 })
             })
@@ -349,7 +339,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 });
                 Some((family, varied, help))
             });
-        let typed = by_shape.into_values().flat_map(|bucket| clustered(tcx, bucket, |earlier, later| varied_type(bodies, cx, earlier, later))).filter_map(|(family, shared)| {
+        let typed = ordered_groups(shaped).flat_map(|(_, bucket)| clustered(tcx, bucket, |earlier, later| varied_type(bodies, cx, earlier, later))).filter_map(|(family, shared)| {
             let (from, traits) = shared?;
             let every = names(&family)?;
             Some(with_forced_trimmed_paths!((
@@ -358,16 +348,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 format!("replace {every} with one function generic over `S: {}`", traits.iter().map(|bound| bound.print_only_trait_path()).format(" + "))
             )))
         });
-        for (family, varied, help) in valued.chain(typed) {
-            if let [root, members @ ..] = &family
-                && let Some(listed) = names(members)
-            {
-                let repeat = match members {
-                    [_] => "repeats",
-                    _ => "repeat",
-                };
+        valued.chain(typed).for_each(|(family, varied, help)| match family.as_slice() {
+            [root, members @ ..] if let Some(listed) = names(members) => {
+                let repeat = if matches!(members, [_]) { "repeats" } else { "repeat" };
                 report(cx, PARAMETERIZABLE_BODY, *root, format!("{listed} {repeat} the body of `{}` with {varied}", item_path(cx, root.to_def_id())), members, help);
             }
-        }
+            [] | [_, ..] => {}
+        });
     }
 }

@@ -150,7 +150,7 @@ describe('projects the Vite targets join', () => {
             viewDependsOn: targets['view']?.dependsOn,
         }).toStrictEqual({
             names: ['bundle', 'dev', 'purge', 'view'],
-            bundleDependsOn: ['codegen', '^codegen'],
+            bundleDependsOn: ['codegen', '^codegen', '^bundle'],
             viewDependsOn: ['codegen', '^codegen', 'bundle'],
         });
     });

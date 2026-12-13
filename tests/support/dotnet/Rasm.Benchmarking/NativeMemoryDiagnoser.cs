@@ -99,7 +99,7 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
 
     private static Fin<Footprint> Sample()
         => OperatingSystem.IsMacOS() ? DarwinKernel.ProcessFootprint()
-        : Try.lift(static () => File.ReadLines(Status).Aggregate((Current: (long?)null, Peak: (long?)null), static (held, line) => line.IndexOf(':') switch {
+        : Try.lift(static () => File.ReadLines(Status).Aggregate((Current: (long?)null, Peak: (long?)null), static (held, line) => line.IndexOf(':', StringComparison.Ordinal) switch {
             >= 0 and var at when line.AsSpan(0, at) is "VmRSS" => (Kibibytes(line.AsSpan(at + 1)), held.Peak),
             >= 0 and var at when line.AsSpan(0, at) is "VmHWM" => (held.Current, Kibibytes(line.AsSpan(at + 1))),
             _ => held,

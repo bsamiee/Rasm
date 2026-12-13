@@ -266,9 +266,7 @@ extension CrashReport {
         let checks: [Result<URL?, HostingError>] = entries.map { url in
             Result { () throws(HostingError) in
                 let metadata: URLResourceValues? = try HostingError.catching(at: url) { try url.ifPresent { try url.resourceValues(forKeys: keys) } }
-                return metadata.flatMap { values in
-                    values.isRegularFile == true && values.isHidden == false && (values.contentModificationDate ?? .distantPast) >= earliest ? url : nil
-                }
+                return metadata.flatMap { values in values.isRegularFile == true && values.isHidden == false && (values.contentModificationDate ?? .distantPast) >= earliest ? url : nil }
             }
         }
         return (checks.compactMap { check in check[case: \.success].flatMap(\.self) }, checks.compactMap { check in check[case: \.failure] })

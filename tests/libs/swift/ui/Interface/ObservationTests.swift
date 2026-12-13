@@ -1,6 +1,6 @@
 internal import AppKit
-internal import Testing
 internal import Interface
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -2,7 +2,7 @@ use std::{io, process};
 
 use serde::Serialize;
 
-use crate::error::Fault;
+use crate::error::{Fault, InvalidCase};
 use crate::{BenchError, Id};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -48,9 +48,9 @@ impl Counters {
         let before = self.read()?;
         operation();
         let after = self.read()?;
-        let advanced = |count: fn(&RusageInfoV6) -> u64| count(&after).checked_sub(count(&before)).ok_or_else(|| BenchError::from(Fault::CounterUnavailable { id }));
+        let advanced = |count: fn(&RusageInfoV6) -> u64| count(&after).checked_sub(count(&before)).ok_or_else(|| BenchError::from(Fault::Case { id, reason: InvalidCase::CounterUnavailable }));
         match (advanced(|info| info.instructions)?, advanced(|info| info.cycles)?) {
-            (0, _) | (_, 0) => Err(Fault::CounterUnavailable { id }.into()),
+            (0, _) | (_, 0) => Err(Fault::Case { id, reason: InvalidCase::CounterUnavailable }.into()),
             (instructions, cycles) => Ok(Counts { instructions, cycles, p_cycles: advanced(|info| info.p_cycles)?, energy_nj: advanced(|info| info.energy_nj)? }),
         }
     }

@@ -2,7 +2,7 @@ use perf_event::events::Hardware;
 use perf_event::{Builder, Counter, Group};
 use serde::Serialize;
 
-use crate::error::Fault;
+use crate::error::{Fault, InvalidCase};
 use crate::{BenchError, Id};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -39,7 +39,7 @@ impl Counters {
         let counts = self.group.read()?;
         match (counts.time_enabled(), counts.time_running(), counts[self.group.as_counter()], counts[&self.cycles]) {
             (Some(enabled), Some(running), ..) if running < enabled => Err(Fault::Multiplexed { id, running_ns: running.as_nanos(), enabled_ns: enabled.as_nanos() }.into()),
-            (.., 0, _) | (.., 0) => Err(Fault::CounterUnavailable { id }.into()),
+            (.., 0, _) | (.., 0) => Err(Fault::Case { id, reason: InvalidCase::CounterUnavailable }.into()),
             (.., instructions, cycles) => Ok(Counts { instructions, cycles, cache_misses: counts[&self.cache_misses], branch_misses: counts[&self.branch_misses] }),
         }
     }

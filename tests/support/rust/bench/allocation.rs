@@ -93,30 +93,26 @@ impl<A> CountingAlloc<A> {
 
     // --- [ACCOUNTING]
 
-    fn shard(&self) -> &Shard { &self.shards[usize::try_from(thread::current_id().as_u64().get()).unwrap_or_default() % SHARDS] }
+    fn shard(&self) -> &Shard { &self.shards[(thread::current_id().as_u64().get() % SHARDS.strict_cast::<u64>()).strict_cast::<usize>()] }
 
-    fn allocated(&self, block: *mut u8, bytes: usize) -> *mut u8 {
-        if !block.is_null() {
-            let shard = self.shard();
-            shard.alloc_count.fetch_add(1, Relaxed);
-            shard.alloc_bytes.fetch_add(bytes, Relaxed);
-            self.grew(bytes);
-        }
-        block
-    }
-
-    fn reallocated(&self, block: *mut u8, old: usize, new: usize) -> *mut u8 {
-        if !block.is_null() {
-            let shard = self.shard();
-            shard.alloc_count.fetch_add(1, Relaxed);
-            shard.alloc_bytes.fetch_add(new, Relaxed);
-            shard.realloc_count.fetch_add(1, Relaxed);
-            match new.checked_sub(old) {
-                Some(growth) => self.grew(growth),
-                None => self.shrank(old - new),
+    fn allocated(&self, block: *mut u8, bytes: usize, previous: Option<usize>) -> *mut u8 {
+        match block.is_null() {
+            true => block,
+            false => {
+                let shard = self.shard();
+                shard.alloc_count.fetch_add(1, Relaxed);
+                shard.alloc_bytes.fetch_add(bytes, Relaxed);
+                previous.into_iter().for_each(|_| {
+                    shard.realloc_count.fetch_add(1, Relaxed);
+                });
+                let old = previous.unwrap_or(0);
+                match bytes.checked_sub(old) {
+                    Some(growth) => self.grew(growth),
+                    None => self.shrank(old - bytes),
+                }
+                block
             }
         }
-        block
     }
 
     fn grew(&self, bytes: usize) { self.peak.fetch_max(self.live.fetch_add(bytes, Relaxed) + bytes, Relaxed); }
@@ -128,9 +124,9 @@ impl<A> CountingAlloc<A> {
 unsafe impl<A> GlobalAlloc for CountingAlloc<A>
 where A: GlobalAlloc
 {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 { self.allocated(unsafe { self.inner.alloc(layout) }, layout.size()) }
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 { self.allocated(unsafe { self.inner.alloc(layout) }, layout.size(), None) }
 
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 { self.allocated(unsafe { self.inner.alloc_zeroed(layout) }, layout.size()) }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 { self.allocated(unsafe { self.inner.alloc_zeroed(layout) }, layout.size(), None) }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         self.shrank(layout.size());
@@ -139,17 +135,20 @@ where A: GlobalAlloc
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         match self.reallocation {
-            Reallocation::InPlace => self.reallocated(unsafe { self.inner.realloc(ptr, layout, new_size) }, layout.size(), new_size),
+            Reallocation::InPlace => self.allocated(unsafe { self.inner.realloc(ptr, layout, new_size) }, new_size, Some(layout.size())),
             Reallocation::Moving => {
                 let block = unsafe { self.alloc(Layout::from_size_align_unchecked(new_size, layout.align())) };
-                if !block.is_null() {
-                    unsafe {
-                        ptr::copy_nonoverlapping(ptr, block, layout.size().min(new_size));
-                        self.dealloc(ptr, layout)
-                    };
-                    self.shard().realloc_count.fetch_add(1, Relaxed);
+                match block.is_null() {
+                    true => block,
+                    false => {
+                        unsafe {
+                            ptr::copy_nonoverlapping(ptr, block, layout.size().min(new_size));
+                            self.dealloc(ptr, layout)
+                        };
+                        self.shard().realloc_count.fetch_add(1, Relaxed);
+                        block
+                    }
                 }
-                block
             }
         }
     }

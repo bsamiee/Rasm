@@ -214,7 +214,7 @@ where A: Server
         router.clear_notifier();
         let listed = router.list_all();
         let previous = self.tools.swap(Some(Arc::new(router))).as_deref().map_or_default(ToolRouter::list_all);
-        _ = (previous != listed).then(|| self.notifier.send(ToolListChangedNotification::default().into()).ok());
+        drop((previous != listed).then(|| self.notifier.send(ToolListChangedNotification::default().into())));
         Ok(())
     }
 
@@ -225,7 +225,7 @@ where A: Server
     pub fn prompts(&self, router: PromptRouter<A>) {
         let listed = router.list_all();
         let previous = self.prompts.swap(Some(Arc::new(router))).as_deref().map_or_default(PromptRouter::list_all);
-        _ = (previous != listed).then(|| self.notifier.send(PromptListChangedNotification::default().into()).ok());
+        drop((previous != listed).then(|| self.notifier.send(PromptListChangedNotification::default().into())));
     }
 
     pub fn resources(&self, router: ResourceRouter<A>) -> Result<(), RouterError> {
@@ -265,7 +265,7 @@ where A: Server
                 Arc::new(router)
             })
         });
-        _ = previous.is_some_and(|held| held.map.contains_key(tool) && held.has_route(tool) != enabled).then(|| self.notifier.send(ToolListChangedNotification::default().into()).ok());
+        drop(previous.is_some_and(|held| held.map.contains_key(tool) && held.has_route(tool) != enabled).then(|| self.notifier.send(ToolListChangedNotification::default().into())));
     }
 }
 

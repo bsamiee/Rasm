@@ -473,11 +473,13 @@ TEST_CASE("Flare spectra honor unequal color ranges and midpoint samples", "[gpu
         Flare_layer settings{};
         settings.anchor.position = {0.5F, 0.75F};
         settings.frame = {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, 0.0F}}};
-        settings.spectra = {.hotspot = {.first = 0U, .count = 3U, .offset = 0.0F},
+        settings.spectra = {
+            .hotspot = {.first = 0U, .count = 3U, .offset = 0.0F},
             .starburst = {.first = 3U, .count = 1U, .offset = 0.0F},
             .bar = {.first = 4U, .count = 2U, .offset = offset},
             .ring = {.first = 6U, .count = 1U, .offset = 0.0F},
-            .ghosts = {.first = 0U, .count = 1U, .offset = 0.0F}};
+            .ghosts = {.first = 0U, .count = 1U, .offset = 0.0F},
+        };
         settings.hotspot_size = 1.0F;
         settings.hotspot_band = 1.0F;
         settings.starburst_length = 1.0F;

@@ -172,19 +172,25 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
                 let pieces = tail.into_iter().flat_map(|tail| tail.split('{')).map(|piece| piece.split_once('}').map(|(expression, literal)| (Some(expression), literal)).ok_or_else(|| refuse(piece)));
                 let Translated { pattern, literals, variables, .. } = iter::chain([Ok((None, head))], pieces).try_fold(Translated::default(), |held, token| {
                     let (expression, literal) = token?;
-                    let parsed =
-                        expression.map(|expression| expression.split_at_checked(1).and_then(|(sigil, names)| Some((Some(sigil.parse::<Operator>().ok()?), names))).unwrap_or((None, expression)));
-                    let (segment, named) = match (expression, parsed, held.closed) {
-                        (None, _, _) => Ok((String::new(), None)),
-                        (_, Some((operator @ (None | Some(Operator::Path | Operator::Label)), names)), None) if is_single(names) =>
-                            Ok((format!("{}{{{names}}}", operator.map_or("", <&str>::from)), None)),
-                        (_, Some((Some(Operator::Reserved), names)), None) if is_single(names) && literal.is_empty() => Ok((format!("{{*{names}}}"), None)),
-                        (_, Some((Some(Operator::Query), names)), None | Some(Operator::Reserved)) | (_, Some((Some(Operator::Continuation), names)), Some(Operator::Query)) if is_list(names) =>
-                            Ok((String::new(), Some(names))),
-                        (Some(expression), _, _) => Err(refuse(expression)),
+                    let parsed = expression.map(|expression| {
+                        let (operator, names) = expression.split_at_checked(1).and_then(|(sigil, names)| Some((Some(sigil.parse::<Operator>().ok()?), names))).unwrap_or((None, expression));
+                        (expression, operator, names)
+                    });
+                    let (segment, named) = match parsed {
+                        None => Ok((String::new(), None)),
+                        Some((_, operator @ (None | Some(Operator::Path | Operator::Label)), names)) if held.closed.is_none() && is_single(names) =>
+                            Ok((format!("{}{{{names}}}", operator.into_iter().map(<&str>::from).format("")), None)),
+                        Some((_, Some(Operator::Reserved), names)) if held.closed.is_none() && is_single(names) && literal.is_empty() => Ok((format!("{{*{names}}}"), None)),
+                        Some((_, Some(Operator::Query), names)) if held.closed.is_none_or(|kind| kind == Operator::Reserved) && is_list(names) => Ok((String::new(), Some(names))),
+                        Some((_, Some(Operator::Continuation), names)) if held.closed == Some(Operator::Query) && is_list(names) => Ok((String::new(), Some(names))),
+                        Some((
+                            expression,
+                            None | Some(Operator::Reserved | Operator::Fragment | Operator::Label | Operator::Path | Operator::Parameter | Operator::Query | Operator::Continuation),
+                            _,
+                        )) => Err(refuse(expression)),
                     }?;
-                    let operator = parsed.and_then(|(operator, _)| operator);
-                    let opened = matches!(operator, Some(Operator::Query | Operator::Continuation)).then_some(("", literal)).or_else(|| literal.split_once('?'));
+                    let operator = parsed.and_then(|(_, operator, _)| operator);
+                    let opened = (operator == Some(Operator::Query) || operator == Some(Operator::Continuation)).then_some(("", literal)).or_else(|| literal.split_once('?'));
                     Ok::<_, DeclarationError>(Translated {
                         pattern: [held.pattern.as_str(), &segment, &opened.map_or(literal, |(path, _)| path).replace('}', "}}")].concat(),
                         literals: iter::chain(held.literals, opened.into_iter().flat_map(|(_, pairs)| form_urlencoded::parse(pairs.as_bytes()).into_owned())).collect(),

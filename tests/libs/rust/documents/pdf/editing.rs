@@ -49,58 +49,6 @@ struct Tsa {
     certificate: Vec<u8>,
 }
 
-impl Tsa {
-    fn new() -> Result<Self, Failure> {
-        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256)?;
-        let timestamping = ObjectIdentifier::new_unchecked(vec![1, 3, 6, 1, 5, 5, 7, 3, 8].into());
-        let mut usage = rcgen::CustomExtension::from_oid_content(&[2, 5, 29, 37], der::encode(&vec![timestamping])?);
-        usage.set_criticality(true);
-        let mut parameters = rcgen::CertificateParams::new(vec!["tsa.rasm.test".to_owned()])?;
-        parameters.custom_extensions.push(usage);
-        let certificate = parameters.self_signed(&key)?.der().to_vec();
-        Ok(Self { key, certificate })
-    }
-
-    fn stamped(&self, info: &TstInfo) -> Result<ContentInfo, Failure> {
-        let certificate = der::decode::<Certificate>(&self.certificate)?;
-        let content = der::encode(info)?;
-        let digest_algorithm = AlgorithmIdentifier { algorithm: Oid::JOINT_ISO_ITU_T_COUNTRY_US_ORGANIZATION_GOV_CSOR_NIST_ALGORITHMS_HASH_SHA256.into(), parameters: None };
-        let digest = PdfSigner::new(SigningCredentials::new(self.certificate.clone(), self.key.serialize_der()), SignOptions::default()).compute_digest(&content);
-        let signed_attribute = |attribute: &Oid, value: Vec<u8>| Attribute { r#type: attribute.into(), values: SetOf::from([Any::new(value)]) };
-        let attributes = SetOf::from([
-            signed_attribute(CONTENT_TYPE, der::encode(&ObjectIdentifier::from(TST_INFO))?),
-            signed_attribute(MESSAGE_DIGEST, der::encode(&OctetString::from(digest))?),
-            der::decode::<Attribute>(&pdf_oxide::signatures::pades::build_signing_certificate_v2(&self.certificate, DigestAlgorithm::Sha256)?)?,
-        ]);
-        let signature = self.key.sign(&der::encode(&attributes)?)?;
-        let signer = SignerInfo {
-            version: Integer::from(1),
-            sid: SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
-                issuer: certificate.tbs_certificate.issuer.clone(),
-                serial_number: certificate.tbs_certificate.serial_number.clone(),
-            }),
-            digest_algorithm: digest_algorithm.clone(),
-            signed_attrs: Some(attributes),
-            signature_algorithm: certificate.signature_algorithm.clone(),
-            signature: OctetString::from(signature),
-            unsigned_attrs: None,
-        };
-        let cms = SignedData {
-            version: Integer::from(3),
-            digest_algorithms: SetOf::from([digest_algorithm]),
-            encap_content_info: EncapsulatedContentInfo { content_type: TST_INFO.into(), content: Some(OctetString::from(content.clone())) },
-            certificates: Some(SetOf::from([CertificateChoices::Certificate(Box::new(certificate))])),
-            crls: None,
-            signer_infos: SetOf::from([signer]),
-        };
-        let token = ContentInfo { content_type: CONTENT_SIGNED_DATA.into(), content: Any::new(der::encode(&cms)?) };
-        if verify_signer_detached(&der::encode(&token)?, &content)? != SignerVerify::Valid {
-            return Err(Failure::Missing(Missing::ValidTsaCmsSignature));
-        }
-        Ok(token)
-    }
-}
-
 struct MockTsa(TsaMode, Arc<Tsa>);
 
 impl Respond for MockTsa {
@@ -112,6 +60,41 @@ impl Respond for MockTsa {
         match der::decode::<TimeStampReq>(&request.body) {
             Err(_) => ResponseTemplate::new(400),
             Ok(parsed) => {
+                let signed = |info: TstInfo| -> Result<ContentInfo, Failure> {
+                    let certificate = der::decode::<Certificate>(&self.1.certificate)?;
+                    let content = der::encode(&info)?;
+                    let digest_algorithm = AlgorithmIdentifier { algorithm: Oid::JOINT_ISO_ITU_T_COUNTRY_US_ORGANIZATION_GOV_CSOR_NIST_ALGORITHMS_HASH_SHA256.into(), parameters: None };
+                    let digest = PdfSigner::new(SigningCredentials::new(self.1.certificate.clone(), self.1.key.serialize_der()), SignOptions::default()).compute_digest(&content);
+                    let signed_attribute = |attribute: &Oid, value: Vec<u8>| Attribute { r#type: attribute.into(), values: SetOf::from([Any::new(value)]) };
+                    let attributes = SetOf::from([
+                        signed_attribute(CONTENT_TYPE, der::encode(&ObjectIdentifier::from(TST_INFO))?),
+                        signed_attribute(MESSAGE_DIGEST, der::encode(&OctetString::from(digest))?),
+                        der::decode::<Attribute>(&pdf_oxide::signatures::pades::build_signing_certificate_v2(&self.1.certificate, DigestAlgorithm::Sha256)?)?,
+                    ]);
+                    let signature = self.1.key.sign(&der::encode(&attributes)?)?;
+                    let signer = SignerInfo {
+                        version: Integer::from(1),
+                        sid: SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
+                            issuer: certificate.tbs_certificate.issuer.clone(),
+                            serial_number: certificate.tbs_certificate.serial_number.clone(),
+                        }),
+                        digest_algorithm: digest_algorithm.clone(),
+                        signed_attrs: Some(attributes),
+                        signature_algorithm: certificate.signature_algorithm.clone(),
+                        signature: OctetString::from(signature),
+                        unsigned_attrs: None,
+                    };
+                    let cms = SignedData {
+                        version: Integer::from(3),
+                        digest_algorithms: SetOf::from([digest_algorithm]),
+                        encap_content_info: EncapsulatedContentInfo { content_type: TST_INFO.into(), content: Some(OctetString::from(content.clone())) },
+                        certificates: Some(SetOf::from([CertificateChoices::Certificate(Box::new(certificate))])),
+                        crls: None,
+                        signer_infos: SetOf::from([signer]),
+                    };
+                    let token = ContentInfo { content_type: CONTENT_SIGNED_DATA.into(), content: Any::new(der::encode(&cms)?) };
+                    (verify_signer_detached(&der::encode(&token)?, &content)? == SignerVerify::Valid).then_some(token).ok_or(Failure::Missing(Missing::ValidTsaCmsSignature))
+                };
                 let stamp = |imprint: MessageImprint| match "2026-06-15T12:00:00+00:00".parse::<GeneralizedTime>() {
                     Err(_) => ResponseTemplate::new(500),
                     Ok(gen_time) => {
@@ -127,7 +110,7 @@ impl Respond for MockTsa {
                             tsa: None,
                             extensions: None,
                         };
-                        match self.1.stamped(&info) {
+                        match signed(info) {
                             Ok(token) => encode(TimeStampResp { status: PkiStatusInfo { status: PkiStatus::Granted, status_string: None, fail_info: None }, time_stamp_token: Some(token) }),
                             Err(_) => ResponseTemplate::new(500),
                         }
@@ -315,35 +298,18 @@ fn sign_basic_increments_signature_fields_and_refuses_encrypted_documents() -> R
 #[tokio::test]
 async fn sign_timestamp_checks_rfc3161_imprint_and_status() -> Result<(), Failure> {
     let server = MockServer::start().await;
-    let tsa = Arc::new(Tsa::new()?);
-    Mock::given(method("POST"))
-        .and(header("Content-Type", "application/timestamp-query"))
-        .and(path("/valid"))
-        .respond_with(MockTsa(TsaMode::MatchingImprint, Arc::clone(&tsa)))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(header("Content-Type", "application/timestamp-query"))
-        .and(path("/tampered"))
-        .respond_with(MockTsa(TsaMode::TamperedImprint, Arc::clone(&tsa)))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(header("Content-Type", "application/timestamp-query"))
-        .and(path("/rejected"))
-        .respond_with(MockTsa(TsaMode::Rejected, Arc::clone(&tsa)))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(header("Content-Type", "application/timestamp-query"))
-        .and(path("/missing"))
-        .respond_with(MockTsa(TsaMode::MissingToken, Arc::clone(&tsa)))
-        .expect(1)
-        .mount(&server)
-        .await;
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256)?;
+    let timestamping = ObjectIdentifier::new_unchecked(vec![1, 3, 6, 1, 5, 5, 7, 3, 8].into());
+    let mut usage = rcgen::CustomExtension::from_oid_content(&[2, 5, 29, 37], der::encode(&vec![timestamping])?);
+    usage.set_criticality(true);
+    let mut parameters = rcgen::CertificateParams::new(vec!["tsa.rasm.test".to_owned()])?;
+    parameters.custom_extensions.push(usage);
+    let certificate = parameters.self_signed(&key)?.der().to_vec();
+    let tsa = Arc::new(Tsa { key, certificate });
+    let mounted = |endpoint, mode| {
+        Mock::given(method("POST")).and(header("Content-Type", "application/timestamp-query")).and(path(endpoint)).respond_with(MockTsa(mode, Arc::clone(&tsa))).expect(1).mount(&server)
+    };
+    tokio::join!(mounted("/valid", TsaMode::MatchingImprint), mounted("/tampered", TsaMode::TamperedImprint), mounted("/rejected", TsaMode::Rejected), mounted("/missing", TsaMode::MissingToken),);
 
     let base = server.uri();
     tokio::task::spawn_blocking(move || -> Result<(), Failure> {

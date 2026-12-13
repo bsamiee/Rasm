@@ -3,12 +3,13 @@ internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import CustomDump
-internal import Foundation
 internal import Desktop
+internal import Foundation
 internal import Keyboard
 internal import Synchronization
 internal import Tagged
 internal import Testing
+
 @testable internal import WindowControl
 @testable internal import WindowServer
 

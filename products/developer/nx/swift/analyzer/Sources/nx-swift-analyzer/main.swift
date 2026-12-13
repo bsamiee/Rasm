@@ -27,10 +27,10 @@ func report(_ containers: [FilePath]) -> Report {
 func emit(_ value: some Encodable) throws(AnalyzerError) {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
-    let data = try AnalyzerError.catching(as: { error in
-        .unencodable(.report(error as? EncodingError ?? .invalidValue(value, EncodingError.Context(codingPath: [], debugDescription: "", underlyingError: error))))
-    }) { try encoder.encode(value) }
-    _ = try AnalyzerError.catching(as: { error in .unwritable(error as? Errno ?? .ioError) }) { try FileDescriptor.standardOutput.writeAll(data) }
+    let data = try AnalyzerError.catching(
+        as: { error in .unencodable(.report(error as? EncodingError ?? .invalidValue(value, EncodingError.Context(codingPath: [], debugDescription: "", underlyingError: error)))) },
+        { try encoder.encode(value) })
+    _ = try AnalyzerError.catching(as: { error in .unwritable(error as? Errno ?? .ioError) }, { try FileDescriptor.standardOutput.writeAll(data) })
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -59,7 +59,7 @@ struct Version: ParsableCommand {
             case let data? where !data.isEmpty: try versioned(data, to: marketingVersion)
             case .some, nil: throw AnalyzerError.emptyInput
             }
-        let written = try AnalyzerError.catching(as: { error in .unencodable(.project(error as NSError)) }) { try next.jsonRepresentation() }
+        let written = try AnalyzerError.catching(as: { error in .unencodable(.project(error as NSError)) }, { try next.jsonRepresentation() })
         let project =
             switch String(validating: written, as: UTF8.self) {
             case let text?: text

@@ -72,9 +72,7 @@ fn recalculate_reports_exact_uncached_error_and_keeps_formula(#[case] formula: &
     let mut source = rust_xlsxwriter::Workbook::new();
     let sheet = source.add_worksheet();
     sheet.write_dynamic_formula(0, 0, formula)?;
-    if blocked {
-        sheet.write(1, 0, 123.0)?;
-    }
+    _ = blocked.then(|| sheet.write(1, 0, 123.0).map(|_| ())).transpose()?;
     let mut book = reader::xlsx::read_reader(Cursor::new(source.save_to_buffer()?), true)?;
     assert_eq!(recalculate(&mut book, "en", "UTC")?, vec![Uncached { sheet: 0, cell: (1, 1), kind }]);
     let cell = book.sheet(0)?.cell((1, 1)).ok_or(Failure::Missing(Missing::FormulaAnchor))?;

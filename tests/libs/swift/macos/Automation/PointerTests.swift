@@ -3,8 +3,9 @@ internal import CustomDump
 internal import Encoding
 internal import Foundation
 internal import Testing
-@testable internal import WindowServer
+
 @testable internal import Automation
+@testable internal import WindowServer
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

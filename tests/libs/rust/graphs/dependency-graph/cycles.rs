@@ -40,7 +40,7 @@ fn evaluation_refuses_every_cyclic_component_with_closed_paths(#[case] count: us
     let graph = StableDiGraph::<(), ()>::from_elements(iter::repeat_n(Element::Node { weight: () }, count).chain(edges.iter().map(|&(source, target)| Element::Edge { source, target, weight: () })));
     let paths = match evaluation(graph.clone()) {
         Err(DependencyError::Cycle { paths }) => Ok(paths),
-        _ => Err(Failure::Missing(Missing::CycleRefusal)),
+        Ok(_) | Err(DependencyError::Refused { .. }) => Err(Failure::Missing(Missing::CycleRefusal)),
     }?;
     assert_eq!(paths.len().get(), expected.len(), "one reported cycle per cyclic SCC");
     let closed = paths.into_iter().map(|cycle| cycle.left().ok_or(Failure::Missing(Missing::CyclePath))).collect::<Result<Vec<_>, _>>()?;

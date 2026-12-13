@@ -218,8 +218,7 @@ public sealed class OneSidedBoundAnalyzer() : RuleAnalyzer(Descriptors.s_oneSide
             => Stripped(operation) switch {
                 IConditionalOperation branch => Choices(Condition(branch.Condition, input, infinity), branch.WhenTrue, branch.WhenFalse)
                     .OfType<IOperation>().SelectMany(held => Assigned(held, input, infinity)),
-                ISwitchExpressionOperation dispatched => Dispatched(dispatched, Number(dispatched.Value, input, infinity), input, infinity),
-                { ConstantValue: { HasValue: true, Value: null } } or IDefaultValueOperation => [true],
+                ISwitchExpressionOperation dispatched => Dispatched(dispatched, Number(dispatched.Value, input, infinity), input, infinity), { ConstantValue: { HasValue: true, Value: null } } or IDefaultValueOperation => [true],
                 IObjectCreationOperation => [false],
                 IThrowOperation => [],
                 _ => [null],

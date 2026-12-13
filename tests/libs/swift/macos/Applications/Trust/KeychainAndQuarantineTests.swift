@@ -4,10 +4,11 @@ import Darwin
 import Encoding
 import Foundation
 import LocalAuthentication
+import Processes
 import Security
 import System
 import Testing
-import Processes
+
 @testable import Applications
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

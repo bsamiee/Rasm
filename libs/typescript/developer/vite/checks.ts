@@ -1,8 +1,6 @@
-import { findPackageJSON } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Array, Effect, FileSystem, Function, Match, Predicate, Schema, String } from 'effect';
+import { Array, Effect, FileSystem, Function, Match, Predicate, Schema, String, UndefinedOr } from 'effect';
 import { normalizePath, type Plugin, type Rolldown, searchForWorkspaceRoot } from 'vite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -12,7 +10,7 @@ const LOCAL_CODES: ReadonlySet<Rolldown.RolldownLog['code']> = new Set(['CIRCULA
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString })));
+const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString) })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,11 +20,13 @@ const checks = (): Plugin => ({
     config: ({ root, cacheDir }) => {
         const build = { rolldownOptions: { checks: { circularDependency: true, bundlerTimings: false }, experimental: { lazyBarrel: true, importAttributes: true } } };
         return cacheDir === undefined
-            ? Effect.gen(function* () {
+            ? FileSystem.FileSystem.use((fs) => {
                   const at = resolve(...Array.fromNullishOr(root));
-                  const manifest = yield* Effect.fromNullishOr(findPackageJSON(pathToFileURL(join(at, 'package.json'))));
-                  const { name } = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(manifest)).pipe(Effect.flatMap(decodeManifest));
-                  return { build, cacheDir: join(searchForWorkspaceRoot(at), '.cache', 'vite', name) };
+                  return fs.readFileString(join(at, 'package.json')).pipe(
+                      Effect.flatMap(decodeManifest),
+                      Effect.map(({ name }) => ({ build, ...UndefinedOr.map(name, (packageName) => ({ cacheDir: join(searchForWorkspaceRoot(at), '.cache', 'vite', packageName) })) })),
+                      Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ build })),
+                  );
               }).pipe(Effect.provide(layer), Effect.runPromise)
             : { build };
     },

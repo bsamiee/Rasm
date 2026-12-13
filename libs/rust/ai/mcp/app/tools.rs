@@ -17,7 +17,7 @@ use rmcp::handler::server::tool::{IntoCallToolResult as _, ToolCallContext, Tool
 use rmcp::handler::server::tool_name_validation::validate_and_warn_tool_name;
 use rmcp::model::{
     CallToolRequestMethod, CallToolRequestParams, CallToolResponse, CallToolResult, CreateTaskResult, ElicitRequest, ElicitRequestParams, ElicitationAction, ElicitationSchema, InputRequest,
-    InputRequiredResult, JsonObject,
+    InputRequiredResult, JsonObject, object,
 };
 use rmcp::service::{ElicitationSafe, RequestContext};
 use rmcp::task_manager::{TaskContext, TaskExit, TaskOptions};
@@ -72,35 +72,6 @@ struct FlatSchema {
     schema: PropertySchema,
 }
 
-impl FlatSchema {
-    fn of(name: &str, branches: &[Branch]) -> Self {
-        let every = branches.iter().collect_vec();
-        let holding = branches.iter().filter(|branch| branch.properties.contains_key(name)).collect_vec();
-        let schemas = || holding.iter().filter_map(|branch| branch.properties.get(name)).unique();
-        let valued = |key: &String, chosen: &[&Branch]| chosen.iter().filter_map(|branch| branch.constant(key)).unique().cloned().collect_vec();
-        holding.iter().map(|branch| branch.tags.get(name)).collect::<Option<Vec<_>>>().map_or_else(
-            || {
-                let scope =
-                    holding.iter().flat_map(|branch| branch.tags.keys()).unique().map(|key| (key, valued(key, &holding))).filter(|(key, held)| held.len() < valued(key, &every).len()).collect_vec();
-                let within = |branch: &&&Branch| scope.iter().all(|(key, held)| branch.constant(key).is_some_and(|value| held.contains(value)));
-                let required = (!scope.is_empty() && every.iter().filter(within).all(|branch| branch.required.contains(name))).then_some("required");
-                let stated = scope.iter().map(|(key, held)| format!("{key} {}", held.iter().format(", "))).chain(required.map(str::to_owned)).join("; ");
-                let lead = Some(stated).filter(|text| !text.is_empty());
-                let described =
-                    schemas().map(|schema| PropertySchema { description: iter::chain(lead.clone(), schema.description.clone()).reduce(|prefix, text| format!("{prefix}: {text}")), ..schema.clone() });
-                match &described.unique().collect_vec() {
-                    [only] => Self { schema: only.clone(), ..Self::default() },
-                    any_of => Self { any_of: any_of.clone(), ..Self::default() },
-                }
-            },
-            |tags| {
-                let base = schemas().map(|schema| PropertySchema { description: None, constant: None, ..schema.clone() }).next().unwrap_or_default();
-                Self { one_of: tags.into_iter().unique().cloned().collect(), schema: base, ..Self::default() }
-            },
-        )
-    }
-}
-
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Node {
@@ -124,62 +95,6 @@ struct Node {
     unevaluated_properties: Option<Value> = None,
     #[serde(flatten)]
     rest: JsonObject,
-}
-
-impl Node {
-    fn branches(&self) -> Result<Vec<Branch>, serde_path_to_error::Error<serde_json::Error>> {
-        let inherited = self.description.clone().filter(|_| self.properties.len() == 1);
-        let decoded = self.properties.iter().map(|(name, declared)| {
-            serde_path_to_error::deserialize::<_, PropertySchema>(declared).map(|schema| (name.clone(), PropertySchema { description: schema.description.or_else(|| inherited.clone()), ..schema }))
-        });
-        let properties = decoded.collect::<Result<BTreeMap<_, _>, _>>()?;
-        let tags = properties
-            .iter()
-            .filter_map(|(name, schema)| Some((name.clone(), PropertySchema { description: self.description.clone(), constant: Some(schema.constant.clone()?), rest: JsonObject::new() })));
-        let tags = tags.collect();
-        let own = Branch { properties, required: self.required.clone(), tags };
-        let unions = [&self.one_of, &self.any_of].into_iter().filter(|union| !union.is_empty()).map(|union| union.iter().map(Self::branches).flatten_ok().collect());
-        let parts = self.all_of.iter().map(Self::branches);
-        let factors = iter::once(Ok(vec![own])).chain(parts).chain(unions).collect::<Result<Vec<Vec<_>>, _>>()?;
-        let combined = factors.into_iter().multi_cartesian_product().map(|chosen| {
-            chosen.into_iter().fold(Branch::default(), |held, part| Branch {
-                properties: iter::chain(held.properties, part.properties).collect(),
-                required: &held.required | &part.required,
-                tags: iter::chain(held.tags, part.tags).collect(),
-            })
-        });
-        Ok(combined.collect())
-    }
-}
-
-struct Declared {
-    parameters: BTreeSet<String>,
-    advertised: JsonObject,
-}
-
-impl Declared {
-    fn of(root: &Value, tool: &str) -> Result<Self, serde_path_to_error::Error<serde_json::Error>> {
-        let node = serde_path_to_error::deserialize::<_, Node>(root)?;
-        let branches = node.branches()?;
-        let described = branches
-            .iter()
-            .flat_map(|branch| branch.properties.keys())
-            .unique()
-            .map(|name| serde_path_to_error::serialize(&FlatSchema::of(name, &branches), serde_json::value::Serializer).map(|schema| (name.clone(), schema)));
-        let properties = described.collect::<Result<JsonObject, _>>()?;
-        let required = properties.keys().filter(|name| branches.iter().all(|branch| branch.required.contains(*name))).cloned().collect();
-        let parameters = properties.keys().cloned().collect();
-        let bare = Node { properties, required, additional_properties: Some(false.into()), rest: node.rest, .. };
-        let definitions = jsonschema::dereference(&serde_path_to_error::serialize(&bare, serde_json::value::Serializer)?).map_or_else(
-            |circular| {
-                tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(&circular), tool, "tool input keeps its definitions for circular references");
-                node.definitions
-            },
-            |_| None,
-        );
-        let advertised = serde_path_to_error::deserialize(serde_path_to_error::serialize(&Node { definitions, ..bare }, serde_json::value::Serializer)?)?;
-        Ok(Self { parameters, advertised })
-    }
 }
 
 struct Question {
@@ -244,6 +159,30 @@ impl Elicitation {
 
 pub(super) fn compile<A>(route: ToolRoute<A>) -> Validated<(Cow<'static, str>, ToolRoute<A>), DeclarationError>
 where A: Send + Sync + 'static {
+    fn branches(node: &Node) -> Result<Vec<Branch>, serde_path_to_error::Error<serde_json::Error>> {
+        let inherited = node.description.clone().filter(|_| node.properties.len() == 1);
+        let decoded = node.properties.iter().map(|(name, declared)| {
+            serde_path_to_error::deserialize::<_, PropertySchema>(declared).map(|schema| (name.clone(), PropertySchema { description: schema.description.or_else(|| inherited.clone()), ..schema }))
+        });
+        let properties = decoded.collect::<Result<BTreeMap<_, _>, _>>()?;
+        let tags = properties
+            .iter()
+            .filter_map(|(name, schema)| Some((name.clone(), PropertySchema { description: node.description.clone(), constant: Some(schema.constant.clone()?), rest: JsonObject::new() })));
+        let tags = tags.collect();
+        let own = Branch { properties, required: node.required.clone(), tags };
+        let unions = [&node.one_of, &node.any_of].into_iter().filter(|union| !union.is_empty()).map(|union| union.iter().map(branches).flatten_ok().collect());
+        let parts = node.all_of.iter().map(branches);
+        let factors = iter::once(Ok(vec![own])).chain(parts).chain(unions).collect::<Result<Vec<Vec<_>>, _>>()?;
+        let combined = factors.into_iter().multi_cartesian_product().map(|chosen| {
+            chosen.into_iter().fold(Branch::default(), |held, part| Branch {
+                properties: iter::chain(held.properties, part.properties).collect(),
+                required: &held.required | &part.required,
+                tags: iter::chain(held.tags, part.tags).collect(),
+            })
+        });
+        Ok(combined.collect())
+    }
+
     fn explain(error: ValidationError<'_>, nearest: &impl Fn(&str) -> Violation) -> Vec<(Location, Violation)> {
         match error.kind() {
             ValidationErrorKind::AdditionalProperties { unexpected } | ValidationErrorKind::UnevaluatedProperties { unexpected } =>
@@ -271,9 +210,58 @@ where A: Send + Sync + 'static {
     }
     let ToolRoute { call, mut attr, .. } = route;
     let root = jsonschema::dereference(&Value::Object(JsonObject::clone(&attr.input_schema))).map_err(|source| DeclarationError::Schema { tool: attr.name.clone(), source: source.into() });
-    let declared = root.and_then(|root| Declared::of(&root, &attr.name).map_err(|source| DeclarationError::Properties { tool: attr.name.clone(), source }));
+    let declared = root.and_then(|root| {
+        (try bikeshed Result<_, serde_path_to_error::Error<serde_json::Error>> {
+            let node = serde_path_to_error::deserialize::<_, Node>(&root)?;
+            let branches = branches(&node)?;
+            let all_tags = branches.iter().flat_map(|branch| &branch.tags).filter_map(|(key, schema)| Some((key, schema.constant.as_ref()?))).into_grouping_map().collect::<BTreeSet<_>>();
+            let described = branches.iter().flat_map(|branch| branch.properties.keys()).unique().map(|name| {
+                let holding = branches.iter().filter_map(|branch| branch.properties.get(name).map(|schema| (branch, schema))).collect_vec();
+                let schemas = || holding.iter().map(|(_, schema)| *schema).unique();
+                let flat = holding.iter().map(|(branch, _)| branch.tags.get(name)).collect::<Option<Vec<_>>>().map_or_else(
+                    || {
+                        let scope = holding
+                            .iter()
+                            .flat_map(|(branch, _)| branch.tags.keys())
+                            .unique()
+                            .filter_map(|key| {
+                                let values = holding.iter().filter_map(|(branch, _)| branch.constant(key)).unique().collect_vec();
+                                all_tags.get(key).is_some_and(|all| values.len() < all.len()).then_some((key, values))
+                            })
+                            .collect_vec();
+                        let within = |branch: &&Branch| scope.iter().all(|(key, held)| branch.constant(key).is_some_and(|value| held.contains(&value)));
+                        let required = (!scope.is_empty() && branches.iter().filter(within).all(|branch| branch.required.contains(name))).then_some("required");
+                        let stated = scope.iter().map(|(key, held)| format!("{key} {}", held.iter().format(", "))).chain(required.map(str::to_owned)).join("; ");
+                        let lead = Some(stated).filter(|text| !text.is_empty());
+                        let described =
+                            schemas().cloned().map(|schema| PropertySchema { description: iter::chain(lead.clone(), schema.description).reduce(|prefix, text| format!("{prefix}: {text}")), ..schema });
+                        described.unique().exactly_one().map_or_else(|rows| FlatSchema { any_of: rows.collect(), ..FlatSchema::default() }, |schema| FlatSchema { schema, ..FlatSchema::default() })
+                    },
+                    |tags| {
+                        let base = schemas().map(|schema| PropertySchema { description: None, constant: None, ..schema.clone() }).next().unwrap_or_default();
+                        FlatSchema { one_of: tags.into_iter().unique().cloned().collect(), schema: base, ..FlatSchema::default() }
+                    },
+                );
+                serde_path_to_error::serialize(&flat, serde_json::value::Serializer).map(|schema| (name.clone(), schema))
+            });
+            let properties = described.collect::<Result<JsonObject, _>>()?;
+            let required = properties.keys().filter(|name| branches.iter().all(|branch| branch.required.contains(*name))).cloned().collect();
+            let parameters = properties.keys().cloned().collect::<BTreeSet<_>>();
+            let bare = Node { properties, required, additional_properties: Some(false.into()), rest: node.rest, .. };
+            let definitions = jsonschema::dereference(&serde_path_to_error::serialize(&bare, serde_json::value::Serializer)?).map_or_else(
+                |circular| {
+                    tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(&circular), tool = %attr.name, "tool input keeps its definitions for circular references");
+                    node.definitions
+                },
+                |_| None,
+            );
+            let advertised = serde_path_to_error::deserialize(serde_path_to_error::serialize(&Node { definitions, ..bare }, serde_json::value::Serializer)?)?;
+            (parameters, advertised)
+        })
+        .map_err(|source| DeclarationError::Properties { tool: attr.name.clone(), source })
+    });
     let named = validate_and_warn_tool_name(&attr.name).ok_or_else(|| DeclarationError::ToolName { tool: attr.name.clone() });
-    Validated::from(declared).map2(Validated::from(named), |Declared { parameters, advertised }, ()| {
+    Validated::from(declared).map2(Validated::from(named), |(parameters, advertised), ()| {
         let (schema, compiled) = (mem::replace(&mut attr.input_schema, Arc::new(advertised)), OnceLock::new());
         let compile = move || {
             let keywords = schema.iter().filter(|(keyword, _)| *keyword != "additionalProperties").map(|(keyword, value)| (keyword.clone(), value.clone()));
@@ -284,7 +272,7 @@ where A: Send + Sync + 'static {
         let routed = ToolRoute::new_dyn(attr, move |mut context: ToolCallContext<'_, A>| match compiled.get_or_try_init(&compile) {
             Err(source) => ready(ToolError(RouterError::Declarations { errors: NEVec::new(DeclarationError::Schema { tool: context.name, source }) }).into_call_tool_result()).boxed(),
             Ok(validator) => {
-                let mut arguments = context.arguments.take().map(Value::Object);
+                let arguments = context.arguments.take().map(Value::Object);
                 let empty = Value::Object(JsonObject::new());
                 let errors = validator.iter_errors(arguments.as_ref().unwrap_or(&empty)).collect_vec();
                 let unioned = errors.iter().filter(|error| matches!(error.kind(), ValidationErrorKind::OneOfNotValid { .. } | ValidationErrorKind::AnyOf { .. }));
@@ -292,7 +280,7 @@ where A: Send + Sync + 'static {
                 let explained = errors.into_iter().filter(|error| !matches!(error.kind(), ValidationErrorKind::UnevaluatedProperties { .. }) || !unioned.contains(error.instance_path()));
                 match NEVec::try_from_vec(explained.flat_map(|error| explain(error, &nearest)).collect()) {
                     None => {
-                        context.arguments = arguments.as_mut().and_then(Value::as_object_mut).map(mem::take);
+                        context.arguments = arguments.map(object);
                         call(context)
                     }
                     Some(violations) => ready(ToolError(RouterError::Arguments { tool: context.name, violations }).into_call_tool_result()).boxed(),

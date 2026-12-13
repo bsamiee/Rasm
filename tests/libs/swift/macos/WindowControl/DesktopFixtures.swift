@@ -1,9 +1,10 @@
 internal import CoreGraphics
+internal import Desktop
 internal import Foundation
 internal import Tagged
-@testable internal import WindowControl
-internal import Desktop
 internal import WindowServer
+
+@testable internal import WindowControl
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

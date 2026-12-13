@@ -16,10 +16,10 @@ use anstream::{AutoStream, ColorChoice};
 use clap::builder::Styles;
 use clap::{CommandFactory, FromArgMatches};
 use crossterm::event::{Event, EventStream};
-use futures::channel::mpsc::{self, UnboundedSender};
 use futures::future::{Either, select};
 use futures::stream::{self, LocalBoxStream};
 use futures::{Stream, StreamExt as _, executor};
+use futures_channel::mpsc::{self, SendError, UnboundedSender};
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_cli::{Failure, Invocation};
@@ -93,7 +93,7 @@ pub enum ScreenError {
     #[error("cannot {} the screen, standard output is not a terminal", Operation::Draw)]
     Detached,
     #[error("cannot start an effect, the session has ended")]
-    Ended,
+    Ended { source: SendError },
 }
 
 impl From<ScreenError> for ExitCode {
@@ -101,7 +101,7 @@ impl From<ScreenError> for ExitCode {
         match value {
             ScreenError::Terminal { source, .. } => source.into(),
             ScreenError::Detached => Self::Usage,
-            ScreenError::Ended => Self::Software,
+            ScreenError::Ended { .. } => Self::Software,
         }
     }
 }
@@ -110,7 +110,9 @@ impl From<ScreenError> for ExitCode {
 pub struct Effects<I, E>(UnboundedSender<LocalBoxStream<'static, Result<I, E>>>);
 
 impl<I, E> Effects<I, E> {
-    pub fn spawn(&self, effect: impl Stream<Item = Result<I, E>> + 'static) -> Result<(), ScreenError> { self.0.unbounded_send(effect.boxed_local()).map_err(|_| ScreenError::Ended) }
+    pub fn spawn(&self, effect: impl Stream<Item = Result<I, E>> + 'static) -> Result<(), ScreenError> {
+        self.0.unbounded_send(effect.boxed_local()).map_err(|source| ScreenError::Ended { source: source.into_send_error() })
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

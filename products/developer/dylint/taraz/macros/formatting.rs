@@ -61,25 +61,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         };
 
         let display = || {
-            if let Some(parent) = first_node_in_macro(cx, expr)
-            && let Some(call) = matching_root_macro_call(cx, expr.span, sym::format_macro)
-            && parent != call.expn
-            && !expanded_externally(cx, call.span)
-            && let Some(args) = self.format_args.get(cx, expr, call.expn)
-            && let ([argument], [FormatArgsPiece::Placeholder(placeholder)]) = (args.arguments.all_args(), &args.template)
-            && placeholder.format_trait == FormatTrait::Display
-            && placeholder.format_options == FormatOptions::default()
-            && let Some(value) = find_format_arg_expr(expr, argument)
-            && let held = cx.typeck_results().expr_ty(value).peel_refs()
-            && !held.is_str()
-            && !held.is_lang_item(cx, LangItem::String)
-            && let Some(borrowed) = get_parent_expr(cx, value)
-            && matches!(borrowed.kind, ExprKind::AddrOf(..))
-            && !has_temporary_drop(cx, borrowed)
-            {
-                Some(call.span)
-            } else {
-                None
+            let parent = first_node_in_macro(cx, expr)?;
+            let call = matching_root_macro_call(cx, expr.span, sym::format_macro).filter(|call| parent != call.expn && !expanded_externally(cx, call.span))?;
+            let args = self.format_args.get(cx, expr, call.expn)?;
+            match (args.arguments.all_args(), &args.template) {
+                ([argument], [FormatArgsPiece::Placeholder(placeholder)]) if placeholder.format_trait == FormatTrait::Display && placeholder.format_options == FormatOptions::default() => {
+                    let value = find_format_arg_expr(expr, argument)?;
+                    let held = cx.typeck_results().expr_ty(value).peel_refs();
+                    (!held.is_str() && !held.is_lang_item(cx, LangItem::String)).then_some(())?;
+                    let borrowed = get_parent_expr(cx, value)?;
+                    (matches!(borrowed.kind, ExprKind::AddrOf(..)) && !has_temporary_drop(cx, borrowed)).then_some(call.span)
+                }
+                _ => None,
             }
         };
         display().into_iter().for_each(|span| {

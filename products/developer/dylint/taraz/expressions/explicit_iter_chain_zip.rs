@@ -10,7 +10,7 @@ use rustc_errors::Applicability;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, Mutability};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::layout::LayoutOf as _;
+use rustc_middle::ty::layout::{LayoutError, LayoutOf as _};
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt};
 
 use crate::manual::uses_global_allocator;
@@ -42,47 +42,6 @@ impl Pass {
             once: path(tcx, PathNS::Type, "core::iter::Once"),
         }
     }
-
-    fn recollected<'tcx>(&self, cx: &LateContext<'tcx>, chain: &'tcx Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {
-        let collected = get_parent_expr(cx, chain)?;
-        let (receiver, suffix) = match chain.kind {
-            ExprKind::MethodCall(_, receiver, [suffix], _) | ExprKind::Call(_, [receiver, suffix]) => Some((receiver, suffix)),
-            _ => None,
-        }?;
-        let argument = match collected.kind {
-            ExprKind::MethodCall(_, argument, [], _) | ExprKind::Call(_, [argument]) => Some(argument),
-            _ => None,
-        }?;
-        let called = fn_def_id(cx, collected)?;
-        let (tcx, types) = (cx.tcx, cx.typeck_results());
-        let source = match receiver.kind {
-            ExprKind::MethodCall(_, converted, [], _) | ExprKind::Call(_, [converted])
-                if fn_def_id(cx, receiver).and_then(|method| associated_trait(tcx, method)).is_diag_item(cx, sym::IntoIterator) =>
-                converted,
-            _ => receiver,
-        };
-        let held = types.expr_ty(source);
-        let (vector, arguments) = match *held.kind() {
-            ty::Adt(vector, arguments) => Some((vector, arguments)),
-            _ => None,
-        }?;
-        (argument.hir_id == chain.hir_id
-            && (called.is_diag_item(cx, sym::iterator_collect_fn) || associated_trait(tcx, called).is_diag_item(cx, sym::FromIterator) || self.collect_vec.contains(&called))
-            && vector.is_diag_item(cx, sym::Vec)
-            && uses_global_allocator(cx, vector, arguments)
-            && types.expr_adjustments(source).is_empty()
-            && tcx.erase_and_anonymize_regions(held) == tcx.erase_and_anonymize_regions(types.expr_ty(collected))
-            && !matches!(fn_def_id(cx, source).opt_diag_name(cx), Some(sym::vec_new | sym::default_fn))
-            && match *types.expr_ty(suffix).kind() {
-                ty::Array(..) => true,
-                ty::Adt(owner, args) => owner.is_diag_item(cx, sym::Option) || self.once == Some(owner.did()) || (owner.is_diag_item(cx, sym::Vec) && uses_global_allocator(cx, owner, args)),
-                _ => false,
-            }
-            && !cx.layout_of(arguments.type_at(0)).is_ok_and(|layout| layout.is_zst())
-            && !expanded_externally(cx, collected.span)
-            && !is_lint_allowed(cx, CHAINED_VEC_ALLOCATION, collected.hir_id))
-        .then_some(collected)
-    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -92,7 +51,56 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let (tcx, typeck) = (cx.tcx, cx.typeck_results());
         let called = fn_def_id(cx, expr);
         let standard = |item: DefId| matches!(tcx.crate_name(item.krate), sym::core | sym::alloc | sym::std) && tcx.lookup_stability(item.krate.as_def_id()).is_some();
-        if let Some(collection) = called.filter(|method| self.chains.contains(method)).and_then(|_| self.recollected(cx, expr)) {
+        let recollected = called.filter(|method| self.chains.contains(method)).and_then(|_| {
+            let collected = get_parent_expr(cx, expr)?;
+            let (receiver, suffix) = match expr.kind {
+                ExprKind::MethodCall(_, receiver, [suffix], _) | ExprKind::Call(_, [receiver, suffix]) => Some((receiver, suffix)),
+                _ => None,
+            }?;
+            let argument = match collected.kind {
+                ExprKind::MethodCall(_, argument, [], _) | ExprKind::Call(_, [argument]) => Some(argument),
+                _ => None,
+            }?;
+            let called = fn_def_id(cx, collected)?;
+            let source = match receiver.kind {
+                ExprKind::MethodCall(_, converted, [], _) | ExprKind::Call(_, [converted])
+                    if fn_def_id(cx, receiver).and_then(|method| associated_trait(tcx, method)).is_diag_item(cx, sym::IntoIterator) =>
+                    converted,
+                _ => receiver,
+            };
+            let held = typeck.expr_ty(source);
+            let (vector, arguments) = match *held.kind() {
+                ty::Adt(vector, arguments) => Some((vector, arguments)),
+                _ => None,
+            }?;
+            (argument.hir_id == expr.hir_id
+                && (called.is_diag_item(cx, sym::iterator_collect_fn) || associated_trait(tcx, called).is_diag_item(cx, sym::FromIterator) || self.collect_vec.contains(&called))
+                && vector.is_diag_item(cx, sym::Vec)
+                && uses_global_allocator(cx, vector, arguments)
+                && typeck.expr_adjustments(source).is_empty()
+                && tcx.erase_and_anonymize_regions(held) == tcx.erase_and_anonymize_regions(typeck.expr_ty(collected))
+                && !matches!(fn_def_id(cx, source).opt_diag_name(cx), Some(sym::vec_new | sym::default_fn))
+                && match *typeck.expr_ty(suffix).kind() {
+                    ty::Array(..) => true,
+                    ty::Adt(owner, args) => owner.is_diag_item(cx, sym::Option) || self.once == Some(owner.did()) || (owner.is_diag_item(cx, sym::Vec) && uses_global_allocator(cx, owner, args)),
+                    _ => false,
+                }
+                && match cx.layout_of(arguments.type_at(0)) {
+                    Ok(layout) => !layout.is_zst(),
+                    Err(
+                        LayoutError::Unknown(_)
+                        | LayoutError::SizeOverflow(_)
+                        | LayoutError::InvalidSimd { .. }
+                        | LayoutError::TooGeneric(_)
+                        | LayoutError::NormalizationFailure(..)
+                        | LayoutError::ReferencesError(_),
+                    ) => true,
+                }
+                && !expanded_externally(cx, collected.span)
+                && !is_lint_allowed(cx, CHAINED_VEC_ALLOCATION, collected.hir_id))
+            .then_some(collected)
+        });
+        if let Some(collection) = recollected {
             emit(cx, CHAINED_VEC_ALLOCATION, collection.hir_id, collection.span, "collecting this chain discards the original `Vec` buffer", |diag| {
                 _ = diag.help("extend the original `Vec` with the suffix, preserving operand evaluation order");
             });

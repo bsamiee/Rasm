@@ -3,9 +3,10 @@ internal import Clocks
 internal import CustomDump
 internal import Foundation
 internal import Processes
+internal import TestSupport
 internal import Testing
 internal import TestingSupport
-internal import TestSupport
+
 @testable internal import Hosting
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

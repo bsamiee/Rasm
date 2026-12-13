@@ -5,6 +5,7 @@ internal import Foundation
 internal import Tagged
 internal import Testing
 internal import WindowServer
+
 @testable internal import Automation
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

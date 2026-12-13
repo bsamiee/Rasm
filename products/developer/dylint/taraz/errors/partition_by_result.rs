@@ -10,6 +10,7 @@ use rustc_hir::{Arm, Expr, ExprKind, HirId, MatchSource, Pat, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{TyCtxt, TypeckResults};
 
+use super::receiver_and_arguments;
 use crate::{emit, expanded_externally, fn_item_value, path, resolve, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -84,12 +85,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             .map(|selected| selected != negated)
         }
 
-        let (span, receiver, predicate) = match expr.kind {
-            ExprKind::MethodCall(segment, receiver, [predicate], _) => (segment.ident.span, receiver, predicate),
-            ExprKind::Call(callee, [receiver, predicate]) => (callee.span, receiver, predicate),
-            _ => return,
-        };
-        if fn_def_id(cx, expr).and_then(|method| cx.tcx.opt_associated_item(method)?.trait_item_or_self().ok()).is_some_and(|method| Some(method) == self.partition)
+        if let Some((span, receiver, [predicate])) = receiver_and_arguments(expr)
+            && fn_def_id(cx, expr).and_then(|method| cx.tcx.opt_associated_item(method)?.trait_item_or_self().ok()).is_some_and(|method| Some(method) == self.partition)
             && let named = fn_item_value(cx, predicate)
             && let Some(ok_first) = named.and_then(|named| self.cases.get(&named).copied()).or_else(|| {
                 match predicate.kind {

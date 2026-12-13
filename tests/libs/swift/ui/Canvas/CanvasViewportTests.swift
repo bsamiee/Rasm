@@ -1,11 +1,12 @@
-internal import Pointer
 import AppKit
 import CoreGraphics
 import CustomDump
 import Foundation
-@testable internal import Canvas
+internal import Pointer
 import SwiftUI
 import Testing
+
+@testable internal import Canvas
 
 // --- [SUITE] ---------------------------------------------------------------------------
 

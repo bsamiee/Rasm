@@ -12410,6 +12410,7 @@ dependencies = [
  "crossterm",
  "derive_more",
  "futures",
+ "futures-channel",
  "futures-core",
  "itertools 0.15.0",
  "nonempty-collections",

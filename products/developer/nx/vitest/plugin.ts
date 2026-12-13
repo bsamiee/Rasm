@@ -146,7 +146,6 @@ const plugin = Plugin({
                                       packages: NxWorkspace.findPackages({ workspaceRoot, file, specifiers: ['vitest'], loaded: loadedConfigFiles.filter((at) => existingFiles.has(at)) }).packages,
                                       folders: [root, ...setup.map(posix.dirname)],
                                       codegen,
-                                      declared,
                                       jsonCache: sharedJsonCache,
                                   });
                                   const providers = Array.dedupe(group.flatMap(Struct.get('providers')));

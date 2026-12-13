@@ -2,9 +2,6 @@
     "name": "@rasm/atelier",
     "private": true,
     "description": "MCP server driving installed Adobe applications, with tools of linked plugins and of each application's own MCP server",
-    "os": [
-        "darwin"
-    ],
     "type": "module",
     "imports": {
         "#/*": "./*.ts",

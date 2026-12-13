@@ -1,8 +1,8 @@
 import AppKit
+internal import Canvas
 import CoreGraphics
 import CustomDump
 import Foundation
-internal import Canvas
 import PaperKit
 import PencilKit
 import TestSupport

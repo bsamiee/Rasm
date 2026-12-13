@@ -57,9 +57,11 @@ fn command(folder: &TempDir) -> Command {
 }
 
 async fn invoked(command: &mut Command) -> Result<Value, Failure> {
-    let output = timeout(Duration::from_secs(10), command.output()).await??;
-    let Some(bytes) = output.status.success().then_some(&output.stdout) else { return Err(Failure::Exited(output)) };
-    let mut input = serde_json::Deserializer::from_slice(bytes);
+    let bytes = match timeout(Duration::from_secs(10), command.output()).await?? {
+        Output { status, stdout, .. } if status.success() => Ok(stdout),
+        refused => Err(Failure::Exited(refused)),
+    }?;
+    let mut input = serde_json::Deserializer::from_slice(&bytes);
     let decoded = serde_path_to_error::deserialize(&mut input)?;
     input.end().map(|()| decoded).map_err(Failure::from)
 }

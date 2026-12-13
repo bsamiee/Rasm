@@ -1,5 +1,5 @@
 use itertools::EitherOrBoth;
-use rasm_bcf::{Components, IfcGuid, Presentation, Text, ViewSetupHint, presentation};
+use rasm_bcf::{BcfError, Components, IfcGuid, Presentation, Text, ViewSetupHint, presentation};
 use uuid::Uuid;
 use uuid::fmt::Hyphenated;
 
@@ -18,7 +18,27 @@ pub fn node_presentation(components: &Components) -> impl Fn(&Composed) -> Resul
 pub fn reference(path: &Path) -> Option<EitherOrBoth<IfcGuid, Text>> {
     let head = path.head();
     match head.len() {
-        IfcGuid::LENGTH | Hyphenated::LENGTH => head.parse().ok().map(EitherOrBoth::Left),
+        IfcGuid::LENGTH | Hyphenated::LENGTH => match head.parse() {
+            Ok(guid) => Some(EitherOrBoth::Left(guid)),
+            Err(
+                BcfError::Constrained(_)
+                | BcfError::Uuid { .. }
+                | BcfError::Encoded { .. }
+                | BcfError::Number { .. }
+                | BcfError::Integer { .. }
+                | BcfError::Timestamp { .. }
+                | BcfError::Uri { .. }
+                | BcfError::Size { .. }
+                | BcfError::Version { .. }
+                | BcfError::Archive { .. }
+                | BcfError::Entry { .. }
+                | BcfError::Xml { .. }
+                | BcfError::Element { .. }
+                | BcfError::Content { .. }
+                | BcfError::Duplicate { .. }
+                | BcfError::Dangling { .. },
+            ) => None,
+        },
         _ => None,
     }
 }

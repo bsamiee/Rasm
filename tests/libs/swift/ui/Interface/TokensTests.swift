@@ -1,11 +1,12 @@
-internal import Files
-@testable internal import Interface
 internal import CasePathsCore
 internal import Color
 internal import CustomDump
+internal import Files
 internal import Foundation
 internal import SwiftUI
 internal import Testing
+
+@testable internal import Interface
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -98,8 +99,9 @@ internal import Testing
             .unsupportedVersion(2), .invalidName(sampleID), .invalidColor(sampleID), .missingParent(document: otherID, parent: sampleID), .inheritanceCycle(document: otherID, ancestor: sampleID),
             .duplicateDocument(sampleID), .mismatchedReplacement(original: sampleID, replacement: otherID), .staleDocument(sampleID), .staleFile(sampleURL),
             .oversizedDocument(sampleID, bytes: 2_000_000), .oversizedFile(sampleURL, bytes: 2_000_000), .invalidFileURL(sampleURL), .invalidDirectory(sampleURL), .notRegularFile(sampleURL),
-            .decoding(sampleURL, .dataCorrupted(.init(codingPath: [], debugDescription: "", underlyingError: underlying))), .encoding(sampleID, .invalidValue(2, .init(codingPath: [], debugDescription: ""))),
-            .file(sampleURL, FileError(.foundation(underlying))), .coordination(directory: sampleURL, file: sampleURL, cause: underlying),
+            .decoding(sampleURL, .dataCorrupted(.init(codingPath: [], debugDescription: "", underlyingError: underlying))),
+            .encoding(sampleID, .invalidValue(2, .init(codingPath: [], debugDescription: ""))), .file(sampleURL, FileError(.foundation(underlying))),
+            .coordination(directory: sampleURL, file: sampleURL, cause: underlying),
             .colorScheme(sampleID, ColorError(.unverified(.gamut(mode: .light, target: .role(.canvas), gamut: .sRGB, excursion: 0.25))))
         ]
         let allHaveRecovery = allReasons.allSatisfy { reason in !(InterfaceError(reason).recoverySuggestion?.isEmpty ?? true) }

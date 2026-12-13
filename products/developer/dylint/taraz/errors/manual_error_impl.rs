@@ -45,46 +45,6 @@ lint!(Pass; MANUAL_ERROR_IMPL: "hand-written `core::error::Error` impls with def
 
 impl Pass {
     pub(crate) fn new(tcx: TyCtxt<'_>) -> Self { Self { source: path(tcx, PathNS::Value, "core::error::Error::source") } }
-
-    fn sourced<'tcx>(&mut self, cx: &LateContext<'tcx>, adt: ty::AdtDef<'tcx>, arguments: ty::GenericArgs<'tcx>, local: LocalDefId, implementation: DefId) -> Option<Source<'tcx>> {
-        let owner = implementation.as_local()?;
-        let (body, typeck) = (cx.tcx.hir_body_owned_by(owner), cx.tcx.typeck(owner));
-        let returned = peel_blocks(body.value);
-        match returned.kind {
-            ExprKind::Path(qpath) if typeck.qpath_res(&qpath, returned.hir_id).opt_def_id().is_some_and(|called| is_lang_item_or_ctor(cx, called, LangItem::OptionNone)) => Some(Source::Default),
-            ExprKind::Call(callee, [value])
-                if let ty::FnDef(called, _) = typeck.expr_ty(callee).kind()
-                    && is_lang_item_or_ctor(cx, *called, LangItem::OptionSome)
-                    && let ExprKind::AddrOf(_, _, field) = value.kind
-                    && let ExprKind::Field(receiver, _) = field.kind
-                    && parameter(body, receiver) == Some(0)
-                    && typeck.expr_ty_adjusted(receiver).ty_adt_def() == Some(adt) =>
-            {
-                let field = accessed_field(typeck, field)?;
-                let declaration = cx.tcx.hir_span_with_body(cx.tcx.local_def_id_to_hir_id(local));
-                let source = cx.tcx.sess.source_map().span_to_snippet(declaration).ok()?;
-                let mut parser = new_parser_from_source_str(&cx.tcx.sess.psess, FileName::anon_source_code(&source), source, StripTokens::Nothing).map_or_else(
-                    |errors| {
-                        errors.into_iter().for_each(Diag::cancel);
-                        None
-                    },
-                    Some,
-                )?;
-                let start = parser.token.span.lo();
-                let original = parser.parse_item(ForceCollect::No, AllowConstBlockItems::No).unwrap_or_else(|error| {
-                    error.cancel();
-                    None
-                })?;
-                let rustc_ast::ItemKind::Struct(_, _, data) = &original.kind else { return None };
-                let field_span = cx.tcx.def_span(field);
-                let offset = declaration.contains(field_span).then(|| field_span.lo().0.abs_diff(declaration.lo().0))?;
-                let written = &data.fields().iter().find(|written| written.span.lo().0.abs_diff(start.0) == offset)?.ty;
-                let optional = matches!(&written.kind, TyKind::Path(_, path) if path.segments.last().is_some_and(|segment| segment.ident.name == sym::Option && segment.args.is_some()));
-                (self.visit_ty(written).is_continue() && !optional).then(|| Source::Field { field, source: cx.tcx.type_of(field).instantiate(cx.tcx, arguments).skip_normalization() })
-            }
-            _ => None,
-        }
-    }
 }
 
 impl<'ast> Visitor<'ast> for Pass {
@@ -97,6 +57,49 @@ impl<'ast> Visitor<'ast> for Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
+        let source = self.source;
+        let mut sourced = |adt: ty::AdtDef<'tcx>, arguments: ty::GenericArgs<'tcx>, local: LocalDefId, implementation: DefId| -> Option<Source<'tcx>> {
+            let owner = implementation.as_local()?;
+            let (body, typeck) = (cx.tcx.hir_body_owned_by(owner), cx.tcx.typeck(owner));
+            let returned = peel_blocks(body.value);
+            match returned.kind {
+                ExprKind::Path(qpath) if typeck.qpath_res(&qpath, returned.hir_id).opt_def_id().is_some_and(|called| is_lang_item_or_ctor(cx, called, LangItem::OptionNone)) => Some(Source::Default),
+                ExprKind::Call(callee, [value])
+                    if let ty::FnDef(called, _) = typeck.expr_ty(callee).kind()
+                        && is_lang_item_or_ctor(cx, *called, LangItem::OptionSome)
+                        && let ExprKind::AddrOf(_, _, field) = value.kind
+                        && let ExprKind::Field(receiver, _) = field.kind
+                        && parameter(body, receiver) == Some(0)
+                        && typeck.expr_ty_adjusted(receiver).ty_adt_def() == Some(adt) =>
+                {
+                    let field = accessed_field(typeck, field)?;
+                    let declaration = cx.tcx.hir_span_with_body(cx.tcx.local_def_id_to_hir_id(local));
+                    let source = cx.tcx.sess.source_map().span_to_snippet(declaration).ok()?;
+                    let mut parser = new_parser_from_source_str(&cx.tcx.sess.psess, FileName::anon_source_code(&source), source, StripTokens::Nothing).map_or_else(
+                        |errors| {
+                            errors.into_iter().for_each(Diag::cancel);
+                            None
+                        },
+                        Some,
+                    )?;
+                    let start = parser.token.span.lo();
+                    let original = parser.parse_item(ForceCollect::No, AllowConstBlockItems::No).unwrap_or_else(|error| {
+                        error.cancel();
+                        None
+                    })?;
+                    let data = match &original.kind {
+                        rustc_ast::ItemKind::Struct(_, _, data) => Some(data),
+                        _ => None,
+                    }?;
+                    let field_span = cx.tcx.def_span(field);
+                    let offset = declaration.contains(field_span).then(|| field_span.lo().0.abs_diff(declaration.lo().0))?;
+                    let written = &data.fields().iter().find(|written| written.span.lo().0.abs_diff(start.0) == offset)?.ty;
+                    let optional = matches!(&written.kind, TyKind::Path(_, path) if path.segments.last().is_some_and(|segment| segment.ident.name == sym::Option && segment.args.is_some()));
+                    (self.visit_ty(written).is_continue() && !optional).then(|| Source::Field { field, source: cx.tcx.type_of(field).instantiate(cx.tcx, arguments).skip_normalization() })
+                }
+                _ => None,
+            }
+        };
         if let ItemKind::Impl(_) = item.kind
             && let Some(error_trait) = cx.tcx.impl_opt_trait_id(item.owner_id).filter(|&implemented| cx.tcx.is_diagnostic_item(sym::Error, implemented))
             && !expanded_externally(cx, item.span)
@@ -106,8 +109,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && !adt.is_union()
             && arguments == ty::GenericArgs::identity_for_item(cx.tcx, item.owner_id.to_def_id())
             && let implementations = cx.tcx.impl_item_implementor_ids(item.owner_id.to_def_id())
-            && implementations.items().all(|(&declared, _)| Some(declared) == self.source)
-            && let Some(sourced) = self.source.and_then(|source| implementations.get(&source)).map_or(Some(Source::Default), |&implementation| self.sourced(cx, adt, arguments, local, implementation))
+            && implementations.items().all(|(&declared, _)| Some(declared) == source)
+            && let Some(sourced) = source.and_then(|source| implementations.get(&source)).map_or(Some(Source::Default), |&implementation| sourced(adt, arguments, local, implementation))
             && {
                 let tcx = cx.tcx;
                 let owner_bounds = arguments

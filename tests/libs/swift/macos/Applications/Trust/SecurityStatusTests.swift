@@ -8,6 +8,7 @@ import Security
 import System
 import Testing
 import TestingSupport
+
 @testable import Applications
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -76,8 +77,9 @@ private let mappedStatusCases: [(status: OSStatus, expected: ApplicationError.Re
         expectNoDifference(entitlements.strings("keychain-access-groups"), ["TEAM.group", "TEAM.other"])
         expectNoDifference(entitlements.strings("com.apple.application-identifier"), nil)
 
-        let decoded = try CodeSignature.decodeEntitlements(
-            ["enabled": NSNumber(value: true), "disabled": NSNumber(value: false), "count": NSNumber(value: 42), "ratio": NSNumber(value: 1.5), "groups": ["a", "b"]])
+        let decoded = try CodeSignature.decodeEntitlements([
+            "enabled": NSNumber(value: true), "disabled": NSNumber(value: false), "count": NSNumber(value: 42), "ratio": NSNumber(value: 1.5), "groups": ["a", "b"]
+        ])
         expectNoDifference(decoded["enabled"], .bool(true))
         expectNoDifference(decoded["disabled"], .bool(false))
         expectNoDifference(decoded["count"], .integer(42))

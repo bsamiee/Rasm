@@ -10,9 +10,6 @@
         "include/module.modulemap",
         "include/ABI.md"
     ],
-    "os": [
-        "darwin"
-    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -75,10 +72,11 @@
                     {
                         "input": "default",
                         "projects": [
-                            "CodingMacros",
                             "Concurrency",
                             "DarwinExports",
-                            "Encoding"
+                            "Encoding",
+                            "EncodingMacros",
+                            "VisionRecognition"
                         ]
                     },
                     "{workspaceRoot}/libs/swift/macos/DarwinExportsABI/**/*",

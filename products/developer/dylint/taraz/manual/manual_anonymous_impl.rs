@@ -162,7 +162,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             }
             .then_some((structure, site, owned, anonymous))
         });
-        for (structure, site, owned, anonymous) in candidates {
+        candidates.for_each(|(structure, site, owned, anonymous)| {
             let (name, traits) = (tcx.item_name(structure), owned.iter().map(|&(implemented, _)| implemented).unique().map(|implemented| tcx.item_name(implemented)).format("`, `"));
             let (lint, help) = match anonymous {
                 Anonymous::Formatter => (MANUAL_FMT_FROM_FN, format!("replace `{name}` with `fmt::from_fn(move |formatter| ..)` at its construction site{}", self.formatter)),
@@ -179,6 +179,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     diag.help(help);
                 },
             );
-        }
+        });
     }
 }

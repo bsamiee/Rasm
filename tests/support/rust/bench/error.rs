@@ -18,10 +18,10 @@ impl From<io::Error> for BenchError {
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Fault {
-    #[error("{id} is declared twice, and Criterion would merge both histories under it")]
-    Repeated { id: Id },
-    #[error("{id}: {source}")]
-    Refused { id: Id, source: Refused },
+    #[error("{id} {reason}")]
+    Case { id: Id, reason: InvalidCase },
+    #[error("{id}: {refusal}")]
+    Refused { id: Id, refusal: Refused },
     #[error("{id} digest {actual:016x} differs from its first call's {expected:016x}")]
     Digest { id: Id, expected: u64, actual: u64 },
     #[error("{id} breaks its {allocation} rule with {} blocks, {} bytes, {} reallocations, and {} retained bytes", tally.alloc_count, tally.alloc_bytes, tally.realloc_count, tally.live_bytes)]
@@ -29,8 +29,6 @@ pub(crate) enum Fault {
     #[cfg(target_os = "linux")]
     #[error("{id} counters ran {running_ns} of {enabled_ns} enabled nanoseconds, so the kernel multiplexed them")]
     Multiplexed { id: Id, running_ns: u128, enabled_ns: u128 },
-    #[error("{id} read process hardware counters that stood still or ran backwards")]
-    CounterUnavailable { id: Id },
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     #[error("process hardware counters are unavailable on this platform")]
     CounterUnsupported,
@@ -38,4 +36,13 @@ pub(crate) enum Fault {
     Unmatched { filter: String },
     #[error(transparent)]
     Io(io::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum InvalidCase {
+    #[error("is declared twice, and Criterion would merge both histories under it")]
+    Repeated,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[error("read process hardware counters that stood still or ran backwards")]
+    CounterUnavailable,
 }

@@ -134,7 +134,7 @@ describe('rolldown warnings refused by checks', () => {
     it('appends the requested query after a resolver-supplied query rather than replacing it', async () => {
         const queried = '\0fixture?mode=inline&a=1';
         const resolved: Record.ReadonlyRecord<string, string> = { '#subpath': '\0fixture?mode=inline' };
-        const resolver: Plugin = { name: 'fixture-resolver', resolveId: (id) => resolved[id] };
+        const resolver: Plugin = { name: 'fixture-resolver', enforce: 'pre', resolveId: (id) => resolved[id] };
         const output = await built({ modules: { entry: "import value from '#subpath?a=1'; console.log(value);", [queried]: "export default 'query-preserved';" }, plugins: [checks(), resolver] }).result;
 
         expect(firstChunk(output)?.code).toContain('query-preserved');
@@ -142,7 +142,7 @@ describe('rolldown warnings refused by checks', () => {
 
     it('leaves the resolved external module id unchanged', async () => {
         const resolved: Record.ReadonlyRecord<string, Rolldown.ResolveIdResult> = { '#subpath': { id: 'fixture-external', external: true } };
-        const resolver: Plugin = { name: 'fixture-resolver', resolveId: (id) => resolved[id] };
+        const resolver: Plugin = { name: 'fixture-resolver', enforce: 'pre', resolveId: (id) => resolved[id] };
         const output = await built({ modules: { entry: "import value from '#subpath?a=1'; console.log(value);" }, plugins: [checks(), resolver] }).result;
 
         expect(firstChunk(output)?.imports).toStrictEqual(['fixture-external']);

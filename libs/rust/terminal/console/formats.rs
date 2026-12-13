@@ -146,7 +146,7 @@ where
         }
         (Some(Format::Jsonl), _) | (None, false) => Sink::Jsonl,
     };
-    let flow = executor::block_on_stream(items.by_ref().enumerate().ready_chunks(BATCH)).try_for_each(|batch| {
+    let flow = executor::block_on_stream(items.by_ref().enumerate().ready_chunks(BATCH)).try_fold(scratch, |mut scratch, batch| {
         batch.into_iter().try_for_each(|(row, item)| {
             let mark = scratch.len();
             appended(&mut sink, &mut scratch, row, item).unwrap_or_else(|failure| {
@@ -155,14 +155,15 @@ where
                 Ok(())
             })
         })?;
-        if let Sink::Csv { writer, .. } = &mut sink {
-            scratch = mem::replace(&mut **writer, csv::Writer::from_writer(mem::take(&mut scratch))).into_inner().map_err(IntoInnerError::into_error)?;
-        }
-        delivered(&mut scratch)
+        let mut scratch = match &mut sink {
+            Sink::Csv { writer, .. } => mem::replace(&mut **writer, csv::Writer::from_writer(scratch)).into_inner().map_err(IntoInnerError::into_error)?,
+            Sink::Jsonl | Sink::Json { .. } | Sink::Grid { .. } => scratch,
+        };
+        delivered(&mut scratch).map(|()| scratch)
     });
     let stopped = items.take_result().is_some();
     drop(items);
-    let ended = flow.map_err(failed).and_then(|()| match sink {
+    let ended = flow.map_err(failed).and_then(|mut scratch| match sink {
         Sink::Jsonl | Sink::Csv { .. } => Ok(()),
         Sink::Json { mut formatter, .. } => formatter.end_array(&mut scratch).and_then(|()| writeln!(scratch)).and_then(|()| delivered(&mut scratch)).map_err(failed),
         Sink::Grid { table, .. } if table.is_empty() => Ok(()),
@@ -171,9 +172,9 @@ where
                 ColorChoice::Never => Style::new(),
                 ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => header,
             };
-            if named {
+            _ = named.then(|| {
                 table.set_header(columns.names.values().map(|name| theme::styled(cell(name), &style)));
-            }
+            });
             suspend_tracing_indicatif(|| match paging {
                 Paging::Auto | Paging::Always if terminal && !stopped =>
                     try bikeshed Result<(), OutputError> {

@@ -1,9 +1,10 @@
 internal import AppKit
 internal import CustomDump
-@testable internal import Interface
 internal import Keyboard
 internal import SwiftUI
 internal import Testing
+
+@testable internal import Interface
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

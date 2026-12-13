@@ -35,7 +35,7 @@ const plugin = Plugin({
     glob: '**/vite.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vite',
     options: Options,
-    nodes: Effect.fnUntraced(function* (_missed, { options, workspaceRoot, exec, execWords, nxExecutor, targetName, isProject, input, relativize, resolveOutput, unregistered, readDeclaredTargets }) {
+    nodes: Effect.fnUntraced(function* (_missed, { options, workspaceRoot, exec, execWords, nxExecutor, targetName, isProject, input, relativize, resolveOutput, unregistered }) {
         const [{ getServerAddress, quoteShellArg }, { evaluate }] = yield* Effect.all([Effect.promise(() => import('@nx/devkit/internal')), Effect.promise(() => import('@rasm/nx/evaluate'))], { concurrency: 'unbounded' });
         const envPrefixRuntime = `node -p ${quoteShellArg('Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()')} --`;
         const tsconfigCache: NonNullable<Parameters<typeof NxWorkspace.readTsconfigEmit>[2]> = new Map();
@@ -47,7 +47,8 @@ const plugin = Plugin({
                       const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { ...(outDir !== undefined && { outDir }) } });
                       const { packages, installed } = NxWorkspace.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded: resolved.loaded });
                       const sourceInput = input(root);
-                      const configInput = NxWorkspace.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages, codegen: targetName('codegen'), declared: readDeclaredTargets(root), jsonCache: tsconfigCache });
+                      const configInput = NxWorkspace.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages, codegen: targetName('codegen'), jsonCache: tsconfigCache });
+                      const build = targetName('build');
                       const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
                       const folders = Array.dedupe(resolved.written.map(relativize));
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
@@ -68,7 +69,7 @@ const plugin = Plugin({
                                     target: {
                                         executor: nxExecutor('run'),
                                         options: { cwd: root, commands: [[...execWords(), 'vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
-                                        dependsOn: configInput.dependsOn,
+                                        dependsOn: [...configInput.dependsOn, `^${build}`],
                                         cache: true,
                                         inputs: [...sharedInputs, ...resolved.inputs],
                                         outputs: folders.filter((to) => !folders.some((other) => other !== to && NxWorkspace.ancestors(to).includes(other))).map((at) => NxWorkspace.fileset(at)),
@@ -79,7 +80,7 @@ const plugin = Plugin({
                                     ? Record.collect(
                                           {
                                               serve: { words: ['vite'], flags: [], after: [] },
-                                              preview: { words: ['vite', 'preview'], flags: outDirArgs, after: [targetName('build')] },
+                                              preview: { words: ['vite', 'preview'], flags: outDirArgs, after: [build] },
                                           },
                                           (verb, { words, flags, after }) => {
                                               const address = getServerAddress(resolved.servers[verb].port, resolved.servers[verb].host);

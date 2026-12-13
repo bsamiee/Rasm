@@ -5,6 +5,7 @@ import Encoding
 import Foundation
 import Search
 import Testing
+
 @testable import Applications
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

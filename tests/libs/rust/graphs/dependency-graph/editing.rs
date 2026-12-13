@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use itertools::Itertools as _;
 use nonempty_collections::nebts;
 use petgraph::acyclic::Acyclic;
+use petgraph::algo::is_cyclic_directed;
+use petgraph::graphmap::DiGraphMap;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
 use proptest::prelude::{BoxedStrategy, Just, Strategy as _};
@@ -42,23 +44,8 @@ impl GraphModel {
             .filter(|&(_, (_, target))| !replaced.contains(&target))
             .chain(edges.iter().map(|&(source, target, id)| (id, (source, target))))
             .collect::<BTreeMap<_, _>>();
-        let adjacency = proposed.values().copied().into_group_map();
-        let decrement_to_zero = |count: &mut usize| {
-            *count -= 1;
-            *count == 0
-        };
-        (edges.iter().all(|&(source, target, _)| self.nodes.contains(&source) && self.nodes.contains(&target))
-            && gen {
-                let mut indegree = self.nodes.iter().map(|&node| (node, proposed.values().filter(|&&(_, target)| target == node).count())).collect::<BTreeMap<_, _>>();
-                let mut ready = indegree.iter().filter(|&(_, &deg)| deg == 0).map(|(&node, _)| node).collect::<Vec<_>>();
-                while let Some(node) = ready.pop() {
-                    yield node;
-                    ready.extend(adjacency.get(&node).into_iter().flatten().copied().filter(|target| indegree.get_mut(target).is_some_and(decrement_to_zero)));
-                }
-            }
-            .count()
-                == self.nodes.len())
-        .then(|| Self { nodes: self.nodes.clone(), edges: proposed, next_id: self.next_id })
+        (edges.iter().all(|&(source, target, _)| self.nodes.contains(&source) && self.nodes.contains(&target)) && !is_cyclic_directed(&DiGraphMap::<_, ()>::from_edges(proposed.values().copied())))
+            .then(|| Self { nodes: self.nodes.clone(), edges: proposed, next_id: self.next_id })
     }
 }
 
@@ -97,19 +84,6 @@ struct LiveGraph {
 
 impl LiveGraph {
     fn snapshot_edges(&self) -> BTreeSet<(usize, usize, usize)> { self.eval.edge_references().map(|edge| (edge.source().index(), edge.target().index(), *edge.weight())).collect() }
-
-    fn apply_connect(&mut self, edges: Vec<(usize, usize, usize)>, inputs: Inputs) {
-        let before_edges = self.snapshot_edges();
-        let batch = edges.iter().map(|&(source, target, id)| (self.handles[source], self.handles[target], id));
-        match connect(&mut self.eval, batch, inputs) {
-            Ok(connected) => {
-                let replaced_ids: BTreeSet<usize> = connected.replaced.into_iter().map(|(_, _, id)| id).collect();
-                self.edge_ids.retain(|id, _| !replaced_ids.contains(id));
-                self.edge_ids.extend(iter::zip(edges, connected.added).map(|((_, _, id), edge_index)| (id, edge_index)));
-            }
-            Err(_) => assert_eq!(self.snapshot_edges(), before_edges, "failed connect rolls back completely"),
-        }
-    }
 }
 
 struct GraphHarness;
@@ -128,7 +102,18 @@ impl StateMachineTest for GraphHarness {
 
     fn apply(mut state: Self::SystemUnderTest, _: &GraphModel, transition: Step) -> Self::SystemUnderTest {
         match transition {
-            Step::Connect { edges, inputs } => state.apply_connect(edges, inputs),
+            Step::Connect { edges, inputs } => {
+                let before_edges = state.snapshot_edges();
+                let batch = edges.iter().map(|&(source, target, id)| (state.handles[source], state.handles[target], id));
+                match connect(&mut state.eval, batch, inputs) {
+                    Ok(connected) => {
+                        let replaced_ids: BTreeSet<usize> = connected.replaced.into_iter().map(|(_, _, id)| id).collect();
+                        state.edge_ids.retain(|id, _| !replaced_ids.contains(id));
+                        state.edge_ids.extend(iter::zip(edges, connected.added).map(|((_, _, id), edge_index)| (id, edge_index)));
+                    }
+                    Err(DependencyError::Cycle { .. } | DependencyError::Refused { .. }) => assert_eq!(state.snapshot_edges(), before_edges, "failed connect rolls back completely"),
+                }
+            }
             Step::Disconnect(index) =>
                 if let Some((&id, &edge_index)) = state.edge_ids.iter().nth(index) {
                     let removed = disconnect(&mut state.eval, [edge_index]);

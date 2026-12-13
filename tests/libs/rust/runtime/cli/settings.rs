@@ -118,7 +118,7 @@ async fn decode_diagnostic_identifies_bad_array_element() -> Result<(), Failure>
             ");
             Ok(())
         }
-        _ => Err(Failure::Refused(errors)),
+        CommandError::Io { .. } | CommandError::File(_) | CommandError::Folder { .. } | CommandError::Settings { .. } => Err(Failure::Refused(errors)),
     }
 }
 

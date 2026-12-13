@@ -1,9 +1,9 @@
 internal import CoreGraphics
 internal import CustomDump
-internal import Tagged
-internal import Testing
 internal import Desktop
 import Interface
+internal import Tagged
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

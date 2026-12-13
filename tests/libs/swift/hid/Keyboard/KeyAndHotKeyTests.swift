@@ -2,8 +2,9 @@ import CasePathsCore
 import CoreGraphics
 import CustomDump
 import Foundation
-@testable import Keyboard
 import Testing
+
+@testable import Keyboard
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

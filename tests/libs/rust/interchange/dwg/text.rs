@@ -31,7 +31,7 @@ fn projected_text(document: &mut CadDocument, missing: Missing) -> Result<rasm_d
         .flat_map(|layer| layer.elements)
         .find_map(|element| match element {
             Element::Text { text, .. } => Some(text),
-            _ => None,
+            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
         })
         .ok_or(Failure::Missing(missing))
 }
@@ -105,13 +105,19 @@ fn mtext_extracts_paragraphs_spans_and_background_mask() -> Result<(), Failure> 
     let (_, out) = layers(&mut doc, &PROJECTION)?;
     let elements: Vec<_> = out.into_iter().flat_map(|layer| layer.elements).collect();
     assert_eq!(elements.len(), 2, "background mask fill + text");
-    let Element::Fill { region, color, opacity } = &elements[0] else { return Err(Failure::Missing(Missing::BackgroundMask)) };
+    let (region, color, opacity) = match elements.as_slice() {
+        [Element::Fill { region, color, opacity }, _] => Ok((region, color, opacity)),
+        _ => Err(Failure::Missing(Missing::BackgroundMask)),
+    }?;
     assert_eq!(*color, rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(255, 255, 0)));
     assert_eq!(*opacity, NormalizedF64::ONE);
     let bounds = region.bounding_box();
     assert_eq!(bounds, Rect::new(-21.5, -6.5, 21.5, 6.5));
     assert_abs_diff_eq!(region.area(), 43.0 * 13.0, epsilon = 1.0e-7);
-    let Element::Text { text, .. } = &elements[1] else { return Err(Failure::Missing(Missing::Mtext)) };
+    let text = match elements.as_slice() {
+        [_, Element::Text { text, .. }] => Ok(text),
+        _ => Err(Failure::Missing(Missing::Mtext)),
+    }?;
     assert_eq!(&*text.content, "Normal \nBoldItalic");
     assert_eq!(text.anchor, Anchor::Middle);
     assert_eq!(text.baseline, Baseline::Middle);

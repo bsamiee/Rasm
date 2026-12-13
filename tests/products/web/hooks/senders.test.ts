@@ -38,7 +38,7 @@ const receiver = Layer.unwrap(
             product: '@rasm/hooks',
             entry: join(App.bundle.environment, `${App.bundle.entry}.js`),
             readiness: App.probes.readiness,
-            env: { DB: filename, TAILSCALE_WEBHOOK_SECRET: sender.secret },
+            env: { QUEUE: filename, TAILSCALE_WEBHOOK_SECRET: sender.secret },
         });
         return client.pipe(Layer.succeed(HttpClient.HttpClient), Layer.merge(SqliteNode.layer({ filename })));
     }),

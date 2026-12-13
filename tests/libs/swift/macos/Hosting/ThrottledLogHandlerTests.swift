@@ -1,8 +1,8 @@
 internal import CustomDump
 internal import Foundation
+internal import Hosting
 internal import InMemoryLogging
 internal import Logging
-internal import Hosting
 internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

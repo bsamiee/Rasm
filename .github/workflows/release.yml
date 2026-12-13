@@ -68,7 +68,7 @@ jobs:
               uses: $/.github/actions/apple-toolchain
             - &setup-release
               name: Set up the release environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@77f05a1b1862e067d7b1a766b9272cc20d72fff5 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@66c02bbc9b61b21ca9708e8fd91d51e94f809a1c # main
               timeout-minutes: *net-timeout
               with:
                   cache-access-key: &cache-access-key ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
@@ -134,7 +134,7 @@ jobs:
                   filter: blob:none
                   persist-credentials: false
             - name: Setup Nix environment ci-browser
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@77f05a1b1862e067d7b1a766b9272cc20d72fff5 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@66c02bbc9b61b21ca9708e8fd91d51e94f809a1c # main
               timeout-minutes: *net-timeout
               with:
                   cache-access-key: *cache-access-key
@@ -332,7 +332,7 @@ jobs:
         steps:
             - *checkout
             - name: Setup Nix environment ci-unreal
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@77f05a1b1862e067d7b1a766b9272cc20d72fff5 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@66c02bbc9b61b21ca9708e8fd91d51e94f809a1c # main
               timeout-minutes: *net-timeout
               with:
                   install: skip

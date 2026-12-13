@@ -1,4 +1,5 @@
 use core::cell::{OnceCell, RefCell};
+use core::hash::Hash;
 use core::iter;
 use core::ops::ControlFlow;
 use std::rc::Rc;
@@ -173,20 +174,18 @@ impl<'tcx> Bodies<'tcx> {
         let [left_owner, right_owner] = [left_function, right_function].map(|item| impl_owner(cx.tcx, item.to_def_id()));
         let same_type = |left_type, right_type| equivalent(canonical(cx.tcx, left_type, left_owner), canonical(cx.tcx, right_type, right_owner));
         let [left_operations, right_operations] = [self.operations(cx.tcx, left_function)?, self.operations(cx.tcx, right_function)?];
-        over(&left_operations, &right_operations, |left_operation, right_operation| match (left_operation, right_operation) {
-            (Resolved::Item(left_item, left_args), Resolved::Item(right_item, right_args)) =>
-                left_item == right_item
-                    && over(left_args.as_slice(), right_args.as_slice(), |left_argument, right_argument| match (left_argument.kind(), right_argument.kind()) {
-                        (GenericArgKind::Type(left_type), GenericArgKind::Type(right_type)) => same_type(left_type, right_type),
-                        (GenericArgKind::Const(left_const), GenericArgKind::Const(right_const)) => canonical(cx.tcx, left_const, left_owner) == canonical(cx.tcx, right_const, right_owner),
-                        (GenericArgKind::Lifetime(_), GenericArgKind::Lifetime(_)) => true,
-                        (left_kind, right_kind) => left_kind == right_kind,
-                    }),
-            (Resolved::Type(left_type), Resolved::Type(right_type)) => same_type(*left_type, *right_type),
-            (Resolved::ConstParameter(left_index), Resolved::ConstParameter(right_index)) => left_index == right_index,
-            (Resolved::Body(left_start), Resolved::Body(right_start)) => left_start == right_start,
-            (Resolved::Ordered(left_op, _), Resolved::Ordered(right_op, _)) => left_op == right_op,
-            _ => false,
+        over(&left_operations, &right_operations, |left_operation, right_operation| match left_operation {
+            Resolved::Item(left_item, left_args) => matches!(right_operation, Resolved::Item(right_item, right_args)
+            if left_item == right_item && over(left_args.as_slice(), right_args.as_slice(), |left_argument, right_argument| match (left_argument.kind(), right_argument.kind()) {
+                (GenericArgKind::Type(left_type), GenericArgKind::Type(right_type)) => same_type(left_type, right_type),
+                (GenericArgKind::Const(left_const), GenericArgKind::Const(right_const)) => canonical(cx.tcx, left_const, left_owner) == canonical(cx.tcx, right_const, right_owner),
+                (GenericArgKind::Lifetime(_), GenericArgKind::Lifetime(_)) => true,
+                (left_kind, right_kind) => left_kind == right_kind,
+            })),
+            Resolved::Type(left_type) => matches!(right_operation, Resolved::Type(right_type) if same_type(*left_type, *right_type)),
+            Resolved::ConstParameter(left_index) => matches!(right_operation, Resolved::ConstParameter(right_index) if left_index == right_index),
+            Resolved::Body(left_start) => matches!(right_operation, Resolved::Body(right_start) if left_start == right_start),
+            Resolved::Ordered(left_op, _) => matches!(right_operation, Resolved::Ordered(right_op, _) if left_op == right_op),
         })
         .then_some(())?;
         let [left_body, right_body] = [left_function, right_function].map(|function| cx.tcx.hir_body_owned_by(function));
@@ -236,6 +235,10 @@ impl<'tcx> Bodies<'tcx> {
                     })
                 })
         };
+        let ordered = |operation: &Resolved<'tcx>| match *operation {
+            Resolved::Ordered(_, operands) => Some(operands),
+            Resolved::Item(..) | Resolved::Type(_) | Resolved::ConstParameter(_) | Resolved::Body(_) => None,
+        };
         (iter::from_fn(|| bodies.borrow_mut().pop()).all(|(left, right)| {
             parameters_match(cx.tcx, &mut inter.locals, left, right)
                 && match (cx.tcx.hir_body(left).value.kind, cx.tcx.hir_body(right).value.kind) {
@@ -243,15 +246,23 @@ impl<'tcx> Bodies<'tcx> {
                         over(left.stmts, right.stmts, |left, right| inter.eq_stmt(left, right)),
                     _ => inter.eq_body(left, right),
                 }
-        }) && iter::zip(left_operations.iter(), right_operations.iter()).all(|(left_operation, right_operation)| match (left_operation, right_operation) {
-            (Resolved::Ordered(_, left_operands), Resolved::Ordered(_, right_operands)) => iter::zip(left_operands, right_operands).all(|(left, right)| inter.eq_expr(left, right)),
-            _ => true,
-        }))
+        }) && iter::zip(left_operations.iter().filter_map(ordered), right_operations.iter().filter_map(ordered))
+            .all(|(left, right)| iter::zip(left, right).all(|(left, right)| inter.eq_expr(left, right))))
         .then(|| differences.take())
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn ordered_groups<K: Eq + Hash, V>(rows: impl Iterator<Item = (K, V)>) -> impl Iterator<Item = (K, Vec<V>)> {
+    rows.enumerate()
+        .map(|(order, (key, value))| (key, (order, value)))
+        .into_grouping_map_with_hasher(FxBuildHasher)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .sorted_unstable_by_key(|(_, values)| values[0].0)
+        .map(|(key, values)| (key, values.into_iter().map(|(_, value)| value).collect()))
+}
 
 fn owner(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<Ty<'_>> {
     let item = function.to_def_id();

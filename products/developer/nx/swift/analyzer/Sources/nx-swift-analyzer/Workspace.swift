@@ -30,20 +30,19 @@ private struct PlannedTests: Decodable {
 
 func document(_ path: FilePath) throws(AnalyzerError) -> XMLDocument {
     let data = try read(path)
-    return try AnalyzerError.catching(as: { error in .undecodable(.file(path), .document(error as NSError)) }) { try XMLDocument(data: data) }
+    return try AnalyzerError.catching(as: { error in .undecodable(.file(path), .document(error as NSError)) }, { try XMLDocument(data: data) })
 }
 
 private func nodes(_ xpath: String, in document: XMLDocument, at path: FilePath) throws(AnalyzerError) -> [XMLNode] {
-    try AnalyzerError.catching(as: { error in .undecodable(.file(path), .document(error as NSError)) }) { try document.nodes(forXPath: xpath) }
+    try AnalyzerError.catching(as: { error in .undecodable(.file(path), .document(error as NSError)) }, { try document.nodes(forXPath: xpath) })
 }
 
 private func values(_ xpath: String, in document: XMLDocument, at path: FilePath) throws(AnalyzerError) -> [String] { try nodes(xpath, in: document, at: path).compactMap(\.stringValue) }
 
 func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerError) -> [(scheme: Scheme, references: [Reference])] {
     let shared = container.appending("xcshareddata/xcschemes")
-    let entries = try AnalyzerError.catching(as: { error in .unreadable(.file(shared), CocoaError(bridging: error)) }) {
-        try exists(shared) ? FileManager.default.contentsOfDirectory(atPath: shared.string) : []
-    }
+    let entries = try AnalyzerError.catching(
+        as: { error in .unreadable(.file(shared), CocoaError(bridging: error)) }, { try exists(shared) ? FileManager.default.contentsOfDirectory(atPath: shared.string) : [] })
     return try entries.filter { entry in FilePath(entry).extension == "xcscheme" }.sorted().map { (entry: String) throws(AnalyzerError) in
         let file = shared.appending(entry)
         let parsed = try document(file)
@@ -51,7 +50,7 @@ func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerErro
         let buildable: (XMLNode) -> Buildable? = { node in
             (node as? XMLElement).flatMap { element in
                 switch (element.attribute(forName: "ReferencedContainer")?.stringValue, element.attribute(forName: "BlueprintIdentifier")?.stringValue) {
-                case let (reference?, target?): Buildable(container: place(reference).string, target: target)
+                case (let reference?, let target?): Buildable(container: place(reference).string, target: target)
                 default: nil
                 }
             }
@@ -64,9 +63,7 @@ func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerErro
         let testables = try nodes("/Scheme/TestAction/Testables/TestableReference[not(@skipped='YES')]/BuildableReference", in: parsed, at: file).compactMap(buildable)
         let testing = try plans.filter(exists).map { (plan: FilePath) throws(AnalyzerError) -> [Buildable] in
             let data = try read(plan)
-            let decoded = try AnalyzerError.catching(as: { error in .undecodable(.file(plan), .value(DecodingError(bridging: error))) }) {
-                try JSONDecoder().decode(PlannedTests.self, from: data)
-            }
+            let decoded = try AnalyzerError.catching(as: { error in .undecodable(.file(plan), .value(DecodingError(bridging: error))) }) { try JSONDecoder().decode(PlannedTests.self, from: data) }
             return (decoded.testTargets ?? []).filter { entry in entry.enabled != false }.map { entry in Buildable(container: place(entry.target.containerPath).string, target: entry.target.identifier)
             }
         }

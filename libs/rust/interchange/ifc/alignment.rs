@@ -196,9 +196,7 @@ impl Alignment {
             .into_iter()
             .scan(0.0, |reached: &mut f64, (node, record)| {
                 let distance = *reached;
-                if record.segment_length.is_finite() && record.segment_length >= 0.0 {
-                    *reached += record.segment_length;
-                }
+                *reached = if record.segment_length.is_finite() && record.segment_length >= 0.0 { distance + record.segment_length } else { distance };
                 Some((node, distance, record))
             })
             .map(

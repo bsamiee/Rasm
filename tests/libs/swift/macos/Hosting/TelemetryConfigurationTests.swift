@@ -10,7 +10,9 @@ internal import Synchronization
 internal import Testing
 internal import TestingSupport
 internal import Tracing
+
 internal import struct os.OSSignposter
+
 @testable internal import Hosting
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -64,8 +66,7 @@ internal import struct os.OSSignposter
             didReload: {
                 reloadCount.withLock { count in count += 1 }
                 reloadSignal.yield(reported.withLock { failures in exchange(&failures, with: []) })
-            }
-        ) { Telemetry.rules(from: ConfigReader(provider: provider)) { key, value, accepted in reported.withLock { failures in failures.append((key, value, accepted)) } } }
+            }, { Telemetry.rules(from: ConfigReader(provider: provider)) { key, value, accepted in reported.withLock { failures in failures.append((key, value, accepted)) } } })
         let group = ServiceGroup(services: [service], logger: logger)
         let runner = Task { try await group.run() }
         defer { runner.cancel() }

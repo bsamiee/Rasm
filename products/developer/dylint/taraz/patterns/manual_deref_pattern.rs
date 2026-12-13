@@ -41,35 +41,34 @@ impl Pass {
             }
         }
 
-        if !self.gate.open() || expanded_externally(cx, scrutinee.span) {
-            return;
-        }
-        let derefs_purely = |owned: Ty<'tcx>| cx.tcx.lang_items().deref_pure_trait().is_some_and(|pure| implements_trait(cx, owned, pure, &[]));
-        let typeck = cx.typeck_results();
-        let viewed = match scrutinee.kind {
-            ExprKind::MethodCall(view, receiver, [], _)
-                if cx.ty_based_def(scrutinee).opt_def_id().is_some_and(|resolved| self.views.contains(&resolved))
-                    && let received = typeck.expr_ty(receiver).peel_refs()
-                    && derefs_purely(option_arg_ty(cx, received).unwrap_or(received)) =>
-                Some((receiver, Some(view.ident))),
-            ExprKind::AddrOf(BorrowKind::Ref, Mutability::Not, &Expr { kind: ExprKind::Unary(UnOp::Deref, owner), .. })
-                if let owned = typeck.expr_ty(owner)
-                    && !owned.is_ref()
-                    && derefs_purely(owned) =>
-                Some((
-                    match owner.kind {
-                        ExprKind::Unary(UnOp::Deref, referenced) if typeck.expr_ty(referenced).is_ref() => referenced,
-                        _ => owner,
-                    },
-                    None,
-                )),
-            _ => None,
+        let viewed = || {
+            (self.gate.open() && !expanded_externally(cx, scrutinee.span)).then_some(())?;
+            let derefs_purely = |owned: Ty<'tcx>| cx.tcx.lang_items().deref_pure_trait().is_some_and(|pure| implements_trait(cx, owned, pure, &[]));
+            let typeck = cx.typeck_results();
+            let (receiver, method) = match scrutinee.kind {
+                ExprKind::MethodCall(view, receiver, [], _)
+                    if cx.ty_based_def(scrutinee).opt_def_id().is_some_and(|resolved| self.views.contains(&resolved))
+                        && let received = typeck.expr_ty(receiver).peel_refs()
+                        && derefs_purely(option_arg_ty(cx, received).unwrap_or(received)) =>
+                    Some((receiver, Some(view.ident))),
+                ExprKind::AddrOf(BorrowKind::Ref, Mutability::Not, &Expr { kind: ExprKind::Unary(UnOp::Deref, owner), .. })
+                    if let owned = typeck.expr_ty(owner)
+                        && !owned.is_ref()
+                        && derefs_purely(owned) =>
+                    Some((
+                        match owner.kind {
+                            ExprKind::Unary(UnOp::Deref, referenced) if typeck.expr_ty(referenced).is_ref() => referenced,
+                            _ => owner,
+                        },
+                        None,
+                    )),
+                _ => None,
+            }?;
+            let original = typeck.expr_ty(receiver);
+            let optional = method.is_some_and(|_| option_arg_ty(cx, original.peel_refs()).is_some());
+            patterns.into_iter().all(|pat| preserves_view(typeck, optional, pat)).then_some((receiver, method, original))
         };
-        if let Some((receiver, method)) = viewed
-            && let original = typeck.expr_ty(receiver)
-            && let optional = method.is_some_and(|_| option_arg_ty(cx, original.peel_refs()).is_some())
-            && patterns.into_iter().all(|pat| preserves_view(typeck, optional, pat))
-        {
+        viewed().into_iter().for_each(|(receiver, method, original)| {
             let mut applicability = Applicability::MaybeIncorrect;
             let receiver = Sugg::hir_with_context(cx, receiver, scrutinee.span.ctxt(), "..", &mut applicability);
             let view = method.map_or_else(|| "`&*`".into(), |view| format!("`{view}`"));
@@ -78,7 +77,7 @@ impl Pass {
             emit(cx, MANUAL_DEREF_PATTERN, scrutinee.hir_id, scrutinee.span, message, |diag| {
                 suggest(cx, scrutinee.hir_id, diag, scrutinee.span, format!("match `{matched}`{}", self.gate), matched, applicability);
             });
-        }
+        });
     }
 }
 

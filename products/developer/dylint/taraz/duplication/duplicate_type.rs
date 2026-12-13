@@ -106,27 +106,34 @@ fn current(tcx: TyCtxt<'_>, item: DefId) -> bool {
 }
 
 fn path(tcx: TyCtxt<'_>, item: DefId) -> Option<String> {
-    let parents = tcx.visible_parent_map(());
     if item.is_local() {
-        return Some(tcx.item_name(item).to_string());
-    }
-    let mut walked = FxHashSet::default();
-    if iter::successors(parents.get(&item), |module| parents.get(module)).take_while(|&&module| walked.insert(module)).all(|&module| current(tcx, module)) {
-        return Some(tcx.def_path_str(item));
-    }
-    let mut queue = VecDeque::from([(item.krate.as_def_id(), tcx.crate_name(item.krate).to_string())]);
-    let mut seen = FxHashSet::default();
-    while let Some((module, prefix)) = queue.pop_front() {
-        for child in tcx.module_children(module).iter().filter(|child| child.vis.is_public()) {
-            let named = format!("{prefix}::{}", child.ident);
-            match child.res.opt_def_id() {
-                Some(def) if def == item => return Some(named),
-                Some(def) if tcx.def_kind(def) == DefKind::Mod && current(tcx, def) && seen.insert(def) => queue.push_back((def, named)),
-                Some(_) | None => {}
-            }
+        Some(tcx.item_name(item).to_string())
+    } else {
+        let parents = tcx.visible_parent_map(());
+        let mut walked = FxHashSet::default();
+        let visible = iter::successors(parents.get(&item), |module| parents.get(module)).take_while(|&&module| walked.insert(module)).all(|&module| current(tcx, module));
+        if visible {
+            Some(tcx.def_path_str(item))
+        } else {
+            let mut pending = VecDeque::from([(item.krate.as_def_id(), tcx.crate_name(item.krate).to_string())]);
+            let mut seen = FxHashSet::default();
+            iter::from_fn(|| {
+                let (module, prefix) = pending.pop_front()?;
+                Some(tcx.module_children(module).iter().filter(|child| child.vis.is_public()).find_map(|child| {
+                    let def = child.res.opt_def_id()?;
+                    let named = || format!("{prefix}::{}", child.ident);
+                    if def == item {
+                        Some(named())
+                    } else {
+                        _ = (tcx.def_kind(def) == DefKind::Mod && current(tcx, def) && seen.insert(def)).then(|| pending.push_back((def, named())));
+                        None
+                    }
+                }))
+            })
+            .flatten()
+            .next()
         }
     }
-    None
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -137,14 +144,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let typeck = cx.typeck_results();
             let pattern = peel_hir_pat_refs(arm.pat).0;
             let (qpath, node) = match pattern.kind {
-                PatKind::TupleStruct(qpath, ..) | PatKind::Struct(qpath, ..) => (qpath, pattern.hir_id),
-                PatKind::Expr(&PatExpr { kind: PatExprKind::Path(qpath), hir_id, .. }) => (qpath, hir_id),
-                _ => return None,
-            };
+                PatKind::TupleStruct(qpath, ..) | PatKind::Struct(qpath, ..) => Some((qpath, pattern.hir_id)),
+                PatKind::Expr(&PatExpr { kind: PatExprKind::Path(qpath), hir_id, .. }) => Some((qpath, hir_id)),
+                _ => None,
+            }?;
             let resolved = typeck.qpath_res(&qpath, node);
-            let Res::Def(DefKind::Variant | DefKind::Ctor(..), _) = resolved else {
-                return None;
-            };
+            matches!(resolved, Res::Def(DefKind::Variant | DefKind::Ctor(..), _)).then_some(())?;
             let variant = source.variant_of_res(resolved);
             let bound = pattern_fields(typeck, pattern)
                 .filter_map(|(field, pattern)| match peel_hir_pat_refs(pattern).0.kind {
@@ -169,9 +174,47 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             })
         }
 
-        let typeck = cx.typeck_results();
-        let record = |conversion: &mut FxIndexMap<(DefId, DefId), Conversion>, key: (DefId, DefId), pairs: FxHashMap<DefId, DefId>, retyped: bool| {
-            let held = conversion.entry(key).and_modify(|held| held.pairs = held.pairs.take().filter(|earlier| *earlier == pairs)).or_insert_with(|| Conversion {
+        let recorded: Option<()> = try {
+            (!expanded_externally(cx, expr.span)).then_some(())?;
+            let typeck = cx.typeck_results();
+            let (conversions, key, pairs, retyped) = match expr.kind {
+                ExprKind::Match(scrutinee, arms, MatchSource::Normal) => {
+                    let source = typeck.expr_ty_adjusted(scrutinee).peel_refs().ty_adt_def().filter(|adt| adt.is_enum() && arms.len() == adt.variants().len())?;
+                    let mapped = arms.iter().map(|arm| matched(cx, arm, source)).collect::<Option<Vec<_>>>()?;
+                    let (first, rest) = mapped.split_first()?;
+                    (first.target.did() != source.did()
+                        && first.target.variants().len() == arms.len()
+                        && rest.iter().all(|other| other.target == first.target)
+                        && (first.target.all_fields().next().is_none() || mapped.iter().all(|arm| arm.copied_payload.is_some()))
+                        && mapped.iter().map(|arm| arm.source).all_unique()
+                        && mapped.iter().map(|arm| arm.built).all_unique())
+                    .then_some(())?;
+                    let pairs = mapped.iter().map(|arm| (arm.built, arm.source)).collect();
+                    (&mut self.matches, (source.did(), first.target.did()), pairs, mapped.iter().any(|arm| arm.copied_payload == Some(true)))
+                }
+                _ => {
+                    let (variant, assigned) = constructed(typeck, expr)?;
+                    let built = typeck.expr_ty(expr).ty_adt_def().filter(|adt| adt.is_struct())?;
+                    (!variant.fields.is_empty() && assigned.len() == variant.fields.len()).then_some(())?;
+                    let reads = assigned
+                        .map(|(field, value)| {
+                            let read = converted(cx, value);
+                            let base = match read.kind {
+                                ExprKind::Field(base, _) => Some(base),
+                                _ => None,
+                            }?;
+                            Some((field.did, accessed_field(typeck, read)?, base.res_local_id()?, typeck.expr_ty_adjusted(base).peel_refs(), typeck.expr_ty(value) != typeck.expr_ty(read)))
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    let (&(_, _, binding, owner, _), rest) = reads.split_first()?;
+                    let source = owner
+                        .ty_adt_def()
+                        .filter(|adt| adt.is_struct() && adt.did() != built.did() && rest.iter().all(|&(_, _, other_binding, other_owner, _)| other_binding == binding && other_owner == owner))?;
+                    let pairs = reads.iter().map(|&(target, read, ..)| (target, read)).collect();
+                    (&mut self.copies, (built.did(), source.did()), pairs, reads.iter().any(|&(.., retyped)| retyped))
+                }
+            };
+            let held = conversions.entry(key).and_modify(|held| held.pairs = held.pairs.take().filter(|earlier| *earlier == pairs)).or_insert_with(|| Conversion {
                 pairs: Some(pairs),
                 retyped: false,
                 spans: Vec::new(),
@@ -179,55 +222,20 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             held.retyped |= retyped;
             held.spans.push(expr.span);
         };
-        if expanded_externally(cx, expr.span) {
-            return;
-        }
-        if let ExprKind::Match(scrutinee, arms, MatchSource::Normal) = expr.kind
-            && let Some(source) = typeck.expr_ty_adjusted(scrutinee).peel_refs().ty_adt_def().filter(|adt| adt.is_enum())
-            && arms.len() == source.variants().len()
-            && let Some(mapped) = arms.iter().map(|arm| matched(cx, arm, source)).collect::<Option<Vec<_>>>()
-            && let [first, rest @ ..] = &mapped
-            && first.target.did() != source.did()
-            && first.target.variants().len() == arms.len()
-            && rest.iter().all(|other| other.target == first.target)
-            && (first.target.all_fields().next().is_none() || mapped.iter().all(|arm| arm.copied_payload.is_some()))
-            && mapped.iter().map(|arm| arm.source).all_unique()
-            && mapped.iter().map(|arm| arm.built).all_unique()
-        {
-            let pairs = mapped.iter().map(|arm| (arm.built, arm.source)).collect();
-            record(&mut self.matches, (source.did(), first.target.did()), pairs, mapped.iter().any(|arm| arm.copied_payload == Some(true)));
-        }
-        if let Some((variant, assigned)) = constructed(typeck, expr)
-            && let Some(built) = typeck.expr_ty(expr).ty_adt_def().filter(|adt| adt.is_struct())
-            && !variant.fields.is_empty()
-            && assigned.clone().count() == variant.fields.len()
-            && let Some(reads) = assigned
-                .map(|(field, value)| {
-                    let read = converted(cx, value);
-                    let ExprKind::Field(base, _) = read.kind else {
-                        return None;
-                    };
-                    Some((field.did, accessed_field(typeck, read)?, base.res_local_id()?, typeck.expr_ty_adjusted(base).peel_refs(), typeck.expr_ty(value) != typeck.expr_ty(read)))
-                })
-                .collect::<Option<Vec<_>>>()
-            && let [(_, _, binding, owner, _), rest @ ..] = &reads
-            && rest.iter().all(|&(_, _, other_binding, other_owner, _)| other_binding == *binding && other_owner == *owner)
-            && let Some(source) = owner.ty_adt_def().filter(|adt| adt.is_struct() && adt.did() != built.did())
-        {
-            let pairs = reads.iter().map(|&(target, read, ..)| (target, read)).collect();
-            record(&mut self.copies, (built.did(), source.did()), pairs, reads.iter().any(|&(.., retyped)| retyped));
-        }
+        _ = recorded;
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         fn nameable_visibility(tcx: TyCtxt<'_>, item: DefId) -> ty::Visibility<ModId> {
-            let Some(local) = item.as_local() else {
-                return tcx.visibility(item);
-            };
-            tcx.effective_visibilities(())
-                .effective_vis(local)
-                .map_or_else(|| ty::Visibility::Restricted(tcx.parent_module_from_def_id(local)), |visibility| *visibility.at_level(Level::Reexported))
-                .to_mod_id()
+            item.as_local().map_or_else(
+                || tcx.visibility(item),
+                |local| {
+                    tcx.effective_visibilities(())
+                        .effective_vis(local)
+                        .map_or_else(|| ty::Visibility::Restricted(tcx.parent_module_from_def_id(local)), |visibility| *visibility.at_level(Level::Reexported))
+                        .to_mod_id()
+                },
+            )
         }
 
         struct ShapeUnifier<'tcx> {
@@ -253,25 +261,24 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
 
         fn shape(tcx: TyCtxt<'_>, item: DefId) -> Option<Shape<'_>> {
             let adt = tcx.adt_def(item);
-            if adt.variant_list_has_applicable_non_exhaustive() || adt.variants().iter().any(VariantDef::field_list_has_applicable_non_exhaustive) {
-                return None;
-            }
-            let mut cases = if adt.is_enum() && !adt.variants().is_empty() {
-                adt.discriminants(tcx)
-                    .map(|(index, discriminant)| (adt.variant(index), discriminant.val))
-                    .map(|(variant, discriminant)| Some(Case { variant, fields: fields(tcx, item, variant)?, discriminant: Some(discriminant) }))
-                    .collect::<Option<Vec<_>>>()?
-            } else if adt.is_struct()
-                && let variant = adt.non_enum_variant()
-                && variant.ctor.is_none()
-                && variant.fields.len() > 1
-                && (item.is_local() || variant.fields.iter().all(|field| field.vis.is_public()))
-            {
-                return Some(Shape { item, cases: vec![Case { variant, fields: fields(tcx, item, variant)?, discriminant: None }] });
-            } else {
-                return None;
-            };
-            cases.sort_by(|left, right| left.variant.name.as_str().cmp(right.variant.name.as_str()));
+            (!adt.variant_list_has_applicable_non_exhaustive() && !adt.variants().iter().any(VariantDef::field_list_has_applicable_non_exhaustive)).then_some(())?;
+            let cases = match adt.adt_kind() {
+                AdtKind::Enum if !adt.variants().is_empty() => adt
+                    .discriminants(tcx)
+                    .map(|(index, discriminant)| {
+                        let variant = adt.variant(index);
+                        Some(Case { variant, fields: fields(tcx, item, variant)?, discriminant: Some(discriminant.val) })
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .map(|cases| cases.into_iter().sorted_unstable_by(|left, right| left.variant.name.as_str().cmp(right.variant.name.as_str())).collect()),
+                AdtKind::Struct
+                    if let variant = adt.non_enum_variant()
+                        && variant.ctor.is_none()
+                        && variant.fields.len() > 1
+                        && (item.is_local() || variant.fields.iter().all(|field| field.vis.is_public())) =>
+                    Some(vec![Case { variant, fields: fields(tcx, item, variant)?, discriminant: None }]),
+                AdtKind::Enum | AdtKind::Struct | AdtKind::Union => None,
+            }?;
             Some(Shape { item, cases })
         }
 
@@ -389,7 +396,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             .then_some(held)
         }
 
-        fn payloads<'tcx>(cx: &LateContext<'tcx>, item: LocalDefId, shape: &Shape<'tcx>, index: &FxIndexMap<(DefKind, Vec<Symbol>), Vec<&Shape<'tcx>>>) {
+        fn payloads<'tcx>(cx: &LateContext<'tcx>, item: LocalDefId, shape: &Shape<'tcx>, index: &FxHashMap<(DefKind, Vec<Symbol>), Vec<&Shape<'tcx>>>) {
             let tcx = cx.tcx;
             let held = shape.cases.iter().filter(|case| case.variant.ctor_kind().is_none() && case.fields.len() > 1).filter_map(|case| {
                 let records = index.get(&(DefKind::Struct, case.fields.iter().map(|(field, _)| field.name).collect()))?;
@@ -405,11 +412,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 let variant = case.variant;
                 Some((variant.def_id.as_local()?, variant.name, path(tcx, record.item)?, held))
             });
-            for (variant, variant_name, record_name, record_type) in held {
+            held.for_each(|(variant, variant_name, record_name, record_type)| {
                 emit(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(variant), tcx.def_span(variant), format!("variant `{variant_name}` repeats the fields of `{record_name}`"), |diag| {
                     _ = diag.help(format!("declare `{variant_name}({record_type})`"))
                 });
-            }
+            });
             let alike = |left: &Case<'tcx>, right: &Case<'tcx>| {
                 left.variant.ctor_kind() == right.variant.ctor_kind()
                     && unified_fields(&mut unifier(tcx, (item, shape.item), false), &left.fields, &right.fields)
@@ -436,20 +443,21 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 emit(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(item), tcx.def_span(item), format!("every variant of `{}` repeats the same fields", tcx.item_name(item)), |diag| {
                     _ = diag.help(format!("declare `{}` as one struct of the shared fields holding what its variants differ by as a field", tcx.item_name(item)))
                 });
-            }
-            if !every
-                && tcx.get_diagnostic_item(sym::Error).is_some_and(|error| tcx.non_blanket_impls_for_ty(error, tcx.type_of(item).instantiate_identity().skip_normalization()).next().is_some())
-                && let Some(group) = shape
-                    .cases
-                    .iter()
-                    .filter(|case| !case.fields.is_empty() && !forwarding(case))
-                    .map(|case| shape.cases.iter().filter(|other| !other.fields.is_empty() && !forwarding(other) && alike(other, case)).map(|other| other.variant).collect::<Vec<_>>())
-                    .find(|group| group.len() > 1)
-                && let Some(listed) = listify(&group, |variant| format!("`{}`", variant.name))
-            {
-                let repeated = group.iter().map(|variant| tcx.def_span(variant.def_id)).collect::<Vec<_>>();
-                emit(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(item), tcx.def_span(item), format!("error variants {listed} of `{}` repeat the same fields", tcx.item_name(item)), |diag| {
-                    _ = diag.span_note(repeated, "repeated here").help(format!("replace {listed} with one variant of the shared fields holding what they differ by as a field"))
+            } else {
+                let repeated: Option<_> = try {
+                    tcx.get_diagnostic_item(sym::Error)
+                        .is_some_and(|error| tcx.non_blanket_impls_for_ty(error, tcx.type_of(item).instantiate_identity().skip_normalization()).next().is_some())
+                        .then_some(())?;
+                    let candidates = shape.cases.iter().filter(|case| !case.fields.is_empty() && !forwarding(case)).collect::<Vec<_>>();
+                    let group = candidates.iter().map(|case| candidates.iter().filter(|other| alike(other, case)).map(|other| other.variant).collect::<Vec<_>>()).find(|group| group.len() > 1)?;
+                    let listed = listify(&group, |variant| format!("`{}`", variant.name))?;
+                    let spans = group.iter().map(|variant| tcx.def_span(variant.def_id)).collect::<Vec<_>>();
+                    (listed, spans)
+                };
+                repeated.into_iter().for_each(|(listed, repeated)| {
+                    emit(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(item), tcx.def_span(item), format!("error variants {listed} of `{}` repeat the same fields", tcx.item_name(item)), |diag| {
+                        _ = diag.span_note(repeated, "repeated here").help(format!("replace {listed} with one variant of the shared fields holding what they differ by as a field"))
+                    });
                 });
             }
         }
@@ -524,295 +532,303 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
         let items = tcx.hir_crate_items(());
         let locals = items.definitions().filter(|&item| matches!(tcx.def_kind(item), DefKind::Struct | DefKind::Enum)).collect::<Vec<_>>();
         let unchecked = |item: LocalDefId| expanded_externally(cx, tcx.def_span(item)) || is_lint_allowed(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(item));
-        let checked = locals.iter().copied().filter(|&item| !unchecked(item)).collect::<Vec<_>>();
-        if checked.is_empty() {
-            return;
-        }
-        let shapes = locals
-            .iter()
-            .map(|item| item.to_def_id())
-            .chain(
-                reached(tcx)
-                    .into_iter()
-                    .filter(|&item| !item.is_local() && tcx.visibility(item).is_public() && tcx.visible_parent_map(()).contains_key(&item) && !tcx.is_doc_hidden(item) && current(tcx, item)),
-            )
-            .filter_map(|item| shape(tcx, item))
-            .filter(|shape| shape.item.is_local() || path(tcx, shape.item).is_some())
-            .collect::<Vec<_>>();
-        let key = |shape: &Shape<'_>| {
-            (
-                tcx.def_kind(shape.item),
-                if shape.record() { shape.cases.iter().flat_map(|case| &case.fields).map(|(field, _)| field.name).collect() } else { shape.cases.iter().map(|case| case.variant.name).collect() },
-            )
-        };
-        let index = shapes.iter().fold(FxIndexMap::<(DefKind, Vec<Symbol>), Vec<&Shape<'tcx>>>::default(), |mut index, shape| {
-            index.entry(key(shape)).or_default().push(shape);
-            index
-        });
-        let owned = shapes.iter().filter(|shape| shape.item.is_local()).map(|shape| (shape.item, shape)).collect::<FxHashMap<_, _>>();
-        let by_item = shapes.iter().map(|shape| (shape.item, shape)).collect::<FxHashMap<_, _>>();
-        let position = locals.iter().enumerate().map(|(order, &item)| (item.to_def_id(), order)).collect::<FxHashMap<_, _>>();
-        let impls = bodies.implementations(tcx);
-        let projects = |source: DefId, kind: &Shape<'tcx>| {
-            by_item.get(&source).is_some_and(|full| !full.record() && !unit(full) && full.cases.iter().map(|case| case.variant.name).eq(kind.cases.iter().map(|case| case.variant.name)))
-        };
-        let tool_attributes = |item: LocalDefId| {
-            let adt = tcx.adt_def(item);
-            iter::once(item.to_def_id())
-                .chain(adt.variants().iter().map(|variant| variant.def_id).filter(|&variant| variant != item.to_def_id()))
-                .chain(adt.all_fields().map(|field| field.did))
-                .filter_map(DefId::as_local)
-                .flat_map(|owner| tcx.hir_attrs(tcx.local_def_id_to_hir_id(owner)))
-                .filter_map(|attribute| match attribute {
-                    Attribute::Tool(unparsed) | Attribute::DeriveHelper(unparsed) => Some(&**unparsed),
-                    Attribute::Parsed(_) => None,
-                })
-                .collect::<Vec<&AttrItem>>()
-        };
-        let inherent = items
-            .impl_items()
-            .map(|item| tcx.hir_impl_item(item))
-            .filter(|item| matches!(item.impl_kind, ImplItemImplKind::Inherent { .. }))
-            .filter_map(|item| {
-                let implementation = tcx.local_parent(item.owner_id.def_id);
-                let adt = tcx.type_of(implementation).instantiate_identity().skip_normalization().ty_adt_def()?.did().as_local()?;
-                Some((adt, (item.ident.name, item.owner_id.def_id)))
-            })
-            .into_grouping_map_with_hasher(FxBuildHasher)
-            .collect::<Vec<_>>();
-        let metadata = RefCell::new(FxHashMap::default());
-        let behavior = |item: LocalDefId| {
-            Rc::clone(metadata.borrow_mut().entry(item).or_insert_with(|| {
-                Rc::new(Behavior {
-                    implementations: impls.get(&item).into_iter().flatten().copied().filter(|&(_, implementation)| !tcx.is_builtin_derived(implementation.to_def_id())).collect(),
-                    inherent: inherent.get(&item).into_iter().flatten().copied().collect(),
-                    attributes: tool_attributes(item),
-                })
-            }))
-        };
-        let member_cache = RefCell::new(FxHashMap::default());
-        let associated = |implementation: LocalDefId| {
-            Rc::clone(member_cache.borrow_mut().entry(implementation).or_insert_with(|| {
-                Rc::new(
-                    tcx.hir_expect_item(implementation)
-                        .expect_impl()
-                        .items
-                        .iter()
-                        .map(|&item| tcx.hir_impl_item(item))
-                        .map(|item| (item.ident.name, item.owner_id.def_id))
-                        .collect::<SortedIndexMultiMap<u32, Symbol, LocalDefId>>(),
+        let mut checked = locals.iter().copied().filter(|&item| !unchecked(item)).peekable();
+        checked.peek().is_some().then_some(checked).into_iter().for_each(|checked| {
+            let shapes = locals
+                .iter()
+                .map(|item| item.to_def_id())
+                .chain(
+                    reached(tcx)
+                        .into_iter()
+                        .filter(|&item| !item.is_local() && tcx.visibility(item).is_public() && tcx.visible_parent_map(()).contains_key(&item) && !tcx.is_doc_hidden(item) && current(tcx, item)),
                 )
-            }))
-        };
-        let clause_cache = RefCell::new(FxHashMap::default());
-        let clauses = |item: LocalDefId, owner: Option<Ty<'tcx>>| {
-            Rc::clone(clause_cache.borrow_mut().entry((item, owner)).or_insert_with(|| {
-                Rc::new(tcx.clauses_of(item).instantiate_identity(tcx).clauses.into_iter().map(|clause| declaration(tcx, clause.skip_normalization(), owner)).collect::<FxHashSet<_>>())
-            }))
-        };
-        let equivalent = |first, second| first == second;
-        let same_member = |first: LocalDefId, second: LocalDefId, first_owner: Option<Ty<'tcx>>, second_owner: Option<Ty<'tcx>>| {
-            let [first_item, second_item] = [first, second].map(|item| tcx.associated_item(item));
-            let differ = |first_typeck: &TypeckResults<'tcx>, first_expr: &Expr<'_>, second_typeck: &TypeckResults<'tcx>, second_expr: &Expr<'_>| {
-                let (first_type, second_type) = (first_typeck.expr_ty(first_expr), second_typeck.expr_ty(second_expr));
-                matches!((first_expr.kind, second_expr.kind), (ExprKind::Path(_), ExprKind::Path(_)))
-                    && first_type != second_type
-                    && canonical(tcx, first_type, first_owner) == canonical(tcx, second_type, second_owner)
+                .filter_map(|item| shape(tcx, item))
+                .filter(|shape| shape.item.is_local() || path(tcx, shape.item).is_some())
+                .collect::<Vec<_>>();
+            let key = |shape: &Shape<'_>| {
+                (
+                    tcx.def_kind(shape.item),
+                    if shape.record() { shape.cases.iter().flat_map(|case| &case.fields).map(|(field, _)| field.name).collect() } else { shape.cases.iter().map(|case| case.variant.name).collect() },
+                )
             };
-            first_item.tag() == second_item.tag()
-                && tcx.visibility(first) == tcx.visibility(second)
-                && first_item.defaultness(tcx) == second_item.defaultness(tcx)
-                && clauses(first, first_owner) == clauses(second, second_owner)
-                && declaration(tcx, tcx.type_of(tcx.local_parent(first)).instantiate_identity().skip_normalization(), first_owner)
-                    == declaration(tcx, tcx.type_of(tcx.local_parent(second)).instantiate_identity().skip_normalization(), second_owner)
-                && match first_item.kind {
-                    AssocKind::Fn { .. } =>
-                        declaration(tcx, first_owner, None) == declaration(tcx, owner(tcx, first), None)
-                            && declaration(tcx, second_owner, None) == declaration(tcx, owner(tcx, second), None)
-                            && bodies.callable(tcx, first).zip(bodies.callable(tcx, second)).is_some_and(|(first, second)| first == second)
-                            && bodies.equal(cx, first, second, &differ, equivalent).is_some(),
-                    AssocKind::Const { .. } | AssocKind::Type { .. } =>
-                        declaration(tcx, tcx.type_of(first).instantiate_identity().skip_normalization(), first_owner)
-                            == declaration(tcx, tcx.type_of(second).instantiate_identity().skip_normalization(), second_owner)
-                            && (!matches!(first_item.kind, AssocKind::Const { .. }) || bodies.equal(cx, first, second, &differ, equivalent).is_some()),
-                }
-        };
-        let comparisons = RefCell::new(FxHashMap::default());
-        let distinct = |left: LocalDefId, right: LocalDefId| {
-            if let Some(&known) = comparisons.borrow().get(&(left, right)) {
-                return known;
-            }
-            let [left_owner, right_owner] = [left, right].map(|item| Some(tcx.type_of(item).instantiate_identity().skip_normalization()));
-            let (left_behavior, right_behavior) = (behavior(left), behavior(right));
-            let (left_impls, right_impls) = (&left_behavior.implementations, &right_behavior.implementations);
-            let (left_tools, right_tools) = (&left_behavior.attributes, &right_behavior.attributes);
-            let same_tools = left_tools.len() == right_tools.len()
-                && iter::zip(left_tools, right_tools).all(|(left_tool, right_tool)| {
-                    left_tool.path.segments == right_tool.path.segments
-                        && match (&left_tool.args, &right_tool.args) {
-                            (AttrArgs::Empty, AttrArgs::Empty) => true,
-                            (AttrArgs::Delimited(left_args), AttrArgs::Delimited(right_args)) =>
-                                left_args.delim == right_args.delim
-                                    && left_args.tokens.len() == right_args.tokens.len()
-                                    && iter::zip(left_args.tokens.iter(), right_args.tokens.iter()).all(|(left_token, right_token)| left_token.eq_unspanned(right_token)),
-                            (AttrArgs::Eq { expr: left_value, .. }, AttrArgs::Eq { expr: right_value, .. }) => left_value.kind == right_value.kind,
-                            (AttrArgs::Empty | AttrArgs::Delimited(_) | AttrArgs::Eq { .. }, _) => false,
-                        }
-                });
-            let alike = |left_implementation: LocalDefId, right_implementation: LocalDefId| {
-                let [left_header, right_header] = [left_implementation, right_implementation].map(|item| tcx.impl_trait_header(item));
-                let (left_members, right_members) = (associated(left_implementation), associated(right_implementation));
-                declaration(tcx, left_header.trait_ref.instantiate_identity(), left_owner) == declaration(tcx, right_header.trait_ref.instantiate_identity(), right_owner)
-                    && left_header.polarity == right_header.polarity
-                    && left_header.safety == right_header.safety
-                    && left_header.constness == right_header.constness
-                    && tcx.defaultness(left_implementation) == tcx.defaultness(right_implementation)
-                    && clauses(left_implementation, left_owner) == clauses(right_implementation, right_owner)
-                    && left_members.len() == right_members.len()
-                    && left_members.iter().all(|(&name, &member)| right_members.get_by_key(name).any(|&counterpart| same_member(member, counterpart, left_owner, right_owner)))
+            let index = shapes.iter().map(|shape| (key(shape), shape)).into_grouping_map_with_hasher(FxBuildHasher).collect::<Vec<_>>();
+            let owned = shapes.iter().filter(|shape| shape.item.is_local()).map(|shape| (shape.item, shape)).collect::<FxHashMap<_, _>>();
+            let by_item = shapes.iter().map(|shape| (shape.item, shape)).collect::<FxHashMap<_, _>>();
+            let position = locals.iter().enumerate().map(|(order, &item)| (item.to_def_id(), order)).collect::<FxHashMap<_, _>>();
+            let impls = bodies.implementations(tcx);
+            let projects = |source: DefId, kind: &Shape<'tcx>| {
+                by_item.get(&source).is_some_and(|full| !full.record() && !unit(full) && full.cases.iter().map(|case| case.variant.name).eq(kind.cases.iter().map(|case| case.variant.name)))
             };
-            let differs = !same_tools
-                || left_impls.len() != right_impls.len()
-                || left_impls.iter().any(|&(implemented, implementation)| !right_impls.iter().any(|&(other, counterpart)| implemented == other && alike(implementation, counterpart)))
-                || left_behavior.inherent.len() != right_behavior.inherent.len()
-                || left_behavior.inherent.iter().any(|(&name, &member)| !right_behavior.inherent.get_by_key(name).any(|&counterpart| same_member(member, counterpart, left_owner, right_owner)));
-            comparisons.borrow_mut().insert((left, right), differs);
-            differs
-        };
-        let has_no_own_behavior = |item: LocalDefId, owner: Ty<'tcx>| {
-            let behavior = behavior(item);
-            let replacement = EarlyBinder::bind(tcx, owner);
-            behavior.attributes.is_empty()
-                && behavior.inherent.is_empty()
-                && behavior.implementations.is_empty()
-                && impls
-                    .get(&item)
-                    .into_iter()
-                    .flatten()
-                    .map(|&(_, implementation)| (TypingEnv::non_body_analysis(tcx, implementation), tcx.impl_trait_ref(implementation).instantiate_identity().skip_normalization()))
-                    .map(|(typing_env, trait_ref)| (typing_env, substituted(tcx, trait_ref, item.to_def_id(), |args| replacement.instantiate(tcx, args).skip_normalization())))
-                    .all(|(typing_env, replaced)| implements_trait_with_env_from_iter(tcx, typing_env, replaced.self_ty(), replaced.def_id, None, replaced.args.iter().skip(1)))
-        };
-        let duplicate = |item: LocalDefId, left: &Shape<'tcx>| {
-            let candidates = || index.get(&key(left)).into_iter().flatten().filter(|right| right.item != left.item);
-            let earlier = |right: &Shape<'_>| position.get(&right.item) < position.get(&left.item);
-            let dependency = candidates().filter(|right| !right.item.is_local()).find_map(|right| {
-                let mut unifier = unifier(tcx, (item, right.item), false);
-                unified_shapes(&mut unifier, left, right).filter(|&held| has_no_own_behavior(item, held)).map(|held| Duplicate::Same(right.item, held.to_string()))
-            });
-            let local = || {
-                candidates().filter_map(|right| Some((right, right.item.as_local()?))).find_map(|(right, other)| match unified_shapes(&mut unifier(tcx, (item, right.item), false), left, right) {
-                    Some(held) if !distinct(item, other) && (unified_shapes(&mut unifier(tcx, (other, left.item), false), right, left).is_none() || earlier(right)) =>
-                        Some(Duplicate::Same(right.item, held.to_string())),
-                    Some(_) | None => None,
+            let tool_attributes = |item: LocalDefId| {
+                let adt = tcx.adt_def(item);
+                iter::once(item.to_def_id())
+                    .chain(adt.variants().iter().map(|variant| variant.def_id).filter(|&variant| variant != item.to_def_id()))
+                    .chain(adt.all_fields().map(|field| field.did))
+                    .filter_map(DefId::as_local)
+                    .flat_map(|owner| tcx.hir_attrs(tcx.local_def_id_to_hir_id(owner)))
+                    .filter_map(|attribute| match attribute {
+                        Attribute::Tool(unparsed) | Attribute::DeriveHelper(unparsed) => Some(&**unparsed),
+                        Attribute::Parsed(_) => None,
+                    })
+                    .collect::<Vec<&AttrItem>>()
+            };
+            let inherent = items
+                .impl_items()
+                .map(|item| tcx.hir_impl_item(item))
+                .filter(|item| matches!(item.impl_kind, ImplItemImplKind::Inherent { .. }))
+                .filter_map(|item| {
+                    let implementation = tcx.local_parent(item.owner_id.def_id);
+                    let adt = tcx.type_of(implementation).instantiate_identity().skip_normalization().ty_adt_def()?.did().as_local()?;
+                    Some((adt, (item.ident.name, item.owner_id.def_id)))
+                })
+                .into_grouping_map_with_hasher(FxBuildHasher)
+                .collect::<Vec<_>>();
+            let metadata = RefCell::new(FxHashMap::default());
+            let behavior = |item: LocalDefId| {
+                Rc::clone(metadata.borrow_mut().entry(item).or_insert_with(|| {
+                    Rc::new(Behavior {
+                        implementations: impls.get(&item).into_iter().flatten().copied().filter(|&(_, implementation)| !tcx.is_builtin_derived(implementation.to_def_id())).collect(),
+                        inherent: inherent.get(&item).into_iter().flatten().copied().collect(),
+                        attributes: tool_attributes(item),
+                    })
+                }))
+            };
+            let member_cache = RefCell::new(FxHashMap::default());
+            let associated = |implementation: LocalDefId| {
+                Rc::clone(member_cache.borrow_mut().entry(implementation).or_insert_with(|| {
+                    Rc::new(
+                        tcx.hir_expect_item(implementation)
+                            .expect_impl()
+                            .items
+                            .iter()
+                            .map(|&item| tcx.hir_impl_item(item))
+                            .map(|item| (item.ident.name, item.owner_id.def_id))
+                            .collect::<SortedIndexMultiMap<u32, Symbol, LocalDefId>>(),
+                    )
+                }))
+            };
+            let clause_cache = RefCell::new(FxHashMap::default());
+            let clauses = |item: LocalDefId, owner: Option<Ty<'tcx>>| {
+                Rc::clone(clause_cache.borrow_mut().entry((item, owner)).or_insert_with(|| {
+                    Rc::new(tcx.clauses_of(item).instantiate_identity(tcx).clauses.into_iter().map(|clause| declaration(tcx, clause.skip_normalization(), owner)).collect::<FxHashSet<_>>())
+                }))
+            };
+            let equivalent = |first, second| first == second;
+            let same_member = |first: LocalDefId, second: LocalDefId, first_owner: Option<Ty<'tcx>>, second_owner: Option<Ty<'tcx>>| {
+                let [first_item, second_item] = [first, second].map(|item| tcx.associated_item(item));
+                let differ = |first_typeck: &TypeckResults<'tcx>, first_expr: &Expr<'_>, second_typeck: &TypeckResults<'tcx>, second_expr: &Expr<'_>| {
+                    let (first_type, second_type) = (first_typeck.expr_ty(first_expr), second_typeck.expr_ty(second_expr));
+                    matches!((first_expr.kind, second_expr.kind), (ExprKind::Path(_), ExprKind::Path(_)))
+                        && first_type != second_type
+                        && canonical(tcx, first_type, first_owner) == canonical(tcx, second_type, second_owner)
+                };
+                first_item.tag() == second_item.tag()
+                    && tcx.visibility(first) == tcx.visibility(second)
+                    && first_item.defaultness(tcx) == second_item.defaultness(tcx)
+                    && clauses(first, first_owner) == clauses(second, second_owner)
+                    && declaration(tcx, tcx.type_of(tcx.local_parent(first)).instantiate_identity().skip_normalization(), first_owner)
+                        == declaration(tcx, tcx.type_of(tcx.local_parent(second)).instantiate_identity().skip_normalization(), second_owner)
+                    && match first_item.kind {
+                        AssocKind::Fn { .. } =>
+                            declaration(tcx, first_owner, None) == declaration(tcx, owner(tcx, first), None)
+                                && declaration(tcx, second_owner, None) == declaration(tcx, owner(tcx, second), None)
+                                && bodies.callable(tcx, first).zip(bodies.callable(tcx, second)).is_some_and(|(first, second)| first == second)
+                                && bodies.equal(cx, first, second, &differ, equivalent).is_some(),
+                        AssocKind::Const { .. } | AssocKind::Type { .. } =>
+                            declaration(tcx, tcx.type_of(first).instantiate_identity().skip_normalization(), first_owner)
+                                == declaration(tcx, tcx.type_of(second).instantiate_identity().skip_normalization(), second_owner)
+                                && (!matches!(first_item.kind, AssocKind::Const { .. }) || bodies.equal(cx, first, second, &differ, equivalent).is_some()),
+                    }
+            };
+            let comparisons = RefCell::new(FxHashMap::default());
+            let distinct = |left: LocalDefId, right: LocalDefId| {
+                *comparisons.borrow_mut().entry((left, right)).or_insert_with(|| {
+                    let [left_owner, right_owner] = [left, right].map(|item| Some(tcx.type_of(item).instantiate_identity().skip_normalization()));
+                    let (left_behavior, right_behavior) = (behavior(left), behavior(right));
+                    let (left_impls, right_impls) = (&left_behavior.implementations, &right_behavior.implementations);
+                    let (left_tools, right_tools) = (&left_behavior.attributes, &right_behavior.attributes);
+                    let same_tools = left_tools.len() == right_tools.len()
+                        && iter::zip(left_tools, right_tools).all(|(left_tool, right_tool)| {
+                            left_tool.path.segments == right_tool.path.segments
+                                && match (&left_tool.args, &right_tool.args) {
+                                    (AttrArgs::Empty, AttrArgs::Empty) => true,
+                                    (AttrArgs::Delimited(left_args), AttrArgs::Delimited(right_args)) =>
+                                        left_args.delim == right_args.delim
+                                            && left_args.tokens.len() == right_args.tokens.len()
+                                            && iter::zip(left_args.tokens.iter(), right_args.tokens.iter()).all(|(left_token, right_token)| left_token.eq_unspanned(right_token)),
+                                    (AttrArgs::Eq { expr: left_value, .. }, AttrArgs::Eq { expr: right_value, .. }) => left_value.kind == right_value.kind,
+                                    (AttrArgs::Empty | AttrArgs::Delimited(_) | AttrArgs::Eq { .. }, _) => false,
+                                }
+                        });
+                    let alike = |left_implementation: LocalDefId, right_implementation: LocalDefId| {
+                        let [left_header, right_header] = [left_implementation, right_implementation].map(|item| tcx.impl_trait_header(item));
+                        let (left_members, right_members) = (associated(left_implementation), associated(right_implementation));
+                        declaration(tcx, left_header.trait_ref.instantiate_identity(), left_owner) == declaration(tcx, right_header.trait_ref.instantiate_identity(), right_owner)
+                            && left_header.polarity == right_header.polarity
+                            && left_header.safety == right_header.safety
+                            && left_header.constness == right_header.constness
+                            && tcx.defaultness(left_implementation) == tcx.defaultness(right_implementation)
+                            && clauses(left_implementation, left_owner) == clauses(right_implementation, right_owner)
+                            && left_members.len() == right_members.len()
+                            && left_members.iter().all(|(&name, &member)| right_members.get_by_key(name).any(|&counterpart| same_member(member, counterpart, left_owner, right_owner)))
+                    };
+                    !same_tools
+                        || left_impls.len() != right_impls.len()
+                        || left_impls.iter().any(|&(implemented, implementation)| !right_impls.iter().any(|&(other, counterpart)| implemented == other && alike(implementation, counterpart)))
+                        || left_behavior.inherent.len() != right_behavior.inherent.len()
+                        || left_behavior.inherent.iter().any(|(&name, &member)| !right_behavior.inherent.get_by_key(name).any(|&counterpart| same_member(member, counterpart, left_owner, right_owner)))
                 })
             };
-            let generalized = || {
-                candidates()
-                    .filter(|right| right.item.is_local() && earlier(right))
-                    .map(|right| (right, unifier(tcx, (item, right.item), true)))
-                    .filter_map(|(right, mut unifier)| unified_shapes(&mut unifier, left, right).map(|_| (right, unifier)))
-                    .filter(|(right, unifier)| unifier.shared && right.item.as_local().is_some_and(|other| !distinct(item, other)))
-                    .filter_map(|(right, unifier)| Some((right, unifier.differences?.0)))
-                    .map(|(right, differences)| (right, differences.into_iter().collect::<Vec<_>>()))
-                    .find_map(|(right, differences)| Some(Duplicate::Generalized(right.item, listify(&differences, |(from, to)| format!("`{from}` in place of `{to}`"))?)))
+            let has_no_own_behavior = |item: LocalDefId, owner: Ty<'tcx>| {
+                let behavior = behavior(item);
+                let replacement = EarlyBinder::bind(tcx, owner);
+                behavior.attributes.is_empty()
+                    && behavior.inherent.is_empty()
+                    && behavior.implementations.is_empty()
+                    && impls
+                        .get(&item)
+                        .into_iter()
+                        .flatten()
+                        .map(|&(_, implementation)| (TypingEnv::non_body_analysis(tcx, implementation), tcx.impl_trait_ref(implementation).instantiate_identity().skip_normalization()))
+                        .map(|(typing_env, trait_ref)| (typing_env, substituted(tcx, trait_ref, item.to_def_id(), |args| replacement.instantiate(tcx, args).skip_normalization())))
+                        .all(|(typing_env, replaced)| implements_trait_with_env_from_iter(tcx, typing_env, replaced.self_ty(), replaced.def_id, None, replaced.args.iter().skip(1)))
             };
-            let subset = || {
-                let copied = left.cases.iter().flat_map(|case| &case.fields).collect::<Vec<_>>();
-                self.copies
-                    .iter()
-                    .filter(|&(&(copy, _), conversion)| copy == left.item && left.record() && !conversion.retyped)
-                    .filter_map(|(&(_, source), conversion)| Some((source, conversion, conversion.pairs.as_ref()?)))
-                    .find_map(|(source, conversion, pairs)| match (fields(tcx, source, tcx.adt_def(source).non_enum_variant()), unifier(tcx, (item, source), false)) {
-                        (Some(held), mut unifier) if copied.len() < held.len() => copied
-                            .iter()
-                            .all(|field| held.iter().find(|other| pairs.get(&field.0.did) == Some(&other.0.did)).is_some_and(|other| unified_fields(&mut unifier, &[**field], &[*other])))
-                            .then(|| Some(Duplicate::Subset(source, path(tcx, source)?, listify(&copied, |field| format!("`{}`", field.0.name))?, conversion.spans.clone())))
-                            .flatten(),
-                        (Some(_) | None, _) => None,
+            let duplicate = |item: LocalDefId, left: &Shape<'tcx>| {
+                let candidates = || index.get(&key(left)).into_iter().flatten().filter(|right| right.item != left.item);
+                let earlier = |right: &Shape<'_>| position.get(&right.item) < position.get(&left.item);
+                let dependency = candidates().filter(|right| !right.item.is_local()).find_map(|right| {
+                    let mut unifier = unifier(tcx, (item, right.item), false);
+                    unified_shapes(&mut unifier, left, right).filter(|&held| has_no_own_behavior(item, held)).map(|held| Duplicate::Same(right.item, held.to_string()))
+                });
+                let local = || {
+                    candidates().filter_map(|right| Some((right, right.item.as_local()?))).find_map(|(right, other)| match unified_shapes(&mut unifier(tcx, (item, right.item), false), left, right) {
+                        Some(held) if !distinct(item, other) && (unified_shapes(&mut unifier(tcx, (other, left.item), false), right, left).is_none() || earlier(right)) =>
+                            Some(Duplicate::Same(right.item, held.to_string())),
+                        Some(_) | None => None,
+                    })
+                };
+                let generalized = || {
+                    candidates()
+                        .filter(|right| right.item.is_local() && earlier(right))
+                        .map(|right| (right, unifier(tcx, (item, right.item), true)))
+                        .filter_map(|(right, mut unifier)| unified_shapes(&mut unifier, left, right).map(|_| (right, unifier)))
+                        .filter(|(right, unifier)| unifier.shared && right.item.as_local().is_some_and(|other| !distinct(item, other)))
+                        .filter_map(|(right, unifier)| Some((right, unifier.differences?.0)))
+                        .map(|(right, differences)| (right, differences.into_iter().collect::<Vec<_>>()))
+                        .find_map(|(right, differences)| Some(Duplicate::Generalized(right.item, listify(&differences, |(from, to)| format!("`{from}` in place of `{to}`"))?)))
+                };
+                let subset = || {
+                    let copied = left.cases.iter().flat_map(|case| &case.fields).collect::<Vec<_>>();
+                    self.copies
+                        .iter()
+                        .filter(|&(&(copy, _), conversion)| copy == left.item && left.record() && !conversion.retyped)
+                        .filter_map(|(&(_, source), conversion)| Some((source, conversion, conversion.pairs.as_ref()?)))
+                        .find_map(|(source, conversion, pairs)| match (fields(tcx, source, tcx.adt_def(source).non_enum_variant()), unifier(tcx, (item, source), false)) {
+                            (Some(held), mut unifier) if copied.len() < held.len() => copied
+                                .iter()
+                                .all(|field| held.iter().find(|other| pairs.get(&field.0.did) == Some(&other.0.did)).is_some_and(|other| unified_fields(&mut unifier, &[**field], &[*other])))
+                                .then(|| Some(Duplicate::Subset(source, path(tcx, source)?, listify(&copied, |field| format!("`{}`", field.0.name))?, conversion.spans.clone())))
+                                .flatten(),
+                            (Some(_) | None, _) => None,
+                        })
+                };
+                let kind = || {
+                    self.matches
+                        .iter()
+                        .filter(|&(&(source, target), _)| target == left.item && unit(left) && projects(source, left))
+                        .filter_map(|(&(source, _), conversion)| Some((source, conversion, conversion.pairs.as_ref()?)))
+                        .filter(|(_, _, pairs)| pairs.iter().all(|(&target_variant, &source_variant)| tcx.item_name(target_variant) == tcx.item_name(source_variant)))
+                        .find_map(|(source, conversion, _)| Some(Duplicate::Kind(source, path(tcx, source)?, conversion.spans.clone())))
+                };
+                dependency.or_else(local).or_else(generalized).or_else(subset).or_else(kind)
+            };
+            let parallel = |item: LocalDefId| {
+                let members = |owner: DefId| match tcx.adt_def(owner) {
+                    adt if adt.is_enum() => adt.variants().iter().map(|variant| variant.def_id).collect::<FxHashSet<_>>(),
+                    adt => adt.all_fields().map(|field| field.did).collect(),
+                };
+                let copies = self.copies.iter().map(|(&(target, source), conversion)| (target, source, conversion));
+                copies
+                    .chain(self.matches.iter().map(|(&(source, target), conversion)| (target, source, conversion)))
+                    .filter(|&(target, _, _)| target == item.to_def_id())
+                    .filter_map(|(target, source, conversion)| Some((target, source, conversion, conversion.pairs.as_ref()?)))
+                    .filter(|&(_, source, _, _)| source.as_local().is_some_and(|local| !distinct(item, local)))
+                    .map(|(target, source, conversion, pairs)| (target, source, conversion, pairs, members(target), pairs.values().copied().collect::<FxHashSet<_>>()))
+                    .filter(|(_, source, _, pairs, built, read)| {
+                        pairs.len() == built.len() && pairs.keys().all(|field| built.contains(field)) && *read == members(*source) && read.len() == pairs.len()
+                    })
+                    .find_map(|(target, source, conversion, pairs, _, _)| {
+                        let (target_adt, source_adt) = (tcx.adt_def(target), tcx.adt_def(source));
+                        let mut unifier = unifier(tcx, (item, source), false);
+                        let mut variants = match target_adt.adt_kind() {
+                            AdtKind::Enum => Either::Left(
+                                pairs
+                                    .iter()
+                                    .map(|(&target_case, &source_case)| (target_adt.variant_index_with_id(target_case), source_adt.variant_index_with_id(source_case)))
+                                    .map(|(left, right)| (target_adt.discriminant_for_variant(tcx, left), source_adt.discriminant_for_variant(tcx, right), left, right))
+                                    .map(|(left, right, target_index, source_index)| {
+                                        ((left.val, left.ty) == (right.val, right.ty), target_adt.variant(target_index), source_adt.variant(source_index))
+                                    }),
+                            ),
+                            AdtKind::Struct | AdtKind::Union => Either::Right(iter::once((
+                                target_adt.non_enum_variant().fields.iter().zip(source_adt.non_enum_variant().fields.iter()).all(|(left, right)| pairs.get(&left.did) == Some(&right.did)),
+                                target_adt.non_enum_variant(),
+                                source_adt.non_enum_variant(),
+                            ))),
+                        }
+                        .map(|(aligned, built, read)| (aligned && built.is_field_list_non_exhaustive() == read.is_field_list_non_exhaustive(), built, read))
+                        .map(|(aligned, built, read)| aligned.then(|| fields(tcx, target, built).zip(fields(tcx, source, read))).flatten());
+                        (conversion.retyped
+                            || (target_adt.repr().equal_up_to_seed(&source_adt.repr())
+                                && nameable_visibility(tcx, source).partial_cmp(nameable_visibility(tcx, target), tcx).is_some_and(Ordering::is_ge)
+                                && target_adt.is_variant_list_non_exhaustive() == source_adt.is_variant_list_non_exhaustive()
+                                && variants.all(|paired| {
+                                    paired.is_some_and(|(left, right)| left.len() == right.len() && iter::zip(left, right).all(|(left, right)| unified_field(&mut unifier, left, right)))
+                                })
+                                && well_formed(&unifier).is_some()))
+                        .then(|| Duplicate::Parallel(source, conversion.retyped, conversion.spans.clone()))
                     })
             };
-            let kind = || {
-                self.matches
-                    .iter()
-                    .filter(|&(&(source, target), _)| target == left.item && unit(left) && projects(source, left))
-                    .filter_map(|(&(source, _), conversion)| Some((source, conversion, conversion.pairs.as_ref()?)))
-                    .filter(|(_, _, pairs)| pairs.iter().all(|(&target_variant, &source_variant)| tcx.item_name(target_variant) == tcx.item_name(source_variant)))
-                    .find_map(|(source, conversion, _)| Some(Duplicate::Kind(source, path(tcx, source)?, conversion.spans.clone())))
+            let kind = |item: DefId| owned.get(&item).is_some_and(|generated| unit(generated) && owned.values().any(|other| projects(other.item, generated)));
+            let conversion = |item: DefId| {
+                matches!(tcx.def_kind(item), DefKind::Impl { of_trait: true })
+                    && tcx.is_diagnostic_item(sym::From, tcx.impl_trait_id(item))
+                    && tcx
+                        .impl_trait_ref(item)
+                        .instantiate_identity()
+                        .skip_normalization()
+                        .args
+                        .types()
+                        .all(|converted| converted.ty_adt_def().is_some_and(|adt| adt.is_struct() && adt.did().is_local()))
             };
-            dependency.or_else(local).or_else(generalized).or_else(subset).or_else(kind)
-        };
-        let parallel = |item: LocalDefId| {
-            let members = |owner: DefId| match tcx.adt_def(owner) {
-                adt if adt.is_enum() => adt.variants().iter().map(|variant| variant.def_id).collect::<FxHashSet<_>>(),
-                adt => adt.all_fields().map(|field| field.did).collect(),
-            };
-            let copies = self.copies.iter().map(|(&(target, source), conversion)| (target, source, conversion));
-            copies
-                .chain(self.matches.iter().map(|(&(source, target), conversion)| (target, source, conversion)))
-                .filter(|&(target, _, _)| target == item.to_def_id())
-                .filter_map(|(target, source, conversion)| Some((target, source, conversion, conversion.pairs.as_ref()?)))
-                .filter(|&(_, source, _, _)| source.as_local().is_some_and(|local| !distinct(item, local)))
-                .map(|(target, source, conversion, pairs)| (target, source, conversion, pairs, members(target), pairs.values().copied().collect::<FxHashSet<_>>()))
-                .filter(|(_, source, _, pairs, built, read)| pairs.len() == built.len() && pairs.keys().all(|field| built.contains(field)) && *read == members(*source) && read.len() == pairs.len())
-                .find_map(|(target, source, conversion, pairs, _, _)| {
-                    let (target_adt, source_adt) = (tcx.adt_def(target), tcx.adt_def(source));
-                    let mut unifier = unifier(tcx, (item, source), false);
-                    let mut variants = match target_adt.adt_kind() {
-                        AdtKind::Enum => Either::Left(
-                            pairs
-                                .iter()
-                                .map(|(&target_case, &source_case)| (target_adt.variant_index_with_id(target_case), source_adt.variant_index_with_id(source_case)))
-                                .map(|(left, right)| (target_adt.discriminant_for_variant(tcx, left), source_adt.discriminant_for_variant(tcx, right), left, right))
-                                .map(|(left, right, target_index, source_index)| ((left.val, left.ty) == (right.val, right.ty), target_adt.variant(target_index), source_adt.variant(source_index))),
-                        ),
-                        AdtKind::Struct | AdtKind::Union => Either::Right(iter::once((
-                            target_adt.non_enum_variant().fields.iter().zip(source_adt.non_enum_variant().fields.iter()).all(|(left, right)| pairs.get(&left.did) == Some(&right.did)),
-                            target_adt.non_enum_variant(),
-                            source_adt.non_enum_variant(),
-                        ))),
-                    }
-                    .map(|(aligned, built, read)| (aligned && built.is_field_list_non_exhaustive() == read.is_field_list_non_exhaustive(), built, read))
-                    .map(|(aligned, built, read)| aligned.then(|| fields(tcx, target, built).zip(fields(tcx, source, read))).flatten());
-                    (conversion.retyped
-                        || (target_adt.repr().equal_up_to_seed(&source_adt.repr())
-                            && nameable_visibility(tcx, source).partial_cmp(nameable_visibility(tcx, target), tcx).is_some_and(Ordering::is_ge)
-                            && target_adt.is_variant_list_non_exhaustive() == source_adt.is_variant_list_non_exhaustive()
-                            && variants
-                                .all(|paired| paired.is_some_and(|(left, right)| left.len() == right.len() && iter::zip(left, right).all(|(left, right)| unified_field(&mut unifier, left, right))))
-                            && well_formed(&unifier).is_some()))
-                    .then(|| Duplicate::Parallel(source, conversion.retyped, conversion.spans.clone()))
+            let derived = |produced: &dyn Fn(DefId) -> bool| {
+                items.definitions().filter(|&item| expanded_externally(cx, tcx.def_span(item))).find_map(|item| {
+                    let expansion = tcx.def_span(item).ctxt().outer_expn_data();
+                    (matches!(expansion.kind, ExpnKind::Macro(MacroKind::Derive, _)) && produced(item.to_def_id())).then_some(expansion.macro_def_id?)
                 })
-        };
-        let kind = |item: DefId| owned.get(&item).is_some_and(|generated| unit(generated) && owned.values().any(|other| projects(other.item, generated)));
-        let conversion = |item: DefId| {
-            matches!(tcx.def_kind(item), DefKind::Impl { of_trait: true })
-                && tcx.is_diagnostic_item(sym::From, tcx.impl_trait_id(item))
-                && tcx.impl_trait_ref(item).instantiate_identity().skip_normalization().args.types().all(|converted| converted.ty_adt_def().is_some_and(|adt| adt.is_struct() && adt.did().is_local()))
-        };
-        let derived = |produced: &dyn Fn(DefId) -> bool| {
-            items.definitions().filter(|&item| expanded_externally(cx, tcx.def_span(item))).find_map(|item| {
-                let expansion = tcx.def_span(item).ctxt().outer_expn_data();
-                (matches!(expansion.kind, ExpnKind::Macro(MacroKind::Derive, _)) && produced(item.to_def_id())).then_some(expansion.macro_def_id?)
-            })
-        };
-        let (derive, mapping) = (derived(&kind), derived(&conversion));
-        let mut same = FxHashSet::default();
-        for item in checked {
-            let left = owned.get(&item.to_def_id()).copied().filter(|left| left.record() || tcx.adt_def(item).is_enum());
-            let found = left
-                .and_then(|left| duplicate(item, left))
-                .or_else(|| parallel(item))
-                .filter(|duplicate| !matches!(duplicate, Duplicate::Generalized(other, _) if same.contains(&(*other, item.to_def_id()))));
-            if let Some(Duplicate::Same(other, _)) = found {
-                same.insert((item.to_def_id(), other));
-            }
-            if let Some(reported) = found {
-                report(cx, item, reported, derive, mapping);
-            }
-            if let Some(left) = left.filter(|left| !left.record()) {
-                payloads(cx, item, left, &index);
-            }
-        }
+            };
+            let (derive, mapping) = (derived(&kind), derived(&conversion));
+            checked
+                .scan(FxHashSet::default(), |same, item| {
+                    let left = owned.get(&item.to_def_id()).copied().filter(|left| left.record() || tcx.adt_def(item).is_enum());
+                    let found = left
+                        .and_then(|left| duplicate(item, left))
+                        .or_else(|| parallel(item))
+                        .filter(|duplicate| !matches!(duplicate, Duplicate::Generalized(other, _) if same.contains(&(*other, item.to_def_id()))));
+                    found
+                        .as_ref()
+                        .and_then(|duplicate| match duplicate {
+                            Duplicate::Same(other, _) => Some(*other),
+                            Duplicate::Generalized(..) | Duplicate::Subset(..) | Duplicate::Kind(..) | Duplicate::Parallel(..) => None,
+                        })
+                        .into_iter()
+                        .for_each(|other| _ = same.insert((item.to_def_id(), other)));
+                    Some((item, left, found))
+                })
+                .for_each(|(item, left, found)| {
+                    found.into_iter().for_each(|reported| report(cx, item, reported, derive, mapping));
+                    left.filter(|left| !left.record()).into_iter().for_each(|left| payloads(cx, item, left, &index));
+                });
+        });
     }
 }

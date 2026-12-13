@@ -67,7 +67,7 @@ public sealed class UiThreadReadAnalyzer() : RuleAnalyzer(Descriptors.s_uiThread
                     (mode, hook) => Modes(hook).All(written => written ?? mode));
             IEnumerable<(IMethodSymbol Method, bool Ui)> Entered(IInvocationOperation call, bool onUi) {
                 bool? scheduled = Among(call.TargetMethod, ui) ? true : Among(call.TargetMethod, background) ? false : null;
-                return (scheduled.HasValue ? call.Arguments.SelectMany(argument => graph.Delegates(argument.Value)) : graph.Invoked(call))
+                return (scheduled is not null ? call.Arguments.SelectMany(argument => graph.Delegates(argument.Value)) : graph.Invoked(call))
                     .Select(target => (target, scheduled ?? onUi));
             }
             IEnumerable<(IOperation Operation, ISymbol Member, string What)> Reads(IMethodSymbol method)

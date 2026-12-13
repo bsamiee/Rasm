@@ -180,9 +180,17 @@
                   pkgs.local.cargo-nextest
                   pkgs.local.cargo-dylint
                   pkgs.sqlite
-                ];
-                variables.LIBCLANG_PATH = "${llvm.libclang.lib}/lib";
-                variables.PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" [ pkgs.proj ];
+                ]
+                ++ lib.optional isLinux pkgs.gfortran;
+                variables = {
+                  LIBCLANG_PATH = "${llvm.libclang.lib}/lib";
+                  PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" [ pkgs.proj ];
+                }
+                // lib.optionalAttrs isLinux {
+                  # netlib-src builds LAPACK with its original pre-CMake 3 policy declaration.
+                  CMAKE_POLICY_VERSION_MINIMUM = lib.versions.majorMinor pkgs.cmake.version;
+                  LIBRARY_PATH = lib.makeLibraryPath [ pkgs.gfortran.cc ];
+                };
               };
 
               cpp-llvm = {
@@ -257,7 +265,7 @@
               };
               apple = {
                 requires = [
-                  "wasm"
+                  "ts"
                   "cpp-llvm"
                   "swift"
                 ];
@@ -300,8 +308,6 @@
                       pkgs.pdal
                     ]
                     ++ lib.optionals isLinux [
-                      pkgs.libjpeg
-                      pkgs.zlib
                       pkgs.openblas
                       pkgs.openssl
                     ];
@@ -425,6 +431,14 @@
               blender = [
                 "interactive"
                 "blender"
+              ];
+              # Vitest exercises the Nx plugins against their real SDKs.
+              ci-ts = [
+                "ts"
+                "cpp"
+                "rust"
+                "python-min"
+                "dotnet"
               ];
               ci-dotnet = [
                 "cpp-llvm"

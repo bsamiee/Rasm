@@ -50,7 +50,7 @@ private func writePlist(_ dictionary: [String: Any], to url: URL) throws {
         #expect(matchesMetadata)
 
         struct Claim: Decodable, Equatable {
-            let server: String;
+            let server: String
             let scope: String
         }
         let claim = try installation.infoPlistValue(Claim.self, forKey: "AutomationServerClaim")

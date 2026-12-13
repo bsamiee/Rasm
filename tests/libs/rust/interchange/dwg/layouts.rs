@@ -93,13 +93,9 @@ fn multiple_viewports_roundtrip_independent_placements_clips_and_frozen_layers(#
         pages(&mut doc, &PROJECTION, None).map_err(Into::into)
     };
     let out = arrangement().map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let [(name, page)] = &out else {
-        return Err(TestCaseError::fail("one paper layout"));
-    };
+    let [(name, page)] = out.as_slice().as_array().ok_or_else(|| TestCaseError::fail("one paper layout"))?;
     prop_assert_eq!(name.as_ref(), "Composite");
-    let [first, second] = &page.viewports else {
-        return Err(TestCaseError::fail("two independent viewports"));
-    };
+    let [first, second] = page.viewports.as_slice().as_array().ok_or_else(|| TestCaseError::fail("two independent viewports"))?;
     [(first, Point::new(x, y), "Walls", denominator, Rect::new(1.0, 2.0, 11.0, 17.0), 8000.0), (second, Point::new(x + 110.0, y), "Doors", 1, Rect::new(3.0, 5.0, 13.0, 19.0), 4000.0)]
         .into_iter()
         .try_for_each(|(viewport, origin, layer, expected, bounds, clip_area)| {
@@ -109,13 +105,12 @@ fn multiple_viewports_roundtrip_independent_placements_clips_and_frozen_layers(#
             prop_assert!(projected.distance(origin) <= 1.0e-6, "view placement {projected:?}, expected {origin:?}");
             let region = viewport.boundary.as_ref().ok_or_else(|| TestCaseError::fail("missing clip"))?;
             prop_assert!((region.area() - clip_area).abs() <= 1.0e-5);
-            let [got] = &viewport.layers else {
-                return Err(TestCaseError::fail("frozen layer leaked into viewport"));
-            };
+            let [got] = viewport.layers.as_slice().as_array().ok_or_else(|| TestCaseError::fail("frozen layer leaked into viewport"))?;
             prop_assert_eq!(got.name.to_ascii_lowercase(), layer.to_ascii_lowercase());
-            let [Element::Stroke { path, .. }] = &got.elements else {
-                return Err(TestCaseError::fail("missing model geometry"));
-            };
+            let path = match got.elements.as_slice() {
+                [Element::Stroke { path, .. }] => Ok(path),
+                _ => Err(TestCaseError::fail("missing model geometry")),
+            }?;
             prop_assert_eq!(path.bounding_box(), bounds);
             Ok(())
         })?;
@@ -153,14 +148,20 @@ fn viewport_xrecords_override_only_the_target_viewport() -> Result<(), Failure> 
     .into_iter()
     .for_each(|(kind, value)| assert!(doc.set_layer_viewport_override(layer, kind, target, value)));
     let out = pages(&mut doc, &PROJECTION, None)?;
-    let [(_, page)] = &out else { return Err(Failure::Missing(Missing::PaperLayout)) };
-    let [first, second] = &page.viewports else { return Err(Failure::Missing(Missing::TwoViewports)) };
-    let [Element::Stroke { pen, linetype, .. }] = &first.layers[0].elements else { return Err(Failure::Missing(Missing::OverriddenStroke)) };
+    let [(_, page)] = out.as_slice().as_array().ok_or(Failure::Missing(Missing::PaperLayout))?;
+    let [first, second] = page.viewports.as_slice().as_array().ok_or(Failure::Missing(Missing::TwoViewports))?;
+    let (pen, linetype) = match first.layers[0].elements.as_slice() {
+        [Element::Stroke { pen, linetype, .. }] => Ok((pen, linetype)),
+        _ => Err(Failure::Missing(Missing::OverriddenStroke)),
+    }?;
     assert_eq!(pen.color, rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(20, 40, 60)));
     assert_abs_diff_eq!(pen.width.get(), 0.7, epsilon = 1.0e-6);
     assert_abs_diff_eq!(pen.opacity.get(), 128.0 / 255.0, epsilon = 1.0e-6);
     assert_eq!(linetype.as_ref().ok_or(Failure::Missing(Missing::ViewportDash))?.dashes.iter().copied().collect::<Vec<_>>(), vec![2.0, 3.0]);
-    let [Element::Stroke { pen: original_pen, linetype: original_linetype, .. }] = &second.layers[0].elements else { return Err(Failure::Missing(Missing::OriginalStroke)) };
+    let (original_pen, original_linetype) = match second.layers[0].elements.as_slice() {
+        [Element::Stroke { pen: original_pen, linetype: original_linetype, .. }] => Ok((original_pen, original_linetype)),
+        _ => Err(Failure::Missing(Missing::OriginalStroke)),
+    }?;
     assert_eq!(original_pen.color, rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(1, 2, 3)));
     assert_abs_diff_eq!(original_pen.width.get(), 0.25, epsilon = 1.0e-6);
     assert_eq!(original_linetype, &None);
@@ -175,9 +176,14 @@ fn viewport_xrecords_override_only_the_target_viewport() -> Result<(), Failure> 
 fn layouts_pages_applies_plot_rotation_to_paper_frame(#[case] rotation: i16, #[case] want_w: f64, #[case] want_h: f64, #[case] want_point: Point) -> Result<(), Failure> {
     let mut doc = mm_doc();
     let paper_block = doc.header.paper_space_block_handle;
-    let Some(ObjectType::Layout(layout)) = doc.objects.values_mut().find(|object| matches!(object, ObjectType::Layout(candidate) if candidate.block_record == paper_block)) else {
-        return Err(Failure::Missing(Missing::PaperLayout));
-    };
+    let layout = doc
+        .objects
+        .values_mut()
+        .find_map(|object| match object {
+            ObjectType::Layout(candidate) if candidate.block_record == paper_block => Some(candidate),
+            _ => None,
+        })
+        .ok_or(Failure::Missing(Missing::PaperLayout))?;
     layout.paper_width = 200.0;
     layout.paper_height = 100.0;
     layout.plot_margin_left = 0.0;
@@ -212,9 +218,14 @@ fn layouts_pages_applies_plot_rotation_to_paper_frame(#[case] rotation: i16, #[c
 fn layouts_refuse_pixel_paper_units() -> Result<(), Failure> {
     let mut pixel_doc = mm_doc();
     let paper = pixel_doc.header.paper_space_block_handle;
-    let Some(ObjectType::Layout(layout)) = pixel_doc.objects.values_mut().find(|object| matches!(object, ObjectType::Layout(candidate) if candidate.block_record == paper)) else {
-        return Err(Failure::Missing(Missing::PaperLayout));
-    };
+    let layout = pixel_doc
+        .objects
+        .values_mut()
+        .find_map(|object| match object {
+            ObjectType::Layout(candidate) if candidate.block_record == paper => Some(candidate),
+            _ => None,
+        })
+        .ok_or(Failure::Missing(Missing::PaperLayout))?;
     layout.plot_paper_units = PlotPaperUnits::Pixels.to_code();
     assert_matches!(pages(&mut pixel_doc, &PROJECTION, None), Err(errors) if matches!(errors.first(), CadError::Refused { reason: Refusal::Units, .. }));
     Ok(())

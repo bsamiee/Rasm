@@ -40,62 +40,63 @@ impl Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let Some((field, call)) = self.recorded.field(cx, expr) else { return };
-        let typeck = cx.typeck_results();
-        let value = expr_or_init(cx, field);
-        let value_type = typeck.expr_ty(value);
-        let rendering = match value.kind {
-            _ if value_type.is_lang_item(cx, LangItem::FormatArguments)
-                && for_each_expr_without_closures(value, |part| if typeck.expr_ty(part).is_lang_item(cx, LangItem::FormatArgument) { ControlFlow::Break(()) } else { ControlFlow::Continue(()) })
+        if let Some((field, call)) = self.recorded.field(cx, expr)
+            && let typeck = cx.typeck_results()
+            && let value = expr_or_init(cx, field)
+            && let value_type = typeck.expr_ty(value)
+            && let Some(rendering) = match value.kind {
+                _ if value_type.is_lang_item(cx, LangItem::FormatArguments)
+                    && for_each_expr_without_closures(
+                        value,
+                        |part| {
+                            if typeck.expr_ty(part).is_lang_item(cx, LangItem::FormatArgument) { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+                        },
+                    )
                     .is_some() =>
-                if macro_backtrace(value.span).next().is_some_and(|format| format.span.ctxt() == call.ctxt()) {
-                    Rendering::Formatted
-                } else {
-                    Rendering::Interpolated
-                },
-            _ if !is_text(cx, value_type) => return,
-            _ if matching_root_macro_call(cx, value.span, sym::format_macro).is_some() => Rendering::Formatted,
-            ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver])
-                if fn_def_id(cx, value).and_then(|method| associated_trait(cx.tcx, method)).is_diag_item(cx, sym::ToString)
-                    && let converted = typeck.expr_ty(receiver)
-                    && !is_text(cx, converted)
-                    && let typed = self.recorded.value.iter().any(|&traced| implements_trait(cx, converted, traced, &[])).then_some(converted)
-                    && (typed.is_some() || cx.tcx.get_diagnostic_item(sym::Display).is_some_and(|display| implements_trait(cx, converted, display, &[]))) =>
-                Rendering::Converted { receiver, typed },
-            _ => return,
-        };
-        let span = walk_span_to_context(value.span, call.ctxt()).unwrap_or(call);
-        let message = match rendering {
-            Rendering::Interpolated => "tracing message interpolates values into text",
-            Rendering::Formatted | Rendering::Converted { .. } => "tracing field records a value rendered to text",
-        };
-        emit(cx, FORMATTED_TRACING_VALUE, expr.hir_id, span, message, |diag| {
-            if matches!(rendering, Rendering::Formatted) {
-                self.renderings.record(cx, value.hir_id);
+                    Some(if macro_backtrace(value.span).next().is_some_and(|format| format.span.ctxt() == call.ctxt()) { Rendering::Formatted } else { Rendering::Interpolated }),
+                _ if !is_text(cx, value_type) => None,
+                _ if matching_root_macro_call(cx, value.span, sym::format_macro).is_some() => Some(Rendering::Formatted),
+                ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver])
+                    if fn_def_id(cx, value).and_then(|method| associated_trait(cx.tcx, method)).is_diag_item(cx, sym::ToString)
+                        && let converted = typeck.expr_ty(receiver)
+                        && !is_text(cx, converted)
+                        && let typed = self.recorded.value.iter().any(|&traced| implements_trait(cx, converted, traced, &[])).then_some(converted)
+                        && (typed.is_some() || cx.tcx.get_diagnostic_item(sym::Display).is_some_and(|display| implements_trait(cx, converted, display, &[]))) =>
+                    Some(Rendering::Converted { receiver, typed }),
+                _ => None,
             }
-            match rendering {
-                Rendering::Interpolated => {
-                    diag.help("move each value out of the message into a field: bare for `tracing::Value`, `%value` for `Display`, `?value` for `Debug`");
+        {
+            let span = walk_span_to_context(value.span, call.ctxt()).unwrap_or(call);
+            let message = match rendering {
+                Rendering::Interpolated => "tracing message interpolates values into text",
+                Rendering::Formatted | Rendering::Converted { .. } => "tracing field records a value rendered to text",
+            };
+            emit(cx, FORMATTED_TRACING_VALUE, expr.hir_id, span, message, |diag| {
+                matches!(rendering, Rendering::Formatted).then_some(value.hir_id).into_iter().for_each(|source| self.renderings.record(cx, source));
+                match rendering {
+                    Rendering::Interpolated => {
+                        diag.help("move each value out of the message into a field: bare for `tracing::Value`, `%value` for `Display`, `?value` for `Debug`");
+                    }
+                    Rendering::Converted { receiver, typed } if value.hir_id == field.hir_id => {
+                        let mut applicability = Applicability::MaybeIncorrect;
+                        let source = Sugg::hir_with_context(cx, receiver, call.ctxt(), "..", &mut applicability);
+                        let help = typed.map_or_else(|| String::from("record the value through its `Display` impl"), |converted| format!("record the `{converted}` as a typed field"));
+                        let replacement = match (typed, expr.kind) {
+                            (Some(_), ExprKind::Cast(..)) => source.to_string(),
+                            (Some(_), _) => source.addr().to_string(),
+                            (None, ExprKind::Cast(..)) => format!("%{source}"),
+                            (None, _) => format!("tracing::field::display({})", source.addr()),
+                        };
+                        suggest(cx, value.hir_id, diag, span, help, replacement, applicability);
+                    }
+                    Rendering::Formatted | Rendering::Converted { .. } => {
+                        diag.help(match expr.kind {
+                            ExprKind::Cast(..) => "record the value as a field: bare for `tracing::Value`, `%value` for `Display`, `?value` for `Debug`",
+                            _ => "pass `Span::record` a `tracing::Value`, `tracing::field::display(value)`, or `tracing::field::debug(value)`",
+                        });
+                    }
                 }
-                Rendering::Converted { receiver, typed } if value.hir_id == field.hir_id => {
-                    let mut applicability = Applicability::MaybeIncorrect;
-                    let source = Sugg::hir_with_context(cx, receiver, call.ctxt(), "..", &mut applicability);
-                    let help = typed.map_or_else(|| String::from("record the value through its `Display` impl"), |converted| format!("record the `{converted}` as a typed field"));
-                    let replacement = match (typed, expr.kind) {
-                        (Some(_), ExprKind::Cast(..)) => source.to_string(),
-                        (Some(_), _) => source.addr().to_string(),
-                        (None, ExprKind::Cast(..)) => format!("%{source}"),
-                        (None, _) => format!("tracing::field::display({})", source.addr()),
-                    };
-                    suggest(cx, value.hir_id, diag, span, help, replacement, applicability);
-                }
-                Rendering::Formatted | Rendering::Converted { .. } => {
-                    diag.help(match expr.kind {
-                        ExprKind::Cast(..) => "record the value as a field: bare for `tracing::Value`, `%value` for `Display`, `?value` for `Debug`",
-                        _ => "pass `Span::record` a `tracing::Value`, `tracing::field::display(value)`, or `tracing::field::debug(value)`",
-                    });
-                }
-            }
-        });
+            });
+        }
     }
 }

@@ -91,21 +91,20 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 Some(_) | None => (viewed, self.whole),
             };
             let available = |member| self.msrv.is_stable_or_const_stable(cx, member) && self.msrv.is_stable(cx, member);
-            let Some(member) = methods[usize::from(*mutability == Mutability::Mut)].filter(|&member| available(member) && (target.is_ref() || self.copied.is_some_and(available))) else {
-                return;
-            };
-            let method = cx.tcx.item_name(member);
-            let mut applicability = Applicability::MachineApplicable;
-            let argument = Sugg::hir_with_context(cx, receiver, expr.span.ctxt(), "..", &mut applicability);
-            let argument = if typeck.expr_ty(receiver).is_ref() { argument } else { borrowed(argument) };
-            let length = length.map_left(|parameter| snippet(cx, cx.tcx.item_ident(parameter).span, ".."));
-            let copied = if target.is_ref() { "" } else { ".copied()" };
-            emit(cx, MANUAL_SLICE_AS_ARRAY, expr.hir_id, expr.span, format!("fallible conversion checks the length of `{}` to view it as `{target}`", snippet(cx, viewed.span, "..")), |diag| {
-                match get_parent_expr(cx, expr) {
-                    Some(ok) if fn_def_id(cx, ok).is_diag_item(cx, sym::result_ok_method) =>
-                        suggest(cx, expr.hir_id, diag, ok.span, format!("call `<[T]>::{method}`"), format!("<[_]>::{method}::<{length}>({argument}){copied}"), applicability),
-                    _ => _ = diag.help(format!("call `<[T]>::{method}::<{length}>` and handle `None`")),
-                }
+            methods[usize::from(*mutability == Mutability::Mut)].filter(|&member| available(member) && (target.is_ref() || self.copied.is_some_and(available))).into_iter().for_each(|member| {
+                let method = cx.tcx.item_name(member);
+                let mut applicability = Applicability::MachineApplicable;
+                let argument = Sugg::hir_with_context(cx, receiver, expr.span.ctxt(), "..", &mut applicability);
+                let argument = if typeck.expr_ty(receiver).is_ref() { argument } else { borrowed(argument) };
+                let length = length.map_left(|parameter| snippet(cx, cx.tcx.item_ident(parameter).span, ".."));
+                let copied = if target.is_ref() { "" } else { ".copied()" };
+                emit(cx, MANUAL_SLICE_AS_ARRAY, expr.hir_id, expr.span, format!("fallible conversion checks the length of `{}` to view it as `{target}`", snippet(cx, viewed.span, "..")), |diag| {
+                    match get_parent_expr(cx, expr) {
+                        Some(ok) if fn_def_id(cx, ok).is_diag_item(cx, sym::result_ok_method) =>
+                            suggest(cx, expr.hir_id, diag, ok.span, format!("call `<[T]>::{method}`"), format!("<[_]>::{method}::<{length}>({argument}){copied}"), applicability),
+                        _ => _ = diag.help(format!("call `<[T]>::{method}::<{length}>` and handle `None`")),
+                    }
+                });
             });
         }
     }

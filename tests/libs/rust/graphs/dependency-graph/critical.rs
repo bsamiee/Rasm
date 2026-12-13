@@ -144,38 +144,42 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
         Event::Start => node_start,
         Event::Finish => node_start + durations[node],
     };
-    let early = (0..durations.len()).fold(Vec::new(), |early: Vec<i64>, node| {
+    let early = (0..durations.len()).fold(Vec::with_capacity(durations.len()), |mut early: Vec<i64>, node| {
         let (es, _, ef, _) = constraints[node];
         let date = iter::chain(es, ef.map(|finish| finish - durations[node]))
             .chain(all_linked.iter().filter(|((_, target), _)| *target == node).map(|&((source, _), prec)| at(early[source], source, prec.predecessor) + prec.lag - at(0, node, prec.successor)))
             .fold(start, i64::max);
-        early.into_iter().chain([date]).collect()
+        early.push(date);
+        early
     });
     let completion = (0..durations.len()).map(|node| early[node] + durations[node]).max();
     let close = deadline.unwrap_or_else(|| completion.unwrap_or(start));
     let expected_makespan = completion.map_or(0, |finish| finish - start);
-    let late = (0..durations.len()).rev().fold(Vec::new(), |later: Vec<i64>, node| {
+    let count = durations.len();
+    let latest = (0..count).rev().fold(Vec::with_capacity(count), |mut later: Vec<i64>, node| {
         let (_, ls, _, lf) = constraints[node];
         let date = iter::chain(ls.map(|bound| bound + durations[node]), lf)
             .chain(
                 all_linked
                     .iter()
                     .filter(|((source, _), _)| *source == node)
-                    .map(|&((_, target), prec)| at(later[target - node - 1] - durations[target], target, prec.successor) - prec.lag + durations[node] - at(0, node, prec.predecessor)),
+                    .map(|&((_, target), prec)| at(later[count - 1 - target] - durations[target], target, prec.successor) - prec.lag + durations[node] - at(0, node, prec.predecessor)),
             )
             .fold(close, i64::min);
-        iter::chain([date], later).collect()
+        later.push(date);
+        later
     });
+    let late = |node| latest[count - 1 - node];
     let floats: Vec<[i64; 2]> = all_linked
         .iter()
         .map(|&((source, target), prec)| {
             let opened = at(early[source], source, prec.predecessor) + prec.lag;
-            [at(late[target] - durations[target], target, prec.successor) - opened, at(early[target], target, prec.successor) - opened]
+            [at(late(target) - durations[target], target, prec.successor) - opened, at(early[target], target, prec.successor) - opened]
         })
         .collect();
     let expected_activities: BTreeMap<_, _> = (0..durations.len())
         .map(|node| {
-            let (node_start, node_late_finish, length) = (early[node], late[node], durations[node]);
+            let (node_start, node_late_finish, length) = (early[node], late(node), durations[node]);
             let free = iter::zip(&all_linked, &floats).filter(|(((source, _), _), _)| *source == node).map(|(_, &[_, free_f])| free_f).min().unwrap_or(close - node_start - length);
             (
                 all_nodes[node],

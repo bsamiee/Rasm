@@ -6,6 +6,7 @@ import Foundation
 import PropertyBased
 import Testing
 import TestingSupport
+
 @testable import Applications
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

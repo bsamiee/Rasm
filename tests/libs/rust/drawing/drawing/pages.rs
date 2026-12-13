@@ -31,7 +31,7 @@ fn paper_transforms_layers_clips_to_boundary_and_preserves_visibility() -> Resul
     assert_eq!(placed.len(), 1);
     assert_eq!(placed[0].name.as_ref(), "walls");
     assert_eq!((placed[0].print, placed[0].view), (Visibility::Visible, Visibility::Hidden));
-    let (region, keep, elements) = match placed[0].elements.as_slice() {
+    let (region, keep, elements) = match &placed[0].elements {
         [Element::Clip { region, keep, elements }] => Ok((region, keep, elements)),
         _ => Err(Failure::Missing(Missing::BoundaryClip)),
     }?;
@@ -60,13 +60,15 @@ fn paper_reports_layer_name_on_element_transform_failure() -> Result<(), Failure
     assert_eq!(refused.len().get(), 1);
     let (name, layer) = match refused.first() {
         LineworkError::Layer { name, errors } => Ok((name, errors)),
-        _ => Err(Failure::Missing(Missing::OneLayerError)),
+        LineworkError::Sweep(_) | LineworkError::Placement(_) | LineworkError::Scaled(_) | LineworkError::Spacing { .. } | LineworkError::Element { .. } =>
+            Err(Failure::Missing(Missing::OneLayerError)),
     }?;
     assert_eq!(name.as_ref(), "overflowing");
     assert_eq!(layer.len().get(), 1);
     let inner = match &**layer.first() {
         LineworkError::Element { index: 0, errors } => Ok(errors),
-        _ => Err(Failure::Missing(Missing::FirstElementError)),
+        LineworkError::Sweep(_) | LineworkError::Placement(_) | LineworkError::Scaled(_) | LineworkError::Spacing { .. } | LineworkError::Element { .. } | LineworkError::Layer { .. } =>
+            Err(Failure::Missing(Missing::FirstElementError)),
     }?;
     assert_eq!(inner.len().get(), 1);
     assert_matches!(&*inner[0], LineworkError::Sweep(linesweeper::Error::Infinity));

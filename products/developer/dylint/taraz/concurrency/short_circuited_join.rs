@@ -55,10 +55,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         && let consumed = peel_blocks(body.value)
                         && fn_def_id(cx, consumed).is_some_and(collect)
                         && input(consumed).is_some_and(|received| received.res_local_id() == Some(parameter.pat.hir_id)) =>
-                    expr_or_init(cx, iterated),
-                _ if collect(stop) || self.try_collects.contains(&stop) => input(expr)?,
-                _ => return None,
-            };
+                    Some(expr_or_init(cx, iterated)),
+                _ if collect(stop) || self.try_collects.contains(&stop) => input(expr),
+                _ => None,
+            }?;
             let vector = if fn_def_id(cx, iterated).and_then(|called| cx.tcx.opt_associated_item(called)?.trait_item_or_self().ok()).is_lang_item(cx, LangItem::IntoIterIntoIter) {
                 input(iterated)?
             } else {

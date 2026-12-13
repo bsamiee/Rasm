@@ -70,20 +70,22 @@ fn propagation_matches_reachability_lattice_with_requested_slice_dirty_and_outst
     let requested = requested_mask.as_ref().map(|mask| Vec::from_iter(mask.iter().enumerate().filter(|(_, flag)| **flag).map(|(node, _)| NodeIndex::new(node))));
     let (ran, deferred_dirty, outstanding_map) = propagate(&network, marked, requested.as_deref(), |propagation, ready| settled(propagation, ready, &outcomes))?;
 
-    let downstream = (0..count).fold(Vec::new(), |downstream: Vec<bool>, node| {
+    let downstream = (0..count).fold(Vec::with_capacity(count), |mut downstream: Vec<bool>, node| {
         let reached = dirty[node] || linked.iter().any(|&(source, target)| target == node && downstream[source]);
-        downstream.into_iter().chain([reached]).collect()
+        downstream.push(reached);
+        downstream
     });
     let upstream = requested_mask.as_ref().map(|mask| {
-        (0..count).rev().fold(Vec::new(), |later: Vec<bool>, node| {
-            let reached = mask[node] || linked.iter().any(|&(source, target)| source == node && later[target - node - 1]);
-            iter::chain([reached], later).collect::<Vec<_>>()
+        (0..count).rev().fold(Vec::with_capacity(count), |mut later: Vec<bool>, node| {
+            let reached = mask[node] || linked.iter().any(|&(source, target)| source == node && later[count - 1 - target]);
+            later.push(reached);
+            later
         })
     });
-    let member = Vec::from_fn(count, |node| downstream[node] && upstream.as_ref().is_none_or(|up| up[node]));
+    let member = Vec::from_fn(count, |node| downstream[node] && upstream.as_ref().is_none_or(|up| up[count - 1 - node]));
 
     let (runs, received): (Vec<bool>, Vec<Option<Outcome>>) = (0..count)
-        .fold(Vec::new(), |settled: Vec<(bool, Option<Outcome>)>, node| {
+        .fold(Vec::with_capacity(count), |mut settled: Vec<(bool, Option<Outcome>)>, node| {
             let reached = member[node]
                 .then(|| {
                     linked
@@ -100,7 +102,8 @@ fn propagation_matches_reachability_lattice_with_requested_slice_dirty_and_outst
                     Outcome::Failed | Outcome::Unchanged => reached,
                 }),
             );
-            settled.into_iter().chain([entry]).collect()
+            settled.push(entry);
+            settled
         })
         .into_iter()
         .unzip();

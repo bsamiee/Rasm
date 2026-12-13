@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use itertools::Itertools as _;
+use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock, JsonObject, Tool, object};
@@ -16,7 +17,13 @@ const BUDGET: usize = 6000;
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, derive_more::Display)]
-#[display("{name} {}", serde_json::to_string(arguments).map_err(|_| fmt::Error)?)]
+#[display(
+    "{name} {}",
+    serde_json::to_string(arguments).map_err(|source| {
+        tracing::debug!({ EXCEPTION_MESSAGE } = %source, "could not encode report arguments");
+        fmt::Error
+    })?
+)]
 pub struct Call {
     pub name: Cow<'static, str>,
     pub arguments: JsonObject,

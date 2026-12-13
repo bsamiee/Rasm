@@ -149,7 +149,7 @@ fn both_arrows_scale_and_trim_opposite_ends() -> Result<(), Failure> {
 fn oversized_arrows_meet_inside_short_spline() -> Result<(), Failure> {
     let rendered = document(dot_unit(), |_| vec![], |_| vec![("dir".into(), "both".into()), ("arrowsize".into(), "100".into())], &drawing()?)?;
     let tokens = spline(&rendered)?;
-    let (tail, head, controls) = match tokens.as_slice() {
+    let (tail, head, controls) = match &tokens {
         [tail, head, controls @ ..] => Ok((*tail, *head, controls)),
         _ => Err(Failure::Missing(Missing::TwoArrowTips)),
     }?;

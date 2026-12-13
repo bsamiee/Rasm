@@ -66,10 +66,9 @@ fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -
     assert_eq!(read_back.outline[0].children[0].title, "Sheet One");
     assert_eq!(read_back.outline[0].children[1].title, "Sheet Two");
     assert_matches!(read_back.outline[0].dest.as_ref(), Some(Destination::PageIndex(0)));
-    match &read_back.outline[0].children[0].dest {
-        Some(Destination::Named(name)) => assert_eq!(name, "S-1"),
-        Some(Destination::PageIndex(index)) => assert_eq!(*index, 1),
-        None => return Err(Failure::Missing(Missing::SheetOneDestination)),
+    match read_back.outline[0].children[0].dest.as_ref().ok_or(Failure::Missing(Missing::SheetOneDestination))? {
+        Destination::Named(name) => assert_eq!(name, "S-1"),
+        Destination::PageIndex(index) => assert_eq!(*index, 1),
     }
     assert_matches!(read_back.outline[0].children[1].dest.as_ref(), Some(Destination::PageIndex(2)));
 

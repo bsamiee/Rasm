@@ -7,6 +7,7 @@ internal import Subprocess
 internal import TestSupport
 internal import Testing
 internal import WindowServer
+
 @testable internal import Automation
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

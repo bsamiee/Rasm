@@ -5,6 +5,7 @@ internal import Desktop
 internal import Keyboard
 internal import PropertyBased
 internal import Testing
+
 @testable internal import Automation
 
 // --- [TYPES] ---------------------------------------------------------------------------

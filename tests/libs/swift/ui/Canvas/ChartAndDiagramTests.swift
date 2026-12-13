@@ -1,10 +1,11 @@
-@testable internal import Canvas
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
+
+@testable internal import Canvas
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

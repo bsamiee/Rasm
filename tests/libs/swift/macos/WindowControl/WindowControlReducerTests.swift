@@ -2,13 +2,14 @@ internal import CasePaths
 internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
-internal import Foundation
 internal import Desktop
+internal import Foundation
 internal import Keyboard
 internal import Tagged
 internal import Testing
-@testable internal import WindowControl
 internal import WindowServer
+
+@testable internal import WindowControl
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

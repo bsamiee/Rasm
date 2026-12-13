@@ -53,17 +53,16 @@ jobs:
                       checks: true
                       projects:
                           targets: [build, check, test]
-                          root: [check--typescript]
                           require: { technologies: [typescript, vite, vitest, chrome, uxp, pulumi, docker, cloudflare, npm] }
-                          reject: { technologies: [rust, python, blender, dotnet, cpp, unreal, playwright, webdriverio, webdriver], root: [tests/products/developer/nx/dotnet, tests/products/developer/nx/cpp, tests/products/developer/nx/python, tests/products/developer/nx/rust] }
-                    - { name: Python · Linux, system: x86_64-linux, env: ci-python, deps: [pnpm, uv], hk: python, projects: { targets: [check, test, build, pack], root: [check--python], require: { technologies: [python, blender] }, accept: { root: [tests/products/developer/nx/python] } } }
-                    - { name: .NET · Linux, system: x86_64-linux, env: ci-dotnet, deps: [pnpm], hk: dotnet, dotnet: true, projects: { targets: [check, test, build], root: [check--dotnet], require: { technologies: [dotnet] }, accept: { root: [tests/products/developer/nx/dotnet] } } }
-                    - { name: C++ · Linux, system: x86_64-linux, env: ci-cpp, deps: [pnpm, vcpkg], hk: cpp, cmake: llvm, presets: true, projects: { targets: [check, test, build], root: [check--cpp], require: { technologies: [cpp] }, accept: { root: [tests/products/developer/nx/cpp] } } }
-                    - { name: Rust check · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], hk: rust, cargo: check, projects: { targets: [check], root: [check--rust], require: { technologies: [rust] }, accept: { root: [tests/products/developer/nx/rust] } } }
-                    - { name: Rust test · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], cargo: test, projects: { targets: [test, build], require: { technologies: [rust] }, accept: { root: [tests/products/developer/nx/rust] } } }
+                          reject: { technologies: [rust, python, blender, dotnet, cpp, unreal, playwright, webdriverio, webdriver] }
+                    - { name: Python · Linux, system: x86_64-linux, env: ci-python, deps: [pnpm, uv], hk: python, projects: { targets: [check, test, build, pack], root: [check--python], require: { technologies: [python, blender] } } }
+                    - { name: .NET · Linux, system: x86_64-linux, env: ci-dotnet, deps: [pnpm], hk: dotnet, dotnet: true, projects: { targets: [check, test, build], root: [check--dotnet], require: { technologies: [dotnet] } } }
+                    - { name: C++ · Linux, system: x86_64-linux, env: ci-cpp, deps: [pnpm, vcpkg], hk: cpp, cmake: llvm, presets: true, projects: { targets: [check, test, build], root: [check--cpp], require: { technologies: [cpp] } } }
+                    - { name: Rust check · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], hk: rust, cargo: check, projects: { targets: [check], root: [check--rust], require: { technologies: [rust] } } }
+                    - { name: Rust test · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], cargo: test, projects: { targets: [test, build], require: { technologies: [rust] } } }
                     - { name: Rust · macOS, system: aarch64-darwin, env: ci-derang, deps: [pnpm], dotnet: true, cargo: native, projects: { targets: [check, test, build], require: { technologies: [rust] }, native: true } }
                     - { name: Browser · Linux, system: x86_64-linux, env: ci-browser, deps: [playwright], batch: false, projects: { targets: [check, test, build, pack], require: { technologies: [playwright, webdriverio, webdriver] } } }
-                    - { name: Swift · macOS, system: aarch64-darwin, env: ci-apple, deps: [pnpm], hk: swift, checks: true, projects: { targets: [check, test, build], require: { technologies: [swift, xcode, typescript, vite, vitest], hosted: [false] }, native: true } }
+                    - { name: Swift · macOS, system: aarch64-darwin, env: ci-apple, deps: [pnpm], hk: swift, checks: true, projects: { targets: [check, test, build], root: [check--typescript], require: { technologies: [swift, xcode, typescript, vite, vitest], hosted: [false] }, native: true } }
                     - { name: .NET · macOS, system: aarch64-darwin, env: ci-dotnet, deps: [pnpm, vcpkg], dotnet: true, cmake: xcode, checks: true, projects: { targets: [check, test, build, pack], require: { technologies: [dotnet], hosted: [false] }, native: true } }
                     - { name: C++ Xcode · macOS, system: aarch64-darwin, env: ci-cpp, deps: [pnpm, vcpkg], cmake: xcode, presets: true, projects: { targets: [check, test, build], require: { technologies: [cpp] } } }
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
@@ -183,7 +182,7 @@ jobs:
                   key: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-${{ hashFiles('flake.lock', 'vcpkg.json', 'CMakePresets.json', '.config/cmake/**') }}
                   restore-keys: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@77f05a1b1862e067d7b1a766b9272cc20d72fff5 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@66c02bbc9b61b21ca9708e8fd91d51e94f809a1c # main
               with:
                   cache-access-key: &cache-access-key ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: &cache-secret-key ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
@@ -371,7 +370,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@77f05a1b1862e067d7b1a766b9272cc20d72fff5 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@66c02bbc9b61b21ca9708e8fd91d51e94f809a1c # main
               with:
                   cache-access-key: *cache-access-key
                   cache-secret-key: *cache-secret-key
@@ -420,7 +419,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@77f05a1b1862e067d7b1a766b9272cc20d72fff5 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@66c02bbc9b61b21ca9708e8fd91d51e94f809a1c # main
               with:
                   install: skip
                   dev-shell: ci-unreal

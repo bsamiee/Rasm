@@ -19,6 +19,7 @@ bench   = false
 
 [dependencies]
 futures                            = { workspace = true, public = true }
+futures-channel                    = { workspace = true, public = true }
 futures-core                       = { workspace = true, public = true }
 tokio                              = { workspace = true, public = true, features = ["rt", "time"] }
 tokio-stream                       = { workspace = true }

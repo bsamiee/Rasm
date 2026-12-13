@@ -28,10 +28,10 @@ enum Statement {
 
 impl Statement {
     fn report<'tcx>(self, cx: &LateContext<'tcx>, expr: &Expr<'tcx>) {
-        let authored = match (self, expr.span.desugaring_kind()) {
-            (_, None) => Some(expr.span),
-            (Self::Loop(LoopSource::ForLoop), Some(DesugaringKind::ForLoop)) => expr.span.parent_callsite(),
-            (_, Some(_)) => None,
+        let authored = match expr.span.desugaring_kind() {
+            None => Some(expr.span),
+            Some(DesugaringKind::ForLoop) if matches!(self, Self::Loop(LoopSource::ForLoop)) => expr.span.parent_callsite(),
+            Some(_) => None,
         };
         authored.filter(|&span| !expanded_externally(cx, span) && (expr.span.from_expansion() || !is_from_proc_macro(cx, expr))).into_iter().for_each(|span| {
             let (message, help) = match self {
@@ -97,31 +97,29 @@ impl Pass {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn tail(tcx: TyCtxt<'_>, exit: HirId) -> bool {
-    iter::once(exit)
-        .chain(tcx.hir_parent_id_iter(exit))
-        .tuple_windows()
-        .find_map(|(child, parent)| match tcx.hir_node(parent) {
-            Node::Stmt(Stmt { kind: StmtKind::Semi(_) | StmtKind::Expr(_), .. }) | Node::Expr(Expr { kind: ExprKind::Block(..) | ExprKind::DropTemps(_), .. }) => None,
-            Node::Block(block) => (block.expr.map_or_else(|| block.stmts.last().map(|stmt| stmt.hir_id), |value| Some(value.hir_id)) != Some(child)).then_some(false),
-            Node::Expr(Expr { kind: ExprKind::If(condition, ..), .. }) => (condition.hir_id == child).then_some(false),
-            Node::Expr(Expr { kind: ExprKind::Match(scrutinee, ..), .. }) => (scrutinee.hir_id == child).then_some(false),
-            Node::Arm(arm) => arm.guard.is_some_and(|guard| guard.hir_id == child).then_some(false),
-            Node::Expr(Expr { kind: ExprKind::Closure(_), .. }) | Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_) => Some(true),
-            _ => Some(false),
-        })
-        .unwrap_or(true)
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let found = match expr.kind {
             ExprKind::Loop(_, _, source, _) => Some(Statement::Loop(source)),
-            ExprKind::Ret(_) if !tail(cx.tcx, expr.hir_id) => Some(Statement::Exit),
+            ExprKind::Ret(_) => {
+                let tcx = cx.tcx;
+                iter::once(expr.hir_id)
+                    .chain(tcx.hir_parent_id_iter(expr.hir_id))
+                    .tuple_windows()
+                    .find_map(|(child, parent)| match tcx.hir_node(parent) {
+                        Node::Stmt(Stmt { kind: StmtKind::Semi(_) | StmtKind::Expr(_), .. }) | Node::Expr(Expr { kind: ExprKind::Block(..) | ExprKind::DropTemps(_), .. }) => None,
+                        Node::Block(block) => (block.expr.map_or_else(|| block.stmts.last().map(|stmt| stmt.hir_id), |value| Some(value.hir_id)) != Some(child)).then_some(false),
+                        Node::Expr(Expr { kind: ExprKind::If(condition, ..), .. }) => (condition.hir_id == child).then_some(false),
+                        Node::Expr(Expr { kind: ExprKind::Match(scrutinee, ..), .. }) => (scrutinee.hir_id == child).then_some(false),
+                        Node::Arm(arm) => arm.guard.is_some_and(|guard| guard.hir_id == child).then_some(false),
+                        Node::Expr(Expr { kind: ExprKind::Closure(_), .. }) | Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_) => Some(true),
+                        _ => Some(false),
+                    })
+                    .filter(|finished| !finished)
+                    .map(|_| Statement::Exit)
+            }
             ExprKind::Assign(target, ..)
                 if let Some(local) = target.res_local_id()
                     && matches!(cx.tcx.hir_node(local), Node::Pat(Pat { kind: PatKind::Binding(BindingMode(_, Mutability::Mut), ..), .. })) =>

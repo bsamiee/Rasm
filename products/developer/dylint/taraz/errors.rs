@@ -83,8 +83,7 @@ fn failure_cause<'tcx>(cx: &LateContext<'tcx>, conversion: &'tcx Expr<'tcx>) -> 
     };
     let mut pending = vec![without_abrupt_exits(conversion)?];
     iter::from_fn(|| {
-        let expr = pending.pop()?;
-        Some((|| {
+        pending.pop().map(|expr| {
             let expr = peel_blocks(expr);
             let selected = if let ty::FnDef(callee, arguments) = *typeck.expr_ty(expr).kind() { Some((callee, arguments)) } else { None };
             let callee = selected.map(|(callee, _)| callee).or_else(|| fn_def_id(cx, expr))?;
@@ -107,24 +106,30 @@ fn failure_cause<'tcx>(cx: &LateContext<'tcx>, conversion: &'tcx Expr<'tcx>) -> 
                 }
             } else if impl_owner(cx.tcx, callee).is_diag_item(cx, sym::Result) {
                 match (cx.tcx.item_name(callee), expr.kind) {
-                    (sym::map, ExprKind::MethodCall(_, receiver, [_], _) | ExprKind::Call(_, [receiver, _])) => { pending.push(receiver); Some(None) },
-                    (sym::and_then, ExprKind::MethodCall(_, receiver, [handler], _) | ExprKind::Call(_, [receiver, handler])) => { pending.extend([
-                        receiver,
-                        match handler.kind {
-                            ExprKind::Closure(closure) => without_abrupt_exits(cx.tcx.hir_body(closure.body).value)?,
-                            _ => handler,
-                        },
-                    ]); Some(None) },
+                    (sym::map, ExprKind::MethodCall(_, receiver, [_], _) | ExprKind::Call(_, [receiver, _])) => {
+                        pending.push(receiver);
+                        Some(None)
+                    }
+                    (sym::and_then, ExprKind::MethodCall(_, receiver, [handler], _) | ExprKind::Call(_, [receiver, handler])) => {
+                        pending.extend([
+                            receiver,
+                            match handler.kind {
+                                ExprKind::Closure(closure) => without_abrupt_exits(cx.tcx.hir_body(closure.body).value)?,
+                                _ => handler,
+                            },
+                        ]);
+                        Some(None)
+                    }
                     _ => None,
                 }
             } else {
                 None
             }
-        })())
+        })
     })
     .try_fold(None, |previous, next| {
         let next = next?;
-        (previous.is_none() || next.is_none() || previous == next).then(|| previous.or(next))
+        (previous.is_none() || next.is_none() || previous == next).then_some(previous.or(next))
     })
     .flatten()
 }

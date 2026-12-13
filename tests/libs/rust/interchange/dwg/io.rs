@@ -75,7 +75,10 @@ fn write_honors_caller_audit_refusal_predicate() -> Result<(), Failure> {
     let mut sink = Cursor::new(Vec::new());
     let location = AuditLocation::Reference { owner: handle, target: Handle::NULL };
     let refused = write(&doc, Format::Dxf, |issue| issue.location == location && issue.code == AuditIssueCode::DanglingReference, &mut sink);
-    let Err(CadError::Audit { issues }) = refused else { return Err(Failure::Missing(Missing::SelectedAuditRefusal)) };
+    let issues = match refused.err().ok_or(Failure::Missing(Missing::SelectedAuditRefusal))? {
+        CadError::Audit { issues } => Ok(issues),
+        error => Err(error),
+    }?;
     assert_eq!(issues.len().get(), 1);
     assert_eq!(issues.first().location, location);
     assert_eq!(issues.first().code, AuditIssueCode::DanglingReference);
@@ -95,7 +98,10 @@ fn write_refuses_dropping_architecture_objects(#[case] format: Format) -> Result
     doc.objects.insert(handle, ObjectType::Arch(ArchObject::new("AEC_WALL_STYLE", handle, Handle::NULL)));
     let mut sink = Cursor::new(Vec::new());
     let result = write(&doc, format, |_| false, &mut sink);
-    let Err(CadError::Omitted { records }) = result else { return Err(Failure::Missing(Missing::OmittedArchitectureRecordRefusal)) };
+    let records = match result.err().ok_or(Failure::Missing(Missing::OmittedArchitectureRecordRefusal))? {
+        CadError::Omitted { records } => Ok(records),
+        error => Err(error),
+    }?;
     assert_eq!(records.len().get(), 1);
     assert_eq!(records.first().handle, handle);
     assert_eq!(records.first().name, "AEC_WALL_STYLE");

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { extname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -99,8 +99,9 @@ const handle = ({
                   );
               const resolve = (specifier: string, from: string) =>
                   Result.try(() => fileURLToPath(import.meta.resolve(specifier, pathToFileURL(from)))).pipe(
-                      Result.orElse(() => Result.try(() => createRequire(from).resolve(specifier))),
                       Option.getSuccess,
+                      Option.filter((file) => statSync(file, { throwIfNoEntry: false })?.isDirectory() !== true),
+                      Option.orElse(() => Option.liftThrowable(() => createRequire(from).resolve(specifier))()),
                   );
               const resolved = (closure: Closure, { file, specifier, parent }: { readonly file: string; readonly specifier: string; readonly parent: string }): Closure => {
                   const at = real(file);

@@ -17,8 +17,8 @@ public enum ImageLightPath: Sendable {
             let spectra = settings.spectra
             let ramps = [spectra.hotspot, spectra.starburst, spectra.bar, spectra.ring, spectra.ghosts]
             try RenderingError.require(
-                spectrum.texture.height == 1 && ramps.allSatisfy { ramp in ramp.count > 0 && UInt64(ramp.first) + UInt64(ramp.count) <= UInt64(spectrum.count) && (0...0.5).contains(ramp.offset) },
-                .parameters)
+                spectrum.texture.height == 1
+                    && ramps.allSatisfy { ramp in ramp.first < spectrum.count && (1...(spectrum.count - Int(ramp.first))).contains(Int(ramp.count)) && (0...0.5).contains(ramp.offset) }, .parameters)
             return ImageGPU.kernel("flare_layer", into: target, reading: [spectrum.texture, visibility], buffers: [.value(settings), ImageGPU.origin])
         case .visibility(let settings, let depth):
             try ImageGPU.requireDisjoint([depth], from: target)

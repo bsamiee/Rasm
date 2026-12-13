@@ -6,6 +6,7 @@ use nonempty_collections::nev;
 use petgraph::Direction;
 use petgraph::data::{Element, FromElements as _};
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
+use petgraph::visit::{Dfs, Visitable as _, Walker as _};
 use proptest::property_test;
 use proptest::test_runner::TestCaseError;
 use rasm_dependency_graph::{evaluation, layers, redundant, topological};
@@ -16,17 +17,7 @@ use crate::Failure;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn reachability(graph: &StableDiGraph<(), ()>) -> BTreeSet<(NodeIndex, NodeIndex)> {
-    graph
-        .node_indices()
-        .flat_map(|start| gen move {
-            let mut seen = graph.neighbors_directed(start, Direction::Outgoing).collect::<BTreeSet<_>>();
-            let mut stack = seen.iter().copied().collect::<Vec<_>>();
-            while let Some(next) = stack.pop() {
-                yield (start, next);
-                stack.extend(graph.neighbors_directed(next, Direction::Outgoing).filter(|&after| seen.insert(after)));
-            }
-        })
-        .collect()
+    graph.node_indices().flat_map(|start| Dfs::from_parts(graph.neighbors(start).collect(), graph.visit_map()).iter(graph).map(move |next| (start, next))).collect()
 }
 
 #[rstest]

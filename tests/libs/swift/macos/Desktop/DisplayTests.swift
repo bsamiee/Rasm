@@ -3,6 +3,7 @@ import CustomDump
 import Foundation
 import Tagged
 import Testing
+
 @testable import Desktop
 
 // --- [FIXTURES] ------------------------------------------------------------------------

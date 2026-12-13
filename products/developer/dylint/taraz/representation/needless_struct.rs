@@ -1,4 +1,4 @@
-use core::slice;
+use core::iter;
 
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::sym;
@@ -55,14 +55,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let typeck = cx.typeck_results();
-        let (receivers, arguments) = match expr.kind {
-            ExprKind::MethodCall(_, receiver, arguments, _) => (slice::from_ref(receiver), arguments),
-            ExprKind::Call(_, arguments) => (&[][..], arguments),
-            ExprKind::Field(receiver, _) => (slice::from_ref(receiver), &[][..]),
-            ExprKind::Struct(_, _, StructTailExpr::Base(_) | StructTailExpr::DefaultFields(_) | StructTailExpr::NoneWithError(_)) => (slice::from_ref(expr), &[][..]),
-            _ => (&[][..], &[][..]),
+        let (receiver, arguments) = match expr.kind {
+            ExprKind::MethodCall(_, receiver, arguments, _) => (Some(receiver), arguments),
+            ExprKind::Call(_, arguments) => (None, arguments),
+            ExprKind::Field(receiver, _) => (Some(receiver), &[][..]),
+            ExprKind::Struct(_, _, StructTailExpr::Base(_) | StructTailExpr::DefaultFields(_) | StructTailExpr::NoneWithError(_)) => (Some(expr), &[][..]),
+            _ => (None, &[][..]),
         };
-        receivers.iter().chain(arguments).for_each(|used| {
+        iter::chain(receiver, arguments).for_each(|used| {
             self.disqualify(typeck.expr_ty(used), || generated(cx, expr.hir_id));
             self.disqualify(typeck.expr_ty_adjusted(used), || generated(cx, expr.hir_id));
         });

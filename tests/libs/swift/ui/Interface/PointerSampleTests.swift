@@ -1,8 +1,8 @@
-internal import Pointer
 internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
 internal import Interface
+internal import Pointer
 internal import SwiftUI
 internal import Testing
 

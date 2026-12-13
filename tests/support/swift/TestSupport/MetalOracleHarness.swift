@@ -1,9 +1,8 @@
 public import Encoding
 public import Foundation
 public import Metal
-public import SwiftUI
-
 internal import MetalFX
+public import SwiftUI
 internal import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -46,7 +45,10 @@ public enum MetalCapability: Hashable, Sendable, ErrorFactFormattable {
     public enum Effect: Hashable, Sendable { case spatialScaler, temporalScaler, temporalDenoisedScaler, frameInterpolator }
 
     case family(MTLGPUFamily)
-    case textureSampleCount(Int), vertexAmplification(Int), counterSampling(MTLCounterSamplingPoint), metalFX(Effect)
+    case textureSampleCount(Int)
+    case vertexAmplification(Int)
+    case counterSampling(MTLCounterSamplingPoint)
+    case metalFX(Effect)
     case raytracing, raytracingFromRender, functionPointers, functionPointersFromRender, dynamicLibraries, renderDynamicLibraries, placementSparse, primitiveMotionBlur
     case barycentricCoordinates, pullModelInterpolation, textureLODQuery, bcTextureCompression, floatFiltering32Bit, msaa32Bit
 
@@ -125,7 +127,7 @@ public struct MetalRequirement: Hashable, Sendable {
     public var selection: Result<any MTLDevice, MetalOracleError> {
         let ranked = MTLCopyAllDevices().sorted { first, second in Self.rank(of: first) < Self.rank(of: second) } + [MTLCreateSystemDefaultDevice()].compactMap(\.self)
         let shortfalls = ranked.map { device in (device: device, absent: missing(on: device)) }
-        return switch (shortfalls.first { shortfall in shortfall.absent.isEmpty }, shortfalls.min { first, second in first.absent.count < second.absent.count }) {
+        return switch (shortfalls.first(where: \.absent.isEmpty), shortfalls.min { first, second in first.absent.count < second.absent.count }) {
         case (let held?, _): .success(held.device)
         case (nil, let nearest?): .failure(MetalOracleError(.deviceUnavailable(nearest.device.name, nearest.absent)))
         case (nil, nil): .failure(MetalOracleError(.deviceUnavailable(nil, capabilities)))
@@ -141,9 +143,7 @@ public struct MetalRequirement: Hashable, Sendable {
         }
     }
 
-    private static func rank(of device: any MTLDevice) -> Int {
-        MetalCapability.appleFamilies.firstIndex { family in device.supportsFamily(family) } ?? MetalCapability.appleFamilies.count
-    }
+    private static func rank(of device: any MTLDevice) -> Int { MetalCapability.appleFamilies.firstIndex { family in device.supportsFamily(family) } ?? MetalCapability.appleFamilies.count }
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -196,11 +196,11 @@ public final class MetalOracleHarness: Sendable {
     // --- [CONTRACTS]
 
     public func loadLibrary(url: URL) throws(MetalOracleError) -> any MTLLibrary {
-        try MetalOracleError.catching(as: { (error: any Error) in .compilationFailed(nil, error as NSError) }) { try device.makeLibrary(URL: url) }
+        try MetalOracleError.catching(as: { (error: any Error) in .compilationFailed(nil, error as NSError) }, { try device.makeLibrary(URL: url) })
     }
 
     public func verifySwiftUIShader(_ shader: Shader, usage: Shader.UsageType) async throws(MetalOracleError) {
-        try await MetalOracleError.catching(as: { (error: any Error) in .compilationFailed(nil, error as NSError) }) { try await shader.compile(as: usage) }
+        try await MetalOracleError.catching(as: { (error: any Error) in .compilationFailed(nil, error as NSError) }, { try await shader.compile(as: usage) })
     }
 
     public func reflectComputeBindings(in library: any MTLLibrary, functionName: String) async throws(MetalOracleError) -> [any MTLBinding] {
@@ -271,16 +271,14 @@ public final class MetalOracleHarness: Sendable {
         let tableDescriptor = MTL4ArgumentTableDescriptor()
         tableDescriptor.maxBufferBindCount = maxBufferBindings
         tableDescriptor.maxTextureBindCount = maxTextureBindings
-        let argumentTable: any MTL4ArgumentTable = try MetalOracleError.catching(as: { (error: any Error) in .resourceCreationFailed(.argumentTable, error as NSError) }) {
-            try device.makeArgumentTable(descriptor: tableDescriptor)
-        }
+        let argumentTable: any MTL4ArgumentTable = try MetalOracleError.catching(
+            as: { (error: any Error) in .resourceCreationFailed(.argumentTable, error as NSError) }, { try device.makeArgumentTable(descriptor: tableDescriptor) })
         configure(argumentTable)
 
         let residencyDescriptor = MTLResidencySetDescriptor()
         residencyDescriptor.initialCapacity = residentAllocations.count
-        let residencySet: any MTLResidencySet = try MetalOracleError.catching(as: { (error: any Error) in .resourceCreationFailed(.residencySet, error as NSError) }) {
-            try device.makeResidencySet(descriptor: residencyDescriptor)
-        }
+        let residencySet: any MTLResidencySet = try MetalOracleError.catching(
+            as: { (error: any Error) in .resourceCreationFailed(.residencySet, error as NSError) }, { try device.makeResidencySet(descriptor: residencyDescriptor) })
         residencySet.addAllocations(residentAllocations)
         residencySet.commit()
 
@@ -346,9 +344,7 @@ public final class MetalOracleHarness: Sendable {
     }
 
     private func makeCompiler() throws(MetalOracleError) -> any MTL4Compiler {
-        try MetalOracleError.catching(as: { (error: any Error) in .resourceCreationFailed(.compiler, error as NSError) }) {
-            try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
-        }
+        try MetalOracleError.catching(as: { (error: any Error) in .resourceCreationFailed(.compiler, error as NSError) }, { try device.makeCompiler(descriptor: MTL4CompilerDescriptor()) })
     }
 
     private func computePipeline(in library: any MTLLibrary, functionName: String, reflection: MTL4ShaderReflection = []) async throws(MetalOracleError) -> any MTLComputePipelineState {
@@ -377,8 +373,6 @@ public final class MetalOracleHarness: Sendable {
         pipelineDescriptor.computeFunctionDescriptor = functionDescriptor
         pipelineDescriptor.options = options
         let compiler = try makeCompiler()
-        do { return try await compiler.makeComputePipelineState(descriptor: pipelineDescriptor, compilerTaskOptions: nil) } catch {
-            throw .init(.compilationFailed(functionName, error as NSError))
-        }
+        do { return try await compiler.makeComputePipelineState(descriptor: pipelineDescriptor, compilerTaskOptions: nil) } catch { throw .init(.compilationFailed(functionName, error as NSError)) }
     }
 }

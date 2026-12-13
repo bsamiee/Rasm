@@ -58,12 +58,16 @@ fn wipeout_inside_inserted_block_clips_prior_model_space_entities() -> Result<()
     doc.add_entity(EntityType::Line(Line::from_coords(7.0, 2.0, 0.0, 13.0, 2.0, 0.0)))?;
     let (_, out) = layers(&mut doc, &PROJECTION)?;
     let elements = out.into_iter().flat_map(|layer| layer.elements).collect::<Vec<_>>();
-    let [Element::Clip { region, keep: Side::Outside, elements: clipped }, Element::Stroke { path: after, .. }] = &elements else {
-        return Err(Failure::Missing(Missing::OutsideClipFollowedByUnmaskedStroke));
-    };
+    let (region, clipped, after) = match elements.as_slice() {
+        [Element::Clip { region, keep: Side::Outside, elements: clipped }, Element::Stroke { path: after, .. }] => Ok((region, clipped, after)),
+        _ => Err(Failure::Missing(Missing::OutsideClipFollowedByUnmaskedStroke)),
+    }?;
     assert_eq!(region.bounding_box(), Rect::new(5.0, 0.0, 15.0, 10.0));
     assert_abs_diff_eq!(region.area(), 100.0, epsilon = 1.0e-6);
-    let [Element::Stroke { path: before, .. }] = clipped.as_slice() else { return Err(Failure::Missing(Missing::ClippedPrecedingStroke)) };
+    let before = match clipped.as_slice() {
+        [Element::Stroke { path: before, .. }] => Ok(before),
+        _ => Err(Failure::Missing(Missing::ClippedPrecedingStroke)),
+    }?;
     assert_eq!(before.bounding_box(), Rect::new(0.0, 5.0, 20.0, 5.0));
     assert_eq!(after.bounding_box(), Rect::new(7.0, 2.0, 13.0, 2.0));
     Ok(())
@@ -131,7 +135,7 @@ fn pdmode_and_pdsize_render_point_markers(#[case] mode: i16, #[case] expected: R
             Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
         })
         .collect::<Vec<_>>();
-    let [path] = &paths else { return Err(Failure::Missing(Missing::PointMarker)) };
+    let [path] = paths.as_slice().as_array().ok_or(Failure::Missing(Missing::PointMarker))?;
     assert_abs_diff_eq!(path.bounding_box().x0, expected.x0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(path.bounding_box().x1, expected.x1, epsilon = 1.0e-6);
     assert_abs_diff_eq!(path.bounding_box().y0, expected.y0, epsilon = 1.0e-6);
@@ -151,10 +155,14 @@ fn ctb_and_stb_plot_styles_override_color_lineweight_and_screening(#[case] filen
     let handle = doc.allocate_handle();
     doc.layers.add_or_replace(Layer { handle, plot_style: "Specific".to_owned(), ..Layer::new("PENS") });
     doc.add_entity(EntityType::Line(red_line))?;
-    let Some(ObjectType::Layout(layout)) = doc.objects.values_mut().find(|object| matches!(object, ObjectType::Layout(candidate) if candidate.block_record == doc.header.model_space_block_handle))
-    else {
-        return Err(Failure::Missing(Missing::ModelLayout));
-    };
+    let layout = doc
+        .objects
+        .values_mut()
+        .find_map(|object| match object {
+            ObjectType::Layout(candidate) if candidate.block_record == doc.header.model_space_block_handle => Some(candidate),
+            _ => None,
+        })
+        .ok_or(Failure::Missing(Missing::ModelLayout))?;
     layout.plot_style_sheet = filename.to_owned();
     let mut table = PlotStyleTable::identity(filename);
     table.is_stb = named;
@@ -177,7 +185,10 @@ fn ctb_and_stb_plot_styles_override_color_lineweight_and_screening(#[case] filen
         })
         .ok_or(Failure::Missing(Missing::PlottedStroke))?;
     assert_abs_diff_eq!(pen.width.get(), expected_width, epsilon = 1.0e-6);
-    let rasm_drawing::Color::Srgb(rgb) = pen.color else { return Err(Failure::Missing(Missing::SrgbColor)) };
+    let rgb = match pen.color {
+        rasm_drawing::Color::Srgb(rgb) => Ok(rgb),
+        rasm_drawing::Color::Cmyk(_) | rasm_drawing::Color::Spot { .. } => Err(Failure::Missing(Missing::SrgbColor)),
+    }?;
     let rgba = rgb.to_rgba8();
     assert_eq!((rgba.r, rgba.g, rgba.b), (128, 128, 128));
     Ok(())
@@ -340,9 +351,11 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
     let mut reloaded = read(Cursor::new(bytes.into_inner()), Reading { options: DwgReadOptions::default(), .. }).map_err(|error| TestCaseError::fail(error.to_string()))?.document;
     let (_, out) = layers(&mut reloaded, &PROJECTION).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
     let elems: Vec<_> = out.into_iter().flat_map(|layer| layer.elements).collect();
-    let [Element::Stroke { path, linetype, pen }, Element::Fill { region: fill, .. }, Element::Hatch { region: hatch, pattern, .. }, Element::Text { text, .. }] = &elems else {
-        return Err(TestCaseError::fail(format!("{format} lost or reordered the stroke, fill, hatch or text")));
-    };
+    let (path, linetype, pen, fill, hatch, pattern, text) = match elems.as_slice() {
+        [Element::Stroke { path, linetype, pen }, Element::Fill { region: fill, .. }, Element::Hatch { region: hatch, pattern, .. }, Element::Text { text, .. }] =>
+            Ok((path, linetype, pen, fill, hatch, pattern, text)),
+        _ => Err(TestCaseError::fail(format!("{format} lost or reordered the stroke, fill, hatch or text"))),
+    }?;
     let bb = path.bounding_box();
     prop_assert!((bb.x1 - x).abs() <= 1.0e-3 && (bb.y1 - y).abs() <= 1.0e-3);
     prop_assert!(bb.x0.abs() <= 1.0e-3 && bb.y0.abs() <= 1.0e-3);

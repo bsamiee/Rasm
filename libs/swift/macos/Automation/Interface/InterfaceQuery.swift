@@ -177,9 +177,7 @@ struct ScopedQueryElement: Sendable {
     private static func isLiving(_ process: ProcessInstance) -> Bool { Result { () throws(Errno) in try process.presence() }[case: \.success] == .living }
 
     private static func owns(_ owner: ProcessInstance, in scope: ProcessInstance) -> Bool {
-        owner.pid == scope.pid
-            ? owner == scope && isLiving(scope)
-            : (try? ProcessResponsibility.responsible(for: owner.pid)) == scope.pid && isLiving(owner) && isLiving(scope)
+        owner.pid == scope.pid ? owner == scope && isLiving(scope) : (try? ProcessResponsibility.responsible(for: owner.pid)) == scope.pid && isLiving(owner) && isLiving(scope)
     }
 
     private func validate(in scope: ProcessInstance) throws(WindowServerError) {

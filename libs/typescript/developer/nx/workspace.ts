@@ -271,7 +271,6 @@ const NxWorkspace = {
         packages,
         folders = [root],
         codegen,
-        declared = {},
         jsonCache = new Map(),
     }: {
         readonly workspaceRoot: string;
@@ -281,7 +280,6 @@ const NxWorkspace = {
         readonly packages: readonly string[];
         readonly folders?: readonly string[];
         readonly codegen?: string;
-        readonly declared?: Record.ReadonlyRecord<string, unknown>;
         readonly jsonCache?: RawTsconfigJsonCache;
     }) => {
         const probes = folders.filter(isWorkspacePath).map((folder) =>
@@ -293,7 +291,7 @@ const NxWorkspace = {
         const extended = Array.dedupe(probes.flatMap(([, present]) => Array.take(present, 1))).flatMap((tsconfig) => extendsChain(join(workspaceRoot, tsconfig), jsonCache).map(([at]) => relativize(workspaceRoot, at)));
         const outside = (at: string) => isWorkspacePath(at) && posix.dirname(at) !== root;
         return {
-            dependsOn: codegen === undefined ? [] : [...(codegen in declared ? [codegen] : []), `^${codegen}`],
+            dependsOn: codegen === undefined ? [] : [codegen, `^${codegen}`],
             inputs: [
                 `^${input}`,
                 ...loaded.filter(outside).map((at) => fileset(at)),

@@ -56,12 +56,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         }
 
         fn bound<'hir>(cx: &LateContext<'_>, condition: &'hir Expr<'hir>, longer: BinOpKind) -> Option<(&'hir Expr<'hir>, &'hir Expr<'hir>)> {
-            let ExprKind::Binary(operator, left, right) = condition.kind else {
-                return None;
-            };
-            match (longer, operator.node) {
-                (BinOpKind::Gt, BinOpKind::Gt) | (BinOpKind::Le, BinOpKind::Le) => deque_call(cx, left, sym::len).map(|(deque, _)| (deque, right)),
-                (BinOpKind::Gt, BinOpKind::Lt) | (BinOpKind::Le, BinOpKind::Ge) => deque_call(cx, right, sym::len).map(|(deque, _)| (deque, left)),
+            match (longer, condition.kind) {
+                (BinOpKind::Gt, ExprKind::Binary(Spanned { node: BinOpKind::Gt, .. }, left, right)) | (BinOpKind::Le, ExprKind::Binary(Spanned { node: BinOpKind::Le, .. }, left, right)) =>
+                    deque_call(cx, left, sym::len).map(|(deque, _)| (deque, right)),
+                (BinOpKind::Gt, ExprKind::Binary(Spanned { node: BinOpKind::Lt, .. }, left, right)) | (BinOpKind::Le, ExprKind::Binary(Spanned { node: BinOpKind::Ge, .. }, left, right)) =>
+                    deque_call(cx, right, sym::len).map(|(deque, _)| (deque, left)),
                 _ => None,
             }
         }
@@ -100,12 +99,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             matches!(body.kind, ExprKind::Block(Block { stmts: [statement], expr: None, .. }, _) if popping_statement(cx, ctxt, statement, deque))
         }
 
-        if !self.retain.open() {
-            return;
-        }
         let ctxt = expr.span.source_callsite().ctxt();
         let statement = matches!(cx.tcx.parent_hir_node(expr.hir_id), Node::Stmt(_) | Node::Block(_));
-        let kept = if let Some(looped) = While::hir(expr)
+        let kept = if !self.retain.open() {
+            None
+        } else if let Some(looped) = While::hir(expr)
             && statement
             && !expanded_externally(cx, looped.body.span)
         {

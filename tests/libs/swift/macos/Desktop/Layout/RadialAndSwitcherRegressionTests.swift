@@ -1,9 +1,9 @@
 internal import CoreGraphics
 internal import CustomDump
-internal import Foundation
-internal import Testing
 internal import Desktop
+internal import Foundation
 import Interface
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

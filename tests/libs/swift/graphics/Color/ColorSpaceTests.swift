@@ -1,7 +1,8 @@
-@testable internal import Color
 internal import CustomDump
 internal import Foundation
 internal import Testing
+
+@testable internal import Color
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -170,40 +170,6 @@ fn skipped(cx: &LateContext<'_>, pattern: &Pat<'_>, discard: Discard) -> bool {
     }
 }
 
-fn saturates<'tcx>(cx: &LateContext<'tcx>, call: &'tcx Expr<'tcx>) -> bool {
-    let Some((method, (_, receiver, arguments))) = fn_def_id(cx, call).zip(receiver_and_arguments(call)) else { return false };
-    let Some((cause, (held, _))) = failure_cause(cx, receiver).zip(result_parts(cx, cx.typeck_results().expr_ty_adjusted(receiver).peel_refs())) else { return false };
-    let edge = match cause {
-        Cause::Above => held.numeric_min_and_max_as_bits(cx.tcx).map(|(_, max)| max),
-        Cause::Below => Some(0),
-        Cause::Layout => None,
-    };
-    let value = match (cx.tcx.item_name(method), arguments) {
-        (sym::unwrap_or | sym::map_or, [value, ..]) => value,
-        (sym::unwrap_or_else | sym::map_or_else, [handler, ..]) if let Some(value) = unread(cx, handler) => value,
-        (name, _) => return name == sym::unwrap_or_default && edge == Some(0),
-    };
-    let bounding = |site: &'tcx Expr<'tcx>| {
-        let bound = fn_def_id(cx, site)?;
-        let (_, base, limits) = receiver_and_arguments(site)?;
-        match (cx.tcx.item_name(bound), cause, limits) {
-            (sym::min, Cause::Above, [limit]) | (sym::max, Cause::Below, [limit]) | (sym::clamp, Cause::Above, [_, limit]) | (sym::clamp, Cause::Below, [limit, _])
-                if associated_trait(cx.tcx, bound).is_diag_item(cx, sym::Ord) && eq_expr_value(cx, call.span.ctxt(), limit, value) =>
-                Some(base),
-            (_, Cause::Above | Cause::Below | Cause::Layout, _) => None,
-        }
-    };
-    match arguments {
-        [_] => edge.is_some_and(|edge| ConstEvalCtxt::new(cx).eval(value) == Some(Constant::Int(edge))) || get_parent_expr(cx, call).and_then(bounding).is_some_and(|base| base.hir_id == call.hir_id),
-        [_, Expr { kind: ExprKind::Closure(mapper), .. }] => {
-            let body = cx.tcx.hir_body(mapper.body);
-            let [Param { pat: Pat { kind: PatKind::Binding(_, binding, _, None), .. }, .. }] = body.params else { return false };
-            bounding(peel_blocks(body.value)).is_some_and(|base| base.res_local_id() == Some(*binding))
-        }
-        _ => false,
-    }
-}
-
 fn report<'tcx>(cx: &LateContext<'tcx>, node: HirId, span: Span, discard: Discard, label: &str, error: Ty<'tcx>) {
     const HANDLED: &str = "match the `Result`, handle each error the caller acts on, and return the rest with `?`";
     let error = with_forced_trimmed_paths!(error.to_string());
@@ -228,6 +194,46 @@ fn report<'tcx>(cx: &LateContext<'tcx>, node: HirId, span: Span, discard: Discar
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+        let saturates = |call: &'tcx Expr<'tcx>| {
+            let (method, (_, receiver, arguments)) = fn_def_id(cx, call).zip(receiver_and_arguments(call))?;
+            let (cause, (held, _)) = failure_cause(cx, receiver).zip(result_parts(cx, cx.typeck_results().expr_ty_adjusted(receiver).peel_refs()))?;
+            let edge = match cause {
+                Cause::Above => held.numeric_min_and_max_as_bits(cx.tcx).map(|(_, max)| max),
+                Cause::Below => Some(0),
+                Cause::Layout => None,
+            };
+            let name = cx.tcx.item_name(method);
+            let value = match (name, arguments) {
+                (sym::unwrap_or | sym::map_or, [value, ..]) => Some(value),
+                (sym::unwrap_or_else | sym::map_or_else, [handler, ..]) => unread(cx, handler),
+                _ => None,
+            };
+            Some(value.map_or(name == sym::unwrap_or_default && edge == Some(0), |value| {
+                let bounding = |site: &'tcx Expr<'tcx>| {
+                    let bound = fn_def_id(cx, site)?;
+                    let (_, base, limits) = receiver_and_arguments(site)?;
+                    match (cx.tcx.item_name(bound), cause, limits) {
+                        (sym::min, Cause::Above, [limit]) | (sym::max, Cause::Below, [limit]) | (sym::clamp, Cause::Above, [_, limit]) | (sym::clamp, Cause::Below, [limit, _])
+                            if associated_trait(cx.tcx, bound).is_diag_item(cx, sym::Ord) && eq_expr_value(cx, call.span.ctxt(), limit, value) =>
+                            Some(base),
+                        (_, Cause::Above | Cause::Below | Cause::Layout, _) => None,
+                    }
+                };
+                match arguments {
+                    [_] =>
+                        edge.is_some_and(|edge| ConstEvalCtxt::new(cx).eval(value) == Some(Constant::Int(edge)))
+                            || get_parent_expr(cx, call).and_then(bounding).is_some_and(|base| base.hir_id == call.hir_id),
+                    [_, Expr { kind: ExprKind::Closure(mapper), .. }] => {
+                        let body = cx.tcx.hir_body(mapper.body);
+                        match body.params {
+                            [Param { pat: Pat { kind: PatKind::Binding(_, binding, _, None), .. }, .. }] => bounding(peel_blocks(body.value)).is_some_and(|base| base.res_local_id() == Some(*binding)),
+                            _ => false,
+                        }
+                    }
+                    _ => false,
+                }
+            }))
+        };
         let typeck = cx.typeck_results();
         let idle = |body: &Expr<'_>| match peel_blocks(body).kind {
             ExprKind::Block(Block { stmts: [], expr: None, .. }, _) | ExprKind::Tup([]) | ExprKind::Continue(_) | ExprKind::Ret(None) => true,
@@ -280,7 +286,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             ExprKind::MethodCall(..) | ExprKind::Call(..)
                 if let Some(found @ (.., error, _)) = discarded(None, expr)
                     && let Some((_, receiver, _)) = receiver_and_arguments(expr)
-                    && !saturates(cx, expr) =>
+                    && saturates(expr) != Some(true) =>
                 match (fn_def_id(cx, expr).is_diag_item(cx, sym::result_ok_method), singular(cx, error)) {
                     (true, singleton) if singleton || failure_cause(cx, receiver).is_some() || matches!(receiver.kind, ExprKind::Call(function, ..) if failure_cause(cx, function).is_some()) => cx
                         .tcx

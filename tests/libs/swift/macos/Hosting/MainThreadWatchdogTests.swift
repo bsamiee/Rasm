@@ -3,8 +3,9 @@ internal import CustomDump
 internal import Darwin
 internal import Foundation
 internal import Synchronization
-internal import Testing
 internal import TestSupport
+internal import Testing
+
 @testable internal import Hosting
 
 // --- [DOUBLES] -------------------------------------------------------------------------

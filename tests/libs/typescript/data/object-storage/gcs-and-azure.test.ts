@@ -13,6 +13,7 @@ import { Gcs } from '@rasm/object-storage/providers/gcs.node';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { ByteSize, Context, Duration, Effect, FileSystem, Formatter, Layer, Match, Predicate, Redacted, Ref, Stream } from 'effect';
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { PassThroughClient } from 'google-auth-library';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -134,7 +135,7 @@ it.live(
             options: {
                 projectId: 'test-project',
                 apiEndpoint: serverUrl,
-                useAuthWithCustomEndpoint: false,
+                authClient: new PassThroughClient(),
                 retryOptions: { autoRetry: false },
             },
         });

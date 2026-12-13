@@ -30,11 +30,16 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 Attribute::DeriveHelper(parsed) if *parsed.path.segments == [error] => Some(parsed),
                 Attribute::DeriveHelper(_) | Attribute::Tool { .. } | Attribute::Parsed(_) => None,
             })?;
-            let AttrArgs::Delimited(delimited) = &parsed.args else { return None };
+            let delimited = match &parsed.args {
+                AttrArgs::Delimited(delimited) => Some(delimited),
+                _ => None,
+            }?;
             let tokens = delimited.tokens.iter().map(|tree| if let TokenTree::Token(token, _) = tree { Some(&token.kind) } else { None }).collect::<Vec<_>>();
             let mut groups = tokens.split(|kind| matches!(kind, Some(TokenKind::Comma)));
-            let [Some(TokenKind::Literal(literal))] = groups.next()? else { return None };
-            let LitKind::Str(text, _) = LitKind::from_token_lit(*literal).ok()? else { return None };
+            let text = match groups.next()? {
+                [Some(TokenKind::Literal(literal))] if let Ok(LitKind::Str(text, _)) = LitKind::from_token_lit(*literal) => Some(text),
+                _ => None,
+            }?;
             let arguments = groups
                 .filter(|group| !group.is_empty())
                 .map(|group| {
@@ -77,9 +82,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && !expanded_externally(cx, item.span)
             && derives(cx, cx.tcx.type_of(item.owner_id).instantiate_identity().skip_normalization(), sym::Error)
         {
-            for (node, span, message, help) in cx.tcx.adt_def(item.owner_id).variants().iter().filter_map(|variant| printed_source(cx, variant)) {
-                emit(cx, SOURCE_IN_ERROR_MESSAGE, node, span, message, |diag| _ = diag.help(help));
-            }
+            cx.tcx
+                .adt_def(item.owner_id)
+                .variants()
+                .iter()
+                .filter_map(|variant| printed_source(cx, variant))
+                .for_each(|(node, span, message, help)| emit(cx, SOURCE_IN_ERROR_MESSAGE, node, span, message, |diag| _ = diag.help(help)));
         }
     }
 }

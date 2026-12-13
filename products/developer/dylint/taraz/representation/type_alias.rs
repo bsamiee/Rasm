@@ -52,11 +52,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         if let LetStmt { pat: &Pat { kind: PatKind::Binding(BindingMode::NONE, binding, alias, None), .. }, ty: None, init: Some(value), .. } = *local
             && let ExprKind::Path(written) = value.kind
             && let Some(origin) = match cx.qpath_res(&written, value.hir_id) {
-            Res::Local(id) if matches!(tcx.hir_node(id), Node::Pat(Pat { kind: PatKind::Binding(BindingMode::NONE, _, name, _), .. }) if name.name != alias.name) => snippet_opt(cx, value.span),
-            Res::Def(DefKind::Const | DefKind::AssocConst, id) if tcx.generics_of(id).count() == 0 => snippet_opt(cx, value.span),
-            Res::Def(DefKind::ConstParam, _) => snippet_opt(cx, value.span),
-            _ => None,
-        }
+                Res::Local(id) if matches!(tcx.hir_node(id), Node::Pat(Pat { kind: PatKind::Binding(BindingMode::NONE, _, name, _), .. }) if name.name != alias.name) => snippet_opt(cx, value.span),
+                Res::Def(DefKind::Const | DefKind::AssocConst, id) if tcx.generics_of(id).count() == 0 => snippet_opt(cx, value.span),
+                Res::Def(DefKind::ConstParam, _) => snippet_opt(cx, value.span),
+                _ => None,
+            }
             && !expanded_externally(cx, local.span)
             && is_copy(cx, cx.typeck_results().expr_ty(value))
             && for_each_local_use_after_expr(cx, binding, value.hir_id, |read| {

@@ -1,7 +1,7 @@
 internal import CustomDump
+internal import Hosting
 internal import InMemoryTracing
 internal import Instrumentation
-internal import Hosting
 internal import Testing
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

@@ -1,5 +1,3 @@
-#![feature(gen_blocks)]
-
 use rasm_dependency_graph::DependencyError;
 
 // --- [TYPES] ---------------------------------------------------------------------------

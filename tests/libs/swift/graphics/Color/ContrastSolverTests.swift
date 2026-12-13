@@ -1,6 +1,7 @@
-@testable internal import Color
 internal import CustomDump
 internal import Testing
+
+@testable internal import Color
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

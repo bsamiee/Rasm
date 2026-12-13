@@ -8,6 +8,9 @@ import { findUxpLogs } from '@rasm/uxp/logs.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { ByteSize, Effect, FileSystem, Option, Path, Record, Schema, Stream, Struct } from 'effect';
+import { vi } from 'vitest';
+
+vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

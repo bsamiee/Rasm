@@ -9,7 +9,7 @@ use itertools::Itertools as _;
 use serde::Serialize;
 use tokio::runtime::Runtime;
 
-use crate::error::Fault;
+use crate::error::{Fault, InvalidCase};
 use crate::{BenchError, Tally, must};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -48,11 +48,11 @@ pub trait Refuse<T> {
 impl<T, E> Refuse<T> for Result<T, E>
 where E: Display
 {
-    fn or_refuse(self, fact: &'static str) -> Result<T, Refused> { self.map_err(|error| Refused(format!("{fact}: {error}").into())) }
+    fn or_refuse(self, fact: &'static str) -> Result<T, Refused> { self.map_err(|error| Refused::Context { fact, detail: error.to_string() }) }
 }
 
 impl<T> Refuse<T> for Option<T> {
-    fn or_refuse(self, fact: &'static str) -> Result<T, Refused> { self.ok_or_else(|| Refused(fact.into())) }
+    fn or_refuse(self, fact: &'static str) -> Result<T, Refused> { self.ok_or(Refused::from(fact)) }
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -350,7 +350,7 @@ impl Case {
     pub const fn concurrent(mut self) -> Self {
         self.pairing = match (self.threads, self.staging) {
             (Threads::One, Staging::Shared) => Pairing::Concurrent,
-            (Threads::Pool, _) | (_, Staging::PerCall) => Pairing::Alternating,
+            (Threads::Pool, Staging::Shared | Staging::PerCall) | (Threads::One, Staging::PerCall) => Pairing::Alternating,
         };
         self
     }
@@ -367,7 +367,7 @@ impl Case {
         let mut workload = (self.prepare)()?;
         workload.stage();
         workload.call();
-        workload.check().map(|digest| Held { id: self.id, digest, workload }).map_err(|source| Fault::Refused { id: self.id, source }.into())
+        workload.check().map(|digest| Held { id: self.id, digest, workload }).map_err(|source| Fault::Refused { id: self.id, refusal: source }.into())
     }
 
     #[track_caller]
@@ -381,7 +381,7 @@ impl Case {
     pub(crate) fn distinct(cases: impl IntoIterator<Item = Self>) -> Result<Vec<Self>, BenchError> {
         let cases = cases.into_iter().collect::<Vec<_>>();
         let repeated = cases.iter().map(|case| case.id).duplicates_by(ToString::to_string).next();
-        repeated.map_or(Ok(cases), |id| Err(Fault::Repeated { id }.into()))
+        repeated.map_or(Ok(cases), |id| Err(Fault::Case { id, reason: InvalidCase::Repeated }.into()))
     }
 }
 
@@ -412,7 +412,7 @@ impl Held {
         match self.workload.check() {
             Ok(digest) if digest == self.digest => Ok(()),
             Ok(actual) => Err(Fault::Digest { id: self.id, expected: self.digest, actual }.into()),
-            Err(source) => Err(Fault::Refused { id: self.id, source }.into()),
+            Err(source) => Err(Fault::Refused { id: self.id, refusal: source }.into()),
         }
     }
 
@@ -433,35 +433,43 @@ impl fmt::Debug for Held {
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct Refused(Cow<'static, str>);
+pub enum Refused {
+    #[error("check ran with no output of a call")]
+    Uncalled,
+    #[error("{fact}")]
+    Predicate { fact: Cow<'static, str> },
+    #[error("{fact}: {detail}")]
+    Context { fact: &'static str, detail: String },
+    #[error("{fact}: {actual} in place of {expected}")]
+    Difference { fact: &'static str, actual: String, expected: String },
+    #[error("{fact}: {actual} is not within {tolerance} of {expected}")]
+    Approximation { fact: &'static str, actual: f64, expected: f64, tolerance: f64 },
+}
 
 impl Refused {
-    const UNCALLED: Self = Self(Cow::Borrowed("check ran with no output of a call"));
-
-    pub fn unless(holds: bool, fact: &'static str) -> Result<(), Self> { holds.ok_or(Self(fact.into())) }
+    pub fn unless(holds: bool, fact: &'static str) -> Result<(), Self> { holds.ok_or(Self::from(fact)) }
 
     pub fn near(actual: f64, expected: f64, tolerance: f64, fact: &'static str) -> Result<(), Self> {
-        ((actual - expected).abs() <= tolerance).ok_or_else(|| Self(format!("{fact}: {actual} is not within {tolerance} of {expected}").into()))
+        ((actual - expected).abs() <= tolerance).ok_or(Self::Approximation { fact, actual, expected, tolerance })
     }
 
     pub fn equal<T>(actual: T, expected: T, fact: &'static str) -> Result<(), Self>
     where T: PartialEq + Display {
-        (actual == expected).ok_or_else(move || Self(format!("{fact}: {actual} in place of {expected}").into()))
+        (actual == expected).ok_or_else(move || Self::Difference { fact, actual: actual.to_string(), expected: expected.to_string() })
     }
 
     pub fn joined<E>(fact: &'static str, errors: impl IntoIterator<Item = E>) -> Self
     where E: Display {
-        Self(format!("{fact}: {}", errors.into_iter().format("; ")).into())
+        Self::Context { fact, detail: errors.into_iter().format("; ").to_string() }
     }
 }
 
 impl From<&'static str> for Refused {
-    fn from(value: &'static str) -> Self { Self(value.into()) }
+    fn from(value: &'static str) -> Self { Self::Predicate { fact: value.into() } }
 }
 
 impl From<String> for Refused {
-    fn from(value: String) -> Self { Self(value.into()) }
+    fn from(value: String) -> Self { Self::Predicate { fact: value.into() } }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -487,7 +495,7 @@ where
 
     fn call(&mut self) { self.output = Some((self.run)(black_box(&self.input), self.ready.take().unwrap_or_else(|| (self.setup)(&self.input)))) }
 
-    fn check(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::UNCALLED).and_then(|output| (self.check)(&self.input, output)) }
+    fn check(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::Uncalled).and_then(|output| (self.check)(&self.input, output)) }
 
     fn discard(&mut self) { self.output = None }
 }
@@ -504,7 +512,7 @@ impl<I, O> Workload for Stateful<I, O> {
 
     fn call(&mut self) { self.output = Some((self.run)(black_box(&mut self.input))) }
 
-    fn check(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::UNCALLED).and_then(|output| (self.check)(&self.input, &output)) }
+    fn check(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::Uncalled).and_then(|output| (self.check)(&self.input, &output)) }
 
     fn discard(&mut self) { self.output = None }
 }
@@ -535,7 +543,7 @@ where F: AsyncFn(&S, R) -> O
         self.output = Some(self.runtime.block_on((self.run)(black_box(&self.input), staged)))
     }
 
-    fn check(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::UNCALLED).and_then(|output| (self.check)(&self.input, &output)) }
+    fn check(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::Uncalled).and_then(|output| (self.check)(&self.input, &output)) }
 
     fn discard(&mut self) { self.output = None }
 }

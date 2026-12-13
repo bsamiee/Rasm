@@ -78,6 +78,9 @@
         "targets": {
             "codegen": {
                 "executor": "@rasm/nx:run",
+                "dependsOn": [
+                    "^codegen"
+                ],
                 "options": {
                     "cwd": "{projectRoot}",
                     "parallel": true,

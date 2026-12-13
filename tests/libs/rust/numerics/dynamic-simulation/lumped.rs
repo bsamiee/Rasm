@@ -239,9 +239,9 @@ fn invalid_settings_are_accumulated() -> Result<(), Failure> {
         sensors: Some(nev![NodeIndex::new(2)]),
     };
     let refused = problem(&network, &initial, Time::new::<second>(0.0), |_, _| (), |_, _| (), options);
-    let settings = match refused {
-        Err(DynamicsError::Settings { settings }) => Ok(settings),
-        _ => Err(Failure::Missing(Missing::InvalidSettingsError)),
+    let settings = match refused.err().ok_or(Failure::Missing(Missing::InvalidSettingsError))? {
+        DynamicsError::Settings { settings } => Ok(settings),
+        unexpected => Err(unexpected),
     }?;
     assert_eq!(settings.len().get(), 6);
     assert!(settings.iter().any(|setting| matches!(setting, Setting::InitialTemperature { node } if node.index() == 1)));
@@ -257,9 +257,9 @@ fn invalid_settings_are_accumulated() -> Result<(), Failure> {
 fn steady_requires_boundary_in_each_component() -> Result<(), Failure> {
     let network = thermal_network(&[Node::Boundary, capacity(1.0), capacity(2.0), capacity(3.0)], &[(0, 1, 1.0), (2, 3, 2.0)])?;
     let result = steady(&network, Time::new::<second>(0.0), |_, _| (), |_, _| ());
-    let components = match result {
-        Err(DynamicsError::Floating { components }) => Ok(components),
-        _ => Err(Failure::Missing(Missing::FloatingComponentError)),
+    let components = match result.err().ok_or(Failure::Missing(Missing::FloatingComponentError))? {
+        DynamicsError::Floating { components } => Ok(components),
+        unexpected => Err(unexpected),
     }?;
     assert_eq!(components.len().get(), 1);
     assert_eq!(components.first().iter().map(|node| node.index()).collect::<std::collections::BTreeSet<_>>(), [2, 3].into_iter().collect());

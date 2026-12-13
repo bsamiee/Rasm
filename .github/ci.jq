@@ -6,11 +6,23 @@ import "products/developer/nx/cpp/package" as $cpp {search: "./.."};
 
 def platform: {macOS: "darwin", Windows: "win32", Linux: "linux"}[$ENV.RUNNER_OS];
 
+# Native generators inherit the platform of their project inputs. Consumers inherit it through the Nx graph.
+def generated_platforms:
+    .nodes as $nodes
+    | (reduce (.dependencies[][] | select($nodes[.target])) as $edge ({}; .[$edge.target] += [$edge.source])) as $users
+    | def consumers($name): {next: [$name], seen: {}}
+        | until(.next == []; .seen += INDEX(.next[]; .) | .next = [.next[] | $users[.][]?] - (.seen | keys))
+        | .seen[];
+    reduce ($nodes[].data | .name as $name | .targets.codegen.inputs[]? | objects | .projects | arrays[] | . as $input
+        | ($nodes[$input] | .data.metadata.platforms // (select(. == null) | [])) | arrays as $allowed
+        | consumers($name) | {name: ., $allowed}) as {$name, $allowed}
+        ({}; .[$name] = [(.[$name] // $allowed)[] | select(IN($allowed[]))]);
+
 def qualified($lane):
-    (.metadata + {root: [.root], platforms: (.metadata.platforms // [null]), host: [.metadata.host], hosted: [.metadata.host != null]}) as $facts
+    (.metadata + {platforms: (.metadata.platforms // [null]), host: [.metadata.host], hosted: [.metadata.host != null]}) as $facts
     | def matches: IN($facts[.key][]?; .value[]);
     ($lane.require + {platforms: [platform, (select($lane.native | not) | null)]} + (($ENV.ENGINE | values | {engines: [.]}) // {})) as $require
-    | all($lane.reject // {} | to_entries[]; matches | not) and (any($lane.accept // {} | to_entries[]; matches) or all($require | to_entries[]; matches));
+    | all($lane.reject // {} | to_entries[]; matches | not) and all($require | to_entries[]; matches);
 
 def family($family): .metadata.lineage | with_entries(select(.value | index($family)));
 
@@ -50,7 +62,8 @@ def runs($lane; $affected; $family):
     | .nodes as $nodes
     | (reduce ($affected[] | split(":")[:2] | join(":")) as $key ({}; .[$key] = true)) as $changed
     | def touched: select($changed["\(.name):\(.target)"]);
-    [$nodes[].data | select(.root != "." and qualified($lane))] as $eligible
+    generated_platforms as $platforms
+    | [$nodes[].data | .name as $name | .metadata.platforms //= $platforms[$name] | select(.root != "." and qualified($lane))] as $eligible
     | [([($eligible | lane_tasks($nodes; $family; $targets; $configuration)),
             ($runtime[]? as $target | $eligible[] | select(.targets[$target] and (.root | startswith("tests/libs/rust/runtime/"))) | {name, $target})
             | touched] | batches),
@@ -62,7 +75,7 @@ def runs($lane; $affected; $family):
 
 # Lanes running whole preset families configure each of the family's presets, other lanes their one configuration
 def configures:
-    first(($ENV.CMAKE_FAMILY | select(length > 0)) as $family | [family_presets($family)], [$ENV.CMAKE_CONFIGURATION])[]
+    (($ENV.CMAKE_FAMILY | strings | select(length > 0)) as $family | family_presets($family)) // ($ENV.CMAKE_CONFIGURATION | strings | select(length > 0))
     | [traced("configure-\(.)"), "nx", "run-many", "--targets=configure", "--configuration=\(.)"]
     | @sh;
 

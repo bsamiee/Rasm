@@ -10,7 +10,7 @@ use rustc_hir::{BinOpKind, Expr, ExprKind, Mutability, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, Ty, TyCtxt};
-use rustc_span::{STDLIB_STABLE_CRATES, Span};
+use rustc_span::STDLIB_STABLE_CRATES;
 
 use crate::{emit, expanded_externally, impl_owner, is_text, paths, pointee, resolve};
 
@@ -77,82 +77,79 @@ impl Pass {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn tested<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, held: Ty<'tcx>) -> Option<Span> {
-    let (used, outer) = iter::successors(get_parent_expr(cx, expr).map(|parent| (expr, parent)), |&(_, child)| get_parent_expr(cx, child).map(|parent| (child, parent)))
-        .find(|(_, outer)| !matches!(outer.kind, ExprKind::DropTemps(_)))?;
-    let empty = match outer.kind {
-        ExprKind::Binary(operator, left, right) if matches!(operator.node, BinOpKind::Eq | BinOpKind::Ne) => {
-            let other = if left.hir_id == used.hir_id { right } else { left };
-            cx.typeck_results().expr_ty_adjusted(other) == held && is_default_equivalent(cx, other)
-        }
-        ExprKind::Binary(operator, ..) if matches!(operator.node, BinOpKind::And | BinOpKind::Or) => held.is_bool(),
-        ExprKind::If(..) | ExprKind::Unary(UnOp::Not, _) => held.is_bool(),
-        ExprKind::MethodCall(segment, receiver, [], _) if receiver.hir_id == used.hir_id && segment.ident.name == sym::is_empty =>
-            fn_def_id(cx, outer).and_then(|callee| impl_owner(cx.tcx, callee)).is_some_and(Ty::is_slice),
-        ExprKind::Match(scrutinee, arms, _) if scrutinee.hir_id == used.hir_id => {
-            let constants = ConstEvalCtxt::new(cx);
-            arms.iter().any(|arm| match arm.pat.kind {
-                PatKind::Slice([], None, []) => true,
-                PatKind::Expr(pattern) => match constants.eval_pat_expr(pattern) {
-                    Some(Constant::Int(0) | Constant::Bool(false) | Constant::Char('\0') | Constant::F16(0) | Constant::F128(0)) => true,
-                    Some(Constant::F32(number)) => number == 0.0,
-                    Some(Constant::F64(number)) => number == 0.0,
-                    _ => false,
-                },
-                _ => false,
-            })
-        }
-        _ => false,
-    };
-    empty.then_some(outer.span)
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let (span, receiver, arguments) = match expr.kind {
-            ExprKind::MethodCall(segment, receiver, arguments, _) => (segment.ident.span.to(expr.span.shrink_to_hi()), receiver, arguments),
-            ExprKind::Call(_, [receiver, arguments @ ..]) => (expr.span, receiver, arguments),
-            _ => return,
+        let tested = |held: Ty<'tcx>| {
+            let (used, outer) = iter::successors(get_parent_expr(cx, expr).map(|parent| (expr, parent)), |&(_, child)| get_parent_expr(cx, child).map(|parent| (child, parent)))
+                .find(|(_, outer)| !matches!(outer.kind, ExprKind::DropTemps(_)))?;
+            let empty = match outer.kind {
+                ExprKind::Binary(operator, left, right) if matches!(operator.node, BinOpKind::Eq | BinOpKind::Ne) => {
+                    let other = if left.hir_id == used.hir_id { right } else { left };
+                    cx.typeck_results().expr_ty_adjusted(other) == held && is_default_equivalent(cx, other)
+                }
+                ExprKind::Binary(operator, ..) if matches!(operator.node, BinOpKind::And | BinOpKind::Or) => held.is_bool(),
+                ExprKind::If(..) | ExprKind::Unary(UnOp::Not, _) => held.is_bool(),
+                ExprKind::MethodCall(segment, receiver, [], _) if receiver.hir_id == used.hir_id && segment.ident.name == sym::is_empty =>
+                    fn_def_id(cx, outer).and_then(|callee| impl_owner(cx.tcx, callee)).is_some_and(Ty::is_slice),
+                ExprKind::Match(scrutinee, arms, _) if scrutinee.hir_id == used.hir_id => {
+                    let constants = ConstEvalCtxt::new(cx);
+                    arms.iter().any(|arm| match arm.pat.kind {
+                        PatKind::Slice([], None, []) => true,
+                        PatKind::Expr(pattern) => match constants.eval_pat_expr(pattern) {
+                            Some(Constant::Int(0) | Constant::Bool(false) | Constant::Char('\0') | Constant::F16(0) | Constant::F128(0)) => true,
+                            Some(Constant::F32(number)) => number == 0.0,
+                            Some(Constant::F64(number)) => number == 0.0,
+                            _ => false,
+                        },
+                        _ => false,
+                    })
+                }
+                _ => false,
+            };
+            empty.then_some(outer.span)
         };
-        let Some((method, fallback)) = fn_def_id(cx, expr).and_then(|method| Some((method, *self.methods.get(&method)?))) else { return };
-        if expanded_externally(cx, expr.span) {
-            return;
-        }
-        let (tcx, typeck) = (cx.tcx, cx.typeck_results());
-        let held = typeck.expr_ty(expr);
-        let option = typeck.expr_ty(receiver).peel_refs().is_diag_item(cx, sym::Option);
-        let textual = self.textual(cx, held);
-        let sentinel = option && (held.is_numeric() || held.is_bool() || held.is_char() || matches!(held.kind(), ty::Ref(_, content, Mutability::Not) if content.is_slice()));
-        if !(textual || sentinel)
-            || !match (fallback, arguments.first()) {
-                (Fallback::Default, _) => true,
-                (Fallback::Value, Some(value)) => self.empty(cx, value),
-                (Fallback::Producer, Some(Expr { kind: ExprKind::Closure(closure), .. })) => self.empty(cx, tcx.hir_body(closure.body).value),
-                (Fallback::Producer, Some(producer)) => is_default_equivalent_call(cx, producer, None),
-                (Fallback::Value | Fallback::Producer, None) => false,
+        let candidate = || {
+            let (span, receiver, arguments) = match expr.kind {
+                ExprKind::MethodCall(segment, receiver, arguments, _) => Some((segment.ident.span.to(expr.span.shrink_to_hi()), receiver, arguments)),
+                ExprKind::Call(_, [receiver, arguments @ ..]) => Some((expr.span, receiver, arguments)),
+                _ => None,
+            }?;
+            let method = fn_def_id(cx, expr)?;
+            let fallback = *self.methods.get(&method)?;
+            (!expanded_externally(cx, expr.span)).then_some(())?;
+            let (tcx, typeck) = (cx.tcx, cx.typeck_results());
+            let held = typeck.expr_ty(expr);
+            let option = typeck.expr_ty(receiver).peel_refs().is_diag_item(cx, sym::Option);
+            let textual = self.textual(cx, held);
+            let sentinel = option && (held.is_numeric() || held.is_bool() || held.is_char() || matches!(held.kind(), ty::Ref(_, content, Mutability::Not) if content.is_slice()));
+            let empty = (textual || sentinel)
+                && match (fallback, arguments.first()) {
+                    (Fallback::Default, _) => true,
+                    (Fallback::Value, Some(value)) => self.empty(cx, value),
+                    (Fallback::Producer, Some(Expr { kind: ExprKind::Closure(closure), .. })) => self.empty(cx, tcx.hir_body(closure.body).value),
+                    (Fallback::Producer, Some(producer)) => is_default_equivalent_call(cx, producer, None),
+                    (Fallback::Value | Fallback::Producer, None) => false,
+                };
+            empty.then(|| (span, tcx.item_name(method), held, option, textual, sentinel))
+        };
+        if let Some((span, method, held, option, textual, sentinel)) = candidate() {
+            let foreign = |owner: DefId| !owner.is_local() && !STDLIB_STABLE_CRATES.contains(&cx.tcx.crate_name(owner.krate));
+            if textual
+                && let site = get_expr_use_site(cx.tcx, cx.typeck_results(), expr.span.ctxt(), expr).use_node(cx)
+                && (site.is_recv() || !matches!(site.defined_ty(cx), Some(DefinedTy::Mir { def_site_def_id: Some(owner), .. }) if foreign(owner)))
+            {
+                let (absent, container) = if option { ("None", "Option") } else { ("Err", "Result") };
+                emit(cx, EMPTY_STRING_DEFAULT, expr.hir_id, span, with_forced_trimmed_paths!(format!("`{method}` stands an empty `{held}` in for `{absent}`")), |diag| {
+                    diag.help(format!("keep the `{container}` through to its reader, or match on it to choose the foreign call"));
+                });
+            } else if sentinel && let Some(test) = tested(held) {
+                emit(cx, SENTINEL_DEFAULT, expr.hir_id, span, with_forced_trimmed_paths!(format!("`{method}` replaces `None` with a `{held}` default tested immediately")), |diag| {
+                    diag.span_note(test, "tested here");
+                    diag.help("test the `Option` with `is_none_or`, `is_some_and`, or a `match`, so a `Some` holding the default stays distinct from `None`");
+                });
             }
-        {
-            return;
-        }
-        let method = tcx.item_name(method);
-        if textual
-            && let site = get_expr_use_site(tcx, typeck, expr.span.ctxt(), expr).use_node(cx)
-            && (site.is_recv()
-                || !matches!(site.defined_ty(cx), Some(DefinedTy::Mir { def_site_def_id: Some(owner), .. }) if !owner.is_local() && !STDLIB_STABLE_CRATES.contains(&tcx.crate_name(owner.krate))))
-        {
-            let (absent, container) = if option { ("None", "Option") } else { ("Err", "Result") };
-            emit(cx, EMPTY_STRING_DEFAULT, expr.hir_id, span, with_forced_trimmed_paths!(format!("`{method}` stands an empty `{held}` in for `{absent}`")), |diag| {
-                diag.help(format!("keep the `{container}` through to its reader, or match on it to choose the foreign call"));
-            });
-        } else if sentinel && let Some(test) = tested(cx, expr, held) {
-            emit(cx, SENTINEL_DEFAULT, expr.hir_id, span, with_forced_trimmed_paths!(format!("`{method}` replaces `None` with a `{held}` default tested immediately")), |diag| {
-                diag.span_note(test, "tested here");
-                diag.help("test the `Option` with `is_none_or`, `is_some_and`, or a `match`, so a `Some` holding the default stays distinct from `None`");
-            });
         }
     }
 }

@@ -29,36 +29,40 @@ impl Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let ExprKind::Binary(operator, left, right) = expr.kind else { return };
-        if expanded_externally(cx, expr.span) {
-            return;
-        }
-        let typeck = cx.typeck_results();
-        let read = |operand: &'tcx Expr<'tcx>| match operand.kind {
-            ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver])
-                if fn_def_id(cx, operand).is_some_and(|called| Some(called) == self.get || matches!(associated_trait(cx.tcx, called).opt_diag_name(cx), Some(sym::From | sym::Into)))
-                    && typeck.expr_ty(receiver).peel_refs().is_diag_item(cx, sym::NonZero)
-                    && typeck.expr_ty(operand).is_integral() =>
-                Some(receiver),
-            _ => None,
-        };
-        let Some((relation, lower, upper)) = normalize_comparison(operator.node, left, right) else { return };
-        let Some((receiver, bound, below)) = read(lower).map(|receiver| (receiver, upper, true)).or_else(|| read(upper).map(|receiver| (receiver, lower, false))) else { return };
-        let unsigned = matches!(typeck.expr_ty(bound).kind(), ty::Uint(_));
-        let fixed = match (relation, ConstEvalCtxt::new(cx).eval(bound), below) {
-            (Rel::Eq, Some(Constant::Int(0)), _) => false,
-            (Rel::Ne, Some(Constant::Int(0)), _) => true,
-            (Rel::Lt, Some(Constant::Int(0)), false) | (Rel::Le, Some(Constant::Int(1)), false) if unsigned => true,
-            (Rel::Lt, Some(Constant::Int(1)), true) | (Rel::Le, Some(Constant::Int(0)), true) if unsigned => false,
-            _ => return,
-        };
-        let nonzero = typeck.expr_ty_adjusted(receiver).peel_refs();
-        emit(cx, ABSURD_NONZERO_COMPARISON, expr.hir_id, expr.span, format!("`{}` is always `{fixed}`, `{nonzero}` holds no zero", snippet(cx, expr.span, "..")), |diag| {
-            if switch_to_eager_eval(cx, receiver) {
-                suggest(cx, expr.hir_id, diag, expr.span, format!("replace the comparison with `{fixed}`"), fixed.to_string(), Applicability::MachineApplicable);
-            } else {
-                diag.help(format!("retain operand evaluation and replace comparison with `{fixed}`"));
+        if let ExprKind::Binary(operator, left, right) = expr.kind
+            && !expanded_externally(cx, expr.span)
+            && let Some((relation, lower, upper)) = normalize_comparison(operator.node, left, right)
+        {
+            let typeck = cx.typeck_results();
+            let read = |operand: &'tcx Expr<'tcx>| match operand.kind {
+                ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver])
+                    if fn_def_id(cx, operand).is_some_and(|called| Some(called) == self.get || matches!(associated_trait(cx.tcx, called).opt_diag_name(cx), Some(sym::From | sym::Into)))
+                        && typeck.expr_ty(receiver).peel_refs().is_diag_item(cx, sym::NonZero)
+                        && typeck.expr_ty(operand).is_integral() =>
+                    Some(receiver),
+                _ => None,
+            };
+            let fixed = read(lower).map(|receiver| (receiver, upper, true)).or_else(|| read(upper).map(|receiver| (receiver, lower, false))).and_then(|(receiver, bound, below)| {
+                let unsigned = matches!(typeck.expr_ty(bound).kind(), ty::Uint(_));
+                (match (relation, ConstEvalCtxt::new(cx).eval(bound), below) {
+                    (Rel::Eq, Some(Constant::Int(0)), _) => Some(false),
+                    (Rel::Ne, Some(Constant::Int(0)), _) => Some(true),
+                    (Rel::Lt, Some(Constant::Int(0)), false) | (Rel::Le, Some(Constant::Int(1)), false) if unsigned => Some(true),
+                    (Rel::Lt, Some(Constant::Int(1)), true) | (Rel::Le, Some(Constant::Int(0)), true) if unsigned => Some(false),
+                    _ => None,
+                })
+                .map(|fixed| (receiver, fixed))
+            });
+            if let Some((receiver, fixed)) = fixed {
+                let nonzero = typeck.expr_ty_adjusted(receiver).peel_refs();
+                emit(cx, ABSURD_NONZERO_COMPARISON, expr.hir_id, expr.span, format!("`{}` is always `{fixed}`, `{nonzero}` holds no zero", snippet(cx, expr.span, "..")), |diag| {
+                    if switch_to_eager_eval(cx, receiver) {
+                        suggest(cx, expr.hir_id, diag, expr.span, format!("replace the comparison with `{fixed}`"), fixed.to_string(), Applicability::MachineApplicable);
+                    } else {
+                        diag.help(format!("retain operand evaluation and replace comparison with `{fixed}`"));
+                    }
+                });
             }
-        });
+        }
     }
 }

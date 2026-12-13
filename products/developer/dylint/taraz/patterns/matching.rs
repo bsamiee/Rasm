@@ -62,42 +62,45 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             _ => None,
         };
 
-        if let Some(call) = root_macro_call_first_node(cx, expr)
-            && let Some(&(replacement, gate)) = self.assertions.get(&call.def_id)
-            && !expanded_externally(cx, call.span)
-            && in_test(cx.tcx, expr.hir_id)
-            && !cx.tcx.hir_is_inside_const_context(expr.hir_id)
-            && let Some((condition, message)) = find_assert_args(cx, expr, call.expn)
-            && match message {
+        let assertion = || {
+            let call = root_macro_call_first_node(cx, expr)?;
+            let &(replacement, gate) = self.assertions.get(&call.def_id)?;
+            (!expanded_externally(cx, call.span) && in_test(cx.tcx, expr.hir_id) && !cx.tcx.hir_is_inside_const_context(expr.hir_id)).then_some(())?;
+            let (condition, message) = find_assert_args(cx, expr, call.expn)?;
+            (match message {
                 PanicCall::DefaultMessage => true,
                 PanicCall::Format(message) => self.format_args.get(cx, message, call.expn).is_some_and(|arguments| arguments.arguments.all_args().is_empty()),
                 PanicCall::Str2015(message) => {
                     matches!(message.kind, ExprKind::Lit(literal) if literal.node.is_str())
                 }
                 PanicCall::Display(_) => false,
-            }
-            && let Some((value, pattern)) = matched(condition).map(|(value, arm)| (value, Either::Left(arm))).or_else(|| {
-                let (ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver])) = condition.kind else {
-                    return None;
-                };
+            })
+            .then_some(())?;
+            let (value, pattern) = matched(condition).map(|(value, arm)| (value, Either::Left(arm))).or_else(|| {
+                let receiver = match condition.kind {
+                    ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver]) => Some(receiver),
+                    _ => None,
+                }?;
                 let method = fn_def_id(cx, condition)?;
                 let pattern = match cx.tcx.item_name(method) {
-                    sym::is_some => "core::option::Option::Some(_)",
-                    sym::is_none => "core::option::Option::None",
-                    _ => return None,
-                };
+                    sym::is_some => Some("core::option::Option::Some(_)"),
+                    sym::is_none => Some("core::option::Option::None"),
+                    _ => None,
+                }?;
                 (cx.tcx.inherent_impl_of_assoc(method).opt_impl_ty(cx).is_lang_item(cx, LangItem::Option) && typeck.expr_ty(receiver).peel_refs().is_lang_item(cx, LangItem::Option))
                     .then_some((receiver, Either::Right(pattern)))
-            })
-            && has_debug_impl(cx, typeck.expr_ty(value))
-            && for_each_expr_without_closures(value, |part| match &part.kind {
-                ExprKind::Field(receiver, _) if typeck.expr_ty_adjusted(receiver).peel_refs().ty_adt_def().is_some_and(|owner| owner.repr().packed()) => ControlFlow::Break(()),
-                ExprKind::Path(path) if cx.qpath_res(path, part.hir_id).opt_def_id().is_some_and(|item| cx.tcx.is_mutable_static(item)) => ControlFlow::Break(()),
-                _ => ControlFlow::Continue(()),
-            })
-            .is_none()
-            && !has_temporary_drop(cx, condition)
-        {
+            })?;
+            (has_debug_impl(cx, typeck.expr_ty(value))
+                && for_each_expr_without_closures(value, |part| match &part.kind {
+                    ExprKind::Field(receiver, _) if typeck.expr_ty_adjusted(receiver).peel_refs().ty_adt_def().is_some_and(|owner| owner.repr().packed()) => ControlFlow::Break(()),
+                    ExprKind::Path(path) if cx.qpath_res(path, part.hir_id).opt_def_id().is_some_and(|item| cx.tcx.is_mutable_static(item)) => ControlFlow::Break(()),
+                    _ => ControlFlow::Continue(()),
+                })
+                .is_none()
+                && !has_temporary_drop(cx, condition))
+            .then_some((call, replacement, gate, pattern))
+        };
+        assertion().into_iter().for_each(|(call, replacement, gate, pattern)| {
             emit(cx, ASSERT_MATCHES, expr.hir_id, call.span, "assertion tests a pattern through a boolean", |diag| {
                 let pattern = match pattern {
                     Either::Left(Arm { pat, guard: None, .. }) => snippet(cx, pat.span, "pattern"),
@@ -106,52 +109,55 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 };
                 diag.help(format!("assert `{pattern}` through `core::{}!`{gate}, retaining custom messages", cx.tcx.item_name(replacement)));
             });
-        }
+        });
 
-        let (operators, polarity, positive): (_, _, fn(_) -> _) = match expr.kind {
-            ExprKind::Binary(BinOp { node: BinOpKind::Or | BinOpKind::BitOr, .. }, ..) => ([BinOpKind::Or, BinOpKind::BitOr], "", Some),
-            ExprKind::Binary(BinOp { node: BinOpKind::And | BinOpKind::BitAnd, .. }, ..) =>
-                ([BinOpKind::And, BinOpKind::BitAnd], "negated ", |operand: &'tcx Expr<'tcx>| match operand.peel_drop_temps().kind {
-                    ExprKind::Unary(UnOp::Not, inner) => Some(inner),
-                    _ => None,
-                }),
-            _ => return,
-        };
-        let split = |node: &'tcx Expr<'tcx>| match node.kind {
-            ExprKind::Binary(operation, rest, operand) if operators.contains(&operation.node) => (Some(rest), operand),
-            _ => (None, node),
-        };
-        let tested = |operand| {
-            let Some((subject, &Arm { pat, guard: None, .. })) = matched(positive(operand)?) else {
-                return None;
+        let chained = || {
+            let operators: Option<(_, _, fn(_) -> _)> = match expr.kind {
+                ExprKind::Binary(BinOp { node: BinOpKind::Or | BinOpKind::BitOr, .. }, ..) => Some(([BinOpKind::Or, BinOpKind::BitOr], "", Some)),
+                ExprKind::Binary(BinOp { node: BinOpKind::And | BinOpKind::BitAnd, .. }, ..) =>
+                    Some(([BinOpKind::And, BinOpKind::BitAnd], "negated ", |operand: &'tcx Expr<'tcx>| match operand.peel_drop_temps().kind {
+                        ExprKind::Unary(UnOp::Not, inner) => Some(inner),
+                        _ => None,
+                    })),
+                _ => None,
             };
-            let mut bindings = FxHashMap::default();
-            pat.each_binding_or_first(&mut |_, id, span, name| _ = bindings.insert(name.name, (typeck.extract_binding_mode(cx.tcx.sess, id, span), typeck.node_type(id))));
-            (pat.walk_short(|part| !matches!(part.kind, PatKind::Deref(_) | PatKind::Guard(..)))
-                && bindings.values().all(|&(mode, held)| mode.0 != ByRef::No || is_copy(cx, held))
-                && for_each_expr_without_closures(subject, |part| match part.kind {
-                    ExprKind::Unary(UnOp::Deref, inner) if !typeck.expr_ty(inner).is_ref() => ControlFlow::Break(()),
-                    ExprKind::Path(QPath::Resolved(_, &Path { res: Res::Local(_), .. })) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Lit(_) | ExprKind::Unary(UnOp::Deref, _)
-                        if typeck.type_dependent_def_id(part.hir_id).is_none()
-                            && typeck.expr_adjustments(part).iter().all(|adjustment| matches!(adjustment.kind, Adjust::Deref(DerefAdjustKind::Builtin))) =>
-                        ControlFlow::Continue(()),
-                    _ => ControlFlow::Break(()),
-                })
-                .is_none())
-            .then_some((subject, pat, bindings))
+            let (operators, polarity, positive) = operators?;
+            let split = |node: &'tcx Expr<'tcx>| match node.kind {
+                ExprKind::Binary(operation, rest, operand) if operators.contains(&operation.node) => (Some(rest), operand),
+                _ => (None, node),
+            };
+            let tested = |operand| {
+                let (subject, pat) = match matched(positive(operand)?)? {
+                    (subject, &Arm { pat, guard: None, .. }) => Some((subject, pat)),
+                    _ => None,
+                }?;
+                let mut bindings = FxHashMap::default();
+                pat.each_binding_or_first(&mut |_, id, span, name| _ = bindings.insert(name.name, (typeck.extract_binding_mode(cx.tcx.sess, id, span), typeck.node_type(id))));
+                (pat.walk_short(|part| !matches!(part.kind, PatKind::Deref(_) | PatKind::Guard(..)))
+                    && bindings.values().all(|&(mode, held)| mode.0 != ByRef::No || is_copy(cx, held))
+                    && for_each_expr_without_closures(subject, |part| match part.kind {
+                        ExprKind::Unary(UnOp::Deref, inner) if !typeck.expr_ty(inner).is_ref() => ControlFlow::Break(()),
+                        ExprKind::Path(QPath::Resolved(_, &Path { res: Res::Local(_), .. })) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Lit(_) | ExprKind::Unary(UnOp::Deref, _)
+                            if typeck.type_dependent_def_id(part.hir_id).is_none()
+                                && typeck.expr_adjustments(part).iter().all(|adjustment| matches!(adjustment.kind, Adjust::Deref(DerefAdjustKind::Builtin))) =>
+                            ControlFlow::Continue(()),
+                        _ => ControlFlow::Break(()),
+                    })
+                    .is_none())
+                .then_some((subject, pat, bindings))
+            };
+            let (rest, last) = split(expr);
+            let (value, pattern, expected) = tested((!expanded_externally(cx, expr.span)).then_some(last)?)?;
+            let same = |operand| tested(operand).and_then(|(subject, pat, bindings)| (bindings == expected && eq_expr_value(cx, expr.span.ctxt(), value, subject)).then_some(pat));
+            get_parent_expr(cx, expr).and_then(|parent| same(split(parent).1)).is_none().then_some(())?;
+            let patterns = iter::successors(rest.map(split), |&(rest, _)| rest.map(split)).map(|(_, operand)| same(operand)).collect::<Option<Vec<_>>>()?;
+            Some((polarity, pattern, patterns))
         };
-        let (rest, last) = split(expr);
-        let Some((value, pattern, expected)) = (!expanded_externally(cx, expr.span)).then_some(last).and_then(tested) else {
-            return;
-        };
-        let same = |operand| tested(operand).and_then(|(subject, pat, bindings)| (bindings == expected && eq_expr_value(cx, expr.span.ctxt(), value, subject)).then_some(pat));
-        if get_parent_expr(cx, expr).and_then(|parent| same(split(parent).1)).is_none()
-            && let Some(patterns) = iter::successors(rest.map(split), |&(rest, _)| rest.map(split)).map(|(_, operand)| same(operand)).collect::<Option<Vec<_>>>()
-        {
+        chained().into_iter().for_each(|(polarity, pattern, patterns)| {
             emit(cx, CHAINED_MATCHES, expr.hir_id, expr.span, "native pattern tests repeat the same stable subject", |diag| {
                 let patterns = patterns.into_iter().rev().chain([pattern]).map(|pattern| snippet(cx, pattern.span, "pattern")).format(" | ");
                 diag.help(format!("test `{patterns}` in one {polarity}`matches!` invocation"));
             });
-        }
+        });
     }
 }

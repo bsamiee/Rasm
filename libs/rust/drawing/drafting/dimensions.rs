@@ -175,7 +175,7 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
         let framed = |content: String| Label { content: content.into(), frame: dimension.frame, .. };
         let plain = |content: &str| Label { content: content.into(), .. };
         let nominal = &nominal;
-        let base = || fmt::from_fn(move |formatter| write!(formatter, "{}{}", symbol.unwrap_or_default(), dimension.stated.as_deref().map_or_else(|| Either::Right(nominal(measured)), Either::Left)));
+        let base = || fmt::from_fn(move |formatter| write!(formatter, "{}{}", symbol.iter().format(""), dimension.stated.as_deref().map_or_else(|| Either::Right(nominal(measured)), Either::Left)));
         let (head, stack) = match tolerancing {
             None => (Some(framed(base().to_string())), None),
             Some(Tolerancing::Deviations(deviations)) => match ordered(*deviations) {
@@ -451,9 +451,9 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
     let level = |typesetter: &mut Typesetter, Level { datum, instance, slot }: &Level| {
         let content = Arc::<str>::from(format!(
             "{}{}{}",
-            dimension.prefix.as_deref().unwrap_or_default(),
+            dimension.prefix.iter().format(""),
             dimension.stated.as_deref().map_or_else(|| Either::Right(notation::linear(&style.linear, *style.unit * (instance.at.y - datum), Sign::Explicit)), Either::Left),
-            dimension.suffix.as_deref().unwrap_or_default()
+            dimension.suffix.iter().format("")
         ));
         symbols::draw(typesetter, style, placement, &symbols::Instance { slots: iter::chain(instance.slots.clone(), [(Arc::clone(slot), content)]).collect(), ..instance.clone() })
     };

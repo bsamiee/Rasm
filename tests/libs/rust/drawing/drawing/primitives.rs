@@ -111,7 +111,8 @@ fn transform_accumulates_overflowing_dash_and_offset_errors() -> Result<(), Fail
     assert_eq!(errors.len().get(), 1);
     let inner = match errors.first() {
         LineworkError::Element { index: 0, errors } => Ok(errors),
-        _ => Err(Failure::Missing(Missing::ElementError)),
+        LineworkError::Sweep(_) | LineworkError::Placement(_) | LineworkError::Scaled(_) | LineworkError::Spacing { .. } | LineworkError::Element { .. } | LineworkError::Layer { .. } =>
+            Err(Failure::Missing(Missing::ElementError)),
     }?;
     assert_eq!(inner.len().get(), 2);
     assert_matches!(&*inner[0], LineworkError::Scaled(Dash::Array));
@@ -163,7 +164,7 @@ fn check_transform_rebase(matrix: Affine, scale: f64, target: Target) -> Result<
                 assert_abs_diff_eq!(segment.end().distance(matrix * Point::new(5.0, 2.0)), 0.0, epsilon = 1.0e-9);
                 assert_eq!(stroke_pen, &pen);
                 assert_eq!([linetype.target, pattern.target, moved_text.target, run.target], [expected_target; 4]);
-                let [on, off] = <&[_; 2]>::try_from(linetype.dashes.as_ref().as_slice()).map_err(|_| Failure::Missing(Missing::TwoDashLengths))?;
+                let [on, off] = linetype.dashes.as_ref().as_array::<2>().ok_or(Failure::Missing(Missing::TwoDashLengths))?;
                 let dash_offset = match linetype.alignment {
                     Alignment::Start { dash_offset } => Ok(dash_offset),
                     Alignment::Center | Alignment::Corners { .. } => Err(Failure::Missing(Missing::StartAlignment)),

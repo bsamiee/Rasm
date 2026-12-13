@@ -8,6 +8,9 @@ import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Logger, Option, Pa
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
+import { vi } from 'vitest';
+
+vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

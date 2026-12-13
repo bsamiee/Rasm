@@ -86,7 +86,7 @@ fn projective_reparameterization_preserves_quarter_circle(#[case] weights: [f64;
     }))?;
     let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-4);
     let paths = stroke_paths(&mut doc, &Projection { tolerance, .. })?;
-    let [path] = &paths else { return Err(Failure::Missing(Missing::ReparameterizedQuarterCircle)) };
+    let [path] = paths.as_slice().as_array().ok_or(Failure::Missing(Missing::ReparameterizedQuarterCircle))?;
     (0..=16).map(|index| f64::from(index) * FRAC_PI_2 / 16.0).for_each(|angle| {
         let expected = Point::new(angle.cos(), angle.sin());
         let squared_distance = path.segments().map(|segment| segment.nearest(expected, 1.0e-8).distance_sq).fold(f64::INFINITY, f64::min);
@@ -116,7 +116,7 @@ fn extreme_rational_nurbs_weights_terminate_without_infinite_loop_or_nan(#[case]
     let spline = Spline { degree: 2, flags: SplineFlags { rational: true, planar: true, ..SplineFlags::new() }, knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], control_points, weights, ..Spline::new() };
     doc.add_entity(EntityType::Spline(spline))?;
     let paths = stroke_paths(&mut doc, &PROJECTION)?;
-    let [path] = &paths else { return Err(Failure::Missing(Missing::FiniteRationalSpline)) };
+    let [path] = paths.as_slice().as_array().ok_or(Failure::Missing(Missing::FiniteRationalSpline))?;
     assert!(path.is_finite(), "{path:?}");
     let normalized = Affine::scale(scale.recip()) * path;
     let actual = [normalized.elements().first(), normalized.elements().last()]
@@ -168,7 +168,7 @@ fn face3d_omits_only_the_invisible_edges(#[case] hidden: u8, #[case] expected: V
     face.invisible_edges = InvisibleEdgeFlags::from_bits(hidden);
     doc.add_entity(EntityType::Face3D(face))?;
     let paths = stroke_paths(&mut doc, &PROJECTION)?;
-    let [path] = &paths else { return Err(Failure::Missing(Missing::VisibleFaceEdges)) };
+    let [path] = paths.as_slice().as_array().ok_or(Failure::Missing(Missing::VisibleFaceEdges))?;
     assert_eq!(path.segments().map(|segment| (segment.start(), segment.end())).collect::<Vec<_>>(), expected);
     Ok(())
 }
@@ -233,8 +233,11 @@ fn lightweight_polyline_projects_object_axes_and_elevation(#[case] normal: Vecto
     let mut doc = mm_doc();
     doc.add_entity(EntityType::LwPolyline(LwPolyline { vertices: vec![LwVertex::new(Vector2::new(2.0, 3.0)), LwVertex::new(Vector2::new(7.0, 11.0))], normal, elevation: 4.0, ..LwPolyline::new() }))?;
     let paths = stroke_paths(&mut doc, &PROJECTION)?;
-    let [path] = &paths else { return Err(Failure::Missing(Missing::OcsProjectedPath)) };
-    let [PathEl::MoveTo(got_start), PathEl::LineTo(got_end)] = path.elements() else { return Err(Failure::Missing(Missing::ProjectedSegment)) };
+    let [path] = paths.as_slice().as_array().ok_or(Failure::Missing(Missing::OcsProjectedPath))?;
+    let (got_start, got_end) = match path.elements() {
+        [PathEl::MoveTo(got_start), PathEl::LineTo(got_end)] => Ok((got_start, got_end)),
+        _ => Err(Failure::Missing(Missing::ProjectedSegment)),
+    }?;
     assert_abs_diff_eq!(got_start.x, start.x, epsilon = 1.0e-12);
     assert_abs_diff_eq!(got_start.y, start.y, epsilon = 1.0e-12);
     assert_abs_diff_eq!(got_end.x, end.x, epsilon = 1.0e-12);
@@ -409,9 +412,7 @@ fn rational_quadratic_knot_insertion_preserves_bernstein_curve(#[strategy = 0.05
         }))
         .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let paths = stroke_paths(&mut doc, &projected).map_err(|error| TestCaseError::fail(error.to_string()))?;
-        let [path] = &paths else {
-            return Err(TestCaseError::fail("one rational spline expected"));
-        };
+        let [path] = paths.as_slice().as_array().ok_or_else(|| TestCaseError::fail("one rational spline expected"))?;
         (0..=32).map(|index| f64::from(index) / 32.0).try_for_each(|parameter| {
             let basis = [(1.0 - parameter).powi(2), 2.0 * parameter * (1.0 - parameter) * weight, 0.5 * parameter.powi(2)];
             let numerator = iter::zip(poles, basis).fold(Vector3::ZERO, |sum, (pole, basis)| sum + pole * basis);

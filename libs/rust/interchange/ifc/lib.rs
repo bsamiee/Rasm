@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns, float_conversions, gen_blocks, iterator_try_collect, macro_attr, mut_restriction)]
+#![feature(default_field_values, deref_patterns, float_conversions, iterator_try_collect, macro_attr, mut_restriction)]
 #![cfg_attr(feature = "geometry", feature(vec_into_chunks))]
 
 use core::borrow::Borrow;
@@ -321,9 +321,12 @@ impl PartialEq for Composed {
 impl Drop for Composed {
     fn drop(&mut self) {
         let mut pending = mem::take(&mut self.children).into_values().collect::<Vec<_>>();
-        while let Some(child) = pending.pop() {
-            pending.extend(Arc::into_inner(child).into_iter().flat_map(|mut child| mem::take(&mut child.children).into_values()));
-        }
+        core::iter::from_fn(|| {
+            let child = Arc::into_inner(pending.pop()?);
+            pending.extend(child.into_iter().flat_map(|mut child| mem::take(&mut child.children).into_values()));
+            Some(())
+        })
+        .for_each(drop)
     }
 }
 
@@ -364,15 +367,14 @@ impl Model {
                 })
                 .collect::<Vec<_>>();
                 let relevant = reachable.iter().copied().map(ptr::from_ref).collect::<HashSet<_>>();
-                gen move {
-                    let mut names = Vec::new();
-                    let mut pending = reachable.into_iter().filter(|node| !self.holders.contains_key(&node.path)).rev().map(|node| (node, &node.path, 0, None)).collect::<Vec<_>>();
-                    while let Some((node, root, depth, step)) = pending.pop() {
-                        names.splice(depth.., step);
-                        pending.extend(node.children.iter().rev().filter(|(_, child)| relevant.contains(&Arc::as_ptr(child))).map(|(name, child)| (child.as_ref(), root, names.len(), Some(name))));
-                        yield (node.path == *path).then(|| Path(root.0.nonempty_iter().chain(names.iter().copied()).cloned().collect()));
-                    }
-                }
+                let mut names = Vec::new();
+                let mut pending = reachable.into_iter().filter(|node| !self.holders.contains_key(&node.path)).rev().map(|node| (node, &node.path, 0, None)).collect::<Vec<_>>();
+                core::iter::from_fn(|| {
+                    let (node, root, depth, step) = pending.pop()?;
+                    names.splice(depth.., step);
+                    pending.extend(node.children.iter().rev().filter(|(_, child)| relevant.contains(&Arc::as_ptr(child))).map(|(name, child)| (child.as_ref(), root, names.len(), Some(name))));
+                    Some((node.path == *path).then(|| Path(root.0.nonempty_iter().chain(names.iter().copied()).cloned().collect())))
+                })
                 .flatten()
                 .collect()
             }
@@ -477,7 +479,7 @@ fn descend<'nodes>(heads: &'nodes IndexMap<Name, Arc<Composed>>, path: &Path) ->
     names.iter().try_fold(heads.get(head)?, |node, name| node.children.get(name))
 }
 
-gen fn reached<T, K, I>(starts: impl IntoIterator<Item = T>, key: impl Fn(T) -> K, next: impl Fn(T) -> I) -> T
+fn reached<T, K, I>(starts: impl IntoIterator<Item = T>, key: impl Fn(T) -> K, next: impl Fn(T) -> I) -> impl Iterator<Item = T>
 where
     T: Copy,
     K: Hash + Eq,
@@ -485,12 +487,11 @@ where
 {
     let mut pending = starts.into_iter().collect::<Vec<_>>();
     let mut seen = HashSet::new();
-    while let Some(node) = pending.pop() {
-        if seen.insert(key(node)) {
-            yield node;
-            pending.extend(next(node));
-        }
-    }
+    let mut deferred = None;
+    core::iter::from_fn(move || {
+        pending.extend(deferred.take().into_iter().flat_map(&next));
+        core::iter::from_fn(|| pending.pop()).find(|&node| seen.insert(key(node))).inspect(|&node| _ = deferred.insert(node))
+    })
 }
 
 fn distinct<'model>(starts: impl IntoIterator<Item = &'model Arc<Composed>>) -> impl Iterator<Item = &'model Arc<Composed>> { reached(starts, Arc::as_ptr, |node| node.children.values()) }

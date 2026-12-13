@@ -118,8 +118,10 @@ fn coincident_preserves_nested_clips_while_trimming_overlapping_strokes() -> Res
     let group = |elements: Vec<Element>| Element::Clip { region: region.clone(), keep: Side::Inside, elements: elements.into() };
     let elements = vec![group(vec![group(vec![stroke_line((0.0, 0.0), (5.0, 0.0), 0.0)?])]), group(vec![stroke_line((2.0, 0.0), (10.0, 0.0), 1.0)?])];
     let cleaned = cleanup::coincident(elements, |_| 0_u8, TOLERANCE)?;
-    let [Element::Clip { elements: first, .. }, Element::Clip { elements: second, .. }] = cleaned.as_slice() else { return Err(Failure::Missing(Missing::ClippedElements)) };
-    let [Element::Clip { elements: inner, .. }] = first.as_slice() else { return Err(Failure::Missing(Missing::ClippedElements)) };
+    let (inner, second) = match &cleaned {
+        [Element::Clip { elements: first, .. }, Element::Clip { elements: second, .. }] if let [Element::Clip { elements: inner, .. }] = first.as_slice() => Ok((inner, second)),
+        _ => Err(Failure::Missing(Missing::ClippedElements)),
+    }?;
     assert_abs_diff_eq!(total_stroke_length(inner) + total_stroke_length(second), 10.0, epsilon = 1.0e-2);
     Ok(())
 }
@@ -190,7 +192,7 @@ fn chain_preserves_undirected_cycle_under_shuffle_and_reversal(flips: [bool; 4],
     ];
     let permuted = order.into_iter().map(|idx| if flips[idx] { base[idx].reverse() } else { base[idx] });
     let chained = cleanup::chain(permuted, tolerance);
-    let [looped] = <&[_; 1]>::try_from(chained.as_slice()).map_err(|_| Failure::Missing(Missing::OneConnectedCycle))?;
+    let [looped] = chained.as_array::<1>().ok_or(Failure::Missing(Missing::OneConnectedCycle))?;
     assert_eq!(looped.elements().last(), Some(&PathEl::ClosePath));
     let got = looped.segments().collect::<Vec<_>>();
     assert_eq!(got.len(), base.len());

@@ -404,7 +404,7 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
                 IInvocationOperation { Arguments: [{ Value: var destination }], TargetMethod.Name: nameof(Span<>.CopyTo) or nameof(Span<>.TryCopyTo) } call
                     when Among(call.TargetMethod.ContainingType, readable) => (destination, call),
                 _ => default,
-            }) is ({ } view, { } use) && Extent(use) == body && Advanced(view, use, analysis)
+            }) is ( { } view, { } use) && Extent(use) == body && Advanced(view, use, analysis)
                 ? Diagnostic.Create(Descriptors.s_advancedBufferView, view.Syntax.GetLocation(), view.Syntax)
                 : null).OfType<Diagnostic>();
 

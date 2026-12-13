@@ -2,13 +2,14 @@ internal import CustomDump
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import Hosting
 internal import InMemoryLogging
 internal import Logging
 internal import OTel
 internal import Synchronization
-internal import Hosting
 internal import Testing
 internal import TestingSupport
+
 internal import struct os.OSLogType
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

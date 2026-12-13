@@ -49,7 +49,7 @@ const plugin = Plugin({
     glob: PLAYWRIGHT_CONFIG_GLOB,
     technology: 'playwright',
     options: Options,
-    nodes: (_missed, { options, workspaceRoot, configFiles, exec, execWords, nxExecutor, targetName, isProject, input, relativize, readJson, resolveOutput, unregistered, platformInput, readDeclaredTargets }) => {
+    nodes: (_missed, { options, workspaceRoot, configFiles, exec, execWords, nxExecutor, targetName, isProject, input, relativize, readJson, resolveOutput, unregistered, platformInput }) => {
         const [registered, unregisteredConfigs] = Array.partition(configFiles, (at) => (isProject(posix.dirname(at)) ? Result.succeed(at) : Result.fail(at)));
         const firstProjectConfig = Array.isReadonlyArrayNonEmpty(registered) ? Array.min(registered, Order.String) : undefined;
         return (file: string) => {
@@ -90,7 +90,6 @@ const plugin = Plugin({
                           loaded: loadedWithScripts,
                           packages,
                           codegen: targetName('codegen'),
-                          declared: readDeclaredTargets(home),
                       });
                       const dependsOn = [...configInput.dependsOn, `^${targetName('build')}`, ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }))];
                       const envInputs = Array.dedupe([...resolved.environment.filter((name) => name !== 'CI'), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])]).map((name) => ({ env: name }));

@@ -1,3 +1,4 @@
+use core::error::Error as _;
 use core::f64::consts::PI;
 use std::assert_matches;
 use std::collections::BTreeSet;
@@ -412,14 +413,34 @@ fn coloring_decodes_rgb_and_argb_or_reports_the_malformed_color(#[case] hex: &st
             let visualization = issues.topics[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing(Missing::Visualization))?;
             Ok(Ok(visualization.components.coloring.iter().map(|coloring| coloring.color.to_rgba8()).collect::<Vec<_>>()))
         }
-        Err(errors) => match errors.split_first() {
-            (BcfError::Content { source, .. }, []) => match source.as_ref() {
-                BcfError::Constrained(constraint) => Ok(Err(Either::Left(constraint.clone()))),
-                BcfError::Encoded { text, alphabet, .. } if text.as_ref() == hex => Ok(Err(Either::Right(*alphabet))),
-                _ => Err(Failure::from(errors)),
-            },
-            _ => Err(Failure::from(errors)),
-        },
+        Err(errors) => {
+            let source = match errors.split_first() {
+                (first, []) => first.source().and_then(|source| source.downcast_ref::<BcfError>()),
+                (_, [_, ..]) => None,
+            };
+            match source {
+                Some(BcfError::Constrained(constraint)) => Ok(Err(Either::Left(constraint.clone()))),
+                Some(BcfError::Encoded { text, alphabet, .. }) if text.as_ref() == hex => Ok(Err(Either::Right(*alphabet))),
+                None
+                | Some(
+                    BcfError::Number { .. }
+                    | BcfError::Integer { .. }
+                    | BcfError::Timestamp { .. }
+                    | BcfError::Uuid { .. }
+                    | BcfError::Uri { .. }
+                    | BcfError::Encoded { .. }
+                    | BcfError::Size { .. }
+                    | BcfError::Version { .. }
+                    | BcfError::Archive { .. }
+                    | BcfError::Entry { .. }
+                    | BcfError::Xml { .. }
+                    | BcfError::Element { .. }
+                    | BcfError::Content { .. }
+                    | BcfError::Duplicate { .. }
+                    | BcfError::Dangling { .. },
+                ) => Err(Failure::from(errors)),
+            }
+        }
     }?;
     assert_eq!(actual, expected.map(|color| vec![color]), "color `{hex}`");
     Ok(())

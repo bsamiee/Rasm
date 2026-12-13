@@ -82,7 +82,7 @@ fn paths_decodes_geometry_color_width_cap_and_join_from_pdf_operators() -> Resul
     assert_eq!((pen.width.get(), pen.cap, pen.join), (3.0, Cap::Round, Join::Bevel));
     let stroke = match &pen.color {
         Color::Srgb(stroke) => Ok(stroke),
-        _ => Err(Failure::Missing(Missing::SrgbStroke)),
+        Color::Cmyk(_) | Color::Spot { .. } => Err(Failure::Missing(Missing::SrgbStroke)),
     }?;
     assert_eq!(stroke.components, [0.0, 0.0, 1.0]);
     Ok(())

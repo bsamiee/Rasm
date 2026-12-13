@@ -61,61 +61,59 @@ impl Pass {
     }
 
     fn restated(&mut self, cx: &LateContext<'_>, domain: Domain, node: HirId, span: Span, text: Symbol) {
-        if expanded_externally(cx, span) || generated(cx, node) {
-            return;
-        }
-        let tcx = cx.tcx;
         let variable = |name: Symbol| name.as_str().contains('_') && name.as_str().bytes().all(|byte| byte == b'_' || byte.is_ascii_uppercase() || byte.is_ascii_digit());
-        let candidates = match domain {
-            Domain::Environment if variable(text) => Either::Left(
-                self.variables
-                    .get_or_init(|| {
-                        tcx.with_stable_hashing_context(|mut stable| {
-                            tcx.visible_parent_map(())
-                                .items()
-                                .filter(|&(&constant, &module)| tcx.def_kind(constant) == DefKind::Const && tcx.extern_crate(module.krate).is_some_and(ExternCrate::is_direct))
-                                .map(|(&constant, _)| constant)
-                                .filter(|&constant| variable(tcx.item_name(constant)))
-                                .into_sorted(&mut stable)
+        if !expanded_externally(cx, span) && !generated(cx, node) && (!matches!(domain, Domain::Environment) || variable(text)) {
+            let tcx = cx.tcx;
+            let candidates = match domain {
+                Domain::Environment => Either::Left(
+                    self.variables
+                        .get_or_init(|| {
+                            tcx.with_stable_hashing_context(|mut stable| {
+                                tcx.visible_parent_map(())
+                                    .items()
+                                    .filter(|&(&constant, &module)| tcx.def_kind(constant) == DefKind::Const && tcx.extern_crate(module.krate).is_some_and(ExternCrate::is_direct))
+                                    .map(|(&constant, _)| constant)
+                                    .filter(|&constant| variable(tcx.item_name(constant)))
+                                    .into_sorted(&mut stable)
+                            })
+                            .into_iter()
+                            .map(|constant| (tcx.item_name(constant), constant))
+                            .into_grouping_map_with_hasher(FxBuildHasher)
+                            .collect()
                         })
+                        .get(&text)
                         .into_iter()
-                        .map(|constant| (tcx.item_name(constant), constant))
-                        .into_grouping_map_with_hasher(FxBuildHasher)
-                        .collect()
-                    })
-                    .get(&text)
-                    .into_iter()
-                    .flatten()
-                    .copied(),
-            ),
-            Domain::Environment => return,
-            Domain::Convention(module) => {
-                let name = Symbol::intern(&text.as_str().to_ascii_uppercase().replace(['.', '-'], "_"));
-                Either::Right(tcx.module_children(module).iter().filter_map(move |child| match child.res {
-                    Res::Def(DefKind::Const, id) if child.vis.is_public() && child.ident.name == name => Some(id),
-                    _ => None,
-                }))
-            }
-        };
-        let matched = candidates.filter(|&constant| {
-            *self.values.entry(constant).or_insert_with(|| {
-                let held = tcx.type_of(constant).instantiate_identity().skip_normalization();
-                if tcx.lookup_deprecation(constant).is_none()
-                    && held.peel_refs().is_str()
-                    && let Ok(value) = tcx.const_eval_poly(constant)
-                    && let Some(Constant::Str(contents)) = mir_to_const(tcx, value, held)
-                {
-                    Some(Symbol::intern(&contents))
-                } else {
-                    None
+                        .flatten()
+                        .copied(),
+                ),
+                Domain::Convention(module) => {
+                    let name = Symbol::intern(&text.as_str().to_ascii_uppercase().replace(['.', '-'], "_"));
+                    Either::Right(tcx.module_children(module).iter().filter_map(move |child| match child.res {
+                        Res::Def(DefKind::Const, id) if child.vis.is_public() && child.ident.name == name => Some(id),
+                        _ => None,
+                    }))
                 }
-            }) == Some(text)
-        });
-        if let Ok(constant) = matched.exactly_one() {
-            let path = tcx.def_path_str(constant);
-            emit(cx, RESTATED_CONSTANT, node, span, format!("`\"{text}\"` spells `{path}`"), |diag| {
-                suggest(cx, node, diag, span, "replace the literal with the constant", &path, Applicability::MaybeIncorrect);
+            };
+            let matched = candidates.filter(|&constant| {
+                *self.values.entry(constant).or_insert_with(|| {
+                    let held = tcx.type_of(constant).instantiate_identity().skip_normalization();
+                    if tcx.lookup_deprecation(constant).is_none()
+                        && held.peel_refs().is_str()
+                        && let Ok(value) = tcx.const_eval_poly(constant)
+                        && let Some(Constant::Str(contents)) = mir_to_const(tcx, value, held)
+                    {
+                        Some(Symbol::intern(&contents))
+                    } else {
+                        None
+                    }
+                }) == Some(text)
             });
+            if let Ok(constant) = matched.exactly_one() {
+                let path = tcx.def_path_str(constant);
+                emit(cx, RESTATED_CONSTANT, node, span, format!("`\"{text}\"` spells `{path}`"), |diag| {
+                    suggest(cx, node, diag, span, "replace the literal with the constant", &path, Applicability::MaybeIncorrect);
+                });
+            }
         }
     }
 }
@@ -149,32 +147,30 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let (arguments, associated) = match expr.kind {
-            ExprKind::Call(_, arguments) => (arguments, true),
-            ExprKind::MethodCall(_, _, arguments, _) => (arguments, false),
-            _ => return,
-        };
         let literal = |argument: &Expr<'_>| match argument.kind {
             ExprKind::Lit(literal) if let LitKind::Str(text, _) = literal.node => Some(text),
             _ => None,
         };
-        let Some(callee) = arguments.iter().take(1 + usize::from(associated)).any(|argument| literal(argument).is_some()).then(|| fn_def_id(cx, expr)).flatten() else {
-            return;
-        };
-        let (domain, position) = if self.environment.contains(&callee) {
-            (Domain::Environment, 0)
-        } else if let Some(module) = self.attribute_names.filter(|_| self.attributes.contains(&callee)) {
-            (Domain::Convention(module), 0)
-        } else if let Some(module) = self.metric_names
-            && self.meter.is_some()
-            && impl_owner(cx.tcx, callee).and_then(Ty::ty_adt_def).map(AdtDef::did) == self.meter
-            && signature(cx.tcx, callee).output().ty_adt_def().is_some_and(|output| self.instruments.contains(&output.did()))
-        {
-            (Domain::Convention(module), usize::from(associated))
-        } else {
-            return;
-        };
-        if let Some(argument) = arguments.get(position)
+        if let Some((arguments, associated)) = match expr.kind {
+            ExprKind::Call(_, arguments) => Some((arguments, true)),
+            ExprKind::MethodCall(_, _, arguments, _) => Some((arguments, false)),
+            _ => None,
+        } && arguments.iter().take(1 + usize::from(associated)).any(|argument| literal(argument).is_some())
+            && let Some(callee) = fn_def_id(cx, expr)
+            && let Some((domain, position)) = if self.environment.contains(&callee) {
+                Some((Domain::Environment, 0))
+            } else if let Some(module) = self.attribute_names.filter(|_| self.attributes.contains(&callee)) {
+                Some((Domain::Convention(module), 0))
+            } else if let Some(module) = self.metric_names
+                && self.meter.is_some()
+                && impl_owner(cx.tcx, callee).and_then(Ty::ty_adt_def).map(AdtDef::did) == self.meter
+                && signature(cx.tcx, callee).output().ty_adt_def().is_some_and(|output| self.instruments.contains(&output.did()))
+            {
+                Some((Domain::Convention(module), usize::from(associated)))
+            } else {
+                None
+            }
+            && let Some(argument) = arguments.get(position)
             && let Some(text) = literal(argument)
         {
             self.restated(cx, domain, argument.hir_id, argument.span, text);

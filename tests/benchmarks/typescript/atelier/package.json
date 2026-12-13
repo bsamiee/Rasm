@@ -2,9 +2,6 @@
     "name": "@rasm/bench-atelier",
     "private": true,
     "description": "Photoshop, InDesign, Illustrator, and Acrobat host benchmarks through Atelier",
-    "os": [
-        "darwin"
-    ],
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

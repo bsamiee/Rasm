@@ -2,6 +2,7 @@ internal import Benchmark
 internal import BenchmarkSupport
 internal import Color
 internal import Encoding
+private import Foundation
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

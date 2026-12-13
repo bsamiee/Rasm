@@ -1,5 +1,9 @@
 #pragma once
 
+#if !defined(__cplusplus) && __STDC_VERSION__ < 202311L
+#include <assert.h>
+#include <stdalign.h>
+#endif
 #include <stddef.h>
 #include <stdint.h>
 

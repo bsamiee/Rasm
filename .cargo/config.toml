@@ -4,13 +4,18 @@
 # --- [DIRECTORIES]
 
 target-dir = ".artifacts/cargo"
-build-dir  = "{workspace-root}/.cache/cargo" # Nested workspaces under `.cache` (uv sdist builds) take a build folder of their own
+build-dir  = "{workspace-root}/.cache/cargo"
 
 # --- [COMPILATION]
 
 rustflags   = ["-Zunstable-options", "--jobs-frontend=0"] # Frontend threads on every core draw tokens from Cargo's jobserver; `RUSTFLAGS` or a `[target]` rustflags row replaces this list whole
 fingerprint = "content"                                   # Read under `[unstable] checksum-freshness`, build script inputs keeping mtimes
 warnings    = "deny"                                      # Fails the command on any warn-level lint once every unit finishes, replaying cached warnings of fresh units
+
+# --- [LINKER]
+
+[target.'cfg(target_env = "msvc")']
+linker = "rust-lld"
 
 # --- [ENV] ------------------------------------------------------------------------------
 

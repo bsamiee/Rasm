@@ -97,42 +97,34 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if let Some(binding) = expr.res_local_id()
-            && self.unowned.contains_key(&binding)
-            && matches!(access(cx, expr), Access::Moved | Access::Mutated | Access::Assigned(_))
-        {
-            _ = self.unowned.swap_remove(&binding);
-        }
-        if expanded_externally(cx, expr.span) {
-            return;
-        }
-        if let ExprKind::Call(_, [argument]) = expr.kind
-            && fn_def_id(cx, expr).is_diag_item(cx, sym::mem_drop)
-            && let Some(handle) = self.detached(cx, argument)
-        {
-            Self::report(cx, handle, expr.hir_id, expr.span);
-        }
-        if matches!(expr.kind, ExprKind::Call(..) | ExprKind::MethodCall(..))
-            && let Some(handle) = self.detached(cx, expr)
-            && is_expr_temporary_value(cx, expr)
-            && matches!(access(cx, expr), Access::Borrowed)
-        {
-            Self::report(cx, handle, expr.hir_id, expr.span.source_callsite());
-        }
-        if let Some(set) = fn_def_id(cx, expr).filter(|called| self.detach_all.contains(called)).and_then(|called| impl_owner(cx.tcx, called).opt_def_id()) {
-            let span = match expr.kind {
-                ExprKind::MethodCall(segment, ..) => segment.ident.span.to(expr.span.shrink_to_hi()),
-                _ => expr.span,
+        _ = expr
+            .res_local_id()
+            .filter(|binding| self.unowned.contains_key(binding))
+            .filter(|_| match access(cx, expr) {
+                Access::Moved | Access::Mutated | Access::Assigned(_) => true,
+                Access::Copied | Access::Borrowed => false,
+            })
+            .and_then(|binding| self.unowned.swap_remove(&binding));
+        let _: Option<()> = try {
+            (!expanded_externally(cx, expr.span)).then_some(())?;
+            let dropped = match expr.kind {
+                ExprKind::Call(_, [argument]) if fn_def_id(cx, expr).is_diag_item(cx, sym::mem_drop) => self.detached(cx, argument).map(|handle| (handle, expr.span)),
+                ExprKind::Call(..) | ExprKind::MethodCall(..) =>
+                    self.detached(cx, expr).filter(|_| is_expr_temporary_value(cx, expr) && matches!(access(cx, expr), Access::Borrowed)).map(|handle| (handle, expr.span.source_callsite())),
+                _ => None,
             };
-            emit(cx, DETACHED_TASK, expr.hir_id, span, format!("`{}::detach_all` detaches every task in the set", cx.tcx.def_path_str(set)), |diag| {
-                diag.help("join the tasks or call `JoinSet::shutdown` to abort them and wait for their exit");
+            dropped.into_iter().for_each(|(handle, span)| Self::report(cx, handle, expr.hir_id, span));
+            fn_def_id(cx, expr).filter(|called| self.detach_all.contains(called)).and_then(|called| impl_owner(cx.tcx, called).opt_def_id()).into_iter().for_each(|set| {
+                let span = match expr.kind {
+                    ExprKind::MethodCall(segment, ..) => segment.ident.span.to(expr.span.shrink_to_hi()),
+                    _ => expr.span,
+                };
+                emit(cx, DETACHED_TASK, expr.hir_id, span, format!("`{}::detach_all` detaches every task in the set", cx.tcx.def_path_str(set)), |diag| {
+                    diag.help("join the tasks or call `JoinSet::shutdown` to abort them and wait for their exit");
+                });
             });
-        }
+        };
     }
 
-    fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
-        for (binding, (span, handle)) in mem::take(&mut self.unowned) {
-            Self::report(cx, handle, binding, span);
-        }
-    }
+    fn check_crate_post(&mut self, cx: &LateContext<'tcx>) { mem::take(&mut self.unowned).into_iter().for_each(|(binding, (span, handle))| Self::report(cx, handle, binding, span)); }
 }

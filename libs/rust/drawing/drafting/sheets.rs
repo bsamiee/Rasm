@@ -194,15 +194,10 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
             .map(|(_, name, states, Layer { elements: model, annotations, references })| {
                 let drawing = references
                     .into_iter()
-                    .map(|Reference { view, marker, mentions }| -> Result<_, DraftingError> {
+                    .map(|Reference { view, mut marker, mentions }| -> Result<_, DraftingError> {
                         let (texts, destination) = targets.get(&view).ok_or_else(|| DraftingError::Unknown { lookup: Lookup::Viewport, name: Arc::clone(&view) })?;
-                        Ok((
-                            Annotation::Symbol(Instance {
-                                slots: marker.slots.into_iter().chain(mentions.into_iter().filter_map(|(mention, slot)| slot.map(|slot| (slot, Arc::clone(&texts[mention]))))).collect(),
-                                ..marker
-                            }),
-                            destination.clone(),
-                        ))
+                        marker.slots.extend(mentions.into_iter().filter_map(|(mention, slot)| slot.map(|slot| (slot, Arc::clone(&texts[mention])))));
+                        Ok((Annotation::Symbol(marker), destination.clone()))
                     })
                     .process_results(|linked| linked.unzip::<_, _, Vec<_>, Vec<_>>())
                     .map_err(NEVec::from)

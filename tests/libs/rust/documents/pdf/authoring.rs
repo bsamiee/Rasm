@@ -201,9 +201,9 @@ fn unshaped_text_reports_element_location_and_source_text() -> Result<(), Failur
         ..
     };
     let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("TextLayer"), elements: vec![unshaped], .. }])?;
-    let errors = match author(nev![page], &base_options()?) {
-        Err(PdfError::Refused(errors)) => Ok(errors),
-        _ => Err(Failure::Missing(Missing::UnshapedTextRefusal)),
+    let errors = match author(nev![page], &base_options()?).err().ok_or(Failure::Missing(Missing::UnshapedTextRefusal))? {
+        PdfError::Refused(errors) => Ok(errors),
+        error => Err(error),
     }?;
     let (subject, error) = errors.first();
     assert_eq!(subject, &Subject::Element { page: 0, layer: Arc::from("TextLayer"), index: 0 });
@@ -297,9 +297,9 @@ fn scan_refuses_tagged_standard_without_tag_tree() -> Result<(), Failure> {
     TiffEncoder::new(&mut buffer)?.write_image::<Gray8>(2, 2, &[128_u8; 4])?;
     let base = base_options()?;
     let options = Options { standards: Standards { accessibility: Some(Accessibility::UA1), .. }, metadata: base.metadata.language("en".to_owned()), ..base };
-    let errors = match scan(&buffer.into_inner(), &options) {
-        Err(PdfError::Writer(KrillaError::Validation(errors))) => Ok(errors),
-        _ => Err(Failure::Missing(Missing::TaggingValidation)),
+    let errors = match scan(&buffer.into_inner(), &options).err().ok_or(Failure::Missing(Missing::TaggingValidation))? {
+        PdfError::Writer(KrillaError::Validation(errors)) => Ok(errors),
+        error => Err(error),
     }?;
     assert_matches!(&errors, [(ValidationError::MissingTagging, _)]);
     Ok(())

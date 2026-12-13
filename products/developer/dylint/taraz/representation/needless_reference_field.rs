@@ -37,9 +37,9 @@ impl<'tcx> Visitor<'tcx> for LifetimeUses {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let ExprKind::Field(_, ident) = expr.kind else { return };
         let typeck = cx.typeck_results();
-        if matches!(typeck.expr_ty(expr).kind(), ty::Ref(_, _, Mutability::Not))
+        if let ExprKind::Field(_, ident) = expr.kind
+            && matches!(typeck.expr_ty(expr).kind(), ty::Ref(_, _, Mutability::Not))
             && let Some(field) = accessed_field(typeck, expr).and_then(DefId::as_local)
             && !cx
                 .tcx
@@ -62,45 +62,54 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         let mut lifetimes = FxHashMap::<LocalDefId, FxHashMap<LocalDefId, Option<HirId>>>::default();
-        for (field, (subfield, reads)) in mem::take(&mut self.fields).into_iter().filter_map(|(field, used)| Some((field, used?))) {
-            let item = cx.tcx.hir_expect_item(cx.tcx.local_parent(field));
-            let ItemKind::Struct(ident, ..) = item.kind else { continue };
-            let Node::Field(field_def) = cx.tcx.hir_node_by_def_id(field) else { continue };
-            let representation = cx.tcx.adt_def(item.owner_id).repr();
-            if expanded_externally(cx, field_def.span) || exported(cx, field) || !representation.rust() || representation.packed() || representation.align.is_some() {
-                continue;
-            }
-            let TyKind::Ref(lifetime, _, Mutability::Not) = field_def.ty.kind else { continue };
-            let reference = cx.tcx.type_of(field).instantiate_identity().skip_normalization();
-            let ty::Adt(owner, args) = reference.peel_refs().kind() else { continue };
-            if cx.tcx.parent(subfield) != owner.did() {
-                continue;
-            }
-            let ty = cx.tcx.type_of(subfield).instantiate(cx.tcx, args).skip_normalization();
-            let typing_env = ty::TypingEnv::non_body_analysis(cx.tcx, item.owner_id);
-            let [Ok(value), Ok(pointer)] = [ty, reference].map(|measured| cx.tcx.layout_of(typing_env.as_query_input(measured))) else { continue };
-            if value.size > pointer.size || value.align > pointer.align {
-                continue;
-            }
-            let (field_name, name) = (field_def.ident, cx.tcx.item_name(subfield));
-            let removal = if let LifetimeKind::Param(param) = lifetime.kind
-                && lifetimes
-                    .entry(item.owner_id.def_id)
-                    .or_insert_with(|| {
-                        let mut uses = LifetimeUses { single: FxHashMap::default() };
-                        uses.visit_item(item);
-                        uses.single
-                    })
-                    .get(&param)
-                    == Some(&Some(lifetime.hir_id))
-            {
-                format!(" and remove `{lifetime}`")
-            } else {
-                String::new()
-            };
-            emit(cx, NEEDLESS_REFERENCE_FIELD, field_def.hir_id, field_def.span, format!("`{ident}` holds `{field_name}` by reference only to copy `{field_name}.{name}`"), |diag| {
-                diag.span_note(reads, format!("`{field_name}.{name}` copied here")).help(format!("store the `{ty}` of `{field_name}.{name}` in place of `{field_name}`{removal}"));
+        mem::take(&mut self.fields)
+            .into_iter()
+            .filter_map(|(field, used)| {
+                let (subfield, reads) = used?;
+                let item = cx.tcx.hir_expect_item(cx.tcx.local_parent(field));
+                if let ItemKind::Struct(ident, ..) = item.kind
+                    && let Node::Field(field_def) = cx.tcx.hir_node_by_def_id(field)
+                    && let representation = cx.tcx.adt_def(item.owner_id).repr()
+                    && !expanded_externally(cx, field_def.span)
+                    && !exported(cx, field)
+                    && representation.rust()
+                    && !representation.packed()
+                    && representation.align.is_none()
+                    && let TyKind::Ref(lifetime, _, Mutability::Not) = field_def.ty.kind
+                    && let reference = cx.tcx.type_of(field).instantiate_identity().skip_normalization()
+                    && let ty::Adt(owner, args) = reference.peel_refs().kind()
+                    && cx.tcx.parent(subfield) == owner.did()
+                    && let ty = cx.tcx.type_of(subfield).instantiate(cx.tcx, args).skip_normalization()
+                    && let typing_env = ty::TypingEnv::non_body_analysis(cx.tcx, item.owner_id)
+                    && let [Ok(value), Ok(pointer)] = [ty, reference].map(|measured| cx.tcx.layout_of(typing_env.as_query_input(measured)))
+                    && value.size <= pointer.size
+                    && value.align <= pointer.align
+                {
+                    Some((item, ident, field_def, lifetime, ty, subfield, reads))
+                } else {
+                    None
+                }
+            })
+            .for_each(|(item, ident, field_def, lifetime, ty, subfield, reads)| {
+                let (field_name, name) = (field_def.ident, cx.tcx.item_name(subfield));
+                let removal = if let LifetimeKind::Param(param) = lifetime.kind
+                    && lifetimes
+                        .entry(item.owner_id.def_id)
+                        .or_insert_with(|| {
+                            let mut uses = LifetimeUses { single: FxHashMap::default() };
+                            uses.visit_item(item);
+                            uses.single
+                        })
+                        .get(&param)
+                        == Some(&Some(lifetime.hir_id))
+                {
+                    format!(" and remove `{lifetime}`")
+                } else {
+                    String::new()
+                };
+                emit(cx, NEEDLESS_REFERENCE_FIELD, field_def.hir_id, field_def.span, format!("`{ident}` holds `{field_name}` by reference only to copy `{field_name}.{name}`"), |diag| {
+                    diag.span_note(reads, format!("`{field_name}.{name}` copied here")).help(format!("store the `{ty}` of `{field_name}.{name}` in place of `{field_name}`{removal}"));
+                });
             });
-        }
     }
 }

@@ -160,57 +160,57 @@ impl Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if !matches!(expr.kind, ExprKind::MethodCall(..) | ExprKind::Call(..))
-            || !matches!(
-                cx.enclosing_body.and_then(|body| cx.tcx.coroutine_kind(cx.tcx.hir_body_owner_def_id(body))),
-                Some(CoroutineKind::Desugared(CoroutineDesugaring::Async | CoroutineDesugaring::AsyncGen, _))
-            )
-        {
-            return;
-        }
-        let Some(callee) = fn_def_id(cx, expr) else { return };
-        let parent = associated_trait(cx.tcx, callee).unwrap_or_else(|| cx.tcx.parent(callee));
-        let typeck = cx.typeck_results();
-        let blocking_handle = |operand: &Expr<'_>| {
-            let mut types = typeck.expr_ty_adjusted(operand).walk();
-            iter::from_fn(|| {
-                let held = types.next()?.as_type();
-                let adt = held.and_then(Ty::ty_adt_def);
-                if !held.is_some_and(Ty::is_ref) && !adt.is_some_and(|adt| adt.is_box() || adt.is_diag_item(cx, sym::Arc) || self.forwarders.contains(&adt.did())) {
-                    types.skip_current_subtree();
+        let _: Option<()> = try {
+            (matches!(expr.kind, ExprKind::MethodCall(..) | ExprKind::Call(..))
+                && matches!(
+                    cx.enclosing_body.and_then(|body| cx.tcx.coroutine_kind(cx.tcx.hir_body_owner_def_id(body))),
+                    Some(CoroutineKind::Desugared(CoroutineDesugaring::Async | CoroutineDesugaring::AsyncGen, _))
+                ))
+            .then_some(())?;
+            let callee = fn_def_id(cx, expr)?;
+            let parent = associated_trait(cx.tcx, callee).unwrap_or_else(|| cx.tcx.parent(callee));
+            let typeck = cx.typeck_results();
+            let blocking_handle = |operand: &Expr<'_>| {
+                let mut types = typeck.expr_ty_adjusted(operand).walk();
+                iter::from_fn(|| {
+                    let held = types.next()?.as_type();
+                    let adt = held.and_then(Ty::ty_adt_def);
+                    _ = (!held.is_some_and(Ty::is_ref) && !adt.is_some_and(|adt| adt.is_box() || adt.is_diag_item(cx, sym::Arc) || self.forwarders.contains(&adt.did())))
+                        .then(|| types.skip_current_subtree());
+                    Some(adt.is_some_and(|adt| self.handles.contains(&adt.did())))
+                })
+                .any(core::convert::identity)
+            };
+            let blocking = match expr.kind {
+                _ if self.calls.contains(&callee) || self.owners.contains(&parent) => true,
+                ExprKind::Call(_, operands) if self.transfers.contains(&callee) => operands.iter().any(blocking_handle),
+                ExprKind::MethodCall(_, operand, ..) | ExprKind::Call(_, [operand]) if self.lookup == Some(callee) => {
+                    let address = typeck.expr_ty_adjusted(operand).peel_refs();
+                    address.is_str()
+                        || address.is_lang_item(cx, LangItem::String)
+                        || matches!(address.kind(), ty::Tuple(items) if matches!(items.as_slice(), [host, _] if host.peel_refs().is_str() || host.is_lang_item(cx, LangItem::String)))
                 }
-                Some(adt.is_some_and(|adt| self.handles.contains(&adt.did())))
-            })
-            .any(core::convert::identity)
-        };
-        let blocking = match expr.kind {
-            _ if self.calls.contains(&callee) || self.owners.contains(&parent) => true,
-            ExprKind::Call(_, operands) if self.transfers.contains(&callee) => operands.iter().any(blocking_handle),
-            ExprKind::MethodCall(_, operand, ..) | ExprKind::Call(_, [operand]) if self.lookup == Some(callee) => {
-                let address = typeck.expr_ty_adjusted(operand).peel_refs();
-                address.is_str()
-                    || address.is_lang_item(cx, LangItem::String)
-                    || matches!(address.kind(), ty::Tuple(items) if matches!(items.as_slice(), [host, _] if host.peel_refs().is_str() || host.is_lang_item(cx, LangItem::String)))
-            }
-            ExprKind::MethodCall(_, operand, ..) | ExprKind::Call(_, [operand, ..]) if self.streams.contains(&parent) && result_parts(cx, typeck.expr_ty(expr)).is_some() => blocking_handle(operand),
-            ExprKind::MethodCall(_, operand, ..) | ExprKind::Call(_, [operand, ..])
-                if parent.is_lang_item(cx, LangItem::Iterator) && self.consumers.contains(&cx.tcx.opt_associated_item(callee).and_then(|item| item.trait_item_or_self().ok()).unwrap_or(callee)) =>
-                blocking_handle(peel_hir_expr_while(operand, |part| {
-                    let taken = expr_or_init(cx, part);
-                    match taken.kind {
-                        ExprKind::MethodCall(_, source, [limit], _) | ExprKind::Call(_, [source, limit])
-                            if fn_def_id(cx, taken).is_some_and(|called| self.take == Some(called)) && matches!(ConstEvalCtxt::new(cx).eval(limit), Some(Constant::Int(count)) if count != 0) =>
-                            Some(source),
-                        _ => None,
-                    }
-                })),
-            _ => false,
-        };
-        let span = expr.span.source_callsite();
-        if blocking && (!expr.span.from_expansion() || self.reported.insert(span)) {
+                ExprKind::MethodCall(_, operand, ..) | ExprKind::Call(_, [operand, ..]) if self.streams.contains(&parent) && result_parts(cx, typeck.expr_ty(expr)).is_some() =>
+                    blocking_handle(operand),
+                ExprKind::MethodCall(_, operand, ..) | ExprKind::Call(_, [operand, ..])
+                    if parent.is_lang_item(cx, LangItem::Iterator)
+                        && self.consumers.contains(&cx.tcx.opt_associated_item(callee).and_then(|item| item.trait_item_or_self().ok()).unwrap_or(callee)) =>
+                    blocking_handle(peel_hir_expr_while(operand, |part| {
+                        let taken = expr_or_init(cx, part);
+                        match taken.kind {
+                            ExprKind::MethodCall(_, source, [limit], _) | ExprKind::Call(_, [source, limit])
+                                if fn_def_id(cx, taken).is_some_and(|called| self.take == Some(called)) && matches!(ConstEvalCtxt::new(cx).eval(limit), Some(Constant::Int(count)) if count != 0) =>
+                                Some(source),
+                            _ => None,
+                        }
+                    })),
+                _ => false,
+            };
+            let span = expr.span.source_callsite();
+            (blocking && (!expr.span.from_expansion() || self.reported.insert(span))).then_some(())?;
             emit(cx, BLOCKING_CALL_IN_ASYNC, expr.hir_id, span, format!("blocking call to `{}` in async body", item_path(cx, callee)), |diag| {
                 diag.help("use an async operation or run the call on the runtime's blocking pool");
             });
-        }
+        };
     }
 }

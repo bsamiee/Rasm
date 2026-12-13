@@ -155,13 +155,13 @@ private func feedURL(_ settings: Settings, infoPlist: FilePath?) throws(Analyzer
     let declared = try infoPlist.flatMap { (file: FilePath) throws(AnalyzerError) -> (FilePath, String)? in
         let data: Data? = try exists(file) ? read(file) : nil
         return try data.flatMap { (data: Data) throws(AnalyzerError) -> (FilePath, String)? in
-            try AnalyzerError.catching(as: { error in .undecodable(.file(file), .value(DecodingError(bridging: error))) }) {
-                try PropertyListDecoder().decode(Updates.self, from: data)
-            }.feed.map { feed in (file, feed) }
+            try AnalyzerError.catching(as: { error in .undecodable(.file(file), .value(DecodingError(bridging: error))) }) { try PropertyListDecoder().decode(Updates.self, from: data) }.feed.map {
+                feed in (file, feed)
+            }
         }
     }
     return switch declared {
-    case let (file, feed)? where !feed.isEmpty:
+    case (let file, let feed)? where !feed.isEmpty:
         switch settings.expand(feed) {
         case let expanded? where !expanded.isEmpty: expanded
         case .some, nil: throw .unresolved(.file(file), setting: feedKey)
@@ -186,14 +186,16 @@ func project(_ analysis: Analysis, built: [String: Built]) throws(AnalyzerError)
 
 func decoded(_ container: FilePath) throws(AnalyzerError) -> XCSchema.Project {
     let data = try read(container.appending("project.xcproj"))
-    return try AnalyzerError.catching(as: { error in .undecodable(.file(container), .project(error as NSError)) }) { try XCSchema.Project(jsonRepresentation: data) }
+    return try AnalyzerError.catching(as: { error in .undecodable(.file(container), .project(error as NSError)) }, { try XCSchema.Project(jsonRepresentation: data) })
 }
 
 func versioned(_ data: Data, to version: String?) throws(AnalyzerError) -> XCSchema.Project {
-    let (project, written) = try AnalyzerError.catching(as: { error in .undecodable(.standardInput, .project(error as NSError)) }) {
-        let project = try XCSchema.Project(jsonRepresentation: data)
-        return (project, try project.jsonRepresentation())
-    }
+    let (project, written) = try AnalyzerError.catching(
+        as: { error in .undecodable(.standardInput, .project(error as NSError)) },
+        {
+            let project = try XCSchema.Project(jsonRepresentation: data)
+            return (project, try project.jsonRepresentation())
+        })
     switch version {
     case nil: return project
     case let version? where written == data:
