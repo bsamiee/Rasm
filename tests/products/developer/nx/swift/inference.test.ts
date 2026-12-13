@@ -58,7 +58,7 @@ const test = it.extend('fixture', { scope: 'file' }, ({ fileWorkspace }, { onCle
                     .graph(swiftPlugin, { outputPath: 'dist' }),
             );
             vi.unstubAllEnvs();
-            const fetched = ['packages/remote/Package.resolved', 'packages/remote/.build/workspace-state.json', 'packages/remote/.build/checkouts'].filter((at) => existsSync(join(fileWorkspace.root, at)));
+            const fetched = ['packages/remote/Package.resolved', '.cache/swiftpm/packages/remote/.build/workspace-state.json', '.cache/swiftpm/packages/remote/.build/checkouts'].filter((at) => existsSync(join(fileWorkspace.root, at)));
             return { root: fileWorkspace.root, graph, workspace: fileWorkspace, fetched };
         }),
     ),
@@ -225,7 +225,7 @@ describe('Xcode projects and their shared schemes', () => {
         }).toStrictEqual({
             tasks: ['Viewer:attach:release', 'Viewer:build:release', 'Viewer:pack:release'],
             packReleaseOutputs: ['dist/packages/Viewer/*.dmg'],
-            buildReleaseOutputs: ['apps/Viewer/.build/out/Products/Release/Probe', 'dist/archives/Viewer/Viewer.xcarchive'],
+            buildReleaseOutputs: ['.cache/swiftpm/apps/Viewer/.build/out/Products/Release/Probe', 'dist/archives/Viewer/Viewer.xcarchive'],
         });
     });
 });
@@ -427,7 +427,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
         expect(new Set(relinked.dependencies['Projection']?.map(({ target }) => target))).toStrictEqual(new Set(['StandaloneABI', 'alternate-native']));
     });
 
-    it('isolates Metal analysis per owning library and propagates shader inputs to workspace builds', async ({ workspace }) => {
+    it('analyzes Metal per owning library as separate commands of one analyze target and propagates shader inputs to workspace builds', async ({ workspace }) => {
         workspace.install(...Fixture.INSTALLED).write({
             '.config/xcode/metal.cfg': '-std=metal4.1\n',
             [SHARED]: 'MACOSX_DEPLOYMENT_TARGET = 27.1\n',
@@ -468,12 +468,10 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
             metalChecks: ['tests/**/*.metal', 'libs/swift/**/*.metal'],
         });
         vi.unstubAllEnvs();
-        const target = 'analyze--metal-Effects';
-        const [suiteCheck, viewerCheck, analysis, probes] = await Promise.all([
+        const [suiteCheck, viewerCheck, analysis] = await Promise.all([
             Workspace.targetOptions(run.options, { graph, project: 'MetalSuite-Package', target: 'check' }),
             Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check' }),
-            Workspace.targetOptions(runCommands.options, { graph, project: 'MetalSuite-Package', target }),
-            Workspace.targetOptions(runCommands.options, { graph, project: 'MetalSuite-Package', target: 'analyze--metal' }),
+            Workspace.targetOptions(runCommands.options, { graph, project: 'MetalSuite-Package', target: 'analyze' }),
         ]);
         const suite = graph.nodes['MetalSuite-Package']?.data.targets;
         const suiteCheckInputs = suite?.['check']?.inputs ?? [];
@@ -502,20 +500,20 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
         expect({
             dependencies: suite?.['check']?.dependsOn,
             suiteRuns: suiteCheck.runs.filter(([cmd]) => cmd === 'xcrun'),
-            libraryRuns: analysis.commands,
-            probeRuns: probes.commands,
-            range: suite?.[target]?.inputs?.filter((input) => Predicate.hasProperty(input, 'env')),
-            libraryFiles: hashed(suite?.[target]?.inputs ?? []),
+            analysisRuns: analysis.commands,
+            parallel: analysis.parallel,
+            range: suite?.['analyze']?.inputs?.filter((input) => Predicate.hasProperty(input, 'env')),
+            analysisFiles: hashed(suite?.['analyze']?.inputs ?? []),
             viewerHasXcrunMetal: viewerCheck.runs.some(([cmd]) => cmd === 'xcrun'),
             suiteCheckFiles: hashed(suiteCheckInputs),
             suiteBuildFiles: hashed(suiteBuildInputs),
         }).toStrictEqual({
-            dependencies: [target, 'analyze--metal'],
+            dependencies: ['analyze'],
             suiteRuns: [],
-            libraryFiles: shaderFiles.map(({ file }) => file).filter((file) => !file.startsWith('tests/') && !file.endsWith('ignored.metal') && !file.endsWith('shaders.json')),
-            probeRuns: [[...runner, '--include=libs/cpp', '--include=libs/swift/graphics/ShaderLayout/include', '--header=libs/cpp/graphics/shading/**/*.h', '--header=libs/swift/graphics/ShaderLayout/include/**/*.h', '--header=tests/**/*', '--', 'tests/shader.metal']],
+            analysisFiles: shaderFiles.map(({ file }) => file).filter((file) => !file.endsWith('ignored.metal') && !file.endsWith('shaders.json')),
+            parallel: true,
             range: ['NX_METAL_INPUTS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'XCODE_XCCONFIG_FILE'].map((name) => ({ env: name })),
-            libraryRuns: [
+            analysisRuns: [
                 [
                     ...runner,
                     '--include=libs/swift/ui/Effects/Metal',
@@ -532,6 +530,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
                     'libs/cpp/graphics/vector/winding.metal',
                     'libs/swift/ui/Effects/Metal/demo.metal',
                 ],
+                [...runner, '--include=libs/cpp', '--include=libs/swift/graphics/ShaderLayout/include', '--header=libs/cpp/graphics/shading/**/*.h', '--header=libs/swift/graphics/ShaderLayout/include/**/*.h', '--header=tests/**/*', '--', 'tests/shader.metal'],
             ],
             viewerHasXcrunMetal: false,
             suiteCheckFiles: shaderFiles.map(({ file }) => file).filter((file) => file !== 'libs/cpp/rhino/interactive/ignored.metal' && !file.endsWith('shaders.json')),

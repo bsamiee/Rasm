@@ -28,7 +28,7 @@ const describeCause = (cause: unknown): string => (Error.isError(cause) ? cause.
 
 const runWithInput = (argv: Array.NonEmptyReadonlyArray<string>, input: string) => Effect.map(run(argv, { stdin: Stream.encodeText(Stream.make(input)) }), Struct.get('stdout'));
 
-const invokeVersion = (text: string, args: readonly string[]) => Effect.flatMap(Analyzer(), (core) => runWithInput([core, 'version', ...args], text)).pipe(Effect.flatMap(Schema.decodeEffect(ProjectVersion)));
+const invokeVersion = (text: string, args: readonly string[]) => Effect.flatMap(Analyzer(), ({ binary }) => runWithInput([binary, 'version', ...args], text)).pipe(Effect.flatMap(Schema.decodeEffect(ProjectVersion)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

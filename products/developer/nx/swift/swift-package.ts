@@ -70,6 +70,8 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
 ) {
     // --- [READING]
 
+    static readonly scratch = (folder: string) => join('.cache', 'swiftpm', folder, '.build');
+
     static readonly open = Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
         const [developer, swift, toolchains, sources] = yield* Effect.all(
@@ -97,7 +99,7 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
         const stampOf = (file: string) => hashObject([sourceHashes.get(file) ?? '', installedStamp]);
         const cache = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-packages', schema: SwiftPackage });
         const dumps = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-manifests', schema: Schema.String });
-        const invoke = (file: string, command: string, ...argv: readonly string[]) => Effect.map(run(['swift', command, '--package-path', dirname(file), '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot }), Struct.get('stdout'));
+        const invoke = (file: string, command: string, ...argv: readonly string[]) => Effect.map(run(['swift', command, '--package-path', dirname(file), '--scratch-path', SwiftPackage.scratch(dirname(file)), '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot }), Struct.get('stdout'));
         const dump = (file: string) => dumps.read({ file }, stampOf(file), invoke(file, 'package', 'dump-package'));
         const bin = (file: string, ...argv: readonly string[]) => Effect.map(invoke(file, 'build', ...argv, '--show-bin-path'), (at) => relative(workspaceRoot, at.trim()));
         return {

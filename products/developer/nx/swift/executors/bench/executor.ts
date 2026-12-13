@@ -10,6 +10,7 @@ import { ExitError } from '@rasm/process/errors';
 import { Array, Console, Effect, Match, Option, Order, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
+import { SwiftPackage } from '#/swift-package';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -48,10 +49,12 @@ const BenchmarkSubcommand = Schema.Literals(Struct.keys(SUBCOMMAND_FLAGS));
 
 // --- [ARGV_AND_EXIT]
 
-const benchmarkArgv = ({ subcommand, thresholdsPath, target, words }: { readonly subcommand: typeof BenchmarkSubcommand.Type; readonly thresholdsPath: string; readonly target: string | undefined; readonly words: readonly string[] }): readonly [string, ...string[]] => [
+const benchmarkArgv = ({ subcommand, scratch, thresholdsPath, target, words }: { readonly subcommand: typeof BenchmarkSubcommand.Type; readonly scratch: string; readonly thresholdsPath: string; readonly target: string | undefined; readonly words: readonly string[] }): readonly [string, ...string[]] => [
     'swift',
     'package',
     '--disable-sandbox',
+    '--scratch-path',
+    scratch,
     '--force-resolved-versions',
     '--no-color-diagnostics',
     ...SUBCOMMAND_FLAGS[subcommand](thresholdsPath),
@@ -175,9 +178,10 @@ const bench = Object.assign(
         }).annotate({ description: 'Runs Release Swift benchmarks via ordo-one/benchmark with threshold ratchet validation or runs a companion benchmark executable' }),
         function* ({ packagePath, mode, subcommand, thresholdsPath, target, executable, dryRun, __unparsed__: words }, { root }) {
             const cwd = join(root, packagePath);
+            const scratch = join(root, SwiftPackage.scratch(packagePath));
             if (mode === 'executable') {
                 const companion = yield* Effect.fromNullishOr(executable).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)));
-                const argv = ['swift', 'run', '--force-resolved-versions', '--no-color-diagnostics', '-c', 'release', companion, ...words] as const;
+                const argv = ['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', '--no-color-diagnostics', '-c', 'release', companion, ...words] as const;
                 return yield* dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
             }
             const directory = join(cwd, thresholdsPath);
@@ -186,7 +190,7 @@ const bench = Object.assign(
             if (operation === 'update' && !recorded && (target !== undefined || words.length > 0)) {
                 return yield* NxError.of({ _tag: 'Refused', detail: 'the first benchmark thresholds cover one complete run, not a partial one' }, directory);
             }
-            const argv = benchmarkArgv({ subcommand: operation, thresholdsPath, target, words });
+            const argv = benchmarkArgv({ subcommand: operation, scratch, thresholdsPath, target, words });
             if (dryRun) {
                 return yield* Console.log(`would run: ${CommandLine.display(argv)}`);
             }

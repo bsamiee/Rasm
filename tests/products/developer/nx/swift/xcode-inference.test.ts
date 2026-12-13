@@ -72,7 +72,7 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
             releaseArchives: ['Viewer.xcarchive'],
             devWritten: ['dist/packages/Viewer/*.zip', 'dist/products/Viewer/Viewer.zip'],
             releaseWritten: ['dist/packages/Viewer/*.dmg', 'dist/products/Viewer/Viewer.zip'],
-            archiveWritten: ['apps/Viewer/.build/out/Products/Release/Viewer', 'dist/archives/Viewer/Viewer.xcarchive'],
+            archiveWritten: ['.cache/swiftpm/apps/Viewer/.build/out/Products/Release/Viewer', 'dist/archives/Viewer/Viewer.xcarchive'],
         });
     });
 

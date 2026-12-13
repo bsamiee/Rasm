@@ -5,6 +5,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Option, Record, Result, Schema, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
+import { SwiftPackage } from '#/swift-package';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -84,7 +85,7 @@ const upgrade = executor(
                 ),
             { discard: true },
         );
-        yield* Effect.forEach(packages, (folder) => runSanitized(['swift', 'package', '--package-path', folder, 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        yield* Effect.forEach(packages, (folder) => runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', SwiftPackage.scratch(folder), 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
         yield* Effect.forEach(
             containers,
             Effect.fnUntraced(function* ({ lock, cloned, seed, resolve }) {

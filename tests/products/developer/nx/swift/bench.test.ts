@@ -5,7 +5,7 @@ import { env } from 'node:process';
 import swiftPlugin from '@rasm/nx-swift';
 import { bench } from '@rasm/nx-swift/executors/bench/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Predicate, Record, Schema } from 'effect';
+import { Predicate, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/fixtures';
 
@@ -55,8 +55,6 @@ const BENCHMARK_WORKSPACE = {
     'benches/Thresholds/6.4/CoreBenchmarks.Basic.p90.json': '{"instructions": 1000, "mallocCountTotal": 0, "throughput": 5000}\n',
 } as const;
 
-const StandaloneMetadata = Schema.Struct({ standalone: Schema.Boolean });
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stubSwift = (workspace: Workspace, body: string) => {
@@ -70,7 +68,7 @@ const stubSwift = (workspace: Workspace, body: string) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Swift benchmark package inference and companion configurations', () => {
-    it('detects BenchmarkPlugin generically, keeps cross-package edges and standalone check, skips module splitting and install, and derives companion configs', async ({ workspace }) => {
+    it('detects BenchmarkPlugin generically, keeps cross-package edges and its check, skips module splitting and install, and derives companion configs', async ({ workspace }) => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
@@ -93,7 +91,6 @@ describe('Swift benchmark package inference and companion configurations', () =>
             executor: benchTarget?.executor,
             cache: benchTarget?.cache,
             parallelism: benchTarget?.parallelism,
-            standalone: Schema.decodeUnknownSync(StandaloneMetadata)(benchTarget?.metadata).standalone,
             defaultConfiguration: benchTarget?.defaultConfiguration,
             configurationNames: Record.keys(benchTarget?.configurations ?? {}).toSorted(),
             hasThresholdsInput: benchInputs.has('{workspaceRoot}/benches/Thresholds/6.4/**/*'),
@@ -111,7 +108,6 @@ describe('Swift benchmark package inference and companion configurations', () =>
             executor: '@rasm/nx-swift:bench',
             cache: false,
             parallelism: false,
-            standalone: true,
             defaultConfiguration: 'check',
             configurationNames: ['check', 'smoothness', 'stacks', 'update'],
             hasThresholdsInput: true,
@@ -124,17 +120,19 @@ describe('Swift benchmark package inference and companion configurations', () =>
         });
     });
 
-    it('builds exact release benchmark and executable invocations omitting --package-path and adding --disable-sandbox', () => {
+    it('builds exact release benchmark and executable invocations omitting --package-path and adding --disable-sandbox and the scratch path', () => {
+        const scratch = '/workspace/.cache/swiftpm/benches/.build';
+
         expect({
-            check: bench.benchmarkArgv({ subcommand: 'check', thresholdsPath: 'Thresholds/6.4', target: undefined, words: [] }),
-            checkTarget: bench.benchmarkArgv({ subcommand: 'check', thresholdsPath: 'Thresholds/6.4', target: 'MetalBenchmarks', words: ['--filter', 'blur'] }),
-            update: bench.benchmarkArgv({ subcommand: 'update', thresholdsPath: 'Thresholds/6.4', target: undefined, words: [] }),
-            stacks: bench.benchmarkArgv({ subcommand: 'stacks', thresholdsPath: 'Thresholds/6.4', target: 'EncodingBenchmarks', words: [] }),
+            check: bench.benchmarkArgv({ scratch, subcommand: 'check', thresholdsPath: 'Thresholds/6.4', target: undefined, words: [] }),
+            checkTarget: bench.benchmarkArgv({ scratch, subcommand: 'check', thresholdsPath: 'Thresholds/6.4', target: 'MetalBenchmarks', words: ['--filter', 'blur'] }),
+            update: bench.benchmarkArgv({ scratch, subcommand: 'update', thresholdsPath: 'Thresholds/6.4', target: undefined, words: [] }),
+            stacks: bench.benchmarkArgv({ scratch, subcommand: 'stacks', thresholdsPath: 'Thresholds/6.4', target: 'EncodingBenchmarks', words: [] }),
         }).toStrictEqual({
-            check: ['swift', 'package', '--disable-sandbox', '--force-resolved-versions', '--no-color-diagnostics', 'benchmark', 'thresholds', 'check', '--path', 'Thresholds/6.4'],
-            checkTarget: ['swift', 'package', '--disable-sandbox', '--force-resolved-versions', '--no-color-diagnostics', 'benchmark', 'thresholds', 'check', '--path', 'Thresholds/6.4', '--target', 'MetalBenchmarks', '--filter', 'blur'],
-            update: ['swift', 'package', '--disable-sandbox', '--force-resolved-versions', '--no-color-diagnostics', '--allow-writing-to-package-directory', 'benchmark', 'thresholds', 'update', '--path', 'Thresholds/6.4'],
-            stacks: ['swift', 'package', '--disable-sandbox', '--force-resolved-versions', '--no-color-diagnostics', 'benchmark', '--allocation-stacks', '--target', 'EncodingBenchmarks'],
+            check: ['swift', 'package', '--disable-sandbox', '--scratch-path', scratch, '--force-resolved-versions', '--no-color-diagnostics', 'benchmark', 'thresholds', 'check', '--path', 'Thresholds/6.4'],
+            checkTarget: ['swift', 'package', '--disable-sandbox', '--scratch-path', scratch, '--force-resolved-versions', '--no-color-diagnostics', 'benchmark', 'thresholds', 'check', '--path', 'Thresholds/6.4', '--target', 'MetalBenchmarks', '--filter', 'blur'],
+            update: ['swift', 'package', '--disable-sandbox', '--scratch-path', scratch, '--force-resolved-versions', '--no-color-diagnostics', '--allow-writing-to-package-directory', 'benchmark', 'thresholds', 'update', '--path', 'Thresholds/6.4'],
+            stacks: ['swift', 'package', '--disable-sandbox', '--scratch-path', scratch, '--force-resolved-versions', '--no-color-diagnostics', 'benchmark', '--allocation-stacks', '--target', 'EncodingBenchmarks'],
         });
     });
 });
@@ -274,7 +272,7 @@ describe('direction-aware floor-guard threshold ratchet validation', () => {
 });
 
 describe('bench executor runtime behavior', () => {
-    it('accepts pure improvement, rejects mixed improvement+regression, rolls back loosened updates including newly created files, and runs companions in package cwd', async ({ workspace }) => {
+    it('accepts pure improvement, rejects mixed improvement+regression, rolls back loosened updates including newly created files, and runs companions in package cwd against the workspace scratch build folder', async ({ workspace }) => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
@@ -283,6 +281,7 @@ describe('bench executor runtime behavior', () => {
         const orphanPath = join(workspace.root, 'benches/Thresholds/6.4/CoreBenchmarks.Orphan.p90.json');
         const addedPath = join(workspace.root, 'benches/Thresholds/6.4/CoreBenchmarks.Added.p90.json');
         const originalBaseline = readFileSync(baselinePath, 'utf-8');
+        const scratch = join(workspace.root, '.cache/swiftpm/benches/.build');
 
         vi.stubEnv('PATH', stubSwift(workspace, 'echo "Deviations better than threshold"\necho "Error: benchmarkThresholdImprovement" >&2\nexit 1'));
         const improved = await workspace.execute(bench, { graph, project: 'swift-benchmarks', target: 'bench', configuration: 'check' });
@@ -325,7 +324,7 @@ describe('bench executor runtime behavior', () => {
             updatedAfterTightened: afterTightened.includes('"instructions": 900') && afterTightened.includes('"objectAllocCount": 0'),
             addedCreated,
             companion: companion.success,
-            companionRanInPackageCwd: companionLog.endsWith('/benches|run --force-resolved-versions --no-color-diagnostics -c release SmoothnessHost'),
+            companionRanInPackageCwd: companionLog.endsWith(`/benches|run --scratch-path ${scratch} --force-resolved-versions --no-color-diagnostics -c release SmoothnessHost`),
         }).toStrictEqual({
             improved: true,
             restoredAfterLoosened: true,
@@ -338,7 +337,7 @@ describe('bench executor runtime behavior', () => {
         });
     });
 
-    it('enforces committed UTF-8 git baselines via ls-tree -z, rejects invalid half-pair thresholds, validates missing executable, and plans a check or a first recording under dryRun', async ({ workspace }) => {
+    it('enforces committed UTF-8 git baselines via ls-tree -z, rejects invalid half-pair thresholds, validates missing executable, and plans a check over the workspace scratch build folder or a first recording under dryRun', async ({ workspace }) => {
         const utf8File = 'benches/Thresholds/6.4/MetalBenchmarks.Blur 3840×2160.p90.json';
         const graph = await workspace
             .install(...Fixture.INSTALLED)
@@ -347,6 +346,7 @@ describe('bench executor runtime behavior', () => {
                 [utf8File]: '{"wallClock": 1500}\n',
             })
             .graph(swiftPlugin);
+        const scratch = join(workspace.root, '.cache/swiftpm/benches/.build');
         execFileSync('git', ['init', '--quiet'], { cwd: workspace.root });
         execFileSync('git', ['config', 'user.email', 'bench@example.com'], { cwd: workspace.root });
         execFileSync('git', ['config', 'user.name', 'Bench'], { cwd: workspace.root });
@@ -377,7 +377,7 @@ describe('bench executor runtime behavior', () => {
         expect({
             dryRunBenchmark: dryRunBenchmark.success,
             dryRunFirst: dryRunFirst.success,
-            loggedWouldRun: logged.some((line) => line.startsWith('would run: swift package --disable-sandbox --force-resolved-versions --no-color-diagnostics benchmark thresholds check --path Thresholds/6.4')),
+            loggedWouldRun: logged.some((line) => line.startsWith(`would run: swift package --disable-sandbox --scratch-path ${scratch} --force-resolved-versions --no-color-diagnostics benchmark thresholds check --path Thresholds/6.4`)),
             loggedFirstRecording: logged.some((line) => line.endsWith('benchmark thresholds update --path Thresholds/first')),
         }).toStrictEqual({
             dryRunBenchmark: true,

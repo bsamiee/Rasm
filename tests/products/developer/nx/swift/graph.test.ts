@@ -12,15 +12,16 @@ import { Fixture } from '#/fixtures';
 
 const { it } = Workspace;
 
-vi.mock(import('node:url'), async (actual) => {
+vi.mock(import('node:path'), async (actual) => {
     const real = await actual();
-    const { dirname: parent, isAbsolute, join: joined, relative } = await import('node:path');
-    const analyzerRoot = joined(parent(real.fileURLToPath(import.meta.resolve('@rasm/nx-swift/package.json'))), 'analyzer');
+    const { fileURLToPath } = await import('node:url');
+    const analyzerRoot = real.join(real.dirname(fileURLToPath(import.meta.resolve('@rasm/nx-swift/package.json'))), 'analyzer');
     return {
         ...real,
-        fileURLToPath: (url, options) => {
-            const at = real.fileURLToPath(url, options);
-            return placed.folder === undefined || ![relative(analyzerRoot, at)].some((path) => path !== '' && !path.startsWith('..') && !isAbsolute(path)) ? at : joined(placed.folder, relative(analyzerRoot, at));
+        join: (...paths) => {
+            const at = real.join(...paths);
+            const inside = real.relative(analyzerRoot, at);
+            return placed.folder === undefined || inside.startsWith('..') || real.isAbsolute(inside) ? at : real.join(placed.folder, inside);
         },
     };
 });
