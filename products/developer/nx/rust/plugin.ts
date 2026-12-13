@@ -42,46 +42,6 @@ const INSTA_ENV_VARS = ['INSTA_UPDATE', 'INSTA_FORCE_UPDATE', 'INSTA_FORCE_PASS'
 
 const OptionalStrings = Schema.Array(Schema.String).pipe(Schema.optionalKey);
 
-const Metadata = <S extends Schema.Decoder<string>>(WorkspacePath: S) =>
-    Schema.Struct({
-        packages: Schema.Array(
-            Schema.Struct({
-                name: Schema.String,
-                version: Schema.String,
-                manifest_path: WorkspacePath,
-                readme: Schema.NullOr(Schema.String),
-                publish: Schema.String.pipe(Schema.Array, Schema.NullOr),
-                dependencies: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.optionalKey(WorkspacePath) })),
-                targets: Schema.Array(Schema.Struct({ kind: Schema.Array(Schema.String), crate_types: Schema.Array(Schema.String), name: Schema.String, src_path: WorkspacePath, test: Schema.Boolean, doctest: Schema.Boolean })),
-                metadata: Schema.NullOr(
-                    Schema.Struct({
-                        'cargo-shear': Schema.optionalKey(Schema.Unknown),
-                        nx: Schema.optionalKey(
-                            Schema.Struct({
-                                ...Struct.Record(['implicitDependencies', 'platforms', 'tags'], OptionalStrings),
-                                host: Schema.optionalKey(Schema.NonEmptyString),
-                                targets: Schema.optionalKey(
-                                    Schema.Record(
-                                        Schema.String,
-                                        Schema.declare((row: unknown): row is TargetConfiguration => Predicate.isObject(row)),
-                                    ),
-                                ),
-                            }),
-                        ),
-                    }),
-                ),
-            }),
-        ),
-        cwd: WorkspacePath,
-        target_directory: WorkspacePath,
-        metadata: Schema.NullOr(
-            Schema.Struct({
-                'cargo-shear': Schema.optionalKey(Schema.Unknown),
-                dylint: Schema.optionalKey(Schema.Struct({ libraries: Schema.Array(Schema.Union([Schema.Struct({ path: Schema.String }), Schema.Struct({ git: Schema.String, pattern: Schema.String })])) })),
-            }),
-        ),
-    }).pipe(Schema.encodeKeys({ cwd: 'workspace_root' }), Schema.fromJsonString);
-
 const LibraryManifest = Schema.Struct({ package: Schema.Struct({ name: Schema.String }) });
 
 const RootManifest = Schema.Struct({
@@ -120,9 +80,50 @@ const plugin = Plugin({
                 function* ([first]: Array.NonEmptyReadonlyArray<string>) {
                     const { workspaceRoot, configFiles, options, executor, nxExecutor, targetName, isProject, relativize, glob } = context;
                     const [{ run }, { Toml }, { bench }] = yield* Effect.all([Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('effect/encoding')), Effect.promise(() => import('#/executors/bench/executor'))]);
+                    const WorkspacePath = Schema.String.pipe(Schema.decode({ decode: SchemaGetter.transform(relativize), encode: SchemaGetter.forbiddenEncoding }));
+                    const decodeMetadata = Schema.decodeEffect(
+                        Schema.Struct({
+                            packages: Schema.Array(
+                                Schema.Struct({
+                                    name: Schema.String,
+                                    version: Schema.String,
+                                    manifest_path: WorkspacePath,
+                                    readme: Schema.NullOr(Schema.String),
+                                    publish: Schema.String.pipe(Schema.Array, Schema.NullOr),
+                                    dependencies: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.optionalKey(WorkspacePath) })),
+                                    targets: Schema.Array(Schema.Struct({ kind: Schema.Array(Schema.String), crate_types: Schema.Array(Schema.String), name: Schema.String, src_path: WorkspacePath, test: Schema.Boolean, doctest: Schema.Boolean })),
+                                    metadata: Schema.NullOr(
+                                        Schema.Struct({
+                                            'cargo-shear': Schema.optionalKey(Schema.Unknown),
+                                            nx: Schema.optionalKey(
+                                                Schema.Struct({
+                                                    ...Struct.Record(['implicitDependencies', 'platforms', 'tags'], OptionalStrings),
+                                                    host: Schema.optionalKey(Schema.NonEmptyString),
+                                                    targets: Schema.optionalKey(
+                                                        Schema.Record(
+                                                            Schema.String,
+                                                            Schema.declare((row: unknown): row is TargetConfiguration => Predicate.isObject(row)),
+                                                        ),
+                                                    ),
+                                                }),
+                                            ),
+                                        }),
+                                    ),
+                                }),
+                            ),
+                            cwd: WorkspacePath,
+                            target_directory: WorkspacePath,
+                            metadata: Schema.NullOr(
+                                Schema.Struct({
+                                    'cargo-shear': Schema.optionalKey(Schema.Unknown),
+                                    dylint: Schema.optionalKey(Schema.Struct({ libraries: Schema.Array(Schema.Union([Schema.Struct({ path: Schema.String }), Schema.Struct({ git: Schema.String, pattern: Schema.String })])) })),
+                                }),
+                            ),
+                        }).pipe(Schema.encodeKeys({ cwd: 'workspace_root' }), Schema.fromJsonString),
+                    );
                     const { packages, metadata, target_directory, cwd } = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(first)) }).pipe(
                         Effect.map(Struct.get('stdout')),
-                        Effect.flatMap(Schema.decodeEffect(Metadata(Schema.String.pipe(Schema.decode({ decode: SchemaGetter.transform(relativize), encode: SchemaGetter.forbiddenEncoding }))))),
+                        Effect.flatMap(decodeMetadata),
                     );
                     const directory = join(workspaceRoot, cwd);
                     const manifest = posix.join(cwd, MANIFEST);
