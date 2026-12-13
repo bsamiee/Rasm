@@ -156,8 +156,8 @@ swift package --package-path <package> --scratch-path <cache>/swiftpm/<package>/
 
 - Shaders sit in a `Metal/` folder the target excludes, and the plugin compiles it with the `.metal` files of the target's direct C dependencies
 - Command output `default.metallib` joins the target's resource bundle, which `makeDefaultLibrary(bundle: .module)` loads
-- `--config <package>/<dir>/metal.cfg` holds the flag policy as a clang config file, and flags after it on the command line override it
-- `<CFGDIR>` expands to the config file's folder, and `-Xclang -fdepfile-entry=<CFGDIR>/metal.cfg` lists the policy in each dependency file
+- `--config <file>.cfg` holds the flag policy as a clang config file, and flags after it on the command line override it
+- `<CFGDIR>` expands to the config file's folder, and `-Xclang -fdepfile-entry=<CFGDIR>/<file>.cfg` lists the policy in each dependency file
 - `metal` reads `MACOSX_DEPLOYMENT_TARGET` from its environment and derives triple and language revision, so no command passes `-std=metal*`
 - No pragma selects FP32 functions (`math_fp32_functions` is refused), so a library sets `MTL_MATH_FP32_FUNCTIONS` or calls `fast::` or `precise::`
 - `#pragma METAL fp math_mode(<mode>)` covers arithmetic in its scope, and functions it calls keep the target's mode
