@@ -66,7 +66,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         });
         singles
             .map(|(declared, single)| (declared, tcx.type_of(single).instantiate_identity().skip_normalization(), single))
-            .filter(|(_, implementor, _)| implementor.is_ty_param() || implementor.ty_adt_def().is_some_and(|adt| adt.did().is_local()))
+            .filter(|(_, implementor, _)| match implementor.kind() {
+                ty::Param(_) => true,
+                ty::Adt(adt, _) => adt.did().is_local(),
+                _ => false,
+            })
             .for_each(|(declared, implementor, single)| {
                 let name = tcx.def_path_str(declared);
                 let bound = match implementor.kind() {
@@ -90,12 +94,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                             .filter(|objects| !objects.is_empty())
                             .into_iter()
                             .fold(diag, |diag, objects| diag.span_note(objects, with_forced_trimmed_paths!(format!("`dyn {name}` always holds `{implementor}`"))))
-                            .help(match bound {
-                                None if implementor.is_ty_param() => format!("replace `{name}` with generic functions over `{implementor}`"),
-                                None => with_forced_trimmed_paths!(format!("replace `{name}` with an inherent `impl {implementor}` block")),
-                                Some(bound) if bounding.get(&declared.to_def_id()).is_some_and(|&sites| sites > 1) =>
+                            .help(match (bound, implementor.kind()) {
+                                (None, ty::Param(_)) => format!("replace `{name}` with generic functions over `{implementor}`"),
+                                (None, _) => with_forced_trimmed_paths!(format!("replace `{name}` with an inherent `impl {implementor}` block")),
+                                (Some(bound), _) if bounding.get(&declared.to_def_id()).is_some_and(|&sites| sites > 1) =>
                                     format!("replace `{name}` with the `{bound}` bound at each site and its methods with generic functions over it"),
-                                Some(bound) => format!("replace `{name}` with the `{bound}` bound and retain behavior in generic functions"),
+                                (Some(bound), _) => format!("replace `{name}` with the `{bound}` bound and retain behavior in generic functions"),
                             });
                     },
                 );

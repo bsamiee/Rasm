@@ -9,7 +9,7 @@ use rustc_errors::Diag;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, MatchSource};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::TyCtxt;
+use rustc_middle::ty::{self, TyCtxt};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
 use crate::{expanded_externally, impl_owner, item_path, path, paths, result_parts, signature};
@@ -37,7 +37,7 @@ impl Pass {
             .map(|item| item.def_id)
             .find(|&candidate| {
                 let returned = signature(tcx, candidate).output();
-                tcx.predicates_of(candidate).predicates.iter().filter_map(|(clause, _)| clause.as_trait_clause()).any(|bound| bound.def_id() == serialize && bound.self_ty().skip_binder().is_ty_param())
+                tcx.clauses_of(candidate).clauses.iter().filter_map(|(clause, _)| clause.as_trait_clause()).any(|bound| bound.def_id() == serialize && matches!(bound.self_ty().skip_binder().kind(), ty::Param(_)))
                     && (same_type_modulo_regions(returned, output) || result_parts(cx, returned).is_some_and(|(ok, _)| same_type_modulo_regions(ok, output)))
             })
     }

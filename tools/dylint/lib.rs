@@ -75,9 +75,9 @@ impl Gate {
 }
 
 impl Display for Gate {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Feature(feature) => write!(formatter, " under `#![feature({feature})]`"),
+            Self::Feature(feature) => write!(f, " under `#![feature({feature})]`"),
             Self::Open | Self::Closed => Ok(()),
         }
     }
