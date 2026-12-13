@@ -23,14 +23,15 @@ public struct ViewportSplats: Sendable {
         }
     }
 
-    private let keyGeneration: ViewportDispatch
-    private let keySorting: ViewportDispatch
+    private let keyGeneration: any MTLComputePipelineState
+    private let keySorting: any MTLComputePipelineState
     private let drawing: any MTLRenderPipelineState
     private let format: MTLPixelFormat
 
     public static func prepare(using library: PipelineLibrary, format: MTLPixelFormat) async throws(RenderingError) -> Self {
         try await Self(
-            keyGeneration: ViewportDispatch("viewport_splat_keys", using: library), keySorting: ViewportDispatch("descending_key_sort", using: library),
+            keyGeneration: library.computePipeline(functionName: "viewport_splat_keys", reflection: PipelineLibrary.bindingReflection),
+            keySorting: library.computePipeline(functionName: "descending_key_sort", reflection: PipelineLibrary.bindingReflection),
             drawing: library.renderPipeline(vertexFunction: "viewport_splat_vertex", fragmentFunction: "viewport_splat_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
             format: format)
     }
@@ -66,34 +67,14 @@ public struct ViewportSplats: Sendable {
         let byteCount = MemoryLayout<SIMD2<UInt32>>.stride * padded
         let device = graph.commandQueue.device
         let keys = try viewportResource(byteCount <= device.maxBufferLength ? device.makeBuffer(length: byteCount, options: .storageModePrivate) : nil, .buffer(bytes: byteCount))
-        let initialGrid = MTLSize(width: padded, height: 1, depth: 1)
-        let sortGrid = MTLSize(width: max(1, padded / 2), height: 1, depth: 1)
-        let initialTable = try graph.argumentTable(buffers: [.buffer(keys), .buffer(splats.buffer), .buffer(uniforms.buffer, offset: uniforms.offset)])
-        let generation = [
-            PassResourceUsage(resource: keys, access: .write(stages: .dispatch)), PassResourceUsage(resource: splats.buffer, access: .read(stages: .dispatch)),
-            PassResourceUsage(resource: uniforms.buffer, access: .read(stages: .dispatch))
-        ]
-        let offsets = (0..<stages).flatMap { stage in (0...stage).reversed().map { step in SIMD2(UInt32(1) << step, UInt32(2) << stage) } }
-        let sorting = try offsets.map { step throws(RenderingError) in
-            let constants = try graph.scratch.allocate(step)
-            let table = try graph.argumentTable(buffers: [.buffer(keys), .buffer(constants.buffer, offset: constants.offset)])
-            let usages = [PassResourceUsage(resource: keys, access: .readWrite(stages: .dispatch)), PassResourceUsage(resource: constants.buffer, access: .read(stages: .dispatch))]
-            return (table: table, usages: usages)
+        let generate = Pass(
+            pipeline: keyGeneration, bindings: [.buffer(0): .buffer(keys), .buffer(1): .buffer(splats.buffer), .buffer(2): .buffer(uniforms.buffer, offset: uniforms.offset)],
+            grid: .threads(MTLSize(width: padded, height: 1, depth: 1)))
+        let sortGrid = Pass.Grid.threads(MTLSize(width: max(1, padded / 2), height: 1, depth: 1))
+        let passes = (0..<stages).flatMap { stage in (0...stage).reversed().map { step in SIMD2(UInt32(1) << step, UInt32(2) << stage) } }.map { step in
+            Pass(pipeline: keySorting, bindings: [.buffer(0): .buffer(keys), .buffer(1): .value(step)], grid: sortGrid)
         }
-        try graph.computePass(label: "Viewport.Splats.Sort", usages: generation + sorting.flatMap(\.usages)) { scope in
-            scope.setComputePipelineState(keyGeneration.pipeline)
-            scope.encode(accessing: generation) { command in
-                command.setArgumentTable(initialTable)
-                command.dispatchThreads(initialGrid, threadsPerThreadgroup: keyGeneration.threadgroup(for: initialGrid))
-            }
-            scope.setComputePipelineState(keySorting.pipeline)
-            sorting.forEach { sort in
-                scope.encode(accessing: sort.usages) { command in
-                    command.setArgumentTable(sort.table)
-                    command.dispatchThreads(sortGrid, threadsPerThreadgroup: keySorting.threadgroup(for: sortGrid))
-                }
-            }
-        }
+        try graph.encode([generate] + passes, label: "Viewport.Splats.Sort")
         return keys
     }
 }

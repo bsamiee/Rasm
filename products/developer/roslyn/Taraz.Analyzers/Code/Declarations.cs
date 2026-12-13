@@ -564,9 +564,10 @@ public sealed class SameNameEnumMappingAnalyzer() : RuleAnalyzer(Descriptors.s_s
         INamedTypeSymbol text = compilation.GetSpecialType(SpecialType.System_String);
         INamedTypeSymbol root = compilation.GetSpecialType(SpecialType.System_Object);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        ControlFlow flow = ControlFlow.For(compilation);
         ImmutableArray<IMethodSymbol> names = Members(enumeration, nameof(Enum.GetName));
         ImmutableArray<IMethodSymbol> parses = Members(enumeration, nameof(Enum.Parse), nameof(Enum.TryParse));
-        ImmutableArray<IMethodSymbol> listings = Members(enumeration, nameof(Enum.GetValues), "GetValuesAsUnderlyingType");
+        ImmutableArray<IMethodSymbol> listings = Members(enumeration, nameof(Enum.GetValues));
         ImmutableArray<IMethodSymbol> printed = [.. Members(enumeration, nameof(ToString)), .. Members(root, nameof(ToString))];
         ImmutableArray<IMethodSymbol> converted = Members(types.Resolved(typeof(Convert)), nameof(Convert.ToString));
         ImmutableArray<IMethodSymbol> formats = Members(text, nameof(string.Format));
@@ -586,30 +587,29 @@ public sealed class SameNameEnumMappingAnalyzer() : RuleAnalyzer(Descriptors.s_s
             => call.TargetMethod.TypeArguments.FirstOrDefault() ?? call.Arguments.Select(static argument => Enumerated(argument.Value)).OfType<ITypeSymbol>().FirstOrDefault();
         ITypeSymbol? Member(IOperation value)
             => Stripped(value) switch {
-                INameOfOperation named => Enumerated(named.Argument) ?? enumeration,
+                INameOfOperation { Argument: IFieldReferenceOperation { Field.ContainingType: { TypeKind: TypeKind.Enum } owner } } => owner,
                 IInvocationOperation call when Among(call.TargetMethod, names) => Listed(call) ?? enumeration,
                 IInvocationOperation { Instance: { } receiver } call when Among(call.TargetMethod, printed) && Shown(call) => Enumerated(receiver),
                 IInvocationOperation { Arguments: [var only] } call when Among(call.TargetMethod, converted) => Enumerated(only.Value),
                 IInvocationOperation { Arguments: [var format, var shown] } call when Among(call.TargetMethod, formats)
                     && format.Value.ConstantValue is { HasValue: true, Value: "{0}" or "{0:G}" or "{0:g}" or "{0:F}" or "{0:f}" } => Enumerated(shown.Value),
-                IInterpolatedStringOperation { Parts: [IInterpolationOperation { Expression: var shown }] } => Enumerated(shown),
+                IInterpolatedStringOperation { Parts: [IInterpolationOperation { Expression: var shown, Format: null or { ConstantValue: { HasValue: true, Value: "G" or "g" or "F" or "f" } } }] } => Enumerated(shown),
                 _ => null,
             };
-        ITypeSymbol? Named(IOperation value)
-            => Member(value) ?? Stripped(value) switch {
-                IInvocationOperation call when Among(call.TargetMethod, transforms) && Receiver(call) is { } held => Named(held),
-                ICoalesceOperation { Value: var left } => Named(left),
-                ILocalReferenceOperation { Local: var local, SemanticModel: { } model } => local.DeclaringSyntaxReferences.Select(declared => model.GetOperation(declared.GetSyntax()))
-                    .OfType<IVariableDeclaratorOperation>().Select(declarator => declarator.Initializer?.Value is { } initial ? Named(initial) : null).OfType<ITypeSymbol>().FirstOrDefault(),
-                _ => null,
-            };
-        ITypeSymbol? Any(IOperation value)
-            => Member(value) ?? (Stripped(value) is IInvocationOperation call && Among(call.TargetMethod, printed) && Shown(call) && Receiver(call) is { } receiver ? Stripped(receiver).Type : null);
-        ImmutableArray<ITypeSymbol> Equated(IOperation? body)
+        ITypeSymbol? Named(IOperation value, CancellationToken token)
+            => ControlFlow.Trace<ControlFlow.Value, ITypeSymbol?>([ControlFlow.At(value)], current => (Member(current.Operation), Stripped(current.Operation)) switch {
+                ({ } type, _) => ([], [type]),
+                (null, IInvocationOperation call) when Among(call.TargetMethod, transforms) && Receiver(call) is { } source => ([current.With(source)], []),
+                _ => flow.Sources(current, token) switch {
+                    var sources => (sources.Where(static source => source.HasValue).Select(static source => source.Value),
+                        sources.Any(static source => !source.HasValue) ? [null] : []),
+                },
+            }, depthFirst: true, token).Distinct<ITypeSymbol?>(SymbolEqualityComparer.Default).ToImmutableArray() is [{ } type] ? type : null;
+        ImmutableArray<ITypeSymbol> Equated(IOperation? body, CancellationToken token)
             => (body switch {
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, LeftOperand: var left, RightOperand: var right } => (Any(left), Any(right)),
-                IInvocationOperation { Instance: { } left, Arguments: [var right, ..] } call when Overridden(call.TargetMethod).Any(held => Among(held, equalities)) => (Any(left), Any(right.Value)),
-                IInvocationOperation { Instance: null, Arguments: [var left, var right, ..] } call when Among(call.TargetMethod, equalities) => (Any(left.Value), Any(right.Value)),
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, LeftOperand: var left, RightOperand: var right } => (Named(left, token), Named(right, token)),
+                IInvocationOperation { Instance: { } left, Arguments: [var right, ..] } call when Overridden(call.TargetMethod).Any(held => Among(held, equalities)) => (Named(left, token), Named(right.Value, token)),
+                IInvocationOperation { Instance: null, Arguments: [var left, var right, ..] } call when Among(call.TargetMethod, equalities) => (Named(left.Value, token), Named(right.Value, token)),
                 _ => default,
             }) is ( { } first, { } second) ? [first, second] : [];
         static (ITypeSymbol Source, ITypeSymbol Target)? Paired(ISwitchExpressionArmOperation arm)
@@ -618,22 +618,27 @@ public sealed class SameNameEnumMappingAnalyzer() : RuleAnalyzer(Descriptors.s_s
             && string.Equals(from.Name, to.Name, StringComparison.Ordinal) && !Same(from.ContainingType, to.ContainingType)
                 ? (from.ContainingType, to.ContainingType)
                 : null;
-        (ITypeSymbol Source, ITypeSymbol Target)? Mapped(IOperation operation)
+        (ITypeSymbol Source, ITypeSymbol Target)? Mapped(IOperation operation, CancellationToken token)
             => operation switch {
                 ISwitchExpressionOperation switched when switched.Arms.Where(static arm => arm.Pattern is not IDiscardPatternOperation).Select(Paired).ToImmutableArray() is { Length: >= 2 } pairs
-                    && pairs.All(static pair => pair is not null) => pairs[0],
-                ISwitchExpressionOperation { Type: { } target } switched when switched.Arms.Any(static arm => arm.Pattern is IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: string } })
-                    && Named(switched.Value) is { } source => (source, target),
-                IInvocationOperation call when Among(call.TargetMethod, parses) && call.Arguments.Select(argument => Named(argument.Value)).OfType<ITypeSymbol>().FirstOrDefault() is { } source =>
+                    && pairs.All(pair => pair is { } held && Same(held.Source, switched.Value.Type) && Same(held.Target, switched.Type)) => pairs[0],
+                ISwitchExpressionOperation { Type: { TypeKind: TypeKind.Enum } target } switched
+                    when Named(switched.Value, token) is { } source
+                    && switched.Arms.Where(static arm => arm.Pattern is not IDiscardPatternOperation).ToImmutableArray() is { Length: >= 2 } names
+                    && names.All(arm => arm is { Guard: null, Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: string name } } }
+                        && Stripped(arm.Value) is IFieldReferenceOperation { Field: var field } && Same(field.ContainingType, target)
+                        && string.Equals(name, field.Name, StringComparison.Ordinal)) => (source, target),
+                IInvocationOperation call when Among(call.TargetMethod, parses) && call.Arguments.Select(argument => Named(argument.Value, token)).OfType<ITypeSymbol>().FirstOrDefault() is { } source =>
                     (source, Listed(call) ?? enumeration),
-                IInvocationOperation call when Receiver(call) is { } receiver && Stripped(receiver) is IInvocationOperation listed && Among(listed.TargetMethod, listings)
-                    && (Listed(listed) ?? enumeration) is var target
-                    && call.Arguments.Select(argument => Lambda(argument.Value) is { } function ? Equated(Sole(function.Body)) : []).FirstOrDefault(static sides => !sides.IsEmpty) is { IsDefaultOrEmpty: false } sides =>
-                    (sides.FirstOrDefault(side => !Same(side, target)) ?? sides[0], target),
+                IInvocationOperation { Type: { TypeKind: TypeKind.Enum } target } call
+                    when Receiver(call) is { } receiver && Stripped(receiver) is IInvocationOperation listed && Among(listed.TargetMethod, listings)
+                    && Same(Listed(listed), target)
+                    && call.Arguments.Select(argument => Lambda(argument.Value) is { } function ? Equated(Sole(function.Body), token) : []).FirstOrDefault(static sides => !sides.IsEmpty) is [var first, var second]
+                    => Same(first, target) ? (second, target) : Same(second, target) ? (first, target) : null,
                 _ => null,
             };
-        return [new Rule.Operations<IOperation>([OperationKind.SwitchExpression, OperationKind.Invocation], (operation, _) =>
-            Mapped(operation) is ({ } source, { } target)
+        return [new Rule.Operations<IOperation>([OperationKind.SwitchExpression, OperationKind.Invocation], (operation, analysis) =>
+            Mapped(operation, analysis.CancellationToken) is ({ } source, { } target) && !Same(source, target)
                 ? [Diagnostic.Create(Descriptors.s_sameNameEnumMapping, operation.Syntax.GetLocation(), source.ToDisplayString(s_shown), target.ToDisplayString(s_shown))]
                 : [])];
     }

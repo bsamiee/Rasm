@@ -24,34 +24,38 @@ public struct ViewportSurfaceStyle: Sendable {
         case alpha
     }
 
-    private let hatch: ViewportDispatch
-    private let dots: ViewportDispatch
-    private let grid: ViewportDispatch
-    private let isolines: ViewportDispatch
-    private let labeledIsolines: ViewportDispatch
-    private let matcap: ViewportDispatch
-    private let angleMap: ViewportDispatch
-    private let coolWarm: ViewportDispatch
-    private let zebra: ViewportDispatch
+    private let hatch: any MTLComputePipelineState
+    private let dots: any MTLComputePipelineState
+    private let grid: any MTLComputePipelineState
+    private let isolines: any MTLComputePipelineState
+    private let labeledIsolines: any MTLComputePipelineState
+    private let matcap: any MTLComputePipelineState
+    private let angleMap: any MTLComputePipelineState
+    private let coolWarm: any MTLComputePipelineState
+    private let zebra: any MTLComputePipelineState
 
     public static func prepare(using library: PipelineLibrary) async throws(RenderingError) -> Self {
         try await Self(
-            hatch: ViewportDispatch("viewport_surface_hatch", using: library), dots: ViewportDispatch("viewport_surface_dots", using: library),
-            grid: ViewportDispatch("viewport_reference_grid", using: library), isolines: ViewportDispatch("viewport_isoline_band", using: library, constants: [0: .bool(false)]),
-            labeledIsolines: ViewportDispatch("viewport_isoline_band", using: library, constants: [0: .bool(true)]), matcap: ViewportDispatch("viewport_matcap_shade", using: library),
-            angleMap: ViewportDispatch("viewport_surface_angle_map", using: library), coolWarm: ViewportDispatch("viewport_cool_warm_shade", using: library),
-            zebra: ViewportDispatch("viewport_reflection_lines", using: library))
+            hatch: library.computePipeline(functionName: "viewport_surface_hatch", reflection: PipelineLibrary.bindingReflection),
+            dots: library.computePipeline(functionName: "viewport_surface_dots", reflection: PipelineLibrary.bindingReflection),
+            grid: library.computePipeline(functionName: "viewport_reference_grid", reflection: PipelineLibrary.bindingReflection),
+            isolines: library.computePipeline(functionName: "viewport_isoline_band", constantValues: [0: .bool(false)], reflection: PipelineLibrary.bindingReflection),
+            labeledIsolines: library.computePipeline(functionName: "viewport_isoline_band", constantValues: [0: .bool(true)], reflection: PipelineLibrary.bindingReflection),
+            matcap: library.computePipeline(functionName: "viewport_matcap_shade", reflection: PipelineLibrary.bindingReflection),
+            angleMap: library.computePipeline(functionName: "viewport_surface_angle_map", reflection: PipelineLibrary.bindingReflection),
+            coolWarm: library.computePipeline(functionName: "viewport_cool_warm_shade", reflection: PipelineLibrary.bindingReflection),
+            zebra: library.computePipeline(functionName: "viewport_reflection_lines", reflection: PipelineLibrary.bindingReflection))
     }
 
     public func printSurface(
         _ surface: ViewportSurfaces, shade: any MTLTexture, style: Print, spacing: Float, angle: Float, paper: SIMD4<Float>, ink: SIMD4<Float>, to target: any MTLTexture, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let (stage, controls): (ViewportDispatch, SIMD4<Float>) =
+        let (stage, label, controls): (any MTLComputePipelineState, String, SIMD4<Float>) =
             switch style {
-            case .hatch(let wobble, let crossThreshold): (hatch, SIMD4(max(1, spacing), angle, min(max(0, wobble), 0.45), min(max(0, crossThreshold), 1)))
-            case .dots(let contrast, let maximumRadius): (dots, SIMD4(max(1, spacing), angle, max(0, contrast), min(max(0, maximumRadius), 0.707107)))
+            case .hatch(let wobble, let crossThreshold): (hatch, "viewport_surface_hatch", SIMD4(max(1, spacing), angle, min(max(0, wobble), 0.45), min(max(0, crossThreshold), 1)))
+            case .dots(let contrast, let maximumRadius): (dots, "viewport_surface_dots", SIMD4(max(1, spacing), angle, max(0, contrast), min(max(0, maximumRadius), 0.707107)))
             }
-        try stage.encode(to: target, from: surface.textures + [shade], uniforms: [controls, paper, ink], into: &graph)
+        try graph.encode(viewportComputePass(stage, to: target, from: surface.textures + [shade], uniforms: [controls, paper, ink], device: graph.commandQueue.device), label: label)
     }
 
     public func referenceGrid(
@@ -60,7 +64,7 @@ public struct ViewportSurfaceStyle: Sendable {
     ) throws(RenderingError) {
         let controls = SIMD4(max(1e-6, unit), Float(max(2, subdivisions)), max(0, lineWidth), max(1e-4, fadeDistance))
         let uniforms = camera.uniforms + plane.uniforms + [controls, minor, major, xAxis, yAxis]
-        try grid.encode(to: target, from: [occlusion], uniforms: uniforms, into: &graph)
+        try graph.encode(viewportComputePass(grid, to: target, from: [occlusion], uniforms: uniforms, device: graph.commandQueue.device), label: "viewport_reference_grid")
     }
 
     public func isolineBands(
@@ -70,13 +74,18 @@ public struct ViewportSurfaceStyle: Sendable {
         let stage = labelMask == nil ? isolines : labeledIsolines
         let controls = SIMD4(max(1e-6, interval), Float(max(1, indexEvery)), max(0, lineWidth), min(max(0, fillBands), 1))
         let levels = SIMD4(range.lowerBound, max(range.lowerBound + 1e-6, range.upperBound), origin, Float(channel.rawValue))
-        try stage.encode(to: target, from: [scalar], uniforms: [controls, levels, ink], into: &graph, tables: [ramp], optionalScreen: [labelMask])
+        try graph.encode(
+            viewportComputePass(stage, to: target, from: [scalar], uniforms: [controls, levels, ink], device: graph.commandQueue.device, tables: [ramp], optionalScreen: [labelMask].compactMap(\.self)),
+            label: "viewport_isoline_band")
     }
 
     public func materialCapture(
         _ surface: ViewportSurfaces, camera: ViewportCamera, sphere: any MTLTexture, objectTint: any MTLTexture, rotation: Float, to target: any MTLTexture, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try matcap.encode(to: target, from: surface.textures, uniforms: camera.uniforms + [SIMD4(rotation, 0, 0, 0)], into: &graph, tables: [sphere], optionalScreen: [objectTint])
+        try graph.encode(
+            viewportComputePass(
+                matcap, to: target, from: surface.textures, uniforms: camera.uniforms + [SIMD4(rotation, 0, 0, 0)], device: graph.commandQueue.device, tables: [sphere], optionalScreen: [objectTint]),
+            label: "viewport_matcap_shade")
     }
 
     public func surfaceAngleMap(
@@ -92,7 +101,10 @@ public struct ViewportSurfaceStyle: Sendable {
             }
         let lower = rangeInRadians.lowerBound
         let settings = SIMD4(lower, max(lower + 1e-6, rangeInRadians.upperBound), min(max(0, opacity), 1), Float(max(2, bands)))
-        try angleMap.encode(to: target, from: surface.textures, uniforms: [SIMD4(normal, faceNormalsFromPositions ? 1 : 0), settings, SIMD4(north, mode)], into: &graph, tables: [palette])
+        try graph.encode(
+            viewportComputePass(
+                angleMap, to: target, from: surface.textures, uniforms: [SIMD4(normal, faceNormalsFromPositions ? 1 : 0), settings, SIMD4(north, mode)], device: graph.commandQueue.device,
+                tables: [palette]), label: "viewport_surface_angle_map")
     }
 
     public func coolWarmShade(
@@ -101,7 +113,8 @@ public struct ViewportSurfaceStyle: Sendable {
     ) throws(RenderingError) {
         let direction = try viewportDirection(lightDirection)
         let settings = [SIMD4(direction, max(0, highlight)), SIMD4(cool, max(1, shininess)), SIMD4(warm, min(max(0, materialInfluence), 1))]
-        try coolWarm.encode(to: target, from: surface.textures + [material], uniforms: camera.uniforms + settings, into: &graph)
+        try graph.encode(
+            viewportComputePass(coolWarm, to: target, from: surface.textures + [material], uniforms: camera.uniforms + settings, device: graph.commandQueue.device), label: "viewport_cool_warm_shade")
     }
 
     public func reflectionLines(
@@ -110,7 +123,7 @@ public struct ViewportSurfaceStyle: Sendable {
     ) throws(RenderingError) {
         let axis = try viewportDirection(stripeAxis)
         let settings = [SIMD4(axis, Float(max(1, cycles))), SIMD4(dark, min(max(0, softness), 0.5)), SIMD4(light, min(max(0, opacity), 1))]
-        try zebra.encode(to: target, from: surface.textures, uniforms: camera.uniforms + settings, into: &graph)
+        try graph.encode(viewportComputePass(zebra, to: target, from: surface.textures, uniforms: camera.uniforms + settings, device: graph.commandQueue.device), label: "viewport_reflection_lines")
     }
 }
 

@@ -226,7 +226,7 @@ public struct ViewportDrawing: Sendable {
 func validateViewportRender(
     _ target: any MTLTexture, inputs: [any MTLTexture], device: any MTLDevice, pipelineDevice: any MTLDevice, buffers: [any MTLBuffer], format: MTLPixelFormat
 ) throws(RenderingError) {
-    try ViewportDispatch.validate(target: target, inputs: inputs, device: device, usage: .renderTarget)
+    try validateViewportTextures(target: target, inputs: inputs, device: device, usage: .renderTarget)
     try RenderingError.require(device === pipelineDevice && buffers.allSatisfy { buffer in buffer.device === device }, .sameDevice)
     try RenderingError.require(target.pixelFormat == format, .pixelFormat(target.pixelFormat))
     try RenderingError.require(inputs.allSatisfy { input in input.width == target.width && input.height == target.height }, .matchingExtent)
