@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { Record } from 'effect';
 import stylelint from 'stylelint';
 import taraz from 'stylelint-taraz';
 import { describe, expect, it } from 'vitest';
@@ -13,7 +14,7 @@ const WORKSPACE_CONFIG = fileURLToPath(new URL('../../../../../.config/stylelint
 describe('stylelint-taraz config', () => {
     it('enables each registered Taraz rule exactly once', () => {
         expect(
-            Object.keys(taraz.rules)
+            Record.keys(taraz.rules)
                 .filter((name) => name.startsWith('taraz/'))
                 .toSorted(),
         ).toStrictEqual(taraz.plugins.map(({ ruleName }) => ruleName).toSorted());
@@ -169,6 +170,16 @@ describe('workspace Stylelint configuration', () => {
 
         @layer components {
             .progress { opacity: var(--progress); }
+        }`,
+        ],
+        [
+            'an alpha adjustment on a color token',
+            `@layer tokens {
+            :root { --accent: oklch(60% 0.02 200deg); }
+        }
+
+        @layer components {
+            .panel { background-color: alpha(from var(--accent) / 0.5); }
         }`,
         ],
         [

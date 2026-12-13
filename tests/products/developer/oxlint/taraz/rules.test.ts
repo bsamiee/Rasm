@@ -395,6 +395,7 @@ const CASES: Record.ReadonlyRecord<
                     ['reexport', 3],
                 ],
             },
+            { code: `export { ClusterDurableQueue, ClusterEntity, ClusterSingleton, ClusterWorkflow } from '@effect/platform-cloudflare/CloudflareDurableObjects';`, errors: [['reexport', 1]] },
             { code: `export { default } from 'http';`, errors: [['reexport', 1]] },
             { code: `export { ClusterEntity as Alias } from '@effect/platform-cloudflare/CloudflareDurableObjects';`, errors: [['reexport', 1]] },
             { code: `export { setInitializer } from '@effect/platform-cloudflare/CloudflareDurableObjects';`, errors: [['reexport', 1]] },

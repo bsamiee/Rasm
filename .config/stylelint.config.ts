@@ -16,7 +16,6 @@ import { themeReference } from 'stylelint-taraz/theme-loader';
 
 const VENDOR_PREFIX = '/^-(?!-)/';
 const TOP = dirname(import.meta.dirname);
-const THEME_CONFIG = 'theme.config.ts';
 const DEFAULT_THEME_FILE = fileURLToPath(import.meta.resolve('@rasm/web-ui/theme'));
 const IGNORE_FILES = [join(TOP, 'docs/research/**'), join(TOP, '**/dist/**'), join(TOP, 'tests/benchmarks/typescript/stylelint/fixtures/**')];
 
@@ -53,7 +52,7 @@ const grammar = (type: string): { readonly keywords: readonly string[]; readonly
 const systemColors = grammar('system-color').keywords.join('|');
 const easings = grammar('easing-function').keywords.join('|');
 const colorFunctions = grammar('color-function')
-    .functions.filter((name) => name !== 'oklch')
+    .functions.filter((name) => name !== 'oklch' && name !== 'alpha')
     .join('|');
 
 // --- [SHEETS] --------------------------------------------------------------------------
@@ -80,7 +79,7 @@ const overrides = Record.collect(
     (owner, files) => {
         const themes = Option.liftPredicate(owner, (path) => path !== files[0]).pipe(
             Option.flatMap((path) =>
-                Option.liftPredicate(join(dirname(path), THEME_CONFIG), existsSync).pipe(
+                Option.liftPredicate(join(dirname(path), 'theme.config.ts'), existsSync).pipe(
                     Option.map((config) => themeAt(config, (module: { readonly default: Theme }) => module.default)),
                     Option.orElse(() =>
                         readManifest(path).pipe(
@@ -147,20 +146,20 @@ const stylelintConfig: Config = {
         'keyframe-selector-notation': 'percentage',
         'media-feature-name-disallowed-list': ['/^(min-|max-)?device-(width|height|aspect-ratio)$/i', VENDOR_PREFIX],
         'media-feature-name-no-vendor-prefix': null,
-        'no-descending-specificity': null, // Compares selectors without establishing a conflicting declaration.
+        'no-descending-specificity': null,
         'no-unknown-animations': true,
         'order/properties-order': [recess, { unspecified: 'bottomAlphabetical' }],
         'plugin/declaration-block-no-ignored-properties': true,
         'plugin/no-low-performance-animation-properties': [true, { ignore: 'paint-properties', ignoreProperties: ['display', 'overlay'] }],
         'projectwallace/no-anonymous-layers': true,
         'projectwallace/no-atrule-browserhacks': true,
-        'projectwallace/no-duplicate-anchor-names': null, // Anchor scopes can reuse a name.
-        'projectwallace/no-duplicate-container-names': null, // Queries resolve names against their own ancestors.
-        'projectwallace/no-duplicate-custom-properties': null, // The core duplicate check owns declarations in the same block.
+        'projectwallace/no-duplicate-anchor-names': null,
+        'projectwallace/no-duplicate-container-names': null,
+        'projectwallace/no-duplicate-custom-properties': null,
         'projectwallace/no-duplicate-data-urls': true,
-        'projectwallace/no-duplicate-keyframes': null, // Conditional keyframes and layer overrides can reuse a name.
-        'projectwallace/no-duplicate-registered-properties': null, // Conditional registrations can reuse a name.
-        'projectwallace/no-invalid-property-registration': null, // Core grammar and taraz/require-typed-property own registrations.
+        'projectwallace/no-duplicate-keyframes': null,
+        'projectwallace/no-duplicate-registered-properties': null,
+        'projectwallace/no-invalid-property-registration': null,
         'projectwallace/no-property-browserhacks': true,
         'projectwallace/no-value-browserhacks': true,
         'property-disallowed-list': [VENDOR_PREFIX],
