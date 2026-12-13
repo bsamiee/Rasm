@@ -41,16 +41,6 @@
             "minLength": 1,
             "description": "Pytest cache directory relative to the workspace root"
         },
-        "timeoutPlugin": {
-            "type": "boolean"
-        },
-        "plugins": {
-            "type": "array",
-            "items": {
-                "type": "string",
-                "minLength": 1
-            }
-        },
         "dryRun": {
             "type": "boolean",
             "description": "Default from NX_DRY_RUN"

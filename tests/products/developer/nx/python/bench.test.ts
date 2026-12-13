@@ -51,7 +51,7 @@ describe('pytest-benchmark decoder', () => {
 });
 
 describe('@rasm/nx-python:bench executor', () => {
-    test('passes -p no:randomly, pins threads, records the first gated run as baseline, gates with git ratchet, supports memory and smoke modes, and refuses partial runs', { timeout: 120_000 }, async ({ workspace }) => {
+    test('passes -p no:randomly and --timeout=0, pins threads, records the first gated run as baseline, gates with git ratchet, supports memory and smoke modes, and refuses partial runs', { timeout: 120_000 }, async ({ workspace }) => {
         const files = uv.workspace([], [], ['pytest>=9']);
         uv.lock(workspace, {
             ...Record.mapKeys({ ...uv.library, ...uv.tested }, (file) => file.replace('proj/', 'tests/benchmarks/python/')),
@@ -60,7 +60,7 @@ describe('@rasm/nx-python:bench executor', () => {
             'tests/benchmarks/python/library/bench_memory.py': 'import pytest\n\n@pytest.mark.limit_memory("10 MB")\ndef test_mem() -> None:\n    assert True\n',
             'tests/benchmarks/ledger/decision.tsv': 'timestamp\tcommit\tsuite\tbenchmark\tmetric\tbaseline\tcandidate\tdelta_pct\tp_value\tdecision\tvariable\tnotes\n',
         });
-        const graph = await workspace.graph(python, { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', benchPlugins: ['bench_support'] });
+        const graph = await workspace.graph(python, { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' });
         const benchOptions = await Workspace.targetOptions(bench.options, { graph, project: 'library', target: 'bench' });
 
         const argsLog = join(workspace.root, 'uv-args.log');
@@ -125,9 +125,8 @@ describe('@rasm/nx-python:bench executor', () => {
             leakCheck: refused(/zero-tolerance/u)(leakCheck),
             filteredUpdate: refused(/not a partial one/u)(filteredUpdate),
             baselineUntouched: readFileSync(baselinePath, 'utf-8') === recorded,
-            disabledRandomly: loggedArgs.includes('-p no:randomly -p no:timeout'),
+            disabledRandomly: loggedArgs.includes('-p no:randomly --timeout=0'),
             savedData: loggedArgs.includes('--benchmark-save-data'),
-            harness: loggedArgs.includes('-p bench_support'),
             memrayFlag: loggedArgs.includes('-p memray'),
             memorySelection: loggedArgs.includes('python_files=bench_*.py test_mem_*.py') && loggedArgs.includes('-m limit_memory or limit_leaks'),
             pinnedEnv: readFileSync(envLog, 'utf-8').trim(),
@@ -149,7 +148,6 @@ describe('@rasm/nx-python:bench executor', () => {
             baselineUntouched: true,
             disabledRandomly: true,
             savedData: true,
-            harness: true,
             memrayFlag: platform !== 'win32',
             memorySelection: true,
             pinnedEnv: '1|1|1|1|0',

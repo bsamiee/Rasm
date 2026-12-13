@@ -89,14 +89,14 @@ describe('checker targets', () => {
         expect([passed, 'check--python' in (graph.nodes['uv-tutorial']?.data.targets ?? {}), 'check' in (graph.nodes['library']?.data.targets ?? {}), 'check' in (graph.nodes['application']?.data.targets ?? {})]).toStrictEqual([true, true, false, false]);
     });
 
-    test('keeps the Refurb mypy build cache in its own directory', async ({ workspace, check }) => {
+    test('keeps the Refurb mypy build cache under .cache/refurb, apart from the mypy cache', async ({ workspace, check }) => {
         uv.lock(workspace, uv.workspace(['refurb']));
-        const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
+        const graph = await workspace.graph(python);
 
         const passed = await check({ graph, project: 'library', target: 'check' });
 
         expect(passed).toBe(true);
-        expect(workspace.files('.venv').has('tmp/environments/library/.refurb_cache/CACHEDIR.TAG')).toBe(true);
+        expect(workspace.files('.venv').has('.cache/refurb/CACHEDIR.TAG')).toBe(true);
         expect([...workspace.files('.venv')].filter((file) => file.includes('.mypy_cache/'))).toStrictEqual([]);
     });
 });

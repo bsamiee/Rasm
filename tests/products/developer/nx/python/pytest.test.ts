@@ -69,7 +69,7 @@ describe('pytest and benchmark targets', () => {
             },
             folder,
         );
-        const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', benchPlugins: ['bench_support'], baselinesPath: 'tests/benchmarks/baselines' });
+        const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', baselinesPath: 'tests/benchmarks/baselines' });
         const benchTarget = graph.nodes['library']?.data.targets?.['bench'];
         const benchOptions = await Workspace.targetOptions(bench.options, { graph, project: 'library', target: 'bench' });
         const hostedTargets = graph.nodes['hosted']?.data.targets ?? {};
@@ -85,7 +85,6 @@ describe('pytest and benchmark targets', () => {
             benchConfigs: Record.keys(benchTarget?.configurations ?? {}).toSorted(),
             benchOutputDir: benchOptions.outputDir,
             benchBaselinesDir: benchOptions.baselinesDir,
-            retainsTimeoutConfig: benchOptions.timeoutPlugin,
             benchTags: graph.nodes['library']?.data.tags,
             hostedRoot: graph.nodes['hosted']?.data.root,
             hostedTargets: ['test' in hostedTargets, 'bench' in hostedTargets, 'check' in hostedTargets],
@@ -100,7 +99,6 @@ describe('pytest and benchmark targets', () => {
             benchConfigs: ['memory', 'smoke', 'update'],
             benchOutputDir: '.artifacts/pytest-benchmark/library',
             benchBaselinesDir: 'tests/benchmarks/baselines',
-            retainsTimeoutConfig: true,
             benchTags: ['bench:headless', 'release'],
             hostedRoot: 'proj/hosted',
             hostedTargets: [false, false, true],
@@ -111,17 +109,18 @@ describe('pytest and benchmark targets', () => {
         });
     });
 
-    test('skips bare pytest for configured host suite globs and retains test runners that provide the host CLI', async ({ workspace }) => {
+    test('skips bare pytest for suites depending on a distribution holding a Blender manifest and retains the test runner providing the host CLI', async ({ workspace }) => {
         uv.lock(workspace, {
             ...uv.workspace(['mypy'], [], ['pytest>=9']),
-            'proj/host-suite/pyproject.toml': '[project]\nname = "host-suite"\nversion = "0.1.0"\n',
+            'proj/host-suite/pyproject.toml': '[project]\nname = "host-suite"\nversion = "0.1.0"\ndependencies = ["host-harness"]\n\n[tool.uv.sources]\nhost-harness = { workspace = true }\n',
             'proj/host-suite/test_host.py': 'def test_host(): pass\n',
             'proj/host-harness/pyproject.toml': `[project]\nname = "host-harness"\nversion = "0.1.0"\n[project.scripts]\nrasm-blender-pytest = "host_harness:main"\n${uv.built}`,
             'proj/host-harness/src/host_harness/__init__.py': 'def main(): pass\n',
+            'proj/host-harness/probe/blender_manifest.toml': 'id = "probe"\nversion = "0.1.0"\n',
             'proj/host-harness/test_support.py': 'def test_support(): pass\n',
             ...uv.tested,
         });
-        const graph = await workspace.graph(python, { skipPytest: ['proj/*-suite'] });
+        const graph = await workspace.graph(python);
 
         expect(graph.nodes['host-suite']?.data.targets).toHaveProperty('check');
         expect(graph.nodes['host-suite']?.data.targets).not.toHaveProperty('test');

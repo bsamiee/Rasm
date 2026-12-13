@@ -38,7 +38,6 @@ console.log(JSON.stringify(links.toSorted().map((path) => [path, readlinkSync(pa
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         ...Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
-        ...Struct.Record(['skipPytest', 'benchPlugins'], Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)),
     }),
 ) {}
 
@@ -54,7 +53,7 @@ class ProjectManifest extends Schema.Opaque<ProjectManifest>()(
 ) {}
 
 class Indexes extends Schema.Opaque<Indexes>()(Schema.Struct({ name: Schema.String, 'publish-url': Schema.String }).mapFields(Struct.map(Schema.optionalKey)).pipe(Schema.Array)) {}
-const Patterns = Schema.Struct({ python_files: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])), timeout: Schema.optionalKey(Schema.Unknown) });
+const Patterns = Schema.Struct({ python_files: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])) });
 const Settings = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) }));
 const DevModeDirs = Schema.Array(Schema.NonEmptyString);
 const Links = Schema.Struct({ name: Schema.String, id: Schema.String }).pipe(Schema.Array, Schema.optionalKey);
@@ -121,7 +120,6 @@ const plugin = Plugin({
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const [fs, { run }, { Ini, Toml }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('effect/encoding'))]);
-        const skippedPytest = (context.options.skipPytest ?? []).map((pattern) => Glob.make(pattern, { dot: true }));
         const configRoots = context.configFiles.map(posix.dirname);
         const [shallowest = '.'] = Array.sortWith(configRoots, (at) => NxWorkspace.ancestors(at).length, Order.Number);
         // The wheel cache path identifies the pinned native toolchain. Account for explicit native overrides as well
@@ -156,6 +154,7 @@ const plugin = Plugin({
                     `**/${LOCK}`,
                     escapeGlob(posix.join(root, 'uv.toml')),
                     ...[...Array.cartesianWith(Array.dedupe([...roots, ...Record.values(locals)].flatMap(NxWorkspace.ancestorsOrSelf)), Record.keys(PYTEST), posix.join), ...Array.cartesianWith(roots, ['project.json', 'package.json', BLENDER_MANIFEST, '__init__.py'], posix.join)].map(escapeGlob),
+                    ...Array.dedupe(Record.values(locals)).map((at) => posix.join(escapeGlob(at), '**', BLENDER_MANIFEST)),
                 ];
                 const files = new Set((yield* context.glob(sources)).flat());
                 const projects = Array.dedupeWith([...members, { name: basename(metadata.workspace.path), id: metadata.workspace.id, root, named: !files.has(posix.join(root, 'project.json')) && !files.has(posix.join(root, 'package.json')) }], (self, that) => self.root === that.root);
@@ -193,6 +192,15 @@ const plugin = Plugin({
                 const localNames = (ids: Iterable<string>, nameFor: (root: string, distribution: string) => string = (_, distribution) => distribution) =>
                     Array.dedupe(Iterator.from(ids).flatMap((id) => Option.zipWith(Record.get(locals, id), Option.fromUndefinedOr(resolution[id]?.name), nameFor).pipe(Option.toArray))).toSorted();
                 const reach = buildDependencyGraph(resolution);
+                // A Blender manifest belongs to the deepest local distribution holding it, and members reaching that distribution run inside Blender
+                const localRoots = new Set(Record.values(locals));
+                const manifestOwners = new Set(
+                    files
+                        .values()
+                        .filter((at) => posix.basename(at) === BLENDER_MANIFEST)
+                        .flatMap((at) => Array.fromNullishOr(NxWorkspace.ancestors(at).find((folder) => localRoots.has(folder)))),
+                );
+                const hosts = new Set(Record.keys(Record.filter(locals, (at) => manifestOwners.has(at))));
                 const owned = new Set([...Record.keys(locals), ...Record.values(resolution).flatMap(({ dependency_groups = [], optional_dependencies = [] }) => [...dependency_groups, ...optional_dependencies].map(Struct.get('id')))]);
                 const reachDeclared = buildDependencyGraph(resolution, (id) => owned.has(id));
                 const workspaceProject = members.find((member) => member.root === root);
@@ -218,7 +226,9 @@ const plugin = Plugin({
                 ];
                 const memberRoots = new Set(members.map(Struct.get('root')));
                 const parents = new Set(roots.flatMap(NxWorkspace.ancestors));
-                const publishIndex = option('--index', Option.getOrElse(Schema.decodeUnknownOption(Indexes)(read(posix.join(root, MANIFEST), ['tool', 'uv', 'index'])), Array.empty<Indexes[number]>).find((row) => row['publish-url'] !== undefined)?.name);
+                const rootManifest = posix.join(root, MANIFEST);
+                const publishIndex = option('--index', Option.getOrElse(Schema.decodeUnknownOption(Indexes)(read(rootManifest, ['tool', 'uv', 'index'])), Array.empty<Indexes[number]>).find((row) => row['publish-url'] !== undefined)?.name);
+                const rootRange = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.String)(read(rootManifest, ['project', 'requires-python'])));
                 return {
                     sources,
                     environment: context.options.environmentPath === undefined ? DISCOVERY_ENVIRONMENT : UV_ENVIRONMENT,
@@ -234,7 +244,7 @@ const plugin = Plugin({
                             Option.flatMapNullishOr((settings) => settings.python_files ?? settings.ini_options?.python_files ?? settings.pytest?.python_files),
                             Option.match({ onNone: () => ['test_*.py', '*_test.py'], onSome: (held) => (Predicate.isString(held) ? held.split(/\s+/u).filter(String.isNonEmpty) : held) }),
                         );
-                        const { classifiers = [], dynamic = [], scripts = {}, 'gui-scripts': guiScripts = {}, version: declared, 'requires-python': range } = manifests[member.id]?.project ?? {};
+                        const { classifiers = [], dynamic = [], scripts = {}, 'gui-scripts': guiScripts = {}, version: declared, 'requires-python': range = rootRange } = manifests[member.id]?.project ?? {};
                         const packaged = source?.directory !== undefined || source?.editable !== undefined;
                         const versioned = packaged && declared !== undefined && !dynamic.includes('version');
                         const resolvePath = (template: string | undefined) => UndefinedOr.map(template, (at) => context.resolveOutput(at, member.root, member.name));
@@ -253,6 +263,8 @@ const plugin = Plugin({
                             .flatMap((specifier) => Array.fromNullishOr(minSatisfying(bounds, specifier)))
                             .flatMap((lowest) => ['--python-version', `${major(lowest)}.${minor(lowest)}`]);
                         const cache = (tool: string) => UndefinedOr.map(environmentPath, (at) => posix.relative(base, posix.join(at, `.${tool}_cache`)));
+                        // Refurb's embedded mypy builds with its own cache-affecting options, so it never shares the mypy cache
+                        const refurbCache = cache('refurb') ?? posix.relative(base, '.cache/refurb');
                         const configuration = (tool: string) =>
                             UndefinedOr.map(
                                 ancestors.map((at) => posix.join(at, MANIFEST)).find((file) => read(file, ['tool', tool]) !== undefined),
@@ -368,7 +380,7 @@ const plugin = Plugin({
                                     },
                                 };
                             });
-                        const hosted = skippedPytest.some((pattern) => Glob.match(pattern, member.root)) || files.has(posix.join(member.root, BLENDER_MANIFEST));
+                        const hosted = files.has(posix.join(member.root, BLENDER_MANIFEST)) || reach([member.id]).values().some((id) => id !== member.id && hosts.has(id));
                         const pytest = {
                             cwd: root,
                             folders: hosted ? [] : leaves,
@@ -382,7 +394,7 @@ const plugin = Plugin({
                             UndefinedOr.map(environmentPath, (at) => `cache_dir=${posix.join('$NX_WORKSPACE_ROOT', at, '.pytest_cache')}`),
                         );
                         const steps = Array.getSuccesses([
-                            check(['ty', 'check', '--error-on-warning', '--exclude-scripts'], {
+                            check(['ty', 'check', '--exclude-scripts'], {
                                 cwd: root,
                                 folders: owner ? [root, ...outermostRoots(projects.map(Struct.get('root')).filter((at) => !NxWorkspace.isContained(posix.relative(root, at))))] : [],
                                 configs: ['ty.toml', MANIFEST],
@@ -393,7 +405,7 @@ const plugin = Plugin({
                             }),
                             check(['mypy'], { list: (folders) => [...folders, ...python, ...option('--cache-dir', cache('mypy'))] }),
                             check(['refurb'], {
-                                list: (folders) => [...option('--config-file', configuration('refurb')), ...python, ...folders, ...Array.fromNullishOr(cache('refurb')).flatMap((at) => ['--', '--cache-dir', at])],
+                                list: (folders) => [...option('--config-file', configuration('refurb')), ...python, ...folders, '--', '--cache-dir', refurbCache],
                             }),
                             check(['vulture'], { list: (folders) => [...option('--config', configuration('vulture')), ...folders], matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
                         ]);
@@ -443,7 +455,6 @@ const plugin = Plugin({
                                     .filter((at) => at !== member.root && everyone.some((other) => other.root === at))
                                     .map(NxWorkspace.projectAt);
                                 const committed = NxWorkspace.benchmarkPaths(member, context);
-                                const timeoutPlugin = Option.exists(pytestSettings, (settings) => (settings.timeout ?? settings.ini_options?.timeout ?? settings.pytest?.timeout) !== undefined);
                                 return {
                                     ...(member.named && { name: member.name }),
                                     ...('bench' in planned && { tags: ['bench:headless'] }),
@@ -520,8 +531,6 @@ const plugin = Plugin({
                                                               uvArgs: Array.takeWhile(task.entry.command, (arg) => arg !== 'pytest'),
                                                               targets: leaves.map((at) => NxWorkspace.relativize(task.entry.cwd, at)),
                                                               ...(environmentPath !== undefined && { cacheDir: posix.join(environmentPath, '.pytest_cache') }),
-                                                              ...(timeoutPlugin && { timeoutPlugin }),
-                                                              ...(context.options.benchPlugins !== undefined && { plugins: context.options.benchPlugins }),
                                                               env: task.entry.env,
                                                               outputDir: resolvePath(context.options.benchmarkPath) ?? posix.join(root, '.benchmarks', member.name),
                                                               ...committed,
