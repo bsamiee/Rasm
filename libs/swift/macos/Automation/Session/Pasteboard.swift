@@ -22,7 +22,14 @@ public struct Pasteboard: Encodable, Sendable {
         case concealed
     }
 
-    private enum CodingKeys: CodingKey { case locator, types, accessBehavior, detectedPatterns, contentType, content }
+    private enum CodingKeys: CodingKey {
+        case locator
+        case types
+        case accessBehavior
+        case detectedPatterns
+        case contentType
+        case content
+    }
 
     // --- [PROPERTIES]
 
@@ -62,7 +69,11 @@ public struct Pasteboard: Encodable, Sendable {
 extension Pasteboard {
     // --- [READING]
 
-    public init(reading: Bool, from name: NSPasteboard.Name = .general) async throws(AutomationError) { self = try await Self.read(name, reading: reading, attempts: 3) }
+    public static let defaultReadAttempts = 3
+
+    public init(reading: Bool, from name: NSPasteboard.Name = .general, maxAttempts: Int = defaultReadAttempts) async throws(AutomationError) {
+        self = try await Self.read(name, reading: reading, attempts: max(1, maxAttempts))
+    }
 
     private static func read(_ name: NSPasteboard.Name, reading: Bool, attempts: Int) async throws(AutomationError) -> Self {
         let board = NSPasteboard(name: name)
@@ -92,7 +103,7 @@ extension Pasteboard {
             let (patterns, contentType) = try detected.get()
             return Self(name: name, changeCount: changeCount, types: types, accessBehavior: accessBehavior, detectedPatterns: patterns, contentType: contentType, content: content)
         case (_, _, 2...): return try await read(name, reading: reading, attempts: attempts - 1)
-        case let (current, _, _): throw .init(.readBack(.number(Double(current))))
+        case (let current, _, _): throw .init(.readBack(.number(Double(current))))
         }
     }
 

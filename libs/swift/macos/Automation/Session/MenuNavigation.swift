@@ -1,4 +1,3 @@
-internal import Encoding
 internal import Algorithms
 internal import AppKit
 internal import Applications
@@ -7,6 +6,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
+internal import Encoding
 internal import Foundation
 internal import OrderedCollections
 internal import Processes
@@ -55,7 +55,7 @@ extension ApplicationSession {
             let opener: (control: Control, container: Int)? = [control?.ref, listing, root.values[.parent]?.element.flatMap { parent in handleStore.owners[parent] }].firstNonNil { ref in
                 ref.flatMap { ref in handleStore.controls[ref] }
             }
-            let (elements, truncated) = try walk([(id: root.id, reach: .menu, depth: 2)], page: nil)
+            let (elements, truncated) = try walk([(id: root.id, reach: .menu, depth: policy.menuWalkDepth)], page: nil)
             let framed: AccessibilityElement? = row.flatMap { row in
                 elements[root.id].map { element in
                     AccessibilityElement(
@@ -68,13 +68,16 @@ extension ApplicationSession {
                     elements: Array(elements.merging(framed.map { framed in [framed.id: framed] } ?? [:]) { _, framed in framed }.values), roots: [root.id], windows: windows(blocking: false),
                     documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular, focused: nil, truncated: truncated, extras: nil, full: [root.id]), sequence: sequence,
                 under: opener.map { entry in [root.id: entry.control.opens.map { ref in handleStore.locators[ref] } ?? entry.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole))]
-                } ?? [:], ref: intern)
+                } ?? [:], windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
             locate(tree)
             let drawn: Bool = row != nil || root.frame != nil
             _ = try tree.containers.map { container throws(AutomationError) in
                 let appeared: Bool = open.updateValue(container, forKey: container.ref) == nil
                 openedBy[container.ref] = opener
-                _ = (appeared && drawn ? container : nil).map { container in emit(InstanceEvent.Change(opened: container, secure: nil, activation: nil)) }
+                switch appeared && drawn ? container : nil {
+                case let container?: emit(InstanceEvent.Change(opened: container, secure: nil, activation: nil))
+                case nil: ()
+                }
                 try observe(container, opener: opener)
             }
             return tree
@@ -137,8 +140,8 @@ extension ApplicationSession {
 
     private func moves(toward ref: Int, by opening: NSAccessibility.Action?) -> [Move] {
         switch (open[ref].flatMap { held in usable(held) ? held : nil }, handleStore.locator(ref)) {
-        case let (held?, _): [.held(held)]
-        case let (nil, locator?) where locator.steps.indices.contains(where: { index in opener(along: locator.steps, at: index, by: opening) != nil }):
+        case (let held?, _): [.held(held)]
+        case (nil, let locator?) where locator.steps.indices.contains(where: { index in opener(along: locator.steps, at: index, by: opening) != nil }):
             locator.steps.indices.map { index in .step(ref: ref, index: index) }
         case (nil, _): [.unreachable(stale(ref))]
         }
@@ -153,8 +156,8 @@ extension ApplicationSession {
                 (opener, opener.terminal ? nil : open.values.first { held in held.anchored(under: opener.control) && usable(held) })
             }) {
             case nil: []
-            case let (_, standing?)?: [Level(container: standing, activation: nil, keeping: false)]
-            case let (opener, nil)?: [try await popUp(opener.control, by: opener.action, terminal: opener.terminal, keeping: keeping, clock: clock)]
+            case (_, let standing?)?: [Level(container: standing, activation: nil, keeping: false)]
+            case (let opener, nil)?: [try await popUp(opener.control, by: opener.action, terminal: opener.terminal, keeping: keeping, clock: clock)]
             }
         }
     }
@@ -168,9 +171,13 @@ extension ApplicationSession {
             }
         let action: NSAccessibility.Action = terminal ? requested : [requested, .showMenu, .press].first { candidate in shown.actions.contains(candidate) } ?? requested
         let process: pid_t = instance.process.pid
-        _ = try (bars.contains { bar in control.locator.steps.starts(with: bar.locator.steps) } && !instance.isActive ? instance : nil).flatMap { application throws(AutomationError) in
-            try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == process ? nil : application
-        }?.application.activate()
+        let activating: RunningApplication? = try (bars.contains { bar in control.locator.steps.starts(with: bar.locator.steps) } && !instance.isActive ? instance : nil).flatMap {
+            application throws(AutomationError) in try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == process ? nil : application
+        }
+        switch activating {
+        case let application?: _ = application.application.activate()
+        case nil: ()
+        }
         let events = live.stream()
         let existing = Set(open.keys)
         let collapsed: Bool = shown.flag(.expanded) == false
@@ -224,8 +231,8 @@ extension ApplicationSession {
     private func opened(by opener: Control, after existing: Set<Int>, collapsed: Bool) throws(AutomationError) -> Container? {
         let shown: AccessibilityElement? =
             switch handleStore.element(opener.ref).map({ element in (element, read(element)) }) {
-            case let (element, (.apiDisabled, _))?: throw element.failure(.apiDisabled)
-            case let (_, (.success, held))?: held
+            case (let element, (.apiDisabled, _))?: throw element.failure(.apiDisabled)
+            case (_, (.success, let held))?: held
             case .some, nil: nil
             }
         let children: [AccessibilityElement.ID] = shown?.elementChildren ?? []
@@ -253,7 +260,7 @@ extension ApplicationSession {
         return handleStore.locators.firstIndex(of: Locator(steps: Array(steps[...index]))).flatMap { ref in handleStore.controls[ref]?.control }.flatMap {
             (control: Control) -> (control: Control, action: NSAccessibility.Action, terminal: Bool)? in
             switch (next, opening, control.opens, control.opensPopup, control.role) {
-            case let (nil, action?, _, _, _): (control, action, true)
+            case (nil, let action?, _, _, _): (control, action, true)
             case (_?, _, _?, _, _), (_?, _, nil, true?, _), (_?, _, nil, _, .comboBox): (control, .press, false)
             case (.element(.menu), _, nil, _, _): (control, .showMenu, false)
             case (nil, nil, _, _, _), (_?, _, nil, _, _): nil
@@ -265,8 +272,8 @@ extension ApplicationSession {
         let events = messages()
         return switch menu.flatMap({ menu in handleStore.element(menu).map { element in (menu, element, element.performAction(.cancel)) } }) {
         case nil: nil
-        case let (menu, _, .success)?: try await next({ change in change[case: \.closed]?.container == menu ? menu : nil }, in: events, clock: clock)
-        case let (_, element, answer)?: throw .init(answer, process: instance.process, call: .action)
+        case (let menu, _, .success)?: try await next({ change in change[case: \.closed]?.container == menu ? menu : nil }, in: events, clock: clock)
+        case (_, _, let answer)?: throw .init(answer, process: instance.process, call: .action)
         }
     }
 
@@ -289,8 +296,8 @@ extension ApplicationSession {
             }
         let reread: AXUIElement? =
             switch (handleStore.element(ref), scope) {
-            case let (element?, _): element
-            case let (nil, scope?): try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
+            case (let element?, _): element
+            case (nil, let scope?): try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
             case (nil, nil): nil
             }
         let reached: AXUIElement? =
@@ -312,8 +319,8 @@ extension ApplicationSession {
         }
         let scrolled: AXUIElement? =
             switch (reached, listed) {
-            case let (element?, _): element
-            case let (nil, (index, list)?):
+            case (let element?, _): element
+            case (nil, (let index, let list)?):
                 switch try list.elements(.rows, in: index..<(index + 1)).first?.performAction(.scrollToVisibleAction) {
                 case .success, nil: try await interface(.application).located[ref].flatMap { id in handleStore.handles[id] }
                 case let answer?: throw list.failure(answer)
@@ -341,15 +348,7 @@ extension ApplicationSession {
     func stale(_ ref: Int) -> AutomationError {
         let steps: [Locator.Step] = handleStore.locator(ref)?.steps ?? []
         let reached: Container? = open.values.lazy.filter { container in steps.starts(with: container.locator.steps) }.max { first, second in first.locator.steps.count < second.locator.steps.count }
-        return AutomationError(.notOpen(nearest: reached.map { container in [container.title ?? container.kind.rawValue] } ?? []))
-    }
-}
-
-extension Control {
-    fileprivate var named: String {
-        let kind: String = role.description(with: subrole) ?? role.rawValue
-        let labelled: String = presentation.label.map { (label: Label) -> String in " \(String(reflecting: label.text))" } ?? ""
-        return kind + labelled
+        return AutomationError(.notOpen(nearest: reached.map { container in NearestContainer(kind: container.kind, title: container.title) }))
     }
 }
 

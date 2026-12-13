@@ -1,22 +1,23 @@
-internal import AppKit
-@unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Algorithms
+internal import AppKit
 internal import Applications
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import Desktop
-internal import Hosting
 public import Encoding
 internal import Files
 internal import Foundation
+internal import Hosting
 internal import Logging
 internal import OrderedCollections
-internal import WindowServer
+internal import Privacy
 internal import Processes
 internal import Search
 internal import Synchronization
 internal import System
+internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -86,7 +87,8 @@ public actor SessionRegistry {
     }
 
     private enum Change: Sendable {
-        case recount, relist
+        case recount
+        case relist
         case refused(AutomationError)
         case watched(instance: RunningApplication, state: TrackedState)
         case released(RunningApplication)
@@ -130,7 +132,7 @@ public actor SessionRegistry {
             listed.map { listed in
                 listed.mapValues { state in TrackedState(state: state, language: nil) }.merging(watched) { inventoried, followed in
                     switch (inventoried.state.running, followed.state.running) {
-                    case let (counted?, activity?):
+                    case (let counted?, let activity?):
                         TrackedState(
                             state: .running(
                                 InstanceState.Activity(status: activity.status, active: activity.active, windows: activity.windows, usage: activity.usage, statusItems: counted.statusItems)),
@@ -164,7 +166,10 @@ public actor SessionRegistry {
                         }
                     })
             }
-            _ = listed[case: \.success].map { present in watched.removeAll { instance, tracked in tracked.state.is(\.exited) && present[instance] == nil } }
+            switch listed {
+            case .success(let present): watched.removeAll { instance, tracked in tracked.state.is(\.exited) && present[instance] == nil }
+            case .failure: ()
+            }
         }
     }
 
@@ -206,7 +211,12 @@ public actor SessionRegistry {
                 }.forEach(FileManager.default.removeItem(at:))
             }
         }
-        let recovered = [stale, grant.recover()].compactMap(\.error)
+        let recovered: [AutomationError] = [stale, grant.recover()].compactMap { result in
+            switch result {
+            case .success: nil
+            case .failure(let error): error
+            }
+        }
         let logger = Logger(label: String(reflecting: SessionRegistry.self))
         missing.forEach { failure in logger.notice("missing permission", error: failure) }
         recovered.forEach { failure in logger.error("session state recovery failed", error: failure) }
@@ -215,10 +225,17 @@ public actor SessionRegistry {
                 let values = [
                     (name: "handle limit", invalid: policy.handleLimit < 0, value: Double(policy.handleLimit)), (name: "walk budget", invalid: policy.walkBudget < 0, value: Double(policy.walkBudget)),
                     (name: "lineage limit", invalid: policy.lineageLimit < 0, value: Double(policy.lineageLimit)),
+                    (name: "max projected attributes", invalid: policy.maxProjectedAttributes < 0, value: Double(policy.maxProjectedAttributes)),
+                    (name: "menu walk depth", invalid: policy.menuWalkDepth < 0, value: Double(policy.menuWalkDepth)),
+                    (name: "window frame match tolerance", invalid: !policy.windowFrameMatchTolerance.isFinite || policy.windowFrameMatchTolerance < 0, value: Double(policy.windowFrameMatchTolerance)),
                     (name: "geometry debounce", invalid: policy.geometryDebounce < .zero, value: policy.geometryDebounce / .seconds(1)),
-                    (name: "AX messaging timeout", invalid: policy.messagingTimeout <= .zero, value: policy.messagingTimeout / .seconds(1))
+                    (name: "AX messaging timeout", invalid: policy.messagingTimeout <= .zero, value: policy.messagingTimeout / .seconds(1)),
+                    (name: "recording timeout", invalid: policy.recordingTimeout <= .zero, value: policy.recordingTimeout / .seconds(1))
                 ]
-                _ = try values.first(where: \.invalid).map { field throws(AutomationError) in throw .init(.invalidValue(.number(field.value))) }
+                switch values.first(where: \.invalid) {
+                case let field?: throw .init(.invalidValue(.number(field.value)))
+                case nil: ()
+                }
                 return switch AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(policy.messagingTimeout / .seconds(1))) {
                 case .success: try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try ServerConnection() }
                 case let refused: throw AutomationError(refused, process: nil)
@@ -257,17 +274,23 @@ public actor SessionRegistry {
 
     private nonisolated func observe(_ entry: HeldSession) async {
         defer {
-            entry.ready.finish();
+            entry.ready.finish()
             entry.ended.finish()
         }
         let owner = entry.session.instance.process.pid
         let notifications = Set(WindowNotification.allCases).subtracting(Self.secureInput)
-        await entry.session.observe(until: entry.stop.stream, receiving: { deliver in await self.watchNotices(of: notifications, from: owner, delivering: deliver) }) { await self.ready(entry) }
+        let receiving: @Sendable (@escaping @Sendable (Result<Notice, AutomationError>) async -> Void) async -> Void = { deliver in
+            await self.watchNotices(of: notifications, from: owner, delivering: deliver)
+        }
+        await entry.session.observe(until: entry.stop.stream, receiving: receiving) { await self.ready(entry) }
         await remove(entry.session)
     }
 
     private func ready(_ entry: HeldSession) {
-        _ = standing(entry.session).map(followers.yield)
+        switch standing(entry.session) {
+        case let session?: followers.yield(session)
+        case nil: ()
+        }
         entry.ready.finish()
     }
 
@@ -312,19 +335,22 @@ public actor SessionRegistry {
                             Notice(notification: parsed.notification, window: parsed.window, owner: resolved)
                         case (_?, _?, _), (_?, nil, _?): nil
                         }
-                    _ = parsed.window.map { window in owners[window] = parsed.notification == .destroyed ? nil : resolved }
+                    switch parsed.window {
+                    case let window?: owners[window] = parsed.notification == .destroyed ? nil : resolved
+                    case nil: ()
+                    }
                     switch notice {
                     case let notice?:
                         observing[notice.notification]?([notice.window].compactMap(\.self))
                         await report(.success(notice))
-                    case nil: break
+                    case nil: ()
                     }
                 }
             }
         }
         switch watched {
         case .failure(let failure) where failure.reason != .cancelled: await report(.failure(failure))
-        case .success, .failure: break
+        case .success, .failure: ()
         }
     }
 
@@ -404,7 +430,7 @@ public actor SessionRegistry {
     private func attached(to instance: RunningApplication, cancelled: AutomationError, owner: UUID? = nil) async throws(AutomationError) -> ApplicationSession {
         let entry =
             switch held.map({ active in active[instance.process] }) {
-            case let entry??: entry
+            case (let entry?)?: entry
             case .some(nil): try start(instance)
             case nil: throw cancelled
             }
@@ -432,8 +458,12 @@ public actor SessionRegistry {
 
     private nonisolated func detach(_ process: ProcessInstance, owner: UUID?, matching session: ApplicationSession?) async {
         await withTaskCancellationShield {
-            _ = try? await admissions.perform(for: process, cancelled: CancellationError(), cancellation: .shield) { () async throws(CancellationError) in
-                await self.drop(process, owner: owner, matching: session)
+            switch await Result(catching: { () async throws(CancellationError) in
+                try await admissions.perform(for: process, cancelled: CancellationError(), cancellation: .shield) {
+                    await self.drop(process, owner: owner, matching: session)
+                }
+            }) {
+            case .success, .failure: ()
             }
         }
     }
@@ -442,7 +472,7 @@ public actor SessionRegistry {
         switch (held?[process]?.session, owner) {
         case (let active?, let owner?) where session == nil || active === session: held?[process]?.consumers.remove(owner)
         case (let active?, nil) where session == nil || active === session: held?[process]?.registered = false
-        default: break
+        default: ()
         }
         await relinquish(process, matching: session)
     }
@@ -462,7 +492,7 @@ public actor SessionRegistry {
             }
         return switch found {
         case let found? where matching().evaluate(with: found.application): found
-        case let found?: throw AutomationError(.outsideClaim)
+        case .some: throw AutomationError(.outsideClaim)
         case nil: throw AutomationError(.absent)
         }
     }
@@ -478,7 +508,12 @@ public actor SessionRegistry {
 
     private func standing(_ session: ApplicationSession) -> ApplicationSession? { held?[session.instance.process].flatMap { entry in entry.session === session ? session : nil } }
 
-    private func remove(_ session: ApplicationSession) { _ = standing(session).map { session in held?[session.instance.process] = nil } }
+    private func remove(_ session: ApplicationSession) {
+        switch standing(session) {
+        case let session?: held?[session.instance.process] = nil
+        case nil: ()
+        }
+    }
 
     private func sessions() -> some AsyncSequence<ApplicationSession, Never> & Sendable {
         chain(
@@ -575,8 +610,8 @@ public actor SessionRegistry {
         let changes = merge(
             chain((refusals.map(Change.refused) + [.recount]).async, recounts.map { _ in Change.recount }),
             merge(
-                relists.map { _ in AutomationError?.none }, notices(of: Self.structural, bufferingPolicy: .bufferingNewest(1)).map(\.error),
-                notices(of: Self.geometry, bufferingPolicy: .bufferingNewest(1)).debounce(for: policy.geometryDebounce).map(\.error)
+                relists.map { _ in AutomationError?.none }, notices(of: Self.structural, bufferingPolicy: .bufferingNewest(1)).map { notice in notice[case: \.failure] },
+                notices(of: Self.geometry, bufferingPolicy: .bufferingNewest(1)).debounce(for: policy.geometryDebounce).map { notice in notice[case: \.failure] }
             ).map { failure in failure.map(Change.refused) ?? .relist },
             updates(for: matching).compactMap { update -> Change? in
                 switch update.message {

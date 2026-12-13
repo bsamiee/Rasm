@@ -1,4 +1,3 @@
-internal import Encoding
 internal import Algorithms
 internal import AppKit
 internal import Applications
@@ -6,6 +5,7 @@ internal import Applications
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
+internal import Encoding
 internal import Foundation
 internal import OrderedCollections
 internal import Processes
@@ -127,7 +127,7 @@ extension ApplicationSession {
                 let node: AccessibilityElement? = shown.flatMap { shown in shown.answer == .success ? shown.element : nil }
                 let (reach, depth): (Reach, Int) =
                     switch (next.reach, node?.role) {
-                    case let (.menu, role?) where !menuRoles.contains(role): (.window, .max)
+                    case (.menu, let role?) where !menuRoles.contains(role): (.window, .max)
                     case (.menu, _), (.window, _), (.application, _): (next.reach, next.depth)
                     }
                 let capacity = max(0, policy.walkBudget - state.read.count - state.pending.count - 1)
@@ -136,33 +136,31 @@ extension ApplicationSession {
                         node.window.map(shared.contains) == true && element.isRemoteWebContent && reach == .window ? element.nativeSearch([.anyTypeSearchKey], limit: capacity, visibleOnly: true) : nil
                     }
                 }
-                let grown = Result { () throws(AutomationError) -> AccessibilityElement? in
-                    let expansion: (node: AccessibilityElement, children: [AccessibilityElement.ID], below: Reach)? =
-                        switch (element, node, reach) {
-                        case let (_, node?, .window) where next.parent != nil && node.role == .menu: nil
-                        case let (_, node?, .application): (node, [], .application)
-                        case let (_, node?, .window) where node.role == .menuBar || node.role == .menuBarItem: (node, node.elementChildren, .menu)
-                        case let (_, node?, .window) where remote?.answer == .success: (node, (remote?.elements ?? []).map { child in intern(child) }, .window)
-                        case let (_, node?, .window): (node, node.children(paging: page), .window)
-                        case let (_, node?, .menu) where depth > 0: (node, node.elementChildren, .menu)
-                        case let (_, node?, .menu): (node, [], .menu)
-                        case (_, nil, _): nil
-                        }
-                    _ = expansion.map { node, children, below in
-                        state.read.insert(node.id)
-                        _ = reach != .application ? state.expanded.updateValue(max(state.expanded[node.id] ?? -1, depth), forKey: node.id) : nil
-                        let climb = (node.values[.parent]?.elements ?? []).filter { parent in reach != .menu && node.role != .window && parent != top && !state.read.contains(parent) }.map { parent in
-                            (id: parent, parent: AccessibilityElement.ID?.none, reach: Reach.window, depth: 0)
-                        }
-                        state.pending.append(contentsOf: climb + children.reversed().map { child in (id: child, parent: Optional(next.id), reach: below, depth: depth - 1) })
+                let expansion: (node: AccessibilityElement, children: [AccessibilityElement.ID], below: Reach)? =
+                    switch (element, node, reach) {
+                    case (_, let node?, .window) where next.parent != nil && node.role == .menu: nil
+                    case (_, let node?, .application): (node, [], .application)
+                    case (_, let node?, .window) where node.role == .menuBar || node.role == .menuBarItem: (node, node.elementChildren, .menu)
+                    case (_, let node?, .window) where remote?.answer == .success: (node, (remote?.elements ?? []).map { child in intern(child) }, .window)
+                    case (_, let node?, .window): (node, node.children(paging: page), .window)
+                    case (_, let node?, .menu) where depth > 0: (node, node.elementChildren, .menu)
+                    case (_, let node?, .menu): (node, [], .menu)
+                    case (_, nil, _): nil
                     }
-                    return expansion?.node
+                switch expansion {
+                case (let node, let children, let below)?:
+                    state.read.insert(node.id)
+                    _ = reach != .application ? state.expanded.updateValue(max(state.expanded[node.id] ?? -1, depth), forKey: node.id) : nil
+                    let climb = (node.values[.parent]?.elements ?? []).filter { parent in reach != .menu && node.role != .window && parent != top && !state.read.contains(parent) }.map { parent in
+                        (id: parent, parent: AccessibilityElement.ID?.none, reach: Reach.window, depth: 0)
+                    }
+                    state.pending.append(contentsOf: climb + children.reversed().map { child in (id: child, parent: Optional(next.id), reach: below, depth: depth - 1) })
+                case nil: ()
                 }
-                return switch (element, shown?.answer, grown) {
+                return switch (element, shown?.answer, expansion?.node) {
                 case _ where !room, (_, .cannotComplete, _): .success((nil, ([next] + exchange(&state.pending, with: [])).map { entry in entry.parent ?? entry.id }))
-                case let (element?, .apiDisabled?, _): .failure(element.failure(.apiDisabled))
-                case let (_, _, .failure(failure)): .failure(failure)
-                case let (_, _, .success(node)): .success((node, remote?.answer == .success && remote?.elements.count == capacity ? [next.id] : []))
+                case (let element?, .apiDisabled?, _): .failure(element.failure(.apiDisabled))
+                case (_, _, let node): .success((node, remote?.answer == .success && remote?.elements.count == capacity ? [next.id] : []))
                 }
             }
         }
@@ -210,7 +208,7 @@ extension ApplicationSession {
 
     func merged(_ snapshot: AccessibilitySnapshot) throws(AutomationError) -> InterfaceTree {
         reconciliation.scrolled.subtract(snapshot.full)
-        let read = InterfaceTree(snapshot, sequence: sequence, ref: intern)
+        let read = InterfaceTree(snapshot, sequence: sequence, windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
         let changes: [InstanceEvent.Change] = read.containers.flatMap(\.controls).flatMap { (control: Control) -> [InstanceEvent.Change] in
             handleStore.controls[control.ref].map { (held: (control: Control, container: Int)) -> [InstanceEvent.Change] in
                 let stated: [(changed: Bool, change: InstanceEvent.Change?)] = [
@@ -241,8 +239,8 @@ extension ApplicationSession {
                 handleStore.element(field.ref).map { element in Result { () throws(AutomationError) -> Control? in try element.settable(.value) ? nil : field } }
             }
             return switch locked {
-            case let .success(field?)?: (container.ref, InstanceEvent.Answer(ref: field.ref, label: field.label?.text))
-            case let .failure(failure)? where !failure.reason.is(\.notOpen): throw failure
+            case .success(let field?)?: (container.ref, InstanceEvent.Answer(ref: field.ref, label: field.label?.text))
+            case .failure(let failure)? where !failure.reason.is(\.notOpen): throw failure
             case .success(nil), .failure, nil: nil
             }
         }
@@ -271,7 +269,10 @@ extension ApplicationSession {
         let front: Result<String?, AutomationError> =
             instance.isActive || refs.isEmpty
             ? .success(nil) : Result { () throws(AutomationError) -> String? in try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess).flatMap(ServerConnection.processDisplayName(of:)) }
-        _ = front.error.map { failure in send(.failure(failure)) }
+        switch front {
+        case .success: ()
+        case .failure(let failure): send(.failure(failure))
+        }
         containers.forEach { container in emit(.closed(container: container.ref, kind: container.kind, title: container.title, front: front[case: \.success].flatMap(\.self))) }
         open.removeAll { ref, _ in refs.contains(ref) }
         refs.forEach { ref in
@@ -338,7 +339,7 @@ extension ApplicationSession {
             let pointer: InterfaceTree.Pointer? =
                 switch (cursor?.shape, cursor?.draggingFrame ?? read.windows.first(where: { row in row.layer == DesktopCursor.draggingWindowLevel && row.onScreen })?.frame) {
                 case (nil, nil): nil
-                case let (shape, dragging): InterfaceTree.Pointer(cursor: shape, draggingFrame: dragging)
+                case (let shape, let dragging): InterfaceTree.Pointer(cursor: shape, draggingFrame: dragging)
                 }
             return InterfaceTree(
                 sequence: tree.sequence,
@@ -346,7 +347,7 @@ extension ApplicationSession {
                     + open.values.filter { container in container.kind != .menu && root(of: container.locator).map(kept.contains) == true }, located: tree.located, drawn: tree.drawn, pointer: pointer)
         case .container(let ref):
             return switch open[ref].flatMap({ container in root(of: container.locator).map { root in (within: container.locator, root: root) } }) {
-            case let (within, root)?: try merged(snapshot(of: application(), full: [root])).filter { container in container.locator.steps.starts(with: within.steps) }
+            case (let within, let root)?: try merged(snapshot(of: application(), full: [root])).filter { container in container.locator.steps.starts(with: within.steps) }
             case nil: throw stale(ref)
             }
         case .menu(let ref): return try level(of: ref)
@@ -355,7 +356,7 @@ extension ApplicationSession {
             let window: Range<Int> =
                 switch (from, count, end.overflow) {
                 case (0..., 0..., false): from..<end.partialValue
-                case (_, _, _): throw .init(.invalidStep(field: .range, rules: ["row offset and count must describe a nonnegative range within Int"]))
+                case (_, _, _): throw .init(.invalidStep(field: .range, rules: [.invalidRowRange]))
                 }
             let (collection, element, control, container, root) = try held(ref)
             let positions: [(bar: AXUIElement, before: Double)] = try Array(
@@ -365,7 +366,7 @@ extension ApplicationSession {
             ).map { bar throws(AutomationError) in try bar.value(.value)?.number.map { before in (bar: bar, before: before) } }.compactMap(\.self)
             let source: (rows: [AXUIElement], members: Range<Int>?) = try control.role == .outline ? (element.elements(.children), window) : (element.elements(.rows, in: window), nil)
             let read = try snapshot(of: application(), full: [root], page: AccessibilitySnapshot.Page(collection: collection, rows: source.rows.map { row in intern(row) }))
-            let tree = InterfaceTree(read, sequence: sequence, ref: intern)
+            let tree = InterfaceTree(read, sequence: sequence, windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
             locate(tree)
             positions.compactMap { bar, before -> AutomationError? in
                 switch Result(catching: { () throws(AutomationError) -> Double? in try bar.value(.value)?.number == before ? before : bar.scroll(to: before) }) {
@@ -383,7 +384,7 @@ extension ApplicationSession {
             let (id, element, _, container, root) = try held(ref)
             let tree = try InterfaceTree(
                 snapshot(of: application(), full: [root], reaching: id, runs: [id: element.runs(of: readAvailable(element) ?? AccessibilityElement(id: id), interning: intern)]), sequence: sequence,
-                ref: intern)
+                windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
             locate(tree)
             return tree.filter { shown in shown.ref == container }
         case .menus:
@@ -395,7 +396,7 @@ extension ApplicationSession {
     private func held(_ ref: Int) throws(AutomationError) -> (id: AccessibilityElement.ID, element: AXUIElement, control: Control, container: Int, root: AccessibilityElement.ID) {
         let held: (control: Control, container: Int)? = handleStore.controls[ref]
         return switch (handleStore.located[ref], handleStore.element(ref), held, held.flatMap { held in root(of: held.control.locator) }) {
-        case let (id?, element?, held?, root?): (id, element, held.control, held.container, root)
+        case (let id?, let element?, let held?, let root?): (id, element, held.control, held.container, root)
         case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): throw stale(ref)
         }
     }

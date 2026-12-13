@@ -7,10 +7,10 @@ internal import CasePathsCore
 internal import Concurrency
 internal import ConcurrencyExtras
 internal import CoreServices.AE
-internal import Hosting
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import Hosting
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization
@@ -70,7 +70,7 @@ extension ApplicationSession {
             group.addTask { await windows { notice in await self.note(notice) } }
             group.addTask { await self.windowUpdates.stream.forEach { _ in await self.refresh() } }
             await (Task.isCancelled ? nil : started)?()
-            await instance.lifetime(clock: SuspendingClock()).forEach { next in
+            await instance.lifetime(clock: SuspendingClock(), reportBackoff: policy.crashReportBackoff).forEach { next in
                 group.cancelAll()
                 await self.publish(next)
             }
@@ -105,7 +105,10 @@ extension ApplicationSession {
             }
         switch retired {
         case let table?:
-            _ = Result { () throws(AutomationError) in try AutomationError.foundation { try table.ifPresent { try FileManager.default.removeItem(at: table) } } }.error.map { error in send(.failure(error)) }
+            switch Result(catching: { () throws(AutomationError) in try AutomationError.foundation { try table.ifPresent { try FileManager.default.removeItem(at: table) } } }) {
+            case .success: ()
+            case .failure(let error): send(.failure(error))
+            }
         case nil: relinquish()
         }
         observer?[case: \.success]?.invalidate()
@@ -127,20 +130,27 @@ extension ApplicationSession {
         switch (closed || instance.process.hasExited, Task.isCancelled) {
         case (_, true): throw .init(.cancelled)
         case (true, false): throw .init(.system(.noSuchProcess))
-        case (false, false): break
+        case (false, false): ()
         }
     }
 
     private nonisolated func noticed(_ element: AXUIElement, _ name: NSAccessibility.Notification, _ fields: [NSAccessibility.NotificationUserInfoKey: Any]) {
         switch Processed.decoders[name] {
-        case let decode?: _ = decode(fields, getpid()).map(processing.yield)
+        case let decode?:
+            switch decode(fields, getpid()) {
+            case let processed?: processing.yield(processed)
+            case nil: ()
+            }
         case nil:
             let named = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements].flatMap { key in (fields[key] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
             let cleared: Set<NSAccessibility.Notification> = menuVisibilityNotifications.contains(name) ? menuVisibilityNotifications : []
             let changed: [(NoticeElement, Set<NSAccessibility.Notification>)] = (named.isEmpty ? [element] : named).map { changed in (NoticeElement(retaining: changed), [name]) }
             let announcement: String? = name == .announcementRequested ? (fields[.announcement] as? NSAttributedString)?.string ?? (fields[.announcement] as? String) : nil
             pendingNotifications.withLock { pending in pending.merge(changed) { held, arrived in held.subtracting(cleared).union(arrived) } }
-            _ = announcement.map { text in announced.withLock { held in held.append((text, (fields[.priority] as? Int).flatMap(InstanceEvent.Change.Priority.level))) } }
+            switch announcement {
+            case let text?: announced.withLock { held in held.append((text, (fields[.priority] as? Int).flatMap(InstanceEvent.Change.Priority.level))) }
+            case nil: ()
+            }
             notified[name]?.yield(())
             updates.continuation.yield()
         }
@@ -170,7 +180,7 @@ extension ApplicationSession {
         switch (next, steps) {
         case (.active, _): updates.continuation.yield()
         case (.passive, 0): relinquish()
-        case (.passive, _): break
+        case (.passive, _): ()
         }
         register()
     }
@@ -181,7 +191,7 @@ extension ApplicationSession {
         case (false, true):
             rejected = rejected.filter { _, answer in answer == .cannotComplete }
             supported = nil
-        case (_, _): break
+        case (_, _): ()
         }
         registrationReady = ready
         let session = observer?[case: \.success]
@@ -205,7 +215,7 @@ extension ApplicationSession {
         let adding = wanted.subtracting(answered).subtracting(unsupported)
         let removing = answered.union(pending).subtracting(wanted)
         switch session {
-        case nil: break
+        case nil: ()
         case let observer?:
             let added = sessionNotifications.filter(adding.contains)
             let removed = sessionNotifications.filter { name in removing.contains(name) && (steps == 0 || name == .mainThreadIdle) }
@@ -222,7 +232,7 @@ extension ApplicationSession {
             answered.subtract(removed)
             removals.forEach { notification, answer in rejected[notification] = answer == .cannotComplete ? answer : nil }
             let routine: Set<AXError> = [.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered]
-            (additions + removals).filter { _, answer in !routine.contains(answer) }.forEach { notification, answer in
+            (additions + removals).filter { _, answer in !routine.contains(answer) }.forEach { _, answer in
                 send(.failure(AutomationError(answer, process: instance.process)))
             }
         }
@@ -232,7 +242,7 @@ extension ApplicationSession {
 
     private func refresh() {
         let process = instance.process.pid
-        _ = Result { () throws(AutomationError) in
+        switch Result(catching: { () throws(AutomationError) in
             let listed = try InstanceState.Window.listed(in: connection, responsibleFor: process)
             let ordered = exchange(&reconciliation.reordered, with: false)
             let blocking = state.running?.status.is(\.unresponsive) == true
@@ -246,7 +256,7 @@ extension ApplicationSession {
                     switch (before[number], after[number]) {
                     case (nil, _?): [.created]
                     case (_?, nil): [.destroyed]
-                    case let (held?, read?):
+                    case (let held?, let read?):
                         ([
                             (held.onScreen != read.onScreen && (read.spaces.isEmpty || held.hidden != read.hidden), read.onScreen ? .shown : .hidden), (held.layer != read.layer, .levelChanged),
                             (held.frame.origin != read.frame.origin, .moved), (held.frame.size != read.frame.size, .resized),
@@ -266,7 +276,10 @@ extension ApplicationSession {
             }
             destroyed.forEach(forgetArrangement(of:))
             shut(open.values.filter { container in container.window.map { number in destroyed.contains(number) || (container.kind == .menu && hidden.contains(number)) } ?? false })
-            _ = state.running.map { held in publish(.running(activity(held.status, usage: held.usage))) }
+            switch state.running {
+            case let held?: publish(.running(activity(held.status, usage: held.usage)))
+            case nil: ()
+            }
             reconciliation.stepWindows.formUnion(steps > 0 ? appeared : [])
             let covering: Set<CGWindowID> =
                 switch mode {
@@ -279,8 +292,14 @@ extension ApplicationSession {
                 }
             let raised = !covering.isSubset(of: reconciliation.lowered) && covering.isDisjoint(with: reconciliation.stepWindows) ? covering : nil
             reconciliation.lowered = raised ?? reconciliation.lowered.intersection(covering)
-            _ = raised.map { _ in instance.application.unhide() }
-        }.error.map { failure in send(.failure(failure)) }
+            switch raised {
+            case .some: _ = instance.application.unhide()
+            case nil: ()
+            }
+        }) {
+        case .success: ()
+        case .failure(let failure): send(.failure(failure))
+        }
     }
 
     func windows(blocking: Bool) -> [InstanceState.Window] {
@@ -307,17 +326,26 @@ extension ApplicationSession {
                     (now.active != activation.active, .frontmost(active: now.active)), (now.hidden != activation.hidden, .hidden(hidden: now.hidden))
                 ]
                 chain(announcements, toggled.filter(\.changed).map(\.change)).forEach(emit)
-                _ = (revealing && now.hidden ? instance : nil)?.application.unhide()
+                switch revealing && now.hidden ? instance : nil {
+                case let app?: _ = app.application.unhide()
+                case nil: ()
+                }
                 revealing = revealing && !now.hidden && !now.active
                 activation = now
-                _ = marked.values.first { names in names.contains(.titleChanged) }.map { _ in windowUpdates.continuation.yield() }
+                switch marked.values.first(where: { names in names.contains(.titleChanged) }) {
+                case .some: windowUpdates.continuation.yield()
+                case nil: ()
+                }
                 let thread = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try MainThread(of: instance.process) }
                 let pending = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try serial?.pendingEventAge() }
                 let asked = [reconciliation.unanswered, sampling?.began].compactMap(\.self).min().map { began in began.duration(to: .now) }
                 let held = [.stopped, .traced].contains(thread.state) || pending != nil
                 reconciliation.deferredNotifications =
                     switch Result(catching: { () throws(AutomationError) -> [AXUIElement: Set<NSAccessibility.Notification>] in
-                        _ = try (held || (instance.activationPolicy == .prohibited && marked.isEmpty) ? nil : marked).map(reconcile)
+                        switch held || (instance.activationPolicy == .prohibited && marked.isEmpty) ? nil : marked {
+                        case let active?: try reconcile(active)
+                        case nil: ()
+                        }
                         let trial: Result<Assistance, AutomationError>? = try
                             (assistance == .undecided && !held && (mode == .active || steps > 0) ? applicationElement.settable(.manualAccessibility) : nil).map { accepts in
                                 accepts ? manuallyAccessible(true) : .success(.unmanaged)
@@ -329,7 +357,10 @@ extension ApplicationSession {
                             case .failure: .unmanaged
                             case nil: assistance
                             }
-                        _ = trial?[case: \.failure].map { refused in send(.failure(refused)) }
+                        switch trial {
+                        case .failure(let refused)?: send(.failure(refused))
+                        case .success?, nil: ()
+                        }
                         return held ? marked : [:]
                     }) {
                     case .success(let deferred): deferred
@@ -351,7 +382,10 @@ extension ApplicationSession {
             case (_, .failure(let failure)) where failure.reason == .system(.noSuchProcess): nil
             case (_, .failure(let failure)): .failed(failure: failure)
             }
-        _ = next.map(publish)
+        switch next {
+        case let next?: publish(next)
+        case nil: ()
+        }
         return state
     }
 
@@ -364,14 +398,20 @@ extension ApplicationSession {
             case (_, .exited(let ended)): .exited(termination: ended)
             case (_, .failed): nil
             }
-        _ = change.map(emit)
+        switch change {
+        case let change?: emit(change)
+        case nil: ()
+        }
         sampling =
             mode == .active && sampling == nil && next.running?.status.is(\.unresponsive) == true && state.running?.status.is(\.unresponsive) != true
             ? (
                 began: ContinuousClock.now,
                 task: Task {
                     let report = await Result { () async throws(HostingError) -> URL in try await ProcessSampler.sample(instance.process, for: policy.messagingTimeout) }
-                    _ = state.running?.status[case: \.unresponsive].map { _ in emit(report.map(InstanceEvent.Change.sampled(report:))) }
+                    switch state.running?.status[case: \.unresponsive] {
+                    case .some: emit(report.map(InstanceEvent.Change.sampled(report:)))
+                    case nil: ()
+                    }
                     sampling = nil
                     updates.continuation.yield()
                 }
@@ -398,7 +438,10 @@ extension ApplicationSession {
             released.flatMapError { failure in failure.reason == .system(.noSuchProcess) ? .success(.undecided) : .failure(failure) }
         }
         assistance = released?[case: \.success] ?? assistance
-        _ = released?[case: \.failure].map { failure in send(.failure(failure)) }
+        switch released {
+        case .failure(let failure)?: send(.failure(failure))
+        case .success?, nil: ()
+        }
     }
 
     func shifted() -> Bool {
@@ -412,7 +455,10 @@ extension ApplicationSession {
     // --- [QUIT]
 
     public enum QuitMode: String, Decodable, Sendable {
-        case asking, saving, discarding, forcing
+        case asking
+        case saving
+        case discarding
+        case forcing
 
         var saveOptions: (quitting: OSType, closing: OSType?)? {
             switch self {
@@ -444,7 +490,8 @@ extension ApplicationSession {
         let quitting: OSType? = accepts(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication)) ? options?.quitting : nil
         let closing: OSType? = quitting == nil && accepts(AEEventClass(kAECoreSuite), AEEventID(kAEClose)) ? options?.closing : nil
         let pid = instance.process.pid
-        let hold = try await foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }) { () async throws(AutomationError) -> InstanceState in
+        let excluding: @Sendable (NSRunningApplication) -> Bool = { application in application.processIdentifier == pid }
+        let hold = try await foregroundGrant.holding(excluding: excluding) { () async throws(AutomationError) -> InstanceState in
             let stream = messages()
             let declines = live.stream()
             quitSent = true
@@ -476,13 +523,15 @@ extension ApplicationSession {
                             do throws(ApplicationError) { return .success(try await NSAppleEventDescriptor.send(event, reading: { _ in })) } catch { return .failure(error) }
                         }
                         let kill = { (signal: Int32) -> AutomationError? in
-                            Result { () throws(ProcessError) in try instance.process.signal(signal) }.error.flatMap { error in
-                                error.reason[case: \.system] == .noSuchProcess ? nil : AutomationError(.process(error))
+                            switch Result(catching: { () throws(ProcessError) in try instance.process.signal(signal) }) {
+                            case .success: nil
+                            case .failure(let error) where error.reason[case: \.system] == .noSuchProcess: nil
+                            case .failure(let error): AutomationError(.process(error))
                             }
                         }
                         let closed: Result<Void, ApplicationError> =
                             switch (closing, AppleEventValue.Ordinal.every.specifier(DescType(cDocument))) {
-                            case let (saving?, every?):
+                            case (let saving?, let every?):
                                 await deliver(
                                     AEEventClass(kAECoreSuite), AEEventID(kAEClose), [(AEKeyword(keyDirectObject), every), (AEKeyword(keyAESaveOptions), NSAppleEventDescriptor(enumCode: saving))])
                             case (nil, _), (_, nil): .success(())

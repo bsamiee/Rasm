@@ -6,6 +6,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreServices.AE
+internal import Desktop
 internal import Encoding
 internal import Files
 internal import Foundation
@@ -13,7 +14,6 @@ internal import OrderedCollections
 internal import Processes
 internal import Synchronization
 internal import System
-internal import Desktop
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -67,7 +67,7 @@ extension ApplicationSession {
         _ wanted: (@Sendable (Processed) -> Bool)?, in reports: AsyncStream<Processed>?, clock: some Clock<Duration>, within limit: Duration, expiring expired: AutomationError.Reason?
     ) async throws(AutomationError) -> Bool {
         switch (wanted, reports) {
-        case let (wanted?, reports?):
+        case (let wanted?, let reports?):
             switch (await Task.withTimeout(limit, clock: clock, { () async -> Processed? in await reports.first(where: wanted) }), expired) {
             case (.some(.some), _): true
             case (.some(nil), _): throw AutomationError(Task.isCancelled ? .cancelled : .system(.noSuchProcess))
@@ -151,11 +151,14 @@ extension ApplicationSession {
 
     func intern(_ locator: Locator) -> Int {
         let (ref, refused) = handleStore.intern(locator)
-        _ = refused.map { failure in send(.failure(failure)) }
+        switch refused {
+        case let failure?: send(.failure(failure))
+        case nil: ()
+        }
         return ref
     }
 
-    package func intern(_ locators: [Locator]) -> [Int] { locators.map { locator in intern(locator.stored) } }
+    func intern(_ locators: [Locator]) -> [Int] { locators.map { locator in intern(locator.stored) } }
 
     var pasteboardReference: Int? { handleStore.locators.firstIndex(of: Pasteboard.locator(of: .general).stored) }
 
@@ -183,7 +186,10 @@ extension ApplicationSession {
             handleStore.table.count > policy.handleLimit
             ? Set(handleStore.located.values).union(handleStore.liveHandleIDs).union(
                 ([applicationElement] + reconciliation.notifiedWindows.values).compactMap { element in handleStore.table[element] }) : nil
-        live.map { live in handleStore.table.compactMap { element, id in live.contains(id) ? nil : element } }?.forEach { element in handleStore.forget(element) }
+        switch live {
+        case let live?: handleStore.table.compactMap { element, id in live.contains(id) ? nil : element }.forEach { element in handleStore.forget(element) }
+        case nil: ()
+        }
     }
 
     // --- [RECONCILIATION]
@@ -244,27 +250,36 @@ extension ApplicationSession {
             }.compactMap(\.self))
         let selecting: Bool = marked.values.contains { names in !names.isDisjoint(with: windowSelectionNotifications) }
         let rereading: Bool = reconciliation.windowsChanged || marked.isEmpty || selecting || !rewalked.isEmpty || marked.values.contains { names in names.contains(.focusedUIElementChanged) }
-        _ = try (rereading ? application() : nil).map { app throws(AutomationError) in
+        switch try rereading ? application() : nil {
+        case let app?:
             let focus: AccessibilityElement.ID? = app.values[.focusedUIElement]?.element.flatMap { element in element == focused ? nil : element }
             reconciliation.windowsChanged = false
             focused = focus ?? focused
-            _ = focus.flatMap { element in handleStore.owners[element] }.flatMap { control in
+            switch focus.flatMap({ element in handleStore.owners[element] }).flatMap({ control in
                 handleStore.controls[control].map { held in InstanceEvent.Change.focused(control: control, kind: held.control.kind) }
-            }.map(emit)
+            }) {
+            case let change?: emit(change)
+            case nil: ()
+            }
             let windows: Set<AccessibilityElement.ID> = Set(app.values[.windows]?.elements ?? [])
             let known: Set<AccessibilityElement.ID> = Set(
                 open.values.filter { container in container.parent == nil && container.kind != .menu }.compactMap { container in handleStore.located[container.ref] })
             let selected: [AccessibilityElement.ID] =
                 selecting ? [NSAccessibility.Attribute.mainWindow, .focusedWindow].compactMap { attribute in app.values[attribute]?.element }.filter(windows.contains) : []
             let full: Set<AccessibilityElement.ID> = touched.union(windows.subtracting(known)).union(selected)
-            _ = try (windows != known || !full.isEmpty ? snapshot(of: app, full: full.union(app.menuBars)) : nil).map(merged)
+            switch try windows != known || !full.isEmpty ? snapshot(of: app, full: full.union(app.menuBars)) : nil {
+            case let read?: _ = try merged(read)
+            case nil: ()
+            }
+        case nil: ()
         }
         noticed([.uiElementDestroyed]).forEach { element in handleStore.forget(element) }
     }
 
     func invalidate(window number: CGWindowID?) {
-        _ = number.flatMap { number in open.values.first { container in container.window == number } }.flatMap { container in handleStore.located[container.ref] }.map { element in
-            reconciliation.scrolled.insert(element)
+        switch number.flatMap({ number in open.values.first { container in container.window == number } }).flatMap({ container in handleStore.located[container.ref] }) {
+        case let element?: reconciliation.scrolled.insert(element)
+        case nil: ()
         }
     }
 
@@ -303,7 +318,7 @@ extension ApplicationSession {
     func press(_ element: AXUIElement, action: NSAccessibility.Action) async throws(AutomationError) -> AXError {
         let worker = try worker(for: element)
         let result = await worker.access(element) { target in target.performAction(action) }
-        return try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try result.value(for: instance.process.pid) }
+        return try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try result.get() }
     }
 
     func step<Value: Sendable>(_ body: @concurrent @Sendable () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
@@ -314,7 +329,10 @@ extension ApplicationSession {
         updates.continuation.yield()
         defer {
             steps -= 1
-            _ = (closed ? nil : mode).map(watch)
+            switch closed ? nil : mode {
+            case let active?: watch(active)
+            case nil: ()
+            }
             stepped.yield(())
         }
         let result = await Self.$stepping.withValue(true) { await Result(catching: body) }
