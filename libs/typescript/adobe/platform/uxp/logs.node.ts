@@ -24,13 +24,10 @@ const findUxpLogs = Effect.fnUntraced(function* ({ name, version }: { readonly n
         const entryWords = words(entry);
         return entryWords.size > 0 && entryWords.isSubsetOf(targetWords);
     });
-    if (!Array.isReadonlyArrayNonEmpty(matches)) {
-        return Array.empty<{ readonly url: URL; readonly glob: string }>();
-    }
-    const hostFolder = join(root, Array.max(matches, Order.mapInput(Order.Number, String.length)));
-    const versionFolder = Option.map(version, (release) => join(hostFolder, release.split('.', 2).join('.'))).pipe(Option.filter((candidate) => candidate !== hostFolder));
-    const folder = Option.getOrElse(yield* versionFolder.pipe(Option.toArray, Effect.findFirst(files.exists)), () => hostFolder);
-    return [{ url: pathToFileURL(folder), glob: 'UXPLogs_*.log' }];
+    const nested = Option.match(version, { onNone: () => [''], onSome: (release) => [release.split('.', 2).join('.'), ''] });
+    const candidates = Array.match(matches, { onEmpty: Array.empty<string>, onNonEmpty: (found) => Array.map(nested, (folder) => join(root, Array.max(found, Order.mapInput(Order.Number, String.length)), folder)) });
+    const folder = yield* Effect.findFirst(candidates, files.exists);
+    return Option.match(folder, { onNone: Array.empty, onSome: (found) => [{ url: pathToFileURL(found), glob: 'UXPLogs_*.log' }] });
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

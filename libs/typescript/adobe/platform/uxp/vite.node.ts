@@ -97,12 +97,9 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'
                             );
                             const icons: readonly { readonly at: JSONPath; readonly species: keyof typeof UxpManifest.iconSizes; readonly stem: string; readonly drawing: string }[] = [
                                 { at: ['icons'], species: 'pluginList', stem: 'plugin', drawing: path.resolve(root, mark) },
-                                ...Array.filterMap(entrypoints, (entrypoint, index) => {
-                                    if (!UxpManifest.fields.entrypoints.value.guards.panel(entrypoint)) {
-                                        return Result.failVoid;
-                                    }
-                                    return Result.succeed({ at: ['entrypoints', index, 'icons'], species: 'toolbar' as const, stem: entrypoint.id, drawing: path.join(root, 'icons', `${entrypoint.id}.svg`) });
-                                }),
+                                ...Array.filterMap(entrypoints, (entrypoint, index) =>
+                                    UxpManifest.fields.entrypoints.value.guards.panel(entrypoint) ? Result.succeed({ at: ['entrypoints', index, 'icons'], species: 'toolbar' as const, stem: entrypoint.id, drawing: path.join(root, 'icons', `${entrypoint.id}.svg`) }) : Result.failVoid,
+                                ),
                             ];
                             icons.forEach(({ drawing }) => {
                                 this.addWatchFile(drawing);
@@ -124,9 +121,7 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'
                                     ),
                                 { concurrency: 'unbounded' },
                             );
-                            if (Array.isArrayNonEmpty(flagged)) {
-                                return yield* new Cause.UnknownError(flagged, flagged.map(({ drawing, species, findings }) => `${drawing} breaks the ${species} grid: ${Formatter.format(findings)}`).join('\n'));
-                            }
+                            yield* Array.isArrayNonEmpty(flagged) ? new Cause.UnknownError(flagged, flagged.map(({ drawing, species, findings }) => `${drawing} breaks the ${species} grid: ${Formatter.format(findings)}`).join('\n')) : Effect.void;
                             const files = yield* Effect.forEach(
                                 drawn,
                                 ({ species, stem, icon }) =>
