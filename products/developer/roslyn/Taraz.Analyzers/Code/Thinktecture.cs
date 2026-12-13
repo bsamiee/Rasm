@@ -159,7 +159,7 @@ public sealed class OneSidedBoundAnalyzer() : RuleAnalyzer(Descriptors.s_oneSide
         bool Finite(IMethodSymbol method)
             => Among(method, finiteness) || method.ContainingType.AllInterfaces.SelectMany(static face => face.GetMembers()).Any(member => Among(member, finiteness) && Implements(method, member));
         return !finiteness.IsEmpty && WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName("System.Numerics.IFloatingPointIeee754`1") is { } floating
-            ? [new Rule.Blocks(block =>
+            ? [new BlockRule(block =>
                 block.OwningSymbol is IMethodSymbol { Name: Generated.Hook, IsStatic: true, ContainingType: { } owner } hook && generated.ValueObject(owner) is not null
                 && block.OperationBlocks.SelectMany(static root => root.DescendantsAndSelf()).ToImmutableArray() is var operations
                     ? hook.Parameters

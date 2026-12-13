@@ -27,7 +27,7 @@ public sealed class MemberPathMappingAnalyzer() : RuleAnalyzer(Descriptors.s_mem
                 _ => false,
             };
         return mappers.Present
-            ? [new Rule.Blocks(block =>
+            ? [new BlockRule(block =>
                 block.OwningSymbol is IMethodSymbol { IsPartialDefinition: false, PartialDefinitionPart: null, Parameters: [var source] } method
                 && mappers.Mapping(method, block.Options.AnalyzerConfigOptionsProvider.GlobalOptions).ReplacesMember
                 && block.OperationBlocks.Select(static held => held is IMethodBodyOperation body ? body.BlockBody ?? body.ExpressionBody : held as IBlockOperation).OfType<IBlockOperation>().FirstOrDefault() is { } body
@@ -70,7 +70,7 @@ public sealed class WrappedMappingResultAnalyzer() : RuleAnalyzer(Descriptors.s_
             };
         return mappers.Present && package.Kind is not null
             ? [
-                new Rule.Symbols([SymbolKind.Method], (symbol, analysis) =>
+                new SymbolRule([SymbolKind.Method], (symbol, analysis) =>
                     symbol is IMethodSymbol method && mappers.Mapping(method, analysis.Options.AnalyzerConfigOptionsProvider.GlobalOptions).Discovered
                         ? new[] { (Type: method.ReturnType, Allowed: !method.IsPartialDefinition && Optional(method.ReturnType)) }
                             .Concat(method.Parameters.Select(parameter => (Type: parameter.Type, Allowed: Optional(parameter.Type))))

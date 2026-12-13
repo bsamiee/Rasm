@@ -106,7 +106,7 @@ public sealed class CapturedWriteAnalyzer() : RuleAnalyzer(Descriptors.s_capture
                 select named.Key).OfType<ISymbol>().Select(static symbol => Diagnostic.Create(Descriptors.s_capturedWrite, symbol.Locations[0], symbol.Name));
         }
 
-        return [new Rule.Blocks(block =>
+        return [new BlockRule(block =>
             block.OperationBlocks is [{ SemanticModel: { } model }, ..] blocks && blocks.SelectMany(static root => root.DescendantsAndSelf()) is var operations
             && operations.Any(static operation => operation is IAnonymousFunctionOperation or ILocalFunctionOperation)
                 ? Captured(operations, model, block.CancellationToken)
@@ -152,7 +152,7 @@ public sealed class MutableStateAnalyzer() : RuleAnalyzer(Descriptors.s_mutableS
                     (record.Name, "instance", Built),
                 _ => null,
             };
-        return [new Rule.Symbols([SymbolKind.Property, SymbolKind.Field, SymbolKind.Event, SymbolKind.NamedType], (symbol, _) =>
+        return [new SymbolRule([SymbolKind.Property, SymbolKind.Field, SymbolKind.Event, SymbolKind.NamedType], (symbol, _) =>
             Sourced(symbol) && Changed(symbol) is { } changed
                 ? [Diagnostic.Create(Descriptors.s_mutableState, symbol.Locations.FirstOrDefault(), changed.Holder, changed.Scope, changed.Remedy)]
                 : [])];

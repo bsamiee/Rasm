@@ -52,14 +52,14 @@ public sealed class SuppressionAnalyzer() : RuleAnalyzer(Descriptors.s_suppressi
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         ImmutableArray<INamedTypeSymbol> attributes = [.. s_attributes.Select(WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
         return [
-            new Rule.Trees(static (tree, analysis) =>
+            new TreeRule(static (tree, analysis) =>
                 tree.GetRoot(analysis.CancellationToken).DescendantNodes(descendIntoTrivia: true).OfType<PragmaWarningDirectiveTriviaSyntax>()
                     .Where(static pragma => pragma.DisableOrRestoreKeyword.IsKind(SyntaxKind.DisableKeyword))
                     .Select(static pragma => Diagnostic.Create(Descriptors.s_suppression, pragma.GetLocation(), "#pragma warning disable", pragma.ErrorCodes switch {
                         [] => "every warning",
                         var codes => string.Join(", ", codes.Select(static code => $"`{code.WithoutTrivia().ToFullString()}`")),
                     }))),
-            new Rule.Nodes([SyntaxKind.Attribute], (node, analysis) =>
+            new SyntaxRule([SyntaxKind.Attribute], (node, analysis) =>
                 node is AttributeSyntax attribute && Among(analysis.SemanticModel.GetSymbolInfo(attribute, analysis.CancellationToken).Symbol?.ContainingType, attributes)
                     ? [Diagnostic.Create(Descriptors.s_suppression, attribute.GetLocation(), attribute.Name,
                         analysis.SemanticModel.GetOperation(attribute, analysis.CancellationToken) is IAttributeOperation { Operation: IObjectCreationOperation { Arguments: var arguments } }

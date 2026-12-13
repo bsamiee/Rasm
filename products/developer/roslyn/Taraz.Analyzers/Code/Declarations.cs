@@ -458,7 +458,7 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleRe
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ValueFactoryOverloadAnalyzer() : RuleAnalyzer(Descriptors.s_valueFactoryOverload) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation)
-        => [new Rule.Symbols([SymbolKind.NamedType], static (symbol, _) =>
+        => [new SymbolRule([SymbolKind.NamedType], static (symbol, _) =>
             symbol is INamedTypeSymbol owner
                 ? from named in owner.GetMembers().OfType<IMethodSymbol>()
                       .Where(static method => !method.TypeParameters.IsEmpty && !method.IsImplicitlyDeclared && !method.IsOverride && method.ExplicitInterfaceImplementations.IsEmpty)
@@ -538,7 +538,7 @@ public sealed class FuncEquivalentDelegateAnalyzer() : RuleAnalyzer(Descriptors.
             => type is not (IPointerTypeSymbol or IFunctionPointerTypeSymbol or IErrorTypeSymbol)
             && type.SpecialType is not (SpecialType.System_TypedReference or SpecialType.System_ArgIterator or SpecialType.System_RuntimeArgumentHandle)
             && (slot.AllowsRefLikeType || (!type.IsRefLikeType && type is not ITypeParameterSymbol { AllowsRefLikeType: true }));
-        return [new Rule.Symbols([SymbolKind.NamedType], (symbol, _) =>
+        return [new SymbolRule([SymbolKind.NamedType], (symbol, _) =>
             symbol is INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke } type && Sourced(type) && type.GetAttributes().IsEmpty
             && type.TypeParameters.All(static parameter => !parameter.HasReferenceTypeConstraint && !parameter.HasValueTypeConstraint
                 && !parameter.HasUnmanagedTypeConstraint && !parameter.HasNotNullConstraint && !parameter.HasConstructorConstraint && parameter.ConstraintTypes.IsEmpty)

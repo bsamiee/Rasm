@@ -53,7 +53,7 @@ public sealed class ResultLiftAnalyzer() : RuleAnalyzer(Descriptors.s_resultLift
                 && Scope(operation.Syntax) is { } scope
                 ? new Lift(operation, target, conversion, value, scope)
                 : null;
-        return targets.IsEmpty ? [] : [new Rule.Blocks(block =>
+        return targets.IsEmpty ? [] : [new BlockRule(block =>
                 from scope in block.OperationBlocks.SelectMany(static root => root.DescendantsAndSelf())
                     .Where(static operation => operation.Kind is OperationKind.Invocation or OperationKind.ObjectCreation or OperationKind.Conversion)
                     .Select(Candidate).OfType<Lift>()
@@ -590,7 +590,7 @@ public sealed class FinInEffectAnalyzer() : RuleAnalyzer(Descriptors.s_finInEffe
         bool Result(ITypeSymbol type) => type is INamedTypeSymbol named && (Among(named, results) || (Same(named, package.Either) && Same(named.TypeArguments[0], package.Error)));
         bool Doubled(ITypeSymbol? type) => package.Effect(type) && type is INamedTypeSymbol { TypeArguments: [.., var value] } && Result(value);
         return results.IsEmpty ? [] : [
-            new Rule.Symbols([SymbolKind.Method, SymbolKind.Property, SymbolKind.Field, SymbolKind.Parameter], (symbol, _) =>
+            new SymbolRule([SymbolKind.Method, SymbolKind.Property, SymbolKind.Field, SymbolKind.Parameter], (symbol, _) =>
                 (symbol switch {
                     IMethodSymbol { MethodKind: MethodKind.Ordinary, IsOverride: false } method => [(method.ReturnType, method.Locations.FirstOrDefault())],
                     IPropertySymbol { IsOverride: false } property => [(property.Type, property.Locations.FirstOrDefault())],
@@ -688,7 +688,7 @@ public sealed class PreludeShadowAnalyzer() : RuleAnalyzer(Descriptors.s_prelude
             .. (prelude?.GetMembers() ?? []).Where(static member => member is IFieldSymbol { IsStatic: true, DeclaredAccessibility: Accessibility.Public } or IPropertySymbol { IsStatic: true, DeclaredAccessibility: Accessibility.Public }).Select(static member => member.Name),
             .. Members(prelude, "identity").Select(static member => member.Name),
         ];
-        return prelude is null ? [] : [new Rule.Nodes([
+        return prelude is null ? [] : [new SyntaxRule([
             SyntaxKind.VariableDeclarator, SyntaxKind.Parameter, SyntaxKind.SingleVariableDesignation, SyntaxKind.ForEachStatement, SyntaxKind.FromClause, SyntaxKind.LetClause,
             SyntaxKind.JoinClause, SyntaxKind.JoinIntoClause, SyntaxKind.QueryContinuation, SyntaxKind.LocalFunctionStatement, SyntaxKind.PropertyDeclaration, SyntaxKind.CatchDeclaration,
         ], (declared, node) => {

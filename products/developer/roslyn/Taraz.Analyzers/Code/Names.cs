@@ -62,7 +62,7 @@ public sealed class QualifiedNameAnalyzer() : RuleAnalyzer(Descriptors.s_shadowe
                 : [];
         }
 
-        return [new Rule.Nodes([SyntaxKind.UsingDirective, SyntaxKind.AliasQualifiedName, SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression], (node, analysis) =>
+        return [new SyntaxRule([SyntaxKind.UsingDirective, SyntaxKind.AliasQualifiedName, SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression], (node, analysis) =>
             node switch {
                 UsingDirectiveSyntax { Alias: not null } directive =>
                     analysis.SemanticModel.GetDeclaredSymbol(directive, analysis.CancellationToken) is { Target: var target } alias && !string.Equals(alias.Name, target.Name, StringComparison.Ordinal)

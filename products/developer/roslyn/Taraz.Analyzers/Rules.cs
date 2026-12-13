@@ -7,26 +7,24 @@ namespace Taraz.Analyzers;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal abstract partial record Rule {
-    internal sealed record Nodes(ImmutableArray<SyntaxKind> Kinds, Func<SyntaxNode, SyntaxNodeAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
-        internal override void Register(CompilationStartAnalysisContext start)
-            => start.RegisterSyntaxNodeAction(analysis => Emit(Find(analysis.Node, analysis), analysis.ReportDiagnostic), Kinds);
-    }
+internal sealed record SyntaxRule(ImmutableArray<SyntaxKind> Kinds, Func<SyntaxNode, SyntaxNodeAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
+    internal override void Register(CompilationStartAnalysisContext start)
+        => start.RegisterSyntaxNodeAction(analysis => Emit(Find(analysis.Node, analysis), analysis.ReportDiagnostic), Kinds);
+}
 
-    internal sealed record Symbols(ImmutableArray<SymbolKind> Kinds, Func<ISymbol, SymbolAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
-        internal override void Register(CompilationStartAnalysisContext start)
-            => start.RegisterSymbolAction(analysis => Emit(Find(analysis.Symbol, analysis), analysis.ReportDiagnostic), Kinds);
-    }
+internal sealed record SymbolRule(ImmutableArray<SymbolKind> Kinds, Func<ISymbol, SymbolAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
+    internal override void Register(CompilationStartAnalysisContext start)
+        => start.RegisterSymbolAction(analysis => Emit(Find(analysis.Symbol, analysis), analysis.ReportDiagnostic), Kinds);
+}
 
-    internal sealed record Trees(Func<SyntaxTree, SyntaxTreeAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
-        internal override void Register(CompilationStartAnalysisContext start)
-            => start.RegisterSyntaxTreeAction(analysis => Emit(Find(analysis.Tree, analysis), analysis.ReportDiagnostic));
-    }
+internal sealed record TreeRule(Func<SyntaxTree, SyntaxTreeAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
+    internal override void Register(CompilationStartAnalysisContext start)
+        => start.RegisterSyntaxTreeAction(analysis => Emit(Find(analysis.Tree, analysis), analysis.ReportDiagnostic));
+}
 
-    internal sealed record Blocks(Func<OperationBlockAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
-        internal override void Register(CompilationStartAnalysisContext start)
-            => start.RegisterOperationBlockAction(analysis => Emit(Find(analysis), analysis.ReportDiagnostic));
-    }
+internal sealed record BlockRule(Func<OperationBlockAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
+    internal override void Register(CompilationStartAnalysisContext start)
+        => start.RegisterOperationBlockAction(analysis => Emit(Find(analysis), analysis.ReportDiagnostic));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

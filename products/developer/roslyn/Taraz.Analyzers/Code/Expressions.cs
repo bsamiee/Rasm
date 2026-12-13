@@ -73,7 +73,7 @@ public sealed class EscapeCharacterAnalyzer() : RuleAnalyzer(Descriptors.s_escap
         => compilation is CSharpCompilation { LanguageVersion: >= LanguageVersion.CSharp13 }
         && Declared(compilation, "M:System.Convert.ToChar(System.Int32)", "M:System.Char.ConvertFromUtf32(System.Int32)") is var spellings
             ? [
-                new Rule.Nodes(
+                new SyntaxRule(
                     [SyntaxKind.CharacterLiteralExpression, SyntaxKind.StringLiteralExpression, SyntaxKind.Utf8StringLiteralExpression, SyntaxKind.InterpolatedStringText],
                     static (node, _) => node switch {
                         LiteralExpressionSyntax { Token: var literal } when literal.Kind() is SyntaxKind.CharacterLiteralToken or SyntaxKind.StringLiteralToken or SyntaxKind.Utf8StringLiteralToken && literal.Text[0] is not '@' => literal,
@@ -99,7 +99,7 @@ public sealed class EscapeCharacterAnalyzer() : RuleAnalyzer(Descriptors.s_escap
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TrailingCommaAnalyzer() : RuleAnalyzer(Descriptors.s_trailingComma) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation)
-        => [new Rule.Nodes(
+        => [new SyntaxRule(
             [
                 SyntaxKind.ObjectInitializerExpression, SyntaxKind.CollectionInitializerExpression, SyntaxKind.ArrayInitializerExpression, SyntaxKind.WithInitializerExpression,
                 SyntaxKind.CollectionExpression, SyntaxKind.AnonymousObjectCreationExpression, SyntaxKind.SwitchExpression, SyntaxKind.PropertyPatternClause, SyntaxKind.EnumDeclaration,
@@ -129,7 +129,7 @@ public sealed class QueryBindAnalyzer() : RuleAnalyzer(Descriptors.s_queryBind) 
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         IAssemblySymbol? effects = LanguageExtTypes.For(compilation).Prelude?.ContainingAssembly;
         INamedTypeSymbol? sequence = compilation.GetTypeByMetadataName(typeof(Enumerable).FullName);
-        return [new Rule.Nodes([SyntaxKind.QueryExpression], (node, analysis) =>
+        return [new SyntaxRule([SyntaxKind.QueryExpression], (node, analysis) =>
             node is QueryExpressionSyntax {
                 ContainsDirectives: false,
                 FromClause: { Type: null } first,

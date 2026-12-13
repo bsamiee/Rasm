@@ -219,7 +219,7 @@ public sealed class SentinelAnalyzer() : RuleAnalyzer(Descriptors.s_sentinel, De
                     [Diagnostic.Create(Descriptors.s_sentinel, call.Syntax.GetLocation(), call.Syntax, absent.Value.Syntax)],
                 _ => [],
             }),
-            new Rule.Blocks(block =>
+            new BlockRule(block =>
                 from initializer in block.OperationBlocks.OfType<IParameterInitializerOperation>()
                 let parameter = initializer.Parameter
                 where parameter.ContainingSymbol is IMethodSymbol { IsOverride: false, ExplicitInterfaceImplementations.IsEmpty: true }
@@ -352,8 +352,8 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
                 from position in scope.Located(use) from state in scope.StatesByBlock[position.Block] select (state, position.Before),
                 (state, before) => Enumerable.Range(1, before).Select(back => scope.Events[scope.States[state].Block][before - back]).OfType<IInvocationOperation>()
                     .FirstOrDefault(call => call.Syntax.Span == origin.Syntax.Span
-                        || call is { TargetMethod.Name: nameof(IBufferWriter<byte>.Advance), Instance: { } committed }
-                            && WriterMethod(call.TargetMethod) && SameReceiver(receiver, committed, Root(use), analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor })) switch {
+                        || (call is { TargetMethod.Name: nameof(IBufferWriter<byte>.Advance), Instance: { } committed }
+                            && WriterMethod(call.TargetMethod) && SameReceiver(receiver, committed, Root(use), analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor }))) switch {
                         { } boundary => (true, boundary.Syntax.Span != origin.Syntax.Span),
                         null => (!scope.Predecessors.Contains(state), false),
                     },
@@ -379,7 +379,7 @@ public sealed class NullForgivingAnalyzer() : RuleAnalyzer(Descriptors.s_nullFor
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         static bool Hosted(ISymbol? member) => member is IMethodSymbol { IsOverride: true }
             || (member is IMethodSymbol method && method.ContainingType.AllInterfaces.SelectMany(static contract => contract.GetMembers()).Any(contract => Implements(method, contract)));
-        return LanguageExtTypes.For(compilation).Prelude is null ? [] : [new Rule.Nodes([SyntaxKind.SuppressNullableWarningExpression], static (node, analysis) =>
+        return LanguageExtTypes.For(compilation).Prelude is null ? [] : [new SyntaxRule([SyntaxKind.SuppressNullableWarningExpression], static (node, analysis) =>
             node is PostfixUnaryExpressionSyntax { Operand: var operand } forgiven
             && analysis.SemanticModel.GetSymbolInfo(operand, analysis.CancellationToken).Symbol switch {
                 IMethodSymbol method => method.ReturnNullableAnnotation is NullableAnnotation.Annotated,

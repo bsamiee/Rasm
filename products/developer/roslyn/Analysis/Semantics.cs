@@ -12,9 +12,7 @@ namespace Taraz.Analyzers;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal abstract partial record Rule {
-    private Rule() { }
-
+internal abstract record Rule {
     internal abstract void Register(CompilationStartAnalysisContext start);
 
     internal sealed record Operations<T>(ImmutableArray<OperationKind> Kinds, Func<T, OperationAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule where T : IOperation {
