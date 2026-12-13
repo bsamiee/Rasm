@@ -256,7 +256,7 @@ public sealed class BorrowedMemoryEscapeAnalyzer() : RuleAnalyzer(Descriptors.s_
         ImmutableArray<INamedTypeSymbol> owners = [.. types.Present(
             "CommunityToolkit.HighPerformance.Buffers.MemoryOwner`1", "CommunityToolkit.HighPerformance.Buffers.SpanOwner`1").Where(static type => !Sourced(type))];
         ImmutableArray<INamedTypeSymbol> views = types.Present("System.Memory`1", "System.ReadOnlyMemory`1", "System.Span`1", "System.ReadOnlySpan`1");
-        ImmutableArray<IMethodSymbol> slices = [.. views.SelectMany(static view => Members(view, nameof(Memory<byte>.Slice)))];
+        ImmutableArray<IMethodSymbol> slices = [.. views.SelectMany(static view => Members(view, nameof(Memory<>.Slice)))];
         ImmutableArray<IMethodSymbol> conversions = [.. views.SelectMany(static view => Members(view, WellKnownMemberNames.ImplicitConversionName, WellKnownMemberNames.ExplicitConversionName))];
         ControlFlow flow = ControlFlow.For(compilation);
         bool Borrows(IPropertyReferenceOperation site) => site.Property switch {
@@ -265,7 +265,7 @@ public sealed class BorrowedMemoryEscapeAnalyzer() : RuleAnalyzer(Descriptors.s_
                 || type.AllInterfaces.Where(face => Same(face, contract))
                     .SelectMany(face => face.GetMembers(property.Name))
                     .Any(member => Overridden(property).Any(candidate => Same(candidate, type.FindImplementationForInterfaceMember(member)))),
-            { Name: nameof(Memory<byte>.Span), ContainingType: var type } => Among(type, owners) || Among(type, views),
+            { Name: nameof(Memory<>.Span), ContainingType: var type } => Among(type, owners) || Among(type, views),
             _ => false,
         };
         static SyntaxNode? Function(SyntaxNode syntax) => syntax.Ancestors().FirstOrDefault(static parent =>
@@ -310,7 +310,7 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
         INamedTypeSymbol? span = types.Resolved(typeof(Span<>));
         INamedTypeSymbol? memory = types.Resolved(typeof(Memory<>));
         ImmutableArray<INamedTypeSymbol> readable = types.Present("System.Span`1", "System.ReadOnlySpan`1", "System.Memory`1", "System.ReadOnlyMemory`1");
-        ImmutableArray<IMethodSymbol> slices = [.. Members(span, nameof(Span<byte>.Slice)), .. Members(memory, nameof(Memory<byte>.Slice))];
+        ImmutableArray<IMethodSymbol> slices = [.. Members(span, nameof(Span<>.Slice)), .. Members(memory, nameof(Memory<>.Slice))];
         ControlFlow flow = ControlFlow.For(compilation);
         bool WriterMethod(IMethodSymbol method)
             => Same(method.ContainingType, writer) || method.ContainingType.AllInterfaces.Where(face => Same(face, writer))
@@ -319,11 +319,11 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
 
         IEnumerable<IInvocationOperation?> Acquisitions(IOperation view, CancellationToken token)
             => ControlFlow.Trace<ControlFlow.Value, IInvocationOperation?>([ControlFlow.At(view)], current => current.Operation switch {
-                IInvocationOperation { TargetMethod.Name: nameof(IBufferWriter<byte>.GetSpan) or nameof(IBufferWriter<byte>.GetMemory) } call when WriterMethod(call.TargetMethod)
+                IInvocationOperation { TargetMethod.Name: nameof(IBufferWriter<>.GetSpan) or nameof(IBufferWriter<>.GetMemory) } call when WriterMethod(call.TargetMethod)
                     => ([], [call]),
                 IInvocationOperation { Instance: { } instance } call when Among(call.TargetMethod, slices) => ([current.With(instance)], []),
                 IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol slice, Instance: var instance } when Among(slice, slices) => ([current.With(instance)], []),
-                IPropertyReferenceOperation { Property.Name: nameof(Memory<byte>.Span), Instance: { } instance } property when Same(property.Property.ContainingType, memory)
+                IPropertyReferenceOperation { Property.Name: nameof(Memory<>.Span), Instance: { } instance } property when Same(property.Property.ContainingType, memory)
                     => ([current.With(instance)], []),
                 _ => flow.Sources(current, token) is { IsEmpty: false } origins && origins.All(static origin => origin.HasValue)
                     ? (origins.Select(static origin => origin.Value), []) : ([], [null]),
@@ -352,7 +352,7 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
                 from position in scope.Located(use) from state in scope.StatesByBlock[position.Block] select (state, position.Before),
                 (state, before) => Enumerable.Range(1, before).Select(back => scope.Events[scope.States[state].Block][before - back]).OfType<IInvocationOperation>()
                     .FirstOrDefault(call => call.Syntax.Span == origin.Syntax.Span
-                        || (call is { TargetMethod.Name: nameof(IBufferWriter<byte>.Advance), Instance: { } committed }
+                        || (call is { TargetMethod.Name: nameof(IBufferWriter<>.Advance), Instance: { } committed }
                             && WriterMethod(call.TargetMethod) && SameReceiver(receiver, committed, Root(use), analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor }))) switch {
                         { } boundary => (true, boundary.Syntax.Span != origin.Syntax.Span),
                         null => (!scope.Predecessors.Contains(state), false),
@@ -364,9 +364,9 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
                 IReturnOperation { ReturnedValue: { } result } when Same(result.Type, span) || Same(result.Type, memory) => (result, result),
                 IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance, Parent: IAssignmentOperation or IIncrementOrDecrementOperation } indexer
                     when Same(instance.Type, span) && Written(indexer) => (instance, indexer.Parent),
-                IInvocationOperation { Instance: { } target, TargetMethod.Name: nameof(Span<byte>.Clear) or nameof(Span<byte>.Fill) } call
+                IInvocationOperation { Instance: { } target, TargetMethod.Name: nameof(Span<>.Clear) or nameof(Span<>.Fill) } call
                     when Same(call.TargetMethod.ContainingType, span) => (target, call),
-                IInvocationOperation { Arguments: [{ Value: var destination }], TargetMethod.Name: nameof(Span<byte>.CopyTo) or nameof(Span<byte>.TryCopyTo) } call
+                IInvocationOperation { Arguments: [{ Value: var destination }], TargetMethod.Name: nameof(Span<>.CopyTo) or nameof(Span<>.TryCopyTo) } call
                     when Among(call.TargetMethod.ContainingType, readable) => (destination, call),
                 _ => default,
             }) is ({ } view, { } use) && Advanced(view, use, analysis)
