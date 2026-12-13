@@ -854,7 +854,7 @@ addopts                   = [
     "--disable-socket",
     "--allow-unix-socket",
 ]
-cache_dir                 = "$CACHE_DIR/pytest"
+cache_dir                 = ".cache/pytest"
 collect_imported_tests    = false
 empty_parameter_set_mark  = "fail_at_collect"
 filterwarnings            = [
