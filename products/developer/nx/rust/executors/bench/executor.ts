@@ -38,12 +38,8 @@ const bench = executor(
         );
         const selected = targets.filter((target) => target.profile === runProfile);
         const isPaired = profile === 'paired' || profile === 'paired-baseline';
-        if (isPaired && words.length > 0) {
-            yield* NxError.of({ _tag: 'Refused', detail: 'Tango requires the fixed unfiltered comparison arguments' }, project.name);
-        }
-        if (!Array.isReadonlyArrayNonEmpty(selected)) {
-            return yield* NxError.of({ _tag: 'Missing', expected: `${profile} benchmark targets` }, project.name);
-        }
+        yield* isPaired && Array.isReadonlyArrayNonEmpty(words) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Tango requires the fixed unfiltered comparison arguments' }, project.name)) : Effect.void;
+        yield* Array.isReadonlyArrayNonEmpty(selected) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Missing', expected: `${profile} benchmark targets` }, project.name));
         const suites = yield* Effect.forEach(
             selected,
             Effect.fnUntraced(function* ({ name, profile: harness }) {
