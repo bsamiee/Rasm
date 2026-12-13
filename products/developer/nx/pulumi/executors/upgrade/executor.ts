@@ -96,24 +96,22 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
         return Array.fromOption(Release.selectNewest(current, releases)).map((to) => ({ file, path, subject, from, ...to }));
     });
     yield* Effect.forEach(moves, ({ file, path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((at) => `published ${DateTime.formatIso(at)}`), 'in', file].join(' ')), { discard: true });
-    if (!dryRun) {
-        yield* Effect.forEach(
-            Record.toEntries(Array.groupBy(moves, Struct.get('file'))),
-            ([file, changes]) =>
-                fs.readFileString(join(root, file)).pipe(
-                    Effect.flatMap((text) =>
-                        fs.writeFileString(
-                            join(root, file),
-                            changes.reduce((written, { path, edits }) => edits.reduce((current, [key, value]) => applyEdits(current, modify(current, [...path, key], value, {})), written), text),
-                        ),
-                    ),
-                ),
-            { discard: true },
-        );
-    }
-    if (!Record.isEmptyRecord(failures)) {
-        yield* Effect.fail(Record.values(failures));
-    }
+    yield* dryRun
+        ? Effect.void
+        : Effect.forEach(
+              Record.toEntries(Array.groupBy(moves, Struct.get('file'))),
+              ([file, changes]) =>
+                  fs.readFileString(join(root, file)).pipe(
+                      Effect.flatMap((text) =>
+                          fs.writeFileString(
+                              join(root, file),
+                              changes.reduce((written, { path, edits }) => edits.reduce((current, [key, value]) => applyEdits(current, modify(current, [...path, key], value, {})), written), text),
+                          ),
+                      ),
+                  ),
+              { discard: true },
+          );
+    yield* Record.isEmptyRecord(failures) ? Effect.void : Effect.fail(Record.values(failures));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -125,54 +125,52 @@ const handle = ({
                       Match.orElse(() => ({ ...closure, loaded: new Set([...closure.loaded, at]), discovered: CODE_EXTENSIONS.has(extname(at)) ? [...closure.discovered, at] : closure.discovered })),
                   );
               };
-              const followed = (closure: Closure, specifier: string, from: string): Closure => {
-                  const target = resolve(specifier, from);
-                  if (Option.isSome(target)) {
-                      return resolved(closure, { file: target.value, specifier, parent: from });
-                  }
-                  if (within(sdks)(from)) {
-                      return closure;
-                  }
-                  if (specifier.startsWith('.') || specifier.startsWith('#')) {
-                      return missing(closure, from);
-                  }
-                  const name = packageName(specifier);
-                  if (within(project)(from) && generated.includes(name)) {
-                      return closure;
-                  }
-                  const root = workspacePackages[name];
-                  if (root === undefined) {
-                      return packaged(closure, specifier);
-                  }
-                  const manifest = join(root, 'package.json');
-                  const main = Option.orElse(resolve(name, manifest), () =>
-                      readManifest(manifest).pipe(
-                          Option.filter(({ exports }) => exports === undefined),
-                          Option.flatMap(() => resolve(root, manifest)),
-                      ),
-                  );
-                  return specifier === name && Option.isSome(main) ? resolved(closure, { file: main.value, specifier, parent: from }) : { ...closure, needsDepBuild: true };
-              };
-              const walk = (closure: Closure): Closure => {
-                  if (closure.discovered.length === 0) {
-                      return closure;
-                  }
-                  return walk(
-                      closure.discovered.reduce<Closure>(
-                          (held, current) => {
-                              const text = CODE_EXTENSIONS.has(extname(current)) ? Result.try(() => readFileSync(current, 'utf-8')) : Result.failVoid;
-                              if (Result.isFailure(text)) {
-                                  return held;
-                              }
-                              using retained = api.createSourceFile(current, text.success);
-                              return Array.dedupe(collectSpecifiers(retained.sourceFile))
-                                  .filter((specifier) => !isBuiltin(specifier))
-                                  .reduce((running, specifier) => followed(running, specifier, current), held);
-                          },
-                          { ...closure, discovered: [] },
-                      ),
-                  );
-              };
+              const followed = (closure: Closure, specifier: string, from: string): Closure =>
+                  Option.match(resolve(specifier, from), {
+                      onSome: (file) => resolved(closure, { file, specifier, parent: from }),
+                      onNone: () => {
+                          const name = packageName(specifier);
+                          return Match.value({ sdk: within(sdks)(from), relative: specifier.startsWith('.') || specifier.startsWith('#'), generated: within(project)(from) && generated.includes(name), root: workspacePackages[name] }).pipe(
+                              Match.when({ sdk: true }, () => closure),
+                              Match.when({ relative: true }, () => missing(closure, from)),
+                              Match.when({ generated: true }, () => closure),
+                              Match.when({ root: Match.string }, ({ root }) => {
+                                  const manifest = join(root, 'package.json');
+                                  const main = Option.orElse(resolve(name, manifest), () =>
+                                      readManifest(manifest).pipe(
+                                          Option.filter(({ exports }) => exports === undefined),
+                                          Option.flatMap(() => resolve(root, manifest)),
+                                      ),
+                                  );
+                                  return Option.match(specifier === name ? main : Option.none(), {
+                                      onNone: () => ({ ...closure, needsDepBuild: true }),
+                                      onSome: (file) => resolved(closure, { file, specifier, parent: from }),
+                                  });
+                              }),
+                              Match.orElse(() => packaged(closure, specifier)),
+                          );
+                      },
+                  });
+              const walk = (closure: Closure): Closure =>
+                  Array.match(closure.discovered, {
+                      onEmpty: () => closure,
+                      onNonEmpty: (discovered) =>
+                          walk(
+                              discovered.reduce<Closure>(
+                                  (held, current) =>
+                                      Result.match(CODE_EXTENSIONS.has(extname(current)) ? Result.try(() => readFileSync(current, 'utf-8')) : Result.failVoid, {
+                                          onFailure: () => held,
+                                          onSuccess: (text) => {
+                                              using retained = api.createSourceFile(current, text);
+                                              return Array.dedupe(collectSpecifiers(retained.sourceFile))
+                                                  .filter((specifier) => !isBuiltin(specifier))
+                                                  .reduce((running, specifier) => followed(running, specifier, current), held);
+                                          },
+                                      }),
+                                  { ...closure, discovered: [] },
+                              ),
+                          ),
+                  });
               const { loaded, packages, needsSelfBuild, needsDepBuild } = walk({ loaded: new Set([start]), discovered: [start], packages: new Set(), needsSelfBuild: false, needsDepBuild: false });
               return { needsSelfBuild, needsDepBuild, packages: [...packages].toSorted(), loaded: [...loaded] };
           }).pipe(Effect.scoped)
