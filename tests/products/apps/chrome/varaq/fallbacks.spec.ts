@@ -1,18 +1,8 @@
-import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { expect, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { Effect } from 'effect';
 import { it } from '#/fixtures';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const pressEscape = async (target: Page, waitClosed: (page: Page) => Promise<void>) => {
-    const esc = target.keyboard.down('Escape').catch(() => undefined);
-    await waitClosed(target);
-    await Promise.race([esc, Promise.resolve()]);
-    await target.keyboard.up('Escape').catch(() => undefined);
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -42,7 +32,7 @@ it('falls back to direct MRU switch without mounting overlay when host document 
     await cdp.detach();
 });
 
-it('invokes browser.action.openPopup synchronously on tick 0 for restricted chrome:// and file:// tabs', async ({ context, page, extension, openSite, openOverlay, waitClosed }, info) => {
+it('invokes browser.action.openPopup synchronously on tick 0 for restricted chrome:// and file:// tabs', async ({ context, page, extension, openSite, openOverlay, dismissOverlay }, info) => {
     await openSite('https://open-peer.example/', 'Open Peer');
     await page.goto('chrome://version/');
     await page.bringToFront();
@@ -98,7 +88,7 @@ it('invokes browser.action.openPopup synchronously on tick 0 for restricted chro
     await (fileAllowed
         ? openOverlay(page, 'action')
               .then((panel) => expect(panel.locator('.card-title', { hasText: 'Open Peer' })).toBeVisible())
-              .then(() => pressEscape(page, waitClosed))
+              .then(() => dismissOverlay(page))
         : extension.popup(page).then(async (filePopup) => {
               await expect(filePopup.locator('.monolith')).toHaveAttribute('data-mode', 'popup');
               await expect(filePopup.locator('.monolith')).toHaveAttribute('data-latched', 'true');
@@ -106,7 +96,7 @@ it('invokes browser.action.openPopup synchronously on tick 0 for restricted chro
           }));
 });
 
-it('falls back cleanly on /svg and /xml documents and mounts cleanly over /csp-strict, /hostile-css, /hostile-keys, and /permissions-no-kb', async ({ page, fixtures, extension, openSite, openOverlay, waitClosed, activeTabUrl }) => {
+it('falls back cleanly on /svg and /xml documents and mounts cleanly over /csp-strict, /hostile-css, /hostile-keys, and /permissions-no-kb', async ({ page, fixtures, extension, openSite, openOverlay, dismissOverlay, activeTabUrl }) => {
     await openSite('https://safe.example/', 'Safe Landing');
 
     await Effect.forEach(
@@ -126,7 +116,7 @@ it('falls back cleanly on /svg and /xml documents and mounts cleanly over /csp-s
     await page.bringToFront();
     const cspPanel = await openOverlay(page, 'action');
     await expect(cspPanel.locator('.card-title', { hasText: 'Safe Landing' })).toBeVisible();
-    await pressEscape(page, waitClosed);
+    await dismissOverlay(page);
 
     await page.goto(fixtures.url('/hostile-css'));
     await page.bringToFront();
@@ -134,14 +124,14 @@ it('falls back cleanly on /svg and /xml documents and mounts cleanly over /csp-s
     const cssBox = await cssPanel.locator('.monolith').boundingBox();
     expect(cssBox?.width ?? 0).toBeGreaterThan(300);
     expect(cssBox?.height ?? 0).toBeGreaterThan(150);
-    await pressEscape(page, waitClosed);
+    await dismissOverlay(page);
 
     await page.goto(fixtures.url('/hostile-keys'));
     await page.bringToFront();
     const keysPanel = await openOverlay(page);
     await page.keyboard.type('safe');
     await expect(keysPanel.locator('.query-input')).toHaveValue('safe');
-    await pressEscape(page, waitClosed);
+    await dismissOverlay(page);
 
     await page.goto(fixtures.url('/permissions-no-kb'));
     await page.bringToFront();
@@ -149,10 +139,10 @@ it('falls back cleanly on /svg and /xml documents and mounts cleanly over /csp-s
     await page.keyboard.type('s');
     await expect(noKbPanel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
     await expect(noKbPanel.locator('.query-input')).toHaveValue('s');
-    await pressEscape(page, waitClosed);
+    await dismissOverlay(page);
 });
 
-it('sets data-incognito and tolerates unavailable sessions in split Incognito', async ({ context, fixtures, extension, waitClosed }) => {
+it('sets data-incognito and tolerates unavailable sessions in split Incognito', async ({ context, fixtures, extension, openOverlay, dismissOverlay }) => {
     const worker = await extension.reload({ enableInIncognito: true });
     const incogWorkerPromise = context.waitForEvent('serviceworker', (candidate) => new URL(candidate.url()).host === extension.id && candidate !== worker);
     const opened = context.waitForEvent('page');
@@ -164,18 +154,11 @@ it('sets data-incognito and tolerates unavailable sessions in split Incognito', 
     await incognito.bringToFront();
     await expect.poll(() => incognitoWorker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? 'missing' : browser.action.getPopup({ tabId: tab.id }))))).toBe('');
 
-    await extension.act(incognito);
-    const switcherUrl = `chrome-extension://${extension.id}/switcher/page.html`;
-    await expect.poll(() => incognito.frames().some((frame) => frame.url().startsWith(switcherUrl))).toBe(true);
-    const panel = incognito.frames().find((frame) => frame.url().startsWith(switcherUrl));
-    assert.ok(panel);
-    await expect(panel.locator('.monolith')).toHaveAttribute('data-ready', 'true');
-    await panel.locator('.query-input').click();
-    expect(await panel.evaluate(() => document.hasFocus())).toBe(true);
+    const panel = await openOverlay(incognito, 'action');
     await expect(panel.locator('html')).toHaveAttribute('data-incognito', '');
     expect(await extension.evaluate(incognito, "(() => { const host = document.querySelector('varaq-switcher'); const root = host && browser.dom.openOrClosedShadowRoot(host); return root?.querySelector('[popover]')?.hasAttribute('data-incognito') ?? false; })()")).toBe(true);
     await incognito.keyboard.type('/c');
     await expect(panel.locator('.empty')).toBeVisible();
-    await pressEscape(incognito, waitClosed);
+    await dismissOverlay(incognito);
     await incognito.close();
 });

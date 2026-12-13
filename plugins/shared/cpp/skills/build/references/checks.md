@@ -21,7 +21,8 @@ Set `CMAKE_<LANG>_CLANG_TIDY` to a semicolon-separated command in a Ninja or Mak
 - Use `HeaderFilterRegex` to restrict header diagnostics. System header diagnostics also require `SystemHeaders`
 - Enable query-based checks with `--experimental-custom-checks`. Each `CustomChecks` entry names a check, a `clang-query` matcher, and diagnostics
 - Select each query with `custom-<name>` in `Checks`. Match each diagnostic's `BindName` to a binding in the query
-- `--verify-config` can flag custom check names as unknown
+- `--verify-config` validates built-in options without parsing `CustomChecks` queries, so verify queries with `clang-tidy --experimental-custom-checks --config-file=.clang-tidy --checks='-*,custom-*' --warnings-as-errors='*' --quiet /dev/null -- -xc++`
+- Standalone SwiftPM C and Objective-C++ targets outside CMake trees pass `-isysroot`, clang's `-resource-dir`, `-fobjc-arc -fmodules` (with `-fno-cxx-modules` on `.mm`), target `-I` paths, `-std=`, and `-mmacosx-version-min=`, while targets sharing a folder with `CMakeLists.txt` take checks from that CMake lint preset alone
 - In a fix preset, set `CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR=<dir>` and append `--warnings-as-errors=-*` to collect diagnostic fixes
 - Apply them with `clang-apply-replacements --format --style=file --style-config=<root> <dir>`
 

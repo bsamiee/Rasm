@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import ConcurrencyExtras
 internal import Foundation
 public import SwiftUI
 
@@ -55,7 +56,14 @@ public struct Carousel<Item: Identifiable, ItemContent: View>: View {
         let chosen = selection ?? $localSelection
         let index = chosen.wrappedValue.flatMap { ids.firstIndex(of: $0) } ?? 0
         let current = items.isEmpty ? nil : items[index].id
-        let position = Binding<Item.ID?>(get: { current }, set: { id in id.flatMap { ids.contains($0) ? $0 : nil }.map { chosen.wrappedValue = $0 } })
+        let position = Binding<Item.ID?>(
+            get: { current },
+            set: { id in
+                switch id {
+                case let id? where ids.contains(id): chosen.wrappedValue = id
+                default: break
+                }
+            })
         let gap = spacing ?? theme.spacing.md
         let pages = ForEach(items) { item in itemContent(item).containerRelativeFrame(axes) }
         let canPage = isEnabled && ids.count > 1
@@ -87,8 +95,10 @@ public struct Carousel<Item: Identifiable, ItemContent: View>: View {
         }.correcting(chosen, to: current).task(id: nextAdvance) {
             switch nextAdvance {
             case let advance?:
-                let completed = (try? await Task.sleep(for: advance.interval)) != nil
-                (completed && !Task.isCancelled && chosen.wrappedValue == advance.from ? advance.to : nil).map { select($0, in: chosen) }
+                switch await Result(catching: { try await Task.sleep(for: advance.interval) }) {
+                case .success where !Task.isCancelled && chosen.wrappedValue == advance.from: select(advance.to, in: chosen)
+                case .success, .failure: break
+                }
             case nil: break
             }
         }.accessibilityElement(children: .contain)
@@ -101,9 +111,19 @@ public struct Carousel<Item: Identifiable, ItemContent: View>: View {
         let nextSymbol = axis == .horizontal ? "chevron.forward" : "chevron.down"
 
         return AnyLayout(along: axis, spacing: theme.spacing.sm) {
-            Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: previousSymbol) { previous.map { select($0, in: selection) } }.disabled(previous == nil)
+            Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: previousSymbol) {
+                switch previous {
+                case let id?: select(id, in: selection)
+                case nil: break
+                }
+            }.disabled(previous == nil)
             Spacer(minLength: 0)
-            Button(LocalizedStringResource("Next page", bundle: .module), systemImage: nextSymbol) { next.map { select($0, in: selection) } }.disabled(next == nil)
+            Button(LocalizedStringResource("Next page", bundle: .module), systemImage: nextSymbol) {
+                switch next {
+                case let id?: select(id, in: selection)
+                case nil: break
+                }
+            }.disabled(next == nil)
         }.labelStyle(.iconOnly).buttonStyle(.bordered).padding(theme.spacing.sm).opacity(visible ? 1 : 0).disabled(!visible).allowsHitTesting(visible).accessibilityHidden(!visible).motionAnimation(
             theme.motion.animation(for: .snappy), value: visible)
     }
@@ -117,7 +137,12 @@ public struct Carousel<Item: Identifiable, ItemContent: View>: View {
             case .end: ids.last
             case .pageUp, .pageDown: nil
             }
-        return (isEnabled ? destination : nil).flatMap { $0 == current ? nil : $0 }.map { select($0, in: selection) } != nil
+        switch (isEnabled, destination) {
+        case (true, let target?) where target != current:
+            select(target, in: selection)
+            return true
+        default: return false
+        }
     }
 
     private func select(_ id: Item.ID, in selection: Binding<Item.ID?>) { withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) { selection.wrappedValue = id } }

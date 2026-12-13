@@ -9,8 +9,6 @@ package import SwiftUI
         let theme: Theme
         let accent: AdaptiveColor?
         let motion: MotionPolicy
-        let scroll: ScrollViewportStyle
-        let cursor: CursorStyle?
         let fieldChrome: FieldChrome
         let syntax: SyntaxTheme
         let locale: Locale
@@ -42,8 +40,6 @@ private struct WindowScopeCapture: ViewModifier {
     @Environment(\.configuredTheme) private var theme
     @Environment(\.themeAccent) private var accent
     @Environment(\.requestedMotionPolicy) private var motion
-    @Environment(\.scrollViewportStyle) private var scroll
-    @Environment(\.cursorStyle) private var cursor
     @Environment(\.fieldChrome) private var fieldChrome
     @Environment(\.syntaxTheme) private var syntax
     @Environment(\.locale) private var locale
@@ -53,7 +49,7 @@ private struct WindowScopeCapture: ViewModifier {
 
     func body(content: Content) -> some View {
         let values = WindowScope.Values(
-            theme: theme, accent: accent, motion: motion, scroll: scroll, cursor: cursor, fieldChrome: fieldChrome, syntax: syntax, locale: locale, layoutDirection: layoutDirection)
+            theme: theme, accent: accent, motion: motion, fieldChrome: fieldChrome, syntax: syntax, locale: locale, layoutDirection: layoutDirection)
         return content.environment(scope).onChange(of: values, initial: true) { _, next in scope.values = next }
     }
 }
@@ -65,10 +61,8 @@ private struct InheritedWindowScope: ViewModifier {
         switch scope?.values {
         case let values?:
             content.environment(scope).environment(\.theme, values.theme).environment(\.themeAccent, values.accent).environment(\.requestedMotionPolicy, values.motion).environment(
-                \.scrollViewportStyle, values.scroll
-            ).environment(\.cursorStyle, values.cursor).environment(\.fieldChrome, values.fieldChrome).environment(\.syntaxTheme, values.syntax).environment(\.locale, values.locale).environment(
-                \.layoutDirection, values.layoutDirection
-            ).observingSystemColors()
+                \.fieldChrome, values.fieldChrome
+            ).environment(\.syntaxTheme, values.syntax).environment(\.locale, values.locale).environment(\.layoutDirection, values.layoutDirection).observingSystemColors()
         case nil: content
         }
     }

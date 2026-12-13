@@ -22,8 +22,6 @@ const MESSAGES = {
 } as const;
 const INERT = new Set(['none', 'normal', 'auto', 'fit-content', 'max-content', 'min-content', 'stretch', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
 const WORKAROUND_PSEUDOS = new Set(['::before', '::after', ':before', ':after']);
-const COMPOSITED_HINTS = new Set(['transform', 'opacity', 'filter', 'backdrop-filter', 'clip-path', 'mask', 'mask-image', 'mix-blend-mode']);
-const ISOLATING_CONTAIN = new Set(['paint', 'strict', 'content']);
 const SIZE_PROPS = new Set(['inline-size', 'block-size', 'width', 'height', 'max-inline-size', 'max-block-size', 'max-width', 'max-height']);
 const TRANSITION_PROPS = new Set(['transition', 'transition-property']);
 const DISCRETE_PROPS = new Set(['display', 'overlay', 'content-visibility']);
@@ -50,7 +48,7 @@ const keyframed = (decl: Declaration, sheet: Scope['sheet']): boolean =>
 
 const isolates = (decl: Declaration, sheet: Scope['sheet']): boolean => ISOLATING[decl.prop.toLowerCase()]?.(decl, sheet) === true;
 
-const ISOLATING: Record.ReadonlyRecord<string, (decl: Declaration, sheet: Scope['sheet']) => boolean> = {
+const BACKDROP_ROOT = {
     'backdrop-filter': isDefinite,
     filter: isDefinite,
     mask: isDefinite,
@@ -59,12 +57,16 @@ const ISOLATING: Record.ReadonlyRecord<string, (decl: Declaration, sheet: Scope[
     'clip-path': isDefinite,
     'mix-blend-mode': isDefinite,
     opacity: (decl) => Value.of(decl).some((node) => isTokenNode(node) && ((isTokenNumber(node.value) && node.value[4].value < 1) || (isTokenPercentage(node.value) && node.value[4].value < 100))),
+} satisfies Record.ReadonlyRecord<string, (decl: Declaration) => boolean>;
+
+const BACKDROP_HINTS = new Set<string>(Struct.keys(BACKDROP_ROOT));
+const ISOLATING: Record.ReadonlyRecord<string, (decl: Declaration, sheet: Scope['sheet']) => boolean> = {
+    ...BACKDROP_ROOT,
     transition: fades,
     'transition-property': fades,
     animation: keyframed,
     'animation-name': keyframed,
-    'will-change': (decl) => !Value.idents(decl).isDisjointFrom(COMPOSITED_HINTS),
-    contain: (decl) => !Value.idents(decl).isDisjointFrom(ISOLATING_CONTAIN),
+    'will-change': (decl) => !Value.idents(decl).isDisjointFrom(BACKDROP_HINTS),
 };
 
 const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => readonly { readonly [K in keyof typeof MESSAGES]: { readonly node: Node; readonly message: K; readonly args: Readonly<Parameters<(typeof MESSAGES)[K]>> } }[keyof typeof MESSAGES][]> = {
@@ -76,7 +78,7 @@ const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => reado
                     Option.flatMap((owner) =>
                         Array.findFirst(
                             Sheet.related(owner)
-                                .enclosing.filter((outer) => !Selector.pseudos(outer).some((pseudo) => WORKAROUND_PSEUDOS.has(pseudo.value.toLowerCase())))
+                                .enclosing.filter((outer) => Selector.descendsFrom(owner, outer) && !Selector.pseudos(outer).some((pseudo) => WORKAROUND_PSEUDOS.has(pseudo.value.toLowerCase())))
                                 .flatMap(Sheet.declarations),
                             (outer) => isolates(outer, sheet),
                         ),

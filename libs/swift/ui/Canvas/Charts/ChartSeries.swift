@@ -1,7 +1,7 @@
 internal import Algorithms
-internal import Interface
 public import Charts
 public import Foundation
+internal import Interface
 internal import OrderedCollections
 public import SwiftUI
 
@@ -112,16 +112,15 @@ public struct ActivityDay: Equatable, Sendable {
 }
 
 struct ActivityCell {
-    static let fillRatio = 0.84
-
     let date: Date
     let week: Double
     let weekday: Int
     let color: Color
     let label: Text
     let value: Text
-    var start: Double { week + (1 - Self.fillRatio) / 2 }
-    var end: Double { week + (1 + Self.fillRatio) / 2 }
+    let fillRatio: Double
+    var start: Double { week + (1 - fillRatio) / 2 }
+    var end: Double { week + (1 + fillRatio) / 2 }
 }
 
 struct ActivityCalendar: Equatable, Sendable {
@@ -135,7 +134,7 @@ struct ActivityCalendar: Equatable, Sendable {
             calendar.dateInterval(of: .day, for: range.lowerBound), calendar.dateInterval(of: .day, for: range.upperBound), calendar.dateInterval(of: .weekOfYear, for: range.lowerBound),
             calendar.dateInterval(of: .weekOfYear, for: range.upperBound)
         ) {
-        case let (firstDay?, lastDay?, firstWeek?, lastWeek?) where lastDay.end > firstDay.start:
+        case (let firstDay?, let lastDay?, let firstWeek?, let lastWeek?) where lastDay.end > firstDay.start:
             let lastCenter = lastWeek.start.addingTimeInterval(lastWeek.duration / 2)
             let offset = calendar.dateComponents([.weekOfYear], from: firstWeek.start, to: lastCenter).weekOfYear
             switch offset {
@@ -282,7 +281,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
 
     private static func integerDistance(from start: any BinaryInteger, to end: any BinaryInteger) -> Double {
         switch (Int128(exactly: start), Int128(exactly: end)) {
-        case let (lower?, upper?):
+        case (let lower?, let upper?):
             let (difference, overflows) = upper.subtractingReportingOverflow(lower)
             return overflows ? Double(upper) - Double(lower) : Double(difference)
         default: return Double(end) - Double(start)
@@ -310,7 +309,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
             return runs.enumerated().map { offset, samples in
                 samples.compactMap { sample in
                     switch (sample.position, sample.value) {
-                    case let (position?, value?): Observation(position: position.primitivePlottable, value: value, series: seriesID, name: name, run: firstRun + offset)
+                    case (let position?, let value?): Observation(position: position.primitivePlottable, value: value, series: seriesID, name: name, run: firstRun + offset)
                     default: nil
                     }
                 }
@@ -325,7 +324,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
             ? namedRuns.flatMap { runs in
                 runs.adjacentPairs().flatMap { previous, current -> [(Position.PrimitivePlottable, Double, Int)] in
                     switch (previous.last, current.first) {
-                    case let (last?, first?): [(last.position, last.value, first.run), (first.position, first.value, first.run)]
+                    case (let last?, let first?): [(last.position, last.value, first.run), (first.position, first.value, first.run)]
                     default: []
                     }
                 }
@@ -344,7 +343,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
                 case (false, nil): nil
                 }
             return switch domain {
-            case let (span, width)? where span.isFinite && width.isFinite && span > 0 && width > 0: (span, width)
+            case (let span, let width)? where span.isFinite && width.isFinite && span > 0 && width > 0: (span, width)
             default: nil
             }
         }
@@ -356,7 +355,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
         let span = distance(from: extent.lowerBound, to: extent.upperBound)
         let step = keys.adjacentPairs().lazy.compactMap { leading, trailing in distance(from: leading, to: trailing) }.min()
         return switch (span, step) {
-        case let (span?, step?) where step > 0: (span, span / step * spacing)
+        case (let span?, let step?) where step > 0: (span, span / step * spacing)
         default: nil
         }
     }
@@ -374,7 +373,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
         observations: [Observation], seriesRanges: [Range<Int>], baseline: Double?
     ) -> LineViewport? {
         switch (area, extrema) {
-        case let (area?, extrema?):
+        case (let area?, let extrema?):
             let positions = categories.isEmpty ? readings.keys : categories
             let ranks = observations.map { observation in positions.firstIndex(of: observation.position) ?? positions.startIndex }
             let orderedSeries = seriesRanges.map { indices -> (Range<Int>, Bool?) in
@@ -391,15 +390,18 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
         }
     }
 
-    func lineMarks(_ viewport: LineViewport, visible: Range<Int>?, axis: PlotAxis?, containerWidth: CGFloat, pixelLength: CGFloat, preservesTangents: Bool, maximumMarks: Int?) -> LineMarks {
+    func lineMarks(
+        _ viewport: LineViewport, visible: Range<Int>?, axis: PlotAxis?, containerWidth: CGFloat, pixelLength: CGFloat, preservesTangents: Bool, maximumMarks: Int?,
+        defaultBudget: Int = ChartStyle.standard.defaultMarkBudget
+    ) -> LineMarks {
         let pixels = Int(exactly: (containerWidth / pixelLength).rounded(.up))
-        let budget = max(1, maximumMarks ?? pixels.flatMap { $0 > 0 ? $0 : nil } ?? 256)
+        let budget = max(1, maximumMarks ?? pixels.flatMap { $0 > 0 ? $0 : nil } ?? defaultBudget)
         let neighbors = preservesTangents ? 2 : 1
         let slices = viewport.series.map { indices, ascending -> (indices: Range<Int>, ordered: Bool) in
             let ranks = viewport.ranks[indices]
             switch (visible, ascending, ranks.first, ranks.last) {
-            case let (visible?, _?, first?, last?) where max(first, last) < visible.lowerBound || min(first, last) >= visible.upperBound: return (indices.lowerBound..<indices.lowerBound, true)
-            case let (visible?, isAscending?, _, _):
+            case (let visible?, _?, let first?, let last?) where max(first, last) < visible.lowerBound || min(first, last) >= visible.upperBound: return (indices.lowerBound..<indices.lowerBound, true)
+            case (let visible?, let isAscending?, _, _):
                 let first = ranks.partitioningIndex { rank in isAscending ? rank >= visible.lowerBound : rank < visible.upperBound }
                 let last = ranks[first...].partitioningIndex { rank in isAscending ? rank >= visible.upperBound : rank < visible.lowerBound }
                 return (max(indices.lowerBound, first - neighbors)..<min(indices.upperBound, last + neighbors), true)
@@ -423,7 +425,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
             let ordinal = CGFloat(rank) / CGFloat(max(1, viewport.positions.count - 1))
             let fraction: CGFloat =
                 switch (start, span) {
-                case let (start?, span?) where span.isFinite && span > 0:
+                case (let start?, let span?) where span.isFinite && span > 0:
                     Self.distance(from: start, to: viewport.positions[rank]).map { offset in offset.isFinite ? CGFloat(offset / span) : ordinal } ?? ordinal
                 default: ordinal
                 }
@@ -521,7 +523,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
     }
 }
 
-internal struct ChartPlotFrames: Equatable {
+struct ChartPlotFrames: Equatable {
     let plot: CGRect
     let container: CGRect
 
@@ -530,7 +532,7 @@ internal struct ChartPlotFrames: Equatable {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal struct ChartInspectionCallout<Body: View>: View {
+struct ChartInspectionCallout<Body: View>: View {
     @Environment(\.theme) private var theme
     let heading: Text
     let content: Body
@@ -545,11 +547,11 @@ internal struct ChartInspectionCallout<Body: View>: View {
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             heading.fontWeight(.semibold).foregroundStyle(theme.colors.primary)
             content.foregroundStyle(theme.colors.secondary)
-        }.font(.caption.monospacedDigit()).padding(theme.spacing.sm).surface(.panel, in: shape).allowsHitTesting(false).accessibilityHidden(true)
+        }.font(theme.typography.caption.monospacedDigit()).padding(theme.spacing.sm).surface(.panel, in: shape).allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
-internal struct ChartPlotHoverOverlay<Revision: Equatable>: View {
+struct ChartPlotHoverOverlay<Revision: Equatable>: View {
     let proxy: ChartProxy
     let isInteractive: Bool
     let revision: Revision
@@ -584,6 +586,7 @@ internal struct ChartPlotHoverOverlay<Revision: Equatable>: View {
 }
 
 struct ChartAppearance: ViewModifier {
+    @Environment(\.chartStyle) private var chartStyle
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -603,7 +606,7 @@ struct ChartAppearance: ViewModifier {
 
     func body(content: Content) -> some View {
         let palette = colors
-        let axisStroke = showsAxes ? StrokeStyle(lineWidth: hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast)) : nil
+        let axisStroke = showsAxes ? StrokeStyle(lineWidth: hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast, multiplier: chartStyle.axisLineWidthMultiplier)) : nil
         let range = series.map { id in
             let slot = id.utf8.reduce(UInt64.zero) { sum, byte in (sum &* 31) &+ UInt64(byte) } % UInt64(palette.count)
             return overrides[id] ?? palette[Int(slot)]
@@ -648,9 +651,10 @@ struct ChartAppearance: ViewModifier {
     }
 
     private func legend(_ labels: [String: String], colors: [Color]) -> some View {
-        ForEach(Array(zip(series, colors)), id: \.0) { id, color in
+        let indicatorSize = chartStyle.legendIndicatorSize ?? theme.spacing.xs
+        return ForEach(Array(zip(series, colors)), id: \.0) { id, color in
             HStack(spacing: theme.spacing.xxs) {
-                Circle().fill(color).frame(width: theme.spacing.xs, height: theme.spacing.xs).accessibilityHidden(true)
+                Circle().fill(color).frame(width: indicatorSize, height: indicatorSize).accessibilityHidden(true)
                 Text(verbatim: labels[id] ?? id).font(theme.typography.caption)
             }
         }

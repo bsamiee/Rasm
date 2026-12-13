@@ -106,6 +106,22 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly ast: Option.Op
         return Selector.of(rule).canonical;
     }
 
+    static descendsFrom(rule: Rule, ancestor: Rule): boolean {
+        return Option.exists(Option.all([Selector.resolve(rule), Selector.resolve(ancestor)]), ([inner, outer]) => {
+            const enclosing = new Set([
+                ...outer.nodes.map((selector) => Selector.#normalize(selector.toString())),
+                ...(outer.nodes.length > 1 ? [Selector.#normalize(`:is(${outer})`)] : []),
+            ]);
+            return inner.nodes.every((selector) =>
+                selector.nodes.some((part, index, parts) =>
+                    selectorParser.isCombinator(part) && ['','>'].includes(part.value.trim())
+                    && enclosing.has(Selector.#normalize(parts.slice(0, index).join('')))
+                    && !parts.slice(index + 1).some((segment) => selectorParser.isCombinator(segment) && segment.value.trim() === '||'),
+                ),
+            );
+        });
+    }
+
     static families<V extends string | number>(rule: Rule, pick: (node: selectorParser.Node) => Option.Option<{ readonly wildcard: string; readonly variant: V }>) {
         return Option.toArray(Selector.resolve(rule)).flatMap((ast) =>
             ast.nodes.length === 1

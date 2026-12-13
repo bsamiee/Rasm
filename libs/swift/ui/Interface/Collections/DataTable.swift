@@ -93,7 +93,7 @@ public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnConten
                         }
                     }
                     Spacer()
-                    Text("\(selected.count) selected", bundle: .module).foregroundStyle(.secondary)
+                    Text("\(selected.count) selected", bundle: .module).font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
                 }.padding(theme.spacing.sm)
             }
             pager?.padding(theme.spacing.sm)
@@ -102,7 +102,7 @@ public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnConten
 
     private func activation(for ids: Set<Row.ID>) -> (@MainActor () -> Void)? {
         switch (isEnabled && ids.count == 1, onActivate, ids.first) {
-        case let (true, activate?, id?): { @MainActor in activate(id) }
+        case (true, let activate?, let id?): { @MainActor in activate(id) }
         default: nil
         }
     }
@@ -174,7 +174,7 @@ public struct ValidatedTableField<ID: Hashable, Value: Equatable>: View {
                     }.accessibilityCustomContent(AccessibilityCustomContentKey("Validation"), feedback.caption, importance: .high)
                     feedback.caption.map { message in Image(systemName: "exclamationmark.circle").foregroundStyle(theme.colors[feedback.role ?? .destructive]).help(message).accessibilityHidden(true) }
                 }.onAppear { focused = true }
-            case let (live?, nil):
+            case (let live?, nil):
                 let text = format(live.value)
                 Button {
                     draft = Draft(origin: live, text: text)

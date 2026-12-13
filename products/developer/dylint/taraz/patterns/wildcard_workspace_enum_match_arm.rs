@@ -182,11 +182,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     .filter(|&adt| !arms.iter().all(catch_all) && unnamed(cx, adt, arms.iter().filter(|arm| arm.guard.is_none()).map(|arm| arm.pat).collect()) == 1)
                     .and_then(|_| arms.iter().rfind(|arm| catch_all(arm)))
                     .map(|arm| arm.hir_id);
-                let shaped = arms
-                    .iter()
-                    .filter(|arm| single != Some(arm.hir_id) && !(raised && relaying(arm, error)))
-                    .map(|arm| (arm, shape(cx, arm.pat).collect_vec()))
-                    .collect_vec();
+                let shaped = arms.iter().filter(|arm| single != Some(arm.hir_id) && !(raised && relaying(arm, error))).map(|arm| (arm, shape(cx, arm.pat).collect_vec())).collect_vec();
                 let (named, caught): (Vec<_>, Vec<_>) = shaped
                     .iter()
                     .enumerate()
@@ -216,8 +212,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         covered.starts_with(position)
                             && (index == other
                                 || !shaped[index].1.iter().any(|(scope, part)| match (part, required.get(&(other, scope.as_slice()))) {
-                                    (Pattern::Variant { adt, required: Some(variant) }, Some(Pattern::Variant { adt: owner, required: Some(selected) })) =>
-                                        owner == adt && selected != variant,
+                                    (Pattern::Variant { adt, required: Some(variant) }, Some(Pattern::Variant { adt: owner, required: Some(selected) })) => owner == adt && selected != variant,
                                     (Pattern::Scalar(ty, value), Some(Pattern::Scalar(other_ty, other))) => ty == other_ty && value != other,
                                     _ => false,
                                 }))

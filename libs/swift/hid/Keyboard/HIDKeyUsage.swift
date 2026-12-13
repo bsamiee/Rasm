@@ -36,7 +36,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
 
     public init?(rawValue: UInt64) {
         switch (UInt16(exactly: rawValue >> 32), UInt16(exactly: UInt32(truncatingIfNeeded: rawValue))) {
-        case let (page?, usage?): (self.page, self.usage) = (page, usage)
+        case (let page?, let usage?): (self.page, self.usage) = (page, usage)
         case (nil, _), (_, nil): return nil
         }
     }
@@ -120,7 +120,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
             let current = try destinations(for: Set(changes.keys), in: entries ?? [])
             let ordered = changes.sorted(using: KeyPathComparator(\.key.rawValue))
             switch ordered.first(where: { source, change in current[source, default: []] != change.expected }) {
-            case let (source, _)?: throw .init(.mappingConflict(source))
+            case (let source, _)?: throw .init(.mappingConflict(source))
             case nil:
                 let edited = ordered.filter { _, change in change.expected != change.replacement }
                 switch edited.first {
@@ -129,10 +129,10 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
                     let untouched = (entries ?? []).filter { !(source(of: $0).map(sources.contains) ?? false) }
                     let replacement = edited.flatMap { source, change in change.replacement.map { [sourceKey: source.rawValue, destinationKey: $0.rawValue] } }
                     try target.replace(entries, with: untouched + replacement)
-                case nil: break
+                case nil: ()
                 }
             }
-        case nil: break
+        case nil: ()
         }
     }
 
@@ -161,8 +161,8 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
 
         func replace(_ previous: [Any]?, with replacement: [Any]) throws(KeyboardError) {
             switch (previous, try read()) {
-            case (nil, nil): break
-            case (let previous?, let latest?) where CFEqual(previous as CFArray, latest as CFArray): break
+            case (nil, nil): ()
+            case (let previous?, let latest?) where CFEqual(previous as CFArray, latest as CFArray): ()
             default: throw .init(.mappingReplacement(OSStatus(kIOReturnBusy)))
             }
             let accepted =
@@ -171,7 +171,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
                 case .keyboard(let service): IOHIDServiceClientSetProperty(service, property, replacement as CFArray)
                 }
             switch (accepted, try read().map { CFEqual($0 as CFArray, replacement as CFArray) }) {
-            case (true, true?): break
+            case (true, true?): ()
             case (true, nil): throw .init(.mappingReplacement(OSStatus(kIOReturnNotReadable)))
             case (true, false?), (false, true?): throw .init(.mappingReplacement(OSStatus(kIOReturnBusy)))
             case (false, nil), (false, false?): throw .init(.mappingReplacement(OSStatus(kIOReturnError)))

@@ -157,8 +157,8 @@ public enum OverlayMaterialPreset: Equatable, Hashable, Sendable {
 
 public enum OverlayReplacementTransition: Equatable, Hashable, Sendable {
     case crossfade
-    case slide(edge: Edge, offset: CGFloat = 16)
-    case scaleFade(scale: CGFloat = 0.94, anchor: UnitPoint = .center, blur: CGFloat = 0)
+    case slide(edge: Edge, offset: CGFloat = MotionScale.defaultSlideFadeOffset)
+    case scaleFade(scale: CGFloat = MotionScale.defaultScaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0)
     case materialize
     case instant
 
@@ -578,7 +578,7 @@ private struct OverlayTransitionBody: Transition, Sendable {
         case .slide(let edge, let offset): SlideFadeTransition(edge: edge, offset: offset).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
         case .scaleFade(let scale, let anchor, let blur):
             ScaleFadeTransition(scale: scale, anchor: anchor, blur: blur).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
-        case .materialize: ScaleFadeTransition(scale: 0.96).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
+        case .materialize: ScaleFadeTransition(scale: MotionScale.defaultScaleFadeFactor).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
         case .instant: content
         }
     }

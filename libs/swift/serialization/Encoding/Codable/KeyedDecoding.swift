@@ -7,35 +7,35 @@ package protocol KeyedDecodingAdapter: KeyedDecodingContainerProtocol {
     func prepareOptionalKey(_ key: Key) throws(DecodingError) -> BaseKey?
 }
 
-package extension KeyedDecodingAdapter {
-    var codingPath: [any CodingKey] { base.codingPath }
+extension KeyedDecodingAdapter {
+    package var codingPath: [any CodingKey] { base.codingPath }
 
-    func prepareOptionalKey(_ key: Key) throws(DecodingError) -> BaseKey? { contains(key) ? try prepareKey(key) : nil }
+    package func prepareOptionalKey(_ key: Key) throws(DecodingError) -> BaseKey? { contains(key) ? try prepareKey(key) : nil }
 
-    func decodeNil(forKey key: Key) throws(DecodingError) -> Bool { try DecodingError.converting(at: codingPath + [key]) { try base.decodeNil(forKey: prepareKey(key)) } }
-    func decode(_ type: Int128.Type, forKey key: Key) throws(DecodingError) -> Int128 { try DecodingError.converting(at: codingPath + [key]) { try base.decode(type, forKey: prepareKey(key)) } }
-    func decode(_ type: UInt128.Type, forKey key: Key) throws(DecodingError) -> UInt128 { try DecodingError.converting(at: codingPath + [key]) { try base.decode(type, forKey: prepareKey(key)) } }
-    func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws(DecodingError) -> T { try DecodingError.converting(at: codingPath + [key]) { try base.decode(type, forKey: prepareKey(key)) } }
+    package func decodeNil(forKey key: Key) throws(DecodingError) -> Bool { try DecodingError.converting(at: codingPath + [key]) { try base.decodeNil(forKey: prepareKey(key)) } }
+    package func decode(_ type: Int128.Type, forKey key: Key) throws(DecodingError) -> Int128 { try DecodingError.converting(at: codingPath + [key]) { try base.decode(type, forKey: prepareKey(key)) } }
+    package func decode(_ type: UInt128.Type, forKey key: Key) throws(DecodingError) -> UInt128 { try DecodingError.converting(at: codingPath + [key]) { try base.decode(type, forKey: prepareKey(key)) } }
+    package func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws(DecodingError) -> T { try DecodingError.converting(at: codingPath + [key]) { try base.decode(type, forKey: prepareKey(key)) } }
 
-    func decodeIfPresent(_ type: Int128.Type, forKey key: Key) throws(DecodingError) -> Int128? {
+    package func decodeIfPresent(_ type: Int128.Type, forKey key: Key) throws(DecodingError) -> Int128? {
         try DecodingError.converting(at: codingPath + [key]) { try prepareOptionalKey(key).flatMap { try base.decodeIfPresent(type, forKey: $0) } }
     }
-    func decodeIfPresent(_ type: UInt128.Type, forKey key: Key) throws(DecodingError) -> UInt128? {
+    package func decodeIfPresent(_ type: UInt128.Type, forKey key: Key) throws(DecodingError) -> UInt128? {
         try DecodingError.converting(at: codingPath + [key]) { try prepareOptionalKey(key).flatMap { try base.decodeIfPresent(type, forKey: $0) } }
     }
-    func decodeIfPresent<T: Decodable>(_ type: T.Type, forKey key: Key) throws(DecodingError) -> T? {
+    package func decodeIfPresent<T: Decodable>(_ type: T.Type, forKey key: Key) throws(DecodingError) -> T? {
         try DecodingError.converting(at: codingPath + [key]) { try prepareOptionalKey(key).flatMap { try base.decodeIfPresent(type, forKey: $0) } }
     }
 
-    func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws(DecodingError) -> KeyedDecodingContainer<NestedKey> {
+    package func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws(DecodingError) -> KeyedDecodingContainer<NestedKey> {
         try DecodingError.converting(at: codingPath + [key]) { try base.nestedContainer(keyedBy: type, forKey: prepareKey(key)) }
     }
 
-    func nestedUnkeyedContainer(forKey key: Key) throws(DecodingError) -> any UnkeyedDecodingContainer {
+    package func nestedUnkeyedContainer(forKey key: Key) throws(DecodingError) -> any UnkeyedDecodingContainer {
         try DecodingError.converting(at: codingPath + [key]) { try base.nestedUnkeyedContainer(forKey: prepareKey(key)) }
     }
-    func superDecoder() throws(DecodingError) -> any Decoder { try DecodingError.converting(at: codingPath) { try base.superDecoder() } }
-    func superDecoder(forKey key: Key) throws(DecodingError) -> any Decoder { try DecodingError.converting(at: codingPath + [key]) { try base.superDecoder(forKey: prepareKey(key)) } }
+    package func superDecoder() throws(DecodingError) -> any Decoder { try DecodingError.converting(at: codingPath) { try base.superDecoder() } }
+    package func superDecoder(forKey key: Key) throws(DecodingError) -> any Decoder { try DecodingError.converting(at: codingPath + [key]) { try base.superDecoder(forKey: prepareKey(key)) } }
 }
 
-package extension KeyedDecodingAdapter where BaseKey == Key { var allKeys: [Key] { base.allKeys } }
+extension KeyedDecodingAdapter where BaseKey == Key { package var allKeys: [Key] { base.allKeys } }

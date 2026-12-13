@@ -121,11 +121,12 @@ private struct DialogCancel: View {
 }
 
 struct ConfirmDialogCard: View {
+    @Environment(\.theme) private var theme
     let configuration: OverlayConfirmConfiguration
     let handle: OverlayHandle<Bool>
 
     var body: some View {
-        DialogCard(title: configuration.title, message: configuration.message, width: 280...420) {
+        DialogCard(title: configuration.title, message: configuration.message, width: theme.panels.dialogWidthRange) {
             EmptyView()
         } actions: {
             DialogCancel(title: configuration.cancelLabel) { handle.complete(false) }
@@ -135,6 +136,7 @@ struct ConfirmDialogCard: View {
 }
 
 struct PromptDialogCard: View {
+    @Environment(\.theme) private var theme
     let configuration: OverlayPromptConfiguration
     let handle: OverlayHandle<String>
     @State private var text: String
@@ -146,7 +148,7 @@ struct PromptDialogCard: View {
     }
 
     var body: some View {
-        DialogCard(title: configuration.title, message: configuration.message, width: 300...440) {
+        DialogCard(title: configuration.title, message: configuration.message, width: theme.panels.promptWidthRange) {
             TextField(text: $text, prompt: configuration.placeholder.map { Text($0) }) { Text(configuration.title) }.textFieldStyle(.bordered).textInputBorderShape(.roundedRectangle).onSubmit {
                 handle.complete(text)
             }
@@ -176,8 +178,8 @@ struct ChoiceDialogCard<Item: Identifiable & Sendable, Row: View>: View {
                         }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal, theme.spacing.sm)
-            }.frame(maxHeight: 320)
-        }.padding(.bottom, theme.spacing.sm).frame(minWidth: 280, maxWidth: 460).surface(.panel, in: theme.surfaceShape(.panel))
+            }.scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .vertical).concentricScrollIndicators(edges: .bottom).frame(maxHeight: theme.panels.choiceMaxHeight)
+        }.padding(.bottom, theme.spacing.sm).frame(minWidth: theme.panels.choiceMinWidth, maxWidth: theme.panels.choiceMaxWidth).surface(.panel, in: theme.surfaceShape(.panel))
     }
 }
 

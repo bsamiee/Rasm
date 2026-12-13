@@ -28,7 +28,7 @@ export default serve(hosting, ({ QUEUE, TAILSCALE_WEBHOOK_SECRET }) =>
                         Effect.fnUntraced(function* (event) {
                             const { data, ...fields } = yield* Effect.orDie(encodeTailscaleEvent(event));
                             yield* Effect.annotateLogs(
-                                (isTailscaleWarning(event) ? Effect.logWarning : Effect.logInfo)('Webhook event'),
+                                (isTailscaleWarning(event) ? Effect.logWarning : Effect.logInfo)('Webhook event delivered'),
                                 Record.mapKeys<string, unknown, string>({ ...data, ...fields }, (field) => `tailscale.${field}`),
                             );
                         }),

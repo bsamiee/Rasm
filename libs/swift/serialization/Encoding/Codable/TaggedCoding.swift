@@ -9,11 +9,12 @@ public enum TagCasing: Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct StringCodingKey: CodingKey, ExpressibleByStringLiteral, Hashable, Sendable {
+public struct StringCodingKey: CodingKey, CustomStringConvertible, ExpressibleByStringLiteral, Hashable, Sendable {
     public static let tag: Self = "_tag"
 
     public let stringValue: String
     public var intValue: Int? { nil }
+    public var description: String { stringValue }
 
     public init(stringValue: String) { self.stringValue = stringValue }
     public init(stringLiteral stringValue: String) { self.stringValue = stringValue }
@@ -21,7 +22,11 @@ public struct StringCodingKey: CodingKey, ExpressibleByStringLiteral, Hashable, 
 }
 
 private final class TaggedPayloadState {
-    enum Shape { case unwritten, keyed, rejected(EncodingError) }
+    enum Shape {
+        case unwritten
+        case keyed
+        case rejected(EncodingError)
+    }
 
     private(set) var shape = Shape.unwritten
 
@@ -40,11 +45,22 @@ private final class TaggedPayloadState {
             case .rejected: shape
             }
     }
+
+    func verify(invalidShape: EncodingError) throws(EncodingError) {
+        let outcome: Result<Void, EncodingError> =
+            switch shape {
+            case .unwritten: .failure(invalidShape)
+            case .keyed: .success(())
+            case .rejected(let failure): .failure(failure)
+            }
+        try outcome.get()
+    }
 }
 
 private struct TaggedPayloadEncoder: Encoder {
     let base: any Encoder
     let tag: StringCodingKey
+    let reserved: Set<String>
     let state: TaggedPayloadState
     let invalidShape: EncodingError
 
@@ -53,7 +69,7 @@ private struct TaggedPayloadEncoder: Encoder {
 
     func container<Key: CodingKey>(keyedBy type: Key.Type) -> KeyedEncodingContainer<Key> {
         state.openKeyedContainer()
-        return KeyedEncodingContainer(TaggedKeyedEncodingContainer(base: base.container(keyedBy: type), tag: tag, state: state))
+        return KeyedEncodingContainer(TaggedKeyedEncodingContainer(base: base.container(keyedBy: type), tag: tag, reserved: reserved, state: state))
     }
 
     func unkeyedContainer() -> any UnkeyedEncodingContainer { rejectShape() }
@@ -69,18 +85,24 @@ private struct TaggedPayloadEncoder: Encoder {
 private struct TaggedKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingContainerProtocol {
     var base: KeyedEncodingContainer<Key>
     let tag: StringCodingKey
+    let reserved: Set<String>
     let state: TaggedPayloadState
 
     var codingPath: [any CodingKey] { base.codingPath }
 
     private func rejected(_ key: any CodingKey) -> RejectingEncoder? {
-        switch key.stringValue {
-        case tag.stringValue:
+        switch reserved.first(where: { $0 == key.stringValue }) {
+        case tag.stringValue?:
             let path = codingPath + [key]
             let failure = EncodingError.invalidValue(key.stringValue, .init(codingPath: path, debugDescription: "Unlabeled payload cannot encode reserved '\(tag.stringValue)' key"))
             state.reject(failure)
             return RejectingEncoder(codingPath: path, failure: failure)
-        default: return nil
+        case let collision?:
+            let path = codingPath + [key]
+            let failure = EncodingError.invalidValue(collision, .init(codingPath: path, debugDescription: "Unlabeled payload cannot encode sibling key '\(collision)'"))
+            state.reject(failure)
+            return RejectingEncoder(codingPath: path, failure: failure)
+        case nil: return nil
         }
     }
 
@@ -167,22 +189,29 @@ private struct RejectingEncoder: Encoder, UnkeyedEncodingContainer, SingleValueE
 }
 
 private final class TaggedPayloadDecoder: Decoder {
+    enum Shape {
+        case unopened
+        case keyed
+    }
+
     let base: any Decoder
     let tag: StringCodingKey
-    private(set) var openedKeyedContainer = false
+    let reserved: Set<String>
+    private(set) var shape = Shape.unopened
 
     var codingPath: [any CodingKey] { base.codingPath }
     var userInfo: [CodingUserInfoKey: Any] { base.userInfo }
 
-    init(base: any Decoder, tag: StringCodingKey) {
+    init(base: any Decoder, tag: StringCodingKey, reserved: Set<String>) {
         self.base = base
         self.tag = tag
+        self.reserved = reserved
     }
 
     func container<Key: CodingKey>(keyedBy type: Key.Type) throws(DecodingError) -> KeyedDecodingContainer<Key> {
         let fields = try DecodingError.converting(at: codingPath) { try base.container(keyedBy: type) }
-        openedKeyedContainer = true
-        return KeyedDecodingContainer(TaggedKeyedDecodingContainer(base: fields, tag: tag))
+        shape = .keyed
+        return KeyedDecodingContainer(TaggedKeyedDecodingContainer(base: fields, tag: tag, reserved: reserved))
     }
 
     func unkeyedContainer() throws(DecodingError) -> any UnkeyedDecodingContainer {
@@ -197,26 +226,25 @@ private final class TaggedPayloadDecoder: Decoder {
 private struct TaggedKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingAdapter {
     let base: KeyedDecodingContainer<Key>
     let tag: StringCodingKey
+    let reserved: Set<String>
 
-    var allKeys: [Key] { base.allKeys.filter { key in key.stringValue != tag.stringValue } }
+    var allKeys: [Key] { base.allKeys.filter { key in !reserved.contains(key.stringValue) } }
 
-    func prepareKey(_ key: Key) throws(DecodingError) -> Key {
-        try validate(key)
-        return key
-    }
+    func prepareKey(_ key: Key) throws(DecodingError) -> Key { try validated(key) }
 
-    func contains(_ key: Key) -> Bool { key.stringValue != tag.stringValue && base.contains(key) }
+    func contains(_ key: Key) -> Bool { !reserved.contains(key.stringValue) && base.contains(key) }
 
     func superDecoder() throws(DecodingError) -> any Decoder {
         let child = try DecodingError.converting(at: codingPath) { try base.superDecoder() }
-        try child.codingPath.dropFirst(codingPath.count).first.map(validate)
+        _ = try child.codingPath.dropFirst(codingPath.count).first.map(validated)
         return child
     }
 
-    private func validate(_ key: any CodingKey) throws(DecodingError) {
-        switch key.stringValue {
-        case tag.stringValue: throw .keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Unlabeled payload cannot decode reserved '\(tag.stringValue)' key"))
-        default: break
+    private func validated<Target: CodingKey>(_ key: Target) throws(DecodingError) -> Target {
+        switch reserved.first(where: { $0 == key.stringValue }) {
+        case tag.stringValue?: throw .keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Unlabeled payload cannot decode reserved '\(tag.stringValue)' key"))
+        case let collision?: throw .keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Unlabeled payload cannot decode sibling key '\(collision)'"))
+        case nil: key
         }
     }
 }
@@ -227,15 +255,15 @@ private func invalidPayload(_ value: Any, at path: [any CodingKey]) -> EncodingE
     EncodingError.invalidValue(value, EncodingError.Context(codingPath: path, debugDescription: "Unlabeled payload must encode a keyed container"))
 }
 
-@attached(extension, conformances: Encodable, names: named(encode(to:))) public macro TaggedEncodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =
-    #externalMacro(module: "CodingMacros", type: "TaggedEncodableMacro")
+@attached(extension, conformances: Encodable, names: named(encode(to:)))
+public macro TaggedEncodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) = #externalMacro(module: "EncodingMacros", type: "TaggedEncodableMacro")
 
-@attached(extension, conformances: Decodable, names: named(init(from:))) public macro TaggedDecodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =
-    #externalMacro(module: "CodingMacros", type: "TaggedDecodableMacro")
+@attached(extension, conformances: Decodable, names: named(init(from:)))
+public macro TaggedDecodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) = #externalMacro(module: "EncodingMacros", type: "TaggedDecodableMacro")
 
 /// Encodes the discriminator and payload in one keyed object. Coder key strategies must preserve distinct keys in that object.
-@attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:))) public macro TaggedCodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =
-    #externalMacro(module: "CodingMacros", type: "TaggedCodableMacro")
+@attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:)))
+public macro TaggedCodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) = #externalMacro(module: "EncodingMacros", type: "TaggedCodableMacro")
 
 extension KeyedEncodingContainer {
     public mutating func encodeField<T: Encodable>(_ value: T, forKey key: Key) throws(EncodingError) {
@@ -258,37 +286,36 @@ extension KeyedDecodingContainer {
 }
 
 extension Encoder {
-    public func encodeTaggedPayload<Payload: Encodable>(_ payload: Payload, tag: StringCodingKey = .tag) throws(EncodingError) {
+    public func encodeTaggedPayload<Payload: Encodable>(_ payload: Payload, tag: StringCodingKey = .tag, excluding reserved: Set<String> = []) throws(EncodingError) {
         let state = TaggedPayloadState()
         let invalidShape = invalidPayload(payload, at: codingPath)
-        try EncodingError.converting(payload, at: codingPath) { try payload.encode(to: TaggedPayloadEncoder(base: self, tag: tag, state: state, invalidShape: invalidShape)) }
-        switch state.shape {
-        case .unwritten: throw invalidShape
-        case .keyed: break
-        case .rejected(let failure): throw failure
+        let excluded = reserved.union([tag.stringValue])
+        try EncodingError.converting(payload, at: codingPath) {
+            try payload.encode(to: TaggedPayloadEncoder(base: self, tag: tag, reserved: excluded, state: state, invalidShape: invalidShape))
         }
+        try state.verify(invalidShape: invalidShape)
     }
 }
 
 extension Decoder {
-    public func decodeTaggedPayload<Payload: Decodable>(_: Payload.Type = Payload.self, tag: StringCodingKey = .tag) throws(DecodingError) -> Payload {
-        let decoder = TaggedPayloadDecoder(base: self, tag: tag)
+    public func decodeTaggedPayload<Payload: Decodable>(_: Payload.Type = Payload.self, tag: StringCodingKey = .tag, excluding reserved: Set<String> = []) throws(DecodingError) -> Payload {
+        let decoder = TaggedPayloadDecoder(base: self, tag: tag, reserved: reserved.union([tag.stringValue]))
         let payload = try DecodingError.converting(at: codingPath) { try Payload(from: decoder) }
-        return switch decoder.openedKeyedContainer {
-        case true: payload
-        case false: throw DecodingError.dataCorrupted(.init(codingPath: codingPath, debugDescription: "Unlabeled payload must decode from a keyed container"))
+        return switch decoder.shape {
+        case .keyed: payload
+        case .unopened: throw DecodingError.dataCorrupted(.init(codingPath: codingPath, debugDescription: "Unlabeled payload must decode from a keyed container"))
         }
     }
 }
 
 extension DecodingError {
     public static func converting<Value: ~Copyable>(at path: [any CodingKey], _ body: () throws(any Error) -> Value) throws(DecodingError) -> Value {
-        do { return try body() } catch { throw error as? DecodingError ?? .dataCorrupted(.init(codingPath: path, debugDescription: "", underlyingError: error)) }
+        do { return try body() } catch { throw error as? Self ?? .dataCorrupted(.init(codingPath: path, debugDescription: "", underlyingError: error)) }
     }
 }
 
 extension EncodingError {
     public static func converting<Value: ~Copyable>(_ value: Any, at path: [any CodingKey], _ body: () throws(any Error) -> Value) throws(EncodingError) -> Value {
-        do { return try body() } catch { throw error as? EncodingError ?? .invalidValue(value, .init(codingPath: path, debugDescription: "", underlyingError: error)) }
+        do { return try body() } catch { throw error as? Self ?? .invalidValue(value, .init(codingPath: path, debugDescription: "", underlyingError: error)) }
     }
 }

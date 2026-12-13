@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import CasePaths
 public import Foundation
+internal import HashTreeCollections
 public import IdentifiedCollections
 internal import OrderedCollections
 
@@ -140,7 +141,7 @@ public struct OverlayRequestState: Identifiable, Equatable, Sendable {
     }
 }
 
-fileprivate enum OverlayBudget: Equatable, Sendable {
+private enum OverlayBudget: Equatable, Sendable {
     case paused(Duration)
     case running(until: OverlayInstant)
 
@@ -212,7 +213,7 @@ public struct OverlayLeaseRecord: Identifiable, Equatable, Hashable, Sendable {
     public let priority: Int
 }
 
-fileprivate struct OverlayRouteState: Equatable, Sendable {
+private struct OverlayRouteState: Equatable, Sendable {
     var slots: OrderedDictionary<UUID, IdentifiedArrayOf<OverlaySlotEntry>> = [:]
     var waiting: IdentifiedArrayOf<OverlayRequestState> = []
     var refill: OverlayBudget?
@@ -220,6 +221,7 @@ fileprivate struct OverlayRouteState: Equatable, Sendable {
     var entries: some Sequence<OverlaySlotEntry> { slots.values.joined() }
     var isEmpty: Bool { slots.isEmpty && waiting.isEmpty }
     var hasOrdinaryWaiter: Bool { waiting.contains { request in request.replacement == nil } }
+    var earliestPosition: UInt64 { (entries.map(\.request.position) + waiting.map(\.position)).min() ?? .max }
 
     func queue(fallback: OverlayQueue) -> OverlayQueue { entries.first(where: \.phase.isLive)?.request.queue ?? slots.values.first?.first?.request.queue ?? waiting.first?.queue ?? fallback }
 
@@ -287,7 +289,7 @@ public struct OverlayReducerState: Equatable, Sendable {
     public fileprivate(set) var backdropDisablesAnimations = false
     public fileprivate(set) var lastScheduledWakeup: OverlayInstant?
 
-    fileprivate var routes: OrderedDictionary<OverlayRoute, OverlayRouteState> = [:]
+    fileprivate var routes: TreeDictionary<OverlayRoute, OverlayRouteState> = [:]
     fileprivate var nextPosition: UInt64 = 0
     fileprivate var nextActivation: UInt64 = 0
     fileprivate var time = OverlayInstant()
@@ -311,8 +313,12 @@ public struct OverlayReducerState: Equatable, Sendable {
 
     public var orderedEntries: [OverlaySlotEntry] { entriesWithSlots.map(\.entry).sorted(by: Self.rendersBehind) }
 
-    var entriesWithSlots: some BidirectionalCollection<(slotID: UUID, entry: OverlaySlotEntry)> {
+    var entriesWithSlots: some Sequence<(slotID: UUID, entry: OverlaySlotEntry)> {
         routes.values.lazy.flatMap { route in route.slots.lazy.flatMap { slot, entries in entries.lazy.map { (slotID: slot, entry: $0) } } }
+    }
+
+    fileprivate var orderedRoutes: [(key: OverlayRoute, value: OverlayRouteState)] {
+        routes.sorted { lhs, rhs in (lhs.value.earliestPosition, lhs.key.lane.rawValue) < (rhs.value.earliestPosition, rhs.key.lane.rawValue) }
     }
 
     fileprivate var canvasProjection: CanvasProjection {
@@ -326,7 +332,7 @@ public struct OverlayReducerState: Equatable, Sendable {
     private static func rendersBehind(_ lhs: OverlaySlotEntry, _ rhs: OverlaySlotEntry) -> Bool { (lhs.request.band, lhs.request.position) < (rhs.request.band, rhs.request.position) }
 
     private func frontmost(where includes: @escaping (OverlaySlotEntry) -> Bool) -> OverlaySlotEntry? {
-        entriesWithSlots.reversed().lazy.map(\.entry).filter { entry in entry.request.backend == .inWindow && entry.isInstalled && includes(entry) }.max(by: Self.rendersBehind)
+        entriesWithSlots.lazy.map(\.entry).filter { entry in entry.request.backend == .inWindow && entry.isInstalled && includes(entry) }.max(by: Self.rendersBehind)
     }
 
     private func topInteractiveEntry(blockedBy modal: UUID?) -> OverlaySlotEntry? {
@@ -410,8 +416,8 @@ public enum OverlayReducer: Sendable {
     }
 
     private static func changedBands(from before: [OverlaySlotEntry], to after: [OverlaySlotEntry]) -> [OverlayEffect] {
-        let previous = Dictionary(grouping: before.filter { entry in entry.request.backend == .inWindow }, by: \.request.band)
-        let current = Dictionary(grouping: after.filter { entry in entry.request.backend == .inWindow }, by: \.request.band)
+        let previous = Dictionary(grouping: before.filter { entry in entry.request.backend == .inWindow }.sorted { $0.request.position < $1.request.position }, by: \.request.band)
+        let current = Dictionary(grouping: after.filter { entry in entry.request.backend == .inWindow }.sorted { $0.request.position < $1.request.position }, by: \.request.band)
         return OverlayBand.allCases.compactMap { band in previous[band] == current[band] ? nil : .publishBand(band) }
     }
 
@@ -576,8 +582,10 @@ public enum OverlayReducer: Sendable {
             case (let active, let entry?, let location?) where (active || entry.request.backend != .inWindow) && entry.phase.isLive && !entry.isInstalled:
                 let backdrop = state.currentBackdropOwner?.id
                 state.routes[location.route]?.slots[location.slotID]?[id: id]?.installation = .installed
-                let predecessor = state.routes[location.route]?.slots[location.slotID]?.prefix { item in item.id != id }.last(where: \.phase.isLive)
-                predecessor.map { item in depart(item.id, reason: .replaced, disablesAnimations: entry.entranceDisablesAnimations, holdsReplacedSlot: true) }
+                switch state.routes[location.route]?.slots[location.slotID]?.prefix(while: { item in item.id != id }).last(where: \.phase.isLive) {
+                case let item?: depart(item.id, reason: .replaced, disablesAnimations: entry.entranceDisablesAnimations, holdsReplacedSlot: true)
+                case nil: break
+                }
                 updateBackdrop(from: backdrop, disablesAnimations: entry.entranceDisablesAnimations)
                 touchedLanes.append(location.route.lane)
                 refresh()
@@ -603,9 +611,11 @@ public enum OverlayReducer: Sendable {
         }
 
         private mutating func didRemove(id: UUID) {
-            state.entry(id: id)?.phase[case: \.dismissing].map { reason in
+            switch state.entry(id: id)?.phase[case: \.dismissing] {
+            case let reason?:
                 remove(id, reason: reason)
                 refresh()
+            case nil: break
             }
         }
 
@@ -666,12 +676,12 @@ public enum OverlayReducer: Sendable {
         }
 
         private mutating func dismissAll(in lane: OverlayLane?, disablesAnimations: Bool) {
-            let routes = state.routes.filter { route, _ in lane == nil || route.lane == lane }
+            let routes = state.orderedRoutes.filter { route, _ in lane == nil || route.lane == lane }
             routes.forEach { route, queue in queue.waiting.ids.forEach { removeWaiter($0, route: route, reason: .dismissed) } }
-            routes.values.flatMap(\.entries).forEach { entry in
+            routes.flatMap { _, queue in queue.entries }.forEach { entry in
                 switch (entry.phase, entry.request.backend) {
                 case (.dismissing, .panel) where disablesAnimations: effects.append(.dismissBackend(id: entry.id, animated: false))
-                case let (phase, _) where phase.isLive: depart(entry.id, reason: .dismissed, disablesAnimations: disablesAnimations)
+                case (let phase, _) where phase.isLive: depart(entry.id, reason: .dismissed, disablesAnimations: disablesAnimations)
                 default: break
                 }
             }
@@ -683,7 +693,7 @@ public enum OverlayReducer: Sendable {
             case (var entry?, let location?) where entry.phase.isLive:
                 let route = location.route
                 let backdrop = state.currentBackdropOwner?.id
-                let descendants = state.routes.filter { address, _ in address.parentID.map { owner in owner == id || state.ancestors(of: owner).contains(id) } ?? false }
+                let descendants = state.orderedRoutes.filter { address, _ in address.parentID.map { owner in owner == id || state.ancestors(of: owner).contains(id) } ?? false }
                 let descendantReason: OverlayEndReason = reason == .invalidated ? .invalidated : .ownerReleased
                 descendants.reversed().forEach { route, queue in retire(route: route, queue: queue, reason: descendantReason) }
                 settleReplacement(for: entry, route: route, slot: location.slotID)
@@ -753,10 +763,12 @@ public enum OverlayReducer: Sendable {
         }
 
         private mutating func removeWaiter(_ id: UUID, route: OverlayRoute, reason: OverlayEndReason) {
-            state.routes[route]?.waiting.remove(id: id).map { _ in
+            switch state.routes[route]?.waiting.remove(id: id) {
+            case .some:
                 finish(id, reason: reason)
                 prune(route)
                 touchedLanes.append(route.lane)
+            case nil: break
             }
         }
 
@@ -783,7 +795,7 @@ public enum OverlayReducer: Sendable {
             state.activate(false)
             touchedLanes.append(contentsOf: state.leases.map(\.lane))
             state.leases.removeAll()
-            state.routes.reversed().forEach { route, queue in retire(route: route, queue: queue, reason: reason) }
+            state.orderedRoutes.reversed().forEach { route, queue in retire(route: route, queue: queue, reason: reason) }
             state.backdropDisablesAnimations = true
         }
 
@@ -816,7 +828,7 @@ public enum OverlayReducer: Sendable {
                         ? .presentBackend(id: entry.id, backend: entry.request.backend, placement: entry.request.placement) : nil
                 } : []
             effects.append(contentsOf: remounts)
-            state.routes.keys.elements.forEach { route in
+            state.orderedRoutes.map(\.key).forEach { route in
                 settleRefill(in: route)
                 promote(route)
             }
@@ -844,7 +856,7 @@ public enum OverlayReducer: Sendable {
 
         private mutating func admit(_ id: UUID, route: OverlayRoute, policy: OverlayQueue) {
             switch (state.routes[route], state.routes[route]?.waiting[id: id]) {
-            case let (queue?, request?):
+            case (let queue?, let request?):
                 let capacity = queue.occupiedSlots(policy: policy) < policy.capacity
                 let weakest =
                     policy.preemptsLowerPriority && !capacity && queue.refill == nil

@@ -1,6 +1,6 @@
-public import Interface
 public import CoreGraphics
 public import Foundation
+public import Interface
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -85,14 +85,16 @@ private struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct GraphPortView<ID: Hashable & Sendable>: View {
+    @Environment(\.graphStyle) private var graphStyle
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.suppressesPointerHover) private var suppressesPointerHover
     @State private var isHovered = false
     @State private var isDragging = false
 
     private let port: GraphPort<ID>
-    private let diameter: CGFloat
+    private let requestedDiameter: CGFloat?
     private let isHighlighted: Bool
     private let onDrag: (@MainActor (Drag.Transition) -> Void)?
     private let pendingConnection: Binding<GraphPort<ID>?>?
@@ -100,11 +102,11 @@ public struct GraphPortView<ID: Hashable & Sendable>: View {
     private let onAction: (() -> Void)?
 
     public init(
-        _ port: GraphPort<ID>, diameter: CGFloat = 10, isHighlighted: Bool = false, onDrag: (@MainActor (Drag.Transition) -> Void)? = nil, pendingConnection: Binding<GraphPort<ID>?>? = nil,
+        _ port: GraphPort<ID>, diameter: CGFloat? = nil, isHighlighted: Bool = false, onDrag: (@MainActor (Drag.Transition) -> Void)? = nil, pendingConnection: Binding<GraphPort<ID>?>? = nil,
         onConnect: (@MainActor (_ source: ID, _ destination: ID) -> Void)? = nil, onAction: (() -> Void)? = nil
     ) {
         self.port = port
-        self.diameter = max(6, diameter.isFinite ? diameter : 10)
+        requestedDiameter = diameter
         self.isHighlighted = isHighlighted
         self.onDrag = onDrag
         self.pendingConnection = pendingConnection
@@ -113,40 +115,52 @@ public struct GraphPortView<ID: Hashable & Sendable>: View {
     }
 
     public var body: some View {
+        let portStyle = graphStyle.port
+        let diameter = requestedDiameter.flatMap { value in value.isFinite ? max(portStyle.minimumDiameter, value) : nil } ?? portStyle.diameter
         let selected = pendingConnection?.wrappedValue?.id == port.id
         let linkable = pendingConnection != nil && onConnect != nil
         let active = selected || port.isConnected || isHighlighted || isHovered || isDragging
         let fillColor = active ? theme.colors.accent : theme.colors.surface
         let borderColor = active ? theme.colors.accent : theme.colors.border
-        let glyph = Circle().fill(fillColor).frame(width: diameter, height: diameter).hairlineBorder(borderColor, in: Circle(), widthMultiplier: active ? 2 : 1).scaleEffect(
-            (isHovered || isDragging) && isEnabled ? 1.2 : 1.0
-        ).contentShape(Circle().inset(by: -4)).onHoverIntent { admitted in isHovered = admitted }.pointerDrag(
-            Drag.Configuration(minimumDistance: 2), isEnabled: isEnabled && onDrag != nil,
+        let pointerStyle: PointerStyle? =
+            switch (isEnabled && !suppressesPointerHover, onDrag != nil, isDragging, linkable || onAction != nil) {
+            case (true, true, true, _): .grabActive
+            case (true, true, false, _): .grabIdle
+            case (true, false, _, true): .link
+            default: nil
+            }
+        let glyph = Circle().fill(fillColor).frame(width: diameter, height: diameter).hairlineBorder(
+            borderColor, in: Circle(), widthMultiplier: active ? portStyle.activeBorderWidthMultiplier : portStyle.borderWidthMultiplier
+        ).scaleEffect((isHovered || isDragging) && isEnabled ? portStyle.hoverScaleFactor : 1.0).contentShape(Circle().inset(by: -portStyle.hitTargetOutset)).onHoverIntent { admitted in
+            isHovered = admitted
+        }.pointerDrag(
+            Drag.Configuration(minimumDistance: portStyle.dragMinimumDistance), isEnabled: isEnabled && onDrag != nil,
             onTransition: { transition in
                 isDragging = transition.phase == .active
                 onDrag?(transition)
             }
-        ).cursorStyle(onDrag != nil ? (isDragging ? .grabActive : .grabIdle) : (linkable || onAction != nil ? .link : nil)).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) {
-            anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection))]
-        }.accessibilityElement(children: .ignore).accessibilityLabel(port.title.map(Text.init) ?? Text("Port", bundle: .module)).accessibilityValue(Text(port.direction.label)).accessibilityAddTraits(
+        ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection))] }
+        .accessibilityElement(children: .ignore).accessibilityLabel(port.title.map(Text.init) ?? Text("Port", bundle: .module)).accessibilityValue(Text(port.direction.label)).accessibilityAddTraits(
             port.isConnected || selected ? .isSelected : [])
 
         switch (pendingConnection, onConnect, onAction) {
-        case let (pending?, connect?, _):
+        case (let pending?, let connect?, _):
             Button {
                 switch pending.wrappedValue {
                 case let first? where first.id == port.id: pending.wrappedValue = nil
                 case let first?:
-                    first.connection(to: port).map { endpoints in
+                    switch first.connection(to: port) {
+                    case let endpoints?:
                         pending.wrappedValue = nil
                         connect(endpoints.source, endpoints.destination)
+                    case nil: break
                     }
                 case nil: pending.wrappedValue = port
                 }
             } label: {
                 glyph
             }.buttonStyle(.plain)
-        case let (_, _, action?): Button(action: action) { glyph }.buttonStyle(.plain)
+        case (_, _, let action?): Button(action: action) { glyph }.buttonStyle(.plain)
         default: glyph
         }
     }
@@ -159,7 +173,7 @@ extension View {
                 connections(
                     ports.compactMapValues { entry in
                         switch entry {
-                        case let .location(anchor, edge): GraphPortPlacement(center: space[anchor], edge: edge)
+                        case .location(let anchor, let edge): GraphPortPlacement(center: space[anchor], edge: edge)
                         case .duplicate: nil
                         }
                     })

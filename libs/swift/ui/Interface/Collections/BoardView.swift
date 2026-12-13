@@ -2,6 +2,20 @@ internal import Foundation
 internal import IdentifiedCollections
 public import SwiftUI
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct BoardStyle: Equatable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var columnWidth: CGFloat
+
+    public init(columnWidth: CGFloat = 240) { self.columnWidth = columnWidth.isFinite && columnWidth > 0 ? columnWidth : 240 }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var boardStyle: BoardStyle = .standard }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardContent: View, Footer: View, Accessory: View>: View where Card.ID: Sendable {
@@ -13,7 +27,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     }
 
     @Binding private var board: BoardSnapshot<ColumnID, Card>
-    private let columnWidth: CGFloat
+    private let columnWidth: CGFloat?
     private let canMove: (Card, ColumnID, ColumnID) -> Bool
     private let onMove: (@MainActor (Card, ColumnID, ColumnID) -> Void)?
     private let onOpen: (@MainActor (Card) -> Void)?
@@ -22,6 +36,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     private let accessory: (BoardColumn<ColumnID, Card>) -> Accessory
 
     @Environment(\.theme) private var theme
+    @Environment(\.boardStyle) private var boardStyle
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.isEnabled) private var isEnabled
@@ -30,12 +45,12 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     @State private var position = ScrollPosition(idType: ColumnID.self)
 
     public init(
-        board: Binding<BoardSnapshot<ColumnID, Card>>, columnWidth: CGFloat = 240, canMove: @escaping (Card, ColumnID, ColumnID) -> Bool = { _, _, _ in true },
+        board: Binding<BoardSnapshot<ColumnID, Card>>, columnWidth: CGFloat? = nil, canMove: @escaping (Card, ColumnID, ColumnID) -> Bool = { _, _, _ in true },
         onMove: (@MainActor (Card, ColumnID, ColumnID) -> Void)? = nil, onOpen: (@MainActor (Card) -> Void)? = nil, @ContentBuilder card: @escaping (Card) -> CardContent,
         @ContentBuilder footer: @escaping (BoardColumn<ColumnID, Card>) -> Footer, @ContentBuilder accessory: @escaping (BoardColumn<ColumnID, Card>) -> Accessory
     ) {
         _board = board
-        self.columnWidth = columnWidth.isFinite && columnWidth > 0 ? columnWidth : 240
+        self.columnWidth = columnWidth.flatMap { width in width.isFinite && width > 0 ? width : nil }
         self.canMove = canMove
         self.onMove = onMove
         self.onOpen = onOpen
@@ -45,13 +60,13 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     }
 
     public init(
-        board: Binding<BoardSnapshot<ColumnID, Card>>, columnWidth: CGFloat = 240, canMove: @escaping (Card, ColumnID, ColumnID) -> Bool = { _, _, _ in true },
+        board: Binding<BoardSnapshot<ColumnID, Card>>, columnWidth: CGFloat? = nil, canMove: @escaping (Card, ColumnID, ColumnID) -> Bool = { _, _, _ in true },
         onMove: (@MainActor (Card, ColumnID, ColumnID) -> Void)? = nil, onOpen: (@MainActor (Card) -> Void)? = nil, @ContentBuilder card: @escaping (Card) -> CardContent,
         @ContentBuilder footer: @escaping (BoardColumn<ColumnID, Card>) -> Footer
     ) where Accessory == EmptyView { self.init(board: board, columnWidth: columnWidth, canMove: canMove, onMove: onMove, onOpen: onOpen, card: card, footer: footer) { _ in EmptyView() } }
 
     public init(
-        board: Binding<BoardSnapshot<ColumnID, Card>>, columnWidth: CGFloat = 240, canMove: @escaping (Card, ColumnID, ColumnID) -> Bool = { _, _, _ in true },
+        board: Binding<BoardSnapshot<ColumnID, Card>>, columnWidth: CGFloat? = nil, canMove: @escaping (Card, ColumnID, ColumnID) -> Bool = { _, _, _ in true },
         onMove: (@MainActor (Card, ColumnID, ColumnID) -> Void)? = nil, onOpen: (@MainActor (Card) -> Void)? = nil, @ContentBuilder card: @escaping (Card) -> CardContent
     ) where Footer == EmptyView, Accessory == EmptyView { self.init(board: board, columnWidth: columnWidth, canMove: canMove, onMove: onMove, onOpen: onOpen, card: card) { _ in EmptyView() } }
 
@@ -65,9 +80,12 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
                 theme.spacing.contentPadding
             ).reorderContainer(for: Card.self, in: ColumnID.self, isEnabled: isEnabled) { difference in
                 let current = board
-                current.plan(difference.sources, to: difference.destination, allows: canMove).map { _ = apply($0, in: current) }
+                switch current.plan(difference.sources, to: difference.destination, allows: canMove) {
+                case let planned?: _ = apply(planned, in: current)
+                case nil: break
+                }
             }
-        }.scrollPosition($position).scrollBounceBehavior(.basedOnSize, axes: [.horizontal, .vertical]).onChange(
+        }.concentricScrollIndicators(edges: .all).scrollPosition($position).scrollBounceBehavior(.basedOnSize, axes: [.horizontal, .vertical]).onChange(
             of: pendingFocus.map { target in snapshot.columnID(containing: target.card) != target.column } ?? false
         ) { _, stale in pendingFocus = stale ? nil : pendingFocus }.onChange(of: focusedCard) { _, target in pendingFocus = target == nil || pendingFocus == target ? pendingFocus : nil }.onDisappear {
             pendingFocus = nil
@@ -84,8 +102,8 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
                         maxWidth: .infinity, minHeight: theme.spacing.xxl + theme.spacing.xl) : nil
             }
             footer(column)
-        }.padding(theme.spacing.contentPadding).frame(width: columnWidth, alignment: .topLeading).surface(.opaque(.raisedSurface), in: theme.surfaceShape(.panel)).accessibilityElement(
-            children: .contain)
+        }.padding(theme.spacing.contentPadding).frame(width: columnWidth ?? boardStyle.columnWidth, alignment: .topLeading).surface(.opaque(.raisedSurface), in: theme.surfaceShape(.panel))
+            .accessibilityElement(children: .contain)
     }
 
     private func columnHeader(_ column: BoardColumn<ColumnID, Card>) -> some View {
@@ -114,22 +132,22 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
             case nil: content
             }
         }.focusable(isEnabled).focused($focusedCard, equals: target).focusEffectDisabled().focusVisibleRing(isFocused: focusedCard == target).onAppear {
-            pendingFocus.flatMap { pending in pending == target ? pending : nil }.map { next in
+            switch pendingFocus {
+            case let next? where next == target:
                 focusedCard = next
                 pendingFocus = nil
+            default: break
             }
         }.onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .return], phases: .down) { press in
-            switch (isEnabled && focusedCard == target, press.key, press.modifiers, layoutDirection) {
-            case (true, .upArrow, .option, _): move(item.id, .up) ? .handled : .ignored
-            case (true, .downArrow, .option, _): move(item.id, .down) ? .handled : .ignored
-            case (true, .leftArrow, .option, .leftToRight), (true, .rightArrow, .option, .rightToLeft): move(item.id, .previous) ? .handled : .ignored
-            case (true, .rightArrow, .option, .leftToRight), (true, .leftArrow, .option, .rightToLeft): move(item.id, .next) ? .handled : .ignored
-            case (true, .return, [], _):
-                onOpen.map { open in
-                    open(item)
-                    return .handled
-                } ?? .ignored
-            default: .ignored
+            switch (isEnabled && focusedCard == target, press.key, press.modifiers, layoutDirection, onOpen) {
+            case (true, .upArrow, .option, _, _): return move(item.id, .up) ? .handled : .ignored
+            case (true, .downArrow, .option, _, _): return move(item.id, .down) ? .handled : .ignored
+            case (true, .leftArrow, .option, .leftToRight, _), (true, .rightArrow, .option, .rightToLeft, _): return move(item.id, .previous) ? .handled : .ignored
+            case (true, .rightArrow, .option, .leftToRight, _), (true, .leftArrow, .option, .rightToLeft, _): return move(item.id, .next) ? .handled : .ignored
+            case (true, .return, [], _, let open?):
+                open(item)
+                return .handled
+            default: return .ignored
             }
         }.accessibilityActions { actions }.contextMenu { actions }
     }
@@ -144,27 +162,37 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     private func move(_ cardID: Card.ID, _ direction: BoardDirection) -> Bool {
         let snapshot = board
         let plan = snapshot.destination(direction, for: cardID).flatMap { snapshot.plan([cardID], to: $0, allows: canMove) }
-        return plan.map { apply($0, in: snapshot) } ?? false
+        return switch plan {
+        case let plan?: apply(plan, in: snapshot)
+        case nil: false
+        }
     }
 
     private func apply(_ plan: BoardSnapshot<ColumnID, Card>.Move, in snapshot: BoardSnapshot<ColumnID, Card>) -> Bool {
-        (isEnabled && plan.changesOrder ? plan : nil).map { plan in
+        switch (isEnabled, plan.changesOrder) {
+        case (true, true):
             let target = snapshot.columns[plan.destination.column].id
             let moved = plan.sources.map { source in snapshot.columns[source.column].cards[source.row] }
             let carriedFocus = focusedCard.flatMap { focus in moved.contains { card in card.id == focus.card } ? FocusTarget(card: focus.card, column: target) : nil }
             let updated = snapshot.applying(plan)
             let committed = withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) {
                 board = updated
-                let committed = moved.allSatisfy { card in board.cardLocations[card.id] == updated.cardLocations[card.id] && board.columnID(containing: card.id) == target }
-                (committed ? carriedFocus : nil).map { next in
+                let committed = moved.allSatisfy { card in board.location(of: card.id) == updated.location(of: card.id) && board.columnID(containing: card.id) == target }
+                switch (committed, carriedFocus) {
+                case (true, let next?):
                     pendingFocus = focusedCard == next ? nil : next
                     focusedCard = next
                     position.scrollTo(id: target)
+                default: break
                 }
                 return committed
             }
-            (committed ? onMove : nil).map { notify in zip(moved, plan.sourceColumns).forEach { card, source in notify(card, source, target) } }
+            switch (committed, onMove) {
+            case (true, let notify?): zip(moved, plan.sourceColumns).forEach { card, source in notify(card, source, target) }
+            default: break
+            }
             return committed
-        } ?? false
+        default: return false
+        }
     }
 }

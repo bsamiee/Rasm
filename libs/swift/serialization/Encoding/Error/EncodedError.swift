@@ -7,14 +7,35 @@ public protocol EncodableCause: Error, Encodable { func encode(to encoder: any E
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct EncodedError: Encodable, Sendable {
-    public enum CausePolicy: Sendable { case hoist, nest }
-    private enum CodingKeys: CodingKey { case name, message, recoverySuggestion, cause }
+    public enum CausePolicy: Equatable, Sendable {
+        case hoist
+        case nest
+    }
+
+    public struct Configuration: Equatable, Sendable {
+        public var causes: CausePolicy
+        public var maximumDepth: Int
+
+        public init(causes: CausePolicy = .hoist, maximumDepth: Int = 2) {
+            self.causes = causes
+            self.maximumDepth = maximumDepth
+        }
+    }
+
+    private enum CodingKeys: CodingKey {
+        case name
+        case message
+        case recoverySuggestion
+        case cause
+    }
 
     public struct Cause: Sendable {
         public let original: any Error
         public let bridged: NSError
         public let parent: Int?
         public let depth: Int
+
+        public var underlyingErrors: [any Error] { (original as? any ModuleError)?.underlyingErrors ?? bridged.underlyingErrors }
 
         fileprivate init(_ error: any Error, parent: Int?, depth: Int) {
             original = error
@@ -29,18 +50,20 @@ public struct EncodedError: Encodable, Sendable {
     }
 
     public let error: any Error
-    private let policy: CausePolicy
-    private let maximumDepth: Int
+    public let configuration: Configuration
 
-    public init(error: any Error, causes: CausePolicy = .hoist, maximumDepth: Int = 2) {
+    public init(error: any Error, configuration: Configuration) {
         self.error = error
-        self.policy = causes
-        self.maximumDepth = maximumDepth
+        self.configuration = configuration
     }
 
-    public func causes(underlying: @escaping (Cause) -> [any Error] = \.bridged.underlyingErrors, stoppingAt matches: (any Error) -> Bool = { _ in false }) -> [Cause] {
+    public init(error: any Error, causes: CausePolicy = .hoist, maximumDepth: Int = 2) {
+        self.init(error: error, configuration: Configuration(causes: causes, maximumDepth: maximumDepth))
+    }
+
+    public func causes(underlying: @escaping (Cause) -> [any Error] = \.underlyingErrors, stoppingAt matches: (any Error) -> Bool = { _ in false }) -> [Cause] {
         let root = Cause(error, parent: nil, depth: 0)
-        let limit = max(0, maximumDepth)
+        let limit = max(0, configuration.maximumDepth)
         let initial = (nodes: [root], parents: 0..<1, stopped: matches(error))
         return withoutActuallyEscaping(matches) { predicate in
             sequence(first: initial) { level in
@@ -64,8 +87,8 @@ public struct EncodedError: Encodable, Sendable {
     }
 
     public func encode(to encoder: any Encoder) throws(EncodingError) {
-        let nodes = causes(underlying: { node in (node.original as? any ModuleError)?.reason.underlyingErrors ?? node.bridged.underlyingErrors }) { policy == .hoist && $0 is any EncodableCause }
-        switch (policy, nodes.last?.original as? any EncodableCause) {
+        let nodes = causes { configuration.causes == .hoist && $0 is any EncodableCause }
+        switch (configuration.causes, nodes.last?.original as? any EncodableCause) {
         case (.hoist, let cause?): try cause.encode(to: encoder, message: nodes[0].bridged.localizedDescription)
         default: try encodeNode(at: nodes.startIndex, in: nodes, to: encoder)
         }

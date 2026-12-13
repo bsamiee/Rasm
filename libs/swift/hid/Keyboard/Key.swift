@@ -8,7 +8,11 @@ internal import IOKit.hidsystem
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum Modifier: String, CaseIterable, Codable, Hashable, Sendable {
-    case command, shift, option, control, function
+    case command
+    case shift
+    case option
+    case control
+    case function
 
     package static let byCode: [CGKeyCode: CGEventFlags] = Dictionary(
         uniqueKeysWithValues: allCases.flatMap { modifier -> [(CGKeyCode, CGEventFlags)] in
@@ -168,7 +172,11 @@ public struct SystemShortcut: Codable, Hashable, Sendable {
 
     // --- [CODING]
 
-    private enum CodingKeys: CodingKey { case keyCode, modifiers, capsLock }
+    private enum CodingKeys: CodingKey {
+        case keyCode
+        case modifiers
+        case capsLock
+    }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         let (keyCode, modifiers, capsLock) = try DecodingError.converting(at: decoder.codingPath) {
@@ -207,8 +215,10 @@ public struct Stroke: Equatable, Sendable {
 
     // --- [TYPING]
 
-    public static func typing(_ text: String) -> [Self] {
-        let limit = 20
+    public static let defaultTypingChunkUTF16Length = 20
+
+    public static func typing(_ text: String, maxUTF16ChunkLength: Int = defaultTypingChunkUTF16Length) -> [Self] {
+        let limit = max(1, maxUTF16ChunkLength)
         let pieces: [String] = text.flatMap { (character: Character) -> [String] in character.utf16.count > limit ? character.unicodeScalars.map { scalar in String(scalar) } : [String(character)] }
         let runs: [(special: Key.Special?, run: ArraySlice<String>)] = pieces.chunked(on: { (piece: String) -> Key.Special? in piece.first.flatMap { character in Key.Special.characters[character] } })
         return runs.flatMap { (special: Key.Special?, run: ArraySlice<String>) -> [Self] in
@@ -231,9 +241,52 @@ public enum Key: Codable, Hashable, Sendable {
     // --- [KEYS]
 
     public enum Special: String, CaseIterable, Codable, Hashable, Sendable {
-        case `return`, enter, tab, space, delete, forwardDelete, escape, clear, home, end, pageUp, pageDown, left, right, down, up, help, contextualMenu, eisu, kana
-        case f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20
-        case globe, fn, capsLock, volumeUp, volumeDown, mute
+        case `return`
+        case enter
+        case tab
+        case space
+        case delete
+        case forwardDelete
+        case escape
+        case clear
+        case home
+        case end
+        case pageUp
+        case pageDown
+        case left
+        case right
+        case down
+        case up
+        case help
+        case contextualMenu
+        case eisu
+        case kana
+        case f1
+        case f2
+        case f3
+        case f4
+        case f5
+        case f6
+        case f7
+        case f8
+        case f9
+        case f10
+        case f11
+        case f12
+        case f13
+        case f14
+        case f15
+        case f16
+        case f17
+        case f18
+        case f19
+        case f20
+        case globe
+        case fn
+        case capsLock
+        case volumeUp
+        case volumeDown
+        case mute
 
         package static let glyphs: [Int: Self] = Dictionary(uniqueKeysWithValues: allCases.compactMap { special in special.codes.glyph.map { glyph in (glyph, special) } })
         public static let byCode: [CGKeyCode: Self] = Dictionary(uniqueKeysWithValues: allCases.map { special in (special.codes.key, special) })

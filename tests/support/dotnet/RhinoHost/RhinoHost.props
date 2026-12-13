@@ -1,7 +1,7 @@
 <Project>
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Rhino Host">
+    <PropertyGroup Label="Rhino Host" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true'">
         <RhinoInProcess Condition="'$(RhinoInProcess)' == ''">true</RhinoInProcess> <!-- False drives the installed Rhino from outside, so the project neither boots Rhino.Inside nor compiles against RhinoCommon through the harness -->
         <CustomBeforeMicrosoftCSharpTargets>$(MSBuildThisFileDirectory)RhinoHost.targets</CustomBeforeMicrosoftCSharpTargets>
     </PropertyGroup>
@@ -16,6 +16,11 @@
         <_UserRhinoApplication>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Applications/Rhino $(RhinoSdkMajor).app</_UserRhinoApplication>
         <RhinoApplication Condition="Exists('$(_UserRhinoApplication)')">$(_UserRhinoApplication)</RhinoApplication>
         <RhinoApplication Condition="'$(RhinoApplication)' == ''">/Applications/Rhino $(RhinoSdkMajor).app</RhinoApplication>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino for Mac" Condition="$([MSBuild]::IsOSPlatform(`OSX`))">
+        <_RhinoFrameworks>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(RhinoApplication)', 'Contents', 'Frameworks'))</_RhinoFrameworks>
+        <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(_RhinoFrameworks)', 'RhCore.framework', 'Resources'))</_RhinoResources>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino for Windows" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`Windows`))">

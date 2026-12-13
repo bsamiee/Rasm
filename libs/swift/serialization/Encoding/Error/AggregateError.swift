@@ -69,7 +69,9 @@ extension AggregateError where Element: Error {
     }
 
     public static func withCleanup<Value>(_ body: () async throws(Element) -> Value, cleanup: () async throws(Element) -> Void, combine: (Element, Element) -> Element) async throws(Element) -> Value {
-        try await reconcile(Result(catching: body), cleanup: Result(catching: cleanup), combine: combine)
+        let primary = await Result(catching: body)
+        let closing = await withTaskCancellationShield { await Result(catching: cleanup) }
+        return try reconcile(primary, cleanup: closing, combine: combine)
     }
 }
 

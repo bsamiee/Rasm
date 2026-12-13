@@ -70,7 +70,7 @@ extension GlobalHotKey {
             case (false?, .pressed), (_?, .unavailable):
                 overflow = KeyboardError(.bufferCapacity(capacity))
                 stop()
-            default: break
+            default: ()
             }
         }
 
@@ -85,7 +85,7 @@ extension GlobalHotKey {
                 active.forEach { enqueue(GlobalHotKeyEvent(shortcut: $0, kind: .cancelled)) }
                 exchange(&registrations, with: []).forEach { $0.cancel() }
                 continuation.finish()
-            case nil: break
+            case nil: ()
             }
         }
 
@@ -104,9 +104,15 @@ extension GlobalHotKey {
         }
     }
 
+    public static let defaultEventCapacity = 64
+
     /// Reserves buffer space for the terminal edge of each admitted press. Repeats may be omitted under backpressure.
     public static func events(
-        for shortcuts: some Sequence<SystemShortcut>, sharing: Sharing = .shared, menu: MenuPolicy = .menusTakePrecedence, repeats: RepeatPolicy = .oncePerPress, capacity: Int = 64
+        for shortcuts: some Sequence<SystemShortcut>,
+        sharing: Sharing = .shared,
+        menu: MenuPolicy = .menusTakePrecedence,
+        repeats: RepeatPolicy = .oncePerPress,
+        capacity: Int = defaultEventCapacity
     ) throws(KeyboardError) -> Events {
         let owner = StreamOwner(capacity: capacity)
         owner.registrations = try shortcuts.uniqued().map { shortcut throws(KeyboardError) in
@@ -114,7 +120,7 @@ extension GlobalHotKey {
         }
         switch owner.registrations.first {
         case nil: owner.stop()
-        case .some: break
+        case .some: ()
         }
         return Events(owner: owner)
     }

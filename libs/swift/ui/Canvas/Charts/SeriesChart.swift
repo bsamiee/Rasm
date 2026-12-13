@@ -1,8 +1,8 @@
 internal import Accessibility
 internal import Algorithms
-internal import Interface
 public import Charts
 public import Foundation
+internal import Interface
 internal import OrderedCollections
 public import SwiftUI
 
@@ -39,6 +39,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
 
     // --- [SELECTION]
 
+    @Environment(\.chartStyle) private var chartStyle
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
@@ -154,7 +155,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
 
     @ViewBuilder private var scaledChart: some View {
         switch (model.scrollDomain, visibleStart) {
-        case let (domain?, start?):
+        case (let domain?, let start?):
             let length = visibleLength
             domainChart.chartScrollableAxes(length == nil ? [] : .horizontal).chartXVisibleDomain(length: length ?? domain.span).chartScrollPosition(
                 x: Binding(get: { visibleStart ?? start }, set: { setScroll($0) }))
@@ -174,11 +175,11 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
 
     @ViewBuilder private var plot: some View {
         switch (style, model.lineViewport) {
-        case let (.line(interpolation, _, _), viewport?):
+        case (.line(let interpolation, _, _), let viewport?):
             let positions = visibleLength == nil ? nil : visiblePositions
             let marks = model.lineMarks(
                 viewport, visible: positions, axis: plotAxis, containerWidth: plotFrames?.container.width ?? 0, pixelLength: pixelLength, preservesTangents: interpolation != nil,
-                maximumMarks: maximumVisibleMarks)
+                maximumMarks: maximumVisibleMarks, defaultBudget: chartStyle.defaultMarkBudget)
             let lower = min(viewport.values.lowerBound, valueGuides.min() ?? viewport.values.lowerBound)
             let upper = max(viewport.values.upperBound, valueGuides.max() ?? viewport.values.upperBound)
             chart(marks).chartYScale(domain: .automatic(dataType: Double.self) { (domain: inout [Double]) in domain = [lower, upper] }).accessibilityChartDescriptor(
@@ -203,7 +204,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         let x: PlottableProjection<SeriesChartModel<Position>.Observation, Position.PrimitivePlottable> = .value(positionLabel, \.position)
         let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
         let series: PlottableProjection<SeriesChartModel<Position>.Observation, String> = .value(seriesLabel, \.series)
-        let dash = StrokeStyle(dash: [theme.spacing.xxs, theme.spacing.xxs])
+        let dash = StrokeStyle(lineWidth: chartStyle.guideLineWidth, dash: chartStyle.guideDashPattern ?? [theme.spacing.xxs, theme.spacing.xxs])
         return Chart {
             ForEach(domainGuides, id: \.self) { guide in
                 let position = PlottableValue.value(positionLabel, guide)
@@ -226,7 +227,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
                 let lines = visible?.lines ?? model.observations
                 let areaReadings = area ? lines : nil
                 areaReadings.map { readings in
-                    AreaPlot(readings, x: x, y: y, series: run, stacking: .unstacked).foregroundStyle(by: series).interpolationMethod(interpolation ?? .linear).opacity(0.2).accessibilityHidden(true)
+                    AreaPlot(readings, x: x, y: y, series: run, stacking: .unstacked).foregroundStyle(by: series).interpolationMethod(interpolation ?? .linear).opacity(chartStyle.areaFillOpacity)
+                        .accessibilityHidden(true)
                 }
                 LinePlot(visible?.gaps ?? model.gaps, x: .value(positionLabel, \.position), y: .value(valueLabel, \.value), series: .value(runLabel, \.run)).interpolationMethod(.linear)
                     .foregroundStyle(theme.colors.secondary).lineStyle(dash).accessibilityHidden(true)
@@ -234,7 +236,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
                 PointPlot(visible?.points ?? model.points, x: x, y: y).foregroundStyle(by: series).accessibilityHidden(true)
             }
             switch inspectedPosition.flatMap({ position in model.readings[position].map { (position, $0) } }) {
-            case let (inspected, values)?:
+            case (let inspected, let values)?:
                 let position = PlottableValue.value(positionLabel, inspected)
                 (model.verticalDomain ? RuleMark(y: position) : RuleMark(x: position)).foregroundStyle(theme.colors.secondary).annotation(
                     position: model.verticalDomain ? .trailing : .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
@@ -256,7 +258,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
             let left = frames.plotPoint(at: .zero).x
             let right = left + frames.container.width
             return switch (first, last) {
-            case let (first?, last?) where first.isFinite && last.isFinite && left.isFinite && right.isFinite && left <= right: .init(first: first, last: last, visible: left...right)
+            case (let first?, let last?) where first.isFinite && last.isFinite && left.isFinite && right.isFinite && left <= right: .init(first: first, last: last, visible: left...right)
             default: nil
             }
         }
@@ -266,7 +268,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     private func visiblePositions(in frames: ChartPlotFrames, using proxy: ChartProxy) -> Range<Int>? {
         let positions = model.lineViewport?.positions
         switch (positions, plotAxis) {
-        case let (positions?, axis?) where visibleLength != nil && frames.plot.width > frames.container.width && frames.container.width > 0 && axis.first != axis.last:
+        case (let positions?, let axis?) where visibleLength != nil && frames.plot.width > frames.container.width && frames.container.width > 0 && axis.first != axis.last:
             let direction: CGFloat = axis.first < axis.last ? 1 : -1
             let start = direction * axis.visible.lowerBound
             let end = direction * axis.visible.upperBound
@@ -310,7 +312,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
             let leading = positions.first.flatMap { proxy.position(forX: $0) }
             let trailing = positions.last.flatMap { proxy.position(forX: $0) }
             switch (leading, trailing) {
-            case let (leading?, trailing?) where leading.isFinite && trailing.isFinite:
+            case (let leading?, let trailing?) where leading.isFinite && trailing.isFinite:
                 return model.nearest { position in
                     proxy.position(forX: position).map { candidate in leading <= trailing ? candidate >= coordinate : candidate <= coordinate } ?? false
                 } distance: { position in
@@ -331,7 +333,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     private func nearestPosition(to raw: Position.PrimitivePlottable) -> Position.PrimitivePlottable? {
         switch model.readings[raw] {
         case .some: raw
-        case nil where model.categories.isEmpty: model.nearest(partitioningAt: { $0 >= raw }) { position in SeriesChartModel<Position>.distance(from: raw, to: position).map(abs) }
+        case nil where model.categories.isEmpty:
+            model.nearest(partitioningAt: { $0 >= raw }, distance: { position in SeriesChartModel<Position>.distance(from: raw, to: position).map(abs) })
         case nil: nil
         }
     }
@@ -365,10 +368,10 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         case nil: pinned = position
         }
         switch (position, visibleLength, visibleStart) {
-        case let (position?, length?, start?):
+        case (let position?, let length?, let start?):
             let offset: Double? =
                 switch (model.categories.firstIndex(of: start), model.categories.firstIndex(of: position)) {
-                case let (leading?, target?): Double(target - leading) + 0.5
+                case (let leading?, let target?): Double(target - leading) + 0.5
                 default: SeriesChartModel<Position>.distance(from: start, to: position)
                 }
             switch offset {

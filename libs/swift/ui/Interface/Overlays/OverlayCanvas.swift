@@ -22,10 +22,6 @@ private enum OverlayCardPhase: Equatable {
     case leaving
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let tooltipWatchdogDuration: Duration = .seconds(10)
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 private struct OverlayCardFocus: Equatable {
@@ -199,7 +195,7 @@ public struct OverlayCanvasClip: Sendable {
 
     private func release() {
         switch (controller, mountID.take()) {
-        case let (controller?, id?) where controller.mountID == id:
+        case (let controller?, let id?) where controller.mountID == id:
             controller.windowScope = nil
             controller.hostWindow = nil
             controller.detach(id)
@@ -224,7 +220,7 @@ public struct OverlayCanvasClip: Sendable {
         mode = nextMode
         activity = nextActivity
         switch (controller, mountID) {
-        case let (controller?, id?) where changed: controller.setActive(nextMode != .inactive, clickThrough: nextMode == .displayOnly, mountID: id, activity: nextActivity)
+        case (let controller?, let id?) where changed: controller.setActive(nextMode != .inactive, clickThrough: nextMode == .displayOnly, mountID: id, activity: nextActivity)
         default: break
         }
     }
@@ -245,7 +241,7 @@ public struct OverlayCanvasClip: Sendable {
         waiterTask.take()?.cancel()
         let previous: OverlayHandle<Void>?
         switch (self.controller, handle) {
-        case let (current?, handle?) where current === controller && currentParent == parentID && (handle.state.isLive || handle.state == .queued): previous = handle
+        case (let current?, let handle?) where current === controller && currentParent == parentID && (handle.state.isLive || handle.state == .queued): previous = handle
         default:
             withdraw()
             previous = nil
@@ -255,18 +251,16 @@ public struct OverlayCanvasClip: Sendable {
         let next = controller.present(descriptor, replacing: previous, parentID: parentID, disablesAnimations: disablesAnimations, content: build)
         handle = next
         waiterTask = Task { @MainActor [weak self] in
-            do throws(CancellationError) {
-                switch (try await next.waitUntilFinished(), self) {
-                case (.ended(let reason), let source?) where !Task.isCancelled && source.handle?.id == next.id:
-                    source.handle = nil
-                    source.waiterTask = nil
-                    switch reason {
-                    case .replaced, .ownerReleased: break
-                    default: clearBinding()
-                    }
-                default: break
+            switch (await Result { () async throws(CancellationError) in try await next.waitUntilFinished() }, self) {
+            case (.success(.ended(let reason)), let source?) where !Task.isCancelled && source.handle?.id == next.id:
+                source.handle = nil
+                source.waiterTask = nil
+                switch reason {
+                case .replaced, .ownerReleased: break
+                default: clearBinding()
                 }
-            } catch {}
+            default: break
+            }
         }
     }
 
@@ -279,64 +273,6 @@ public struct OverlayCanvasClip: Sendable {
         case let previous?: owner?.cancel(id: previous.id, disablesAnimations: disablesAnimations)
         case nil: break
         }
-    }
-}
-
-@MainActor private final class TooltipPanelSession {
-    private var handle: OverlayHandle<Void>?
-    private weak var overlayController: OverlayController?
-    private var panel: SurfacePanel<TooltipPanelCard>?
-    private var watchdogTask: Task<Void, Never>?
-    private weak var anchorView: NSView?
-
-    isolated deinit { dismiss() }
-
-    func updateAnchor(view: NSView, rect: CGRect, edge: Edge) {
-        anchorView = view
-        let placement = rect.isEmpty ? nil : PanelPlacement.anchored(rect: rect, edge: edge)
-        switch placement {
-        case let placement?:
-            switch handle {
-            case let handle?: overlayController?.repositionPanel(id: handle.id, at: placement)
-            case nil: break
-            }
-            (panel?.isPresented == true ? panel : nil)?.updateFrame(at: placement)
-        case nil: dismiss()
-        }
-    }
-
-    func present(controller: OverlayController?, scope: WindowScope?, text: LocalizedStringResource, shortcut: String?, edge: Edge, theme: Theme, clock: OverlayClock) {
-        dismiss()
-        let anchor = anchorView.flatMap { view in unsafe view.window?.convertToScreen(view.convert(view.bounds, to: nil)) }
-        let placement = anchor.flatMap { rect in rect.isEmpty ? nil : PanelPlacement.anchored(rect: rect, edge: edge) } ?? .cursor()
-        let card = TooltipPanelCard(text: text, shortcut: shortcut, fallbackTheme: scope == nil ? theme : nil)
-        switch controller {
-        case let controller?:
-            overlayController = controller
-            handle = controller.present(OverlayDescriptor(lane: .tooltip, backend: .panel(.tooltip, placement: placement), timeout: tooltipWatchdogDuration)) { card }
-        case nil:
-            let activePanel = panel ?? SurfacePanel(profile: .tooltip) { card }
-            activePanel.inheritedScope = scope
-            panel = activePanel
-            activePanel.updateContent(card)
-            activePanel.show(at: placement)
-            watchdogTask = Task { @MainActor [weak self] in
-                do throws(CancellationError) {
-                    try await clock.sleep(for: tooltipWatchdogDuration)
-                    switch self {
-                    case let owner? where !Task.isCancelled: owner.dismiss()
-                    default: break
-                    }
-                } catch {}
-            }
-        }
-    }
-
-    func dismiss() {
-        handle.take()?.dismiss()
-        overlayController = nil
-        watchdogTask.take()?.cancel()
-        panel?.dismiss(reason: .programmatic, animated: true)
     }
 }
 
@@ -386,10 +322,6 @@ extension View {
                     }
                 }
             ).transaction(item.transaction), in: controller, descriptor: descriptor, content: content)
-    }
-
-    public func surfaceTooltip(_ text: LocalizedStringResource, shortcut: String? = nil, placement: Edge = .bottom, dwell: HoverDwell = .asymmetric, clock: OverlayClock = .continuous) -> some View {
-        modifier(SurfaceTooltipModifier(text: text, shortcut: shortcut, placement: placement, dwell: dwell, clock: clock))
     }
 }
 
@@ -684,9 +616,9 @@ private struct OverlayCard: View {
             case let current?
             where presentation?.hasAppeared == true && controller.mountID == mountID && controller.activationID == current.activation && controller.isWindowActive
                 && controller.modalEntryID == entry.id && entry.context.phase.isLive:
-                switch previous?.activation {
-                case current.activation: break
-                default: accessibilityFocus = true
+                switch previous?.activation == current.activation {
+                case false: accessibilityFocus = true
+                case true: break
                 }
                 keyboardFocus = current.mode == .withKeyboard ? entry.id : nil
             default:
@@ -865,99 +797,5 @@ private struct OverlayBindingModifier<Item: Sendable, ID: Hashable, Card: View>:
             default: break
             }
         }.onDisappear { source.withdraw() }
-    }
-}
-
-private struct TooltipPanelCard: View {
-    @Environment(\.theme) private var inheritedTheme
-    let text: LocalizedStringResource
-    let shortcut: String?
-    let fallbackTheme: Theme?
-
-    var body: some View {
-        let theme = fallbackTheme ?? inheritedTheme
-        return HStack(spacing: theme.spacing.sm) {
-            Text(text).font(theme.typography.callout)
-            (shortcut?.isEmpty == false ? shortcut : nil).map { shortcut in
-                Text(shortcut).font(theme.typography.caption.monospaced()).foregroundStyle(.secondary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xxs).surface(
-                    .selection(strength: .highlight), in: theme.surfaceShape(.control))
-            }
-        }.padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.card)).environment(\.theme, theme)
-    }
-}
-
-private struct TooltipAnchorProbe: NSViewRepresentable {
-    let onFrameChange: @MainActor (NSView, CGRect) -> Void
-
-    func makeNSView(context _: Context) -> ProbeView { ProbeView(onFrameChange: onFrameChange) }
-
-    func updateNSView(_ view: ProbeView, context _: Context) {
-        view.onFrameChange = onFrameChange
-        view.reportFrame()
-    }
-
-    final class ProbeView: NSView {
-        var onFrameChange: @MainActor (NSView, CGRect) -> Void
-        private var lastReported: CGRect = .zero
-
-        init(onFrameChange: @escaping @MainActor (NSView, CGRect) -> Void) {
-            self.onFrameChange = onFrameChange
-            super.init(frame: .zero)
-            isHidden = true
-        }
-
-        @available(*, unavailable) required init?(coder _: NSCoder) { nil }
-
-        override func layout() {
-            super.layout()
-            reportFrame()
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            reportFrame()
-        }
-
-        func reportFrame() {
-            let screenRect = unsafe window?.convertToScreen(convert(bounds, to: nil)) ?? .zero
-            switch lastReported {
-            case screenRect: break
-            default:
-                lastReported = screenRect
-                onFrameChange(self, screenRect)
-            }
-        }
-    }
-}
-
-private struct SurfaceTooltipModifier: ViewModifier {
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.renderActivity) private var renderActivity
-    @Environment(\.theme) private var theme
-    @Environment(WindowScope.self) private var scope: WindowScope?
-    @Environment(OverlayController.self) private var controller: OverlayController?
-    @State private var session = TooltipPanelSession()
-
-    let text: LocalizedStringResource
-    let shortcut: String?
-    let placement: Edge
-    let dwell: HoverDwell
-    let clock: OverlayClock
-
-    func body(content: Content) -> some View {
-        let canShow = isEnabled && !renderActivity.isPaused
-        content.background { TooltipAnchorProbe { view, rect in session.updateAnchor(view: view, rect: rect, edge: placement) }.allowsHitTesting(false).accessibilityHidden(true) }.onHoverIntent(
-            dwell: dwell
-        ) { engaged in
-            switch (engaged, isEnabled, renderActivity) {
-            case (true, true, .active), (true, true, .throttled): session.present(controller: controller, scope: scope, text: text, shortcut: shortcut, edge: placement, theme: theme, clock: clock)
-            default: session.dismiss()
-            }
-        }.suppressesPointerHover(!canShow).onWindowEvent(onWindowChange: { _ in session.dismiss() }) { event, _ in
-            switch event {
-            case .moved, .resized, .resignedKey, .willClose: session.dismiss()
-            default: break
-            }
-        }.onChange(of: controller.map(ObjectIdentifier.init)) { _, _ in session.dismiss() }.onDisappear { session.dismiss() }
     }
 }

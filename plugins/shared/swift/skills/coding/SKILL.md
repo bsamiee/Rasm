@@ -465,6 +465,7 @@ Declarations take the narrowest level that reaches their callers, as each level 
 - Keep a distinctly labeled initializer in an extension when the struct also needs synthesized memberwise construction
 - Files import the module defining a member they use or a module that reexports it
 - Clients load modules an import marks `internal` too, unless library evolution is on, so a C wrapper target gives clients its search paths
+- Module names stay distinct from every dependency target, dependency product, and SDK framework in one package graph
 - `Geometry::Point` reads a type from a module holding a type of its own name, where `Geometry.Point` looks inside that type
 - Targets split by dependency: values and transitions import no UI or C module, and each host adapter is a target of its own
 
@@ -513,6 +514,8 @@ public struct Session<Link: Transport>: Sendable {
 - Overloads differing only in a defaulted label stay ambiguous at a call omitting both, and an overload with no default wins over one with it
 - Defaults fix a generic parameter (`returning _: T.Type = JSON.self`, `(some Encodable)? = Never?.none`), where a `nil` default leaves it uninferred
 - Options most callers leave alone form one struct with a declared `init` defaulting every parameter, so a caller names only the fields it changes
+- UI and system libraries expose dimensions, radii, timings, cache limits, and retry bounds as typed tokens or `@Entry` values with platform HIG defaults, reading `systemPrefersReducedResourceUsage` and `accessibilityReduceMotion`
+- Scrollable SwiftUI panels compose native `ScrollView`, `.scrollEdgeEffectStyle(.soft)`, `.safeAreaBar`, concentric `.contentMargins(..., for: .scrollIndicators)`, `.scrollPosition`, and `.pointerStyle(_:)` in place of AppKit `NSScrollView` or `NSCursor` wrappers
 - Resources closing through an `await` open around a body (`withSession(to:) { session in ... }`), as `deinit` cannot suspend
 - Resources closing through a plain call are `~Copyable` values closing in `deinit`
 - Long-running work is `func run() async throws(E)` in a task its caller owns, where a `start()` and `stop()` pair hides one

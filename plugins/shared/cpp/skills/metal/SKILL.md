@@ -232,7 +232,7 @@ Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these
 - `metal` reads `MACOSX_DEPLOYMENT_TARGET` from its environment and derives the target triple and language revision from it, so a command passes no `-std=metal*`
 - Use `#pragma METAL fp contract(off)` when separate rounding is required within an expression
 - Choose `metal::fast::` per call when its input domain, special values, and error meet the numerical contract
-- Use `precise::atan2` when either operand can be zero. Use `sinpi`, `cospi`, or `tanpi` for angles expressed in half turns
+- Use `precise::atan2` when either operand can be zero, `sinpi`, `cospi`, or `tanpi` for half-turn angles, and `copysign(powr(abs(x), 1.0F / 3.0F), x)` where `metal::cbrt` is absent
 
 ## [05]-[COMMAND_QUEUES]
 

@@ -3,7 +3,10 @@
 public enum Hex: Sendable {
     // --- [CASE]
 
-    public enum Case: Sendable { case lower, upper }
+    public enum Case: Sendable {
+        case lower
+        case upper
+    }
 
     // --- [CODING]
 

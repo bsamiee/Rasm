@@ -159,7 +159,10 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
             var theme = inherited
             theme.colors = palette
             theme.typography = document.typography?.merging(over: inherited.typography) ?? inherited.typography
-            _ = document.metrics.map { theme.apply($0) }
+            switch document.metrics {
+            case let metrics?: theme.apply(metrics)
+            case nil: break
+            }
             return theme
         }
     }
@@ -210,8 +213,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
 
     private func resolving(over inherited: Resolved?) -> Result<Resolved, InterfaceError> {
         let channels = colors.mapValues { layer in layer.mapValues(Self.channels) }
-        return Self.invalidField(name: name, colors: channels).map { invalid in Result.failure(.init(invalid.key == .name ? .invalidName(id) : .invalidColor(id))) }
-            ?? merging(over: inherited)
+        return Self.invalidField(name: name, colors: channels).map { invalid in Result.failure(.init(invalid.key == .name ? .invalidName(id) : .invalidColor(id))) } ?? merging(over: inherited)
     }
 
     private func merging(over inherited: Resolved?) -> Result<Resolved, InterfaceError> {
@@ -238,9 +240,11 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     // --- [TRANSFER]
 
     public func encoded() throws(InterfaceError) -> Data {
-        let data = try InterfaceError.catching(as: { failure in .encoding(id, failure) }) { () throws(EncodingError) in
-            try EncodingError.converting(self, at: []) { try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(FiniteFloatEncoder(self)) }
-        }
+        let data = try InterfaceError.catching(
+            as: { failure in .encoding(id, failure) },
+            { () throws(EncodingError) in
+                try EncodingError.converting(self, at: []) { try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(FiniteFloatEncoder(self)) }
+            })
         return switch data.count {
         case ...Self.maximumDocumentBytes: data
         default: throw InterfaceError(.oversizedDocument(id, bytes: data.count))

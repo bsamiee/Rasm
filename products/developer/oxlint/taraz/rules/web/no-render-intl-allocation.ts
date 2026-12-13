@@ -11,38 +11,36 @@ const LIFECYCLE = ['parts', 'update', 'view'];
 const INTL = new Set(['Intl', 'globalThis']);
 const FORMATTERS = new Set(Object.getOwnPropertyNames(Intl).filter((name) => /^[A-Z]/u.test(name) && name !== Intl.Locale.name));
 const CALLABLE = new Set([Intl.Collator.name, Intl.DateTimeFormat.name, Intl.NumberFormat.name]);
-const MEMOIZERS = { Function: ['memoize', 'memoizeIdempotent'] };
-const ARRAY_METHODS = ['map', 'flatMap', 'filter'];
+const ARRAY_METHODS = ['filter', 'flatMap', 'forEach', 'map', 'sort', 'toSorted'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const callsBinding = (sourceCode: SourceCode, declaration: ESTree.Node | null | undefined, render: ESTree.Node): boolean =>
-    (declaration?.type === 'VariableDeclarator' || declaration?.type === 'FunctionDeclaration') && sourceCode.getDeclaredVariables(declaration).some((binding) => Scopes.reads(binding).some((use) => Nodes.call(use) !== undefined && Nodes.closest(use, Nodes.isCallable) === render));
-
-const renders = (sourceCode: SourceCode, node: ESTree.Node, render: ESTree.Node): boolean => {
+const renders = (sourceCode: SourceCode, node: ESTree.Node, render: ESTree.Node, seen = new Set<ESTree.Node>()): boolean => {
     const owner = Nodes.closest(node, Nodes.isCallable);
-    const parent = owner?.parent;
-    const invoked = Nodes.call(owner);
-    const memoized = parent?.type === 'CallExpression' && parent.arguments[0] === owner && Members.is(sourceCode, parent.callee, MEMOIZERS);
-    const memoInvocation = memoized ? Nodes.call(parent) : undefined;
-    const call = parent?.type === 'CallExpression' ? parent : undefined;
+    const call = owner?.parent?.type === 'CallExpression' ? owner.parent : undefined;
+    const memo = call?.arguments[0] === owner && Members.is(sourceCode, call?.callee, { Function: ['memoize', 'memoizeIdempotent'] }) ? call : undefined;
+    const invoked = memo !== undefined && Nodes.contains(render, memo) ? memo : owner;
+    const declaration = invoked?.type === 'FunctionDeclaration' ? invoked : invoked?.parent;
     const method = call?.callee;
     const name = Nodes.key(method);
-    const receiver = method?.type === 'MemberExpression' ? Nodes.unwrap(method.object) : undefined;
-    const binding = receiver === undefined ? undefined : (Scopes.initializer(sourceCode, receiver) ?? receiver);
+    const receiver = method?.type === 'MemberExpression' ? method.object : undefined;
+    const origin = Scopes.origin(sourceCode, receiver);
     const key = call?.arguments[0];
-    const freshKey = key !== undefined && (Nodes.isCallable(key) || key.type === 'ObjectExpression' || key.type === 'ArrayExpression');
-    const nativeCache = name === 'getOrInsertComputed' && call?.arguments[1] === owner && binding?.type === 'NewExpression' && (Scopes.isGlobal(sourceCode, binding.callee, 'Map') || Scopes.isGlobal(sourceCode, binding.callee, 'WeakMap'));
-    const freshCache = nativeCache && binding.arguments.length === 0 && Nodes.contains(render, binding) && Scopes.reads(receiver === undefined ? undefined : Scopes.resolve(sourceCode, receiver)).length <= 1;
-    const arrayCallback = call !== undefined && ((key === owner && binding?.type === 'ArrayExpression' && ARRAY_METHODS.includes(name ?? '')) || (call.arguments[1] === owner && Members.is(sourceCode, method, { Array: ARRAY_METHODS })));
+    const freshKey = Nodes.isCallable(key) || key?.type === 'ObjectExpression' || key?.type === 'ArrayExpression';
+    const cache =
+        name === 'getOrInsertComputed' &&
+        call?.arguments[1] === owner &&
+        origin?.type === 'NewExpression' &&
+        (Scopes.isGlobal(sourceCode, origin.callee, 'Map') || Scopes.isGlobal(sourceCode, origin.callee, 'WeakMap')) &&
+        (freshKey || (origin.arguments.length === 0 && Nodes.contains(render, origin) && Scopes.reads(receiver === undefined ? undefined : Scopes.resolve(sourceCode, receiver)).length <= 1));
+    const array = (key === owner && origin?.type === 'ArrayExpression' && ARRAY_METHODS.includes(name ?? '')) || (call?.arguments[1] === owner && Members.is(sourceCode, method, { Array: ARRAY_METHODS }));
     return (
         owner === render ||
-        (invoked !== undefined && renders(sourceCode, invoked, render)) ||
-        (owner?.type === 'FunctionDeclaration' && callsBinding(sourceCode, owner, render)) ||
-        (parent?.type === 'VariableDeclarator' && callsBinding(sourceCode, parent, render)) ||
-        (memoInvocation !== undefined && renders(sourceCode, memoInvocation, render)) ||
-        (memoized && callsBinding(sourceCode, parent.parent, render)) ||
-        (call !== undefined && (arrayCallback || (nativeCache && (freshKey || freshCache))) && renders(sourceCode, call, render))
+        (owner !== undefined &&
+            !seen.has(owner) &&
+            [Nodes.call(invoked), ...(declaration?.type === 'VariableDeclarator' || declaration?.type === 'FunctionDeclaration' ? sourceCode.getDeclaredVariables(declaration).flatMap((binding) => Scopes.reads(binding).map(Nodes.call)) : []), cache || array ? call : undefined].some(
+                (site) => site !== undefined && renders(sourceCode, site, render, new Set([...seen, owner])),
+            ))
     );
 };
 
@@ -65,7 +63,7 @@ const noRenderIntlAllocation = Rule.make(import.meta.url, {
                 const name = member?.type === 'MemberExpression' && member.object === intl ? Nodes.key(member) : undefined;
                 const allocated = member?.parent;
                 const constructs = name !== undefined && FORMATTERS.has(name) && (allocated?.type === 'NewExpression' || (allocated?.type === 'CallExpression' && CALLABLE.has(name))) && allocated.callee === member;
-                return constructs ? callbacks.filter(({ value }) => Nodes.contains(value, allocated) && renders(sourceCode, allocated, Nodes.unwrap(value))).map(({ callback }) => ({ node: allocated, messageId: 'allocated', data: { name: sourceCode.getText(allocated.callee), callback } })) : [];
+                return constructs ? callbacks.filter(({ value }) => renders(sourceCode, allocated, Nodes.unwrap(value))).map(({ callback }) => ({ node: allocated, messageId: 'allocated', data: { name: sourceCode.getText(allocated.callee), callback } })) : [];
             });
         },
     },

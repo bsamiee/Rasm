@@ -35,14 +35,18 @@ struct ListDropTarget<Item: Identifiable & Sendable>: ViewModifier where Item.ID
     let allows: (Item, Item.ID?, Item.ID?) -> Bool
     let move: ([Item.ID], ReorderDifference<Item.ID, Item.ID?>.Destination) -> Bool
     @Environment(\.theme) private var theme
-    @Environment(\.pixelLength) private var pixelLength
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var targeted: Zone?
 
     // --- [DROP]
 
     func body(content: Content) -> some View {
+        let indicatorWidth = theme.controls.focusRingWidth(for: colorSchemeContrast)
         content.contentShape(.interaction, .rect).dropDestination(for: ListDragItem<Item.ID>.self) { _, session in
-            placement(in: session).map { drop in _ = move(drop.sources, drop.destination) }
+            switch placement(in: session) {
+            case let drop?: _ = move(drop.sources, drop.destination)
+            case nil: break
+            }
             targeted = nil
         }.dropConfiguration { session in DropConfiguration(operation: placement(in: session) == nil ? .forbidden : .move) }.onDropSessionUpdated { session in
             switch session.phase {
@@ -51,9 +55,9 @@ struct ListDropTarget<Item: Identifiable & Sendable>: ViewModifier where Item.ID
             }
         }.overlay {
             switch targeted {
-            case .inside: theme.surfaceShape(.control).stroke(theme.colors.accent, lineWidth: max(1, 2 * pixelLength)).allowsHitTesting(false).accessibilityHidden(true)
+            case .inside: theme.surfaceShape(.control).stroke(theme.colors.accent, lineWidth: indicatorWidth).allowsHitTesting(false).accessibilityHidden(true)
             case .above, .below:
-                Color.clear.overlay(alignment: targeted == .below && row != nil ? .bottomLeading : .topLeading) { Rectangle().fill(theme.colors.accent).frame(height: max(1, 2 * pixelLength)) }
+                Color.clear.overlay(alignment: targeted == .below && row != nil ? .bottomLeading : .topLeading) { Rectangle().fill(theme.colors.accent).frame(height: indicatorWidth) }
                     .allowsHitTesting(false).accessibilityHidden(true)
             case nil: EmptyView()
             }

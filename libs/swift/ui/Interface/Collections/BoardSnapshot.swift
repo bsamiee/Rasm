@@ -1,4 +1,5 @@
 internal import Foundation
+internal import HashTreeCollections
 public import IdentifiedCollections
 public import SwiftUI
 
@@ -66,28 +67,32 @@ public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where C
     // --- [STATE]
 
     public private(set) var columns: IdentifiedArrayOf<BoardColumn<ID, Card>>
-    public private(set) var cardLocations: [Card.ID: Location]
+    private var locations: TreeDictionary<Card.ID, Location>
+
+    public var cardLocations: [Card.ID: Location] { Dictionary(uniqueKeysWithValues: locations.lazy.map { ($0.key, $0.value) }) }
 
     public init?(_ columns: [BoardColumn<ID, Card>]) {
         let identified = IdentifiedArray(columns, uniquingIDsWith: { first, _ in first })
         let pairs = columns.enumerated().flatMap { column, entry in entry.cards.enumerated().map { row, card in (card.id, Location(column: column, row: row)) } }
-        let locations = Dictionary(pairs, uniquingKeysWith: { first, _ in first })
+        let locations = TreeDictionary(pairs, uniquingKeysWith: { first, _ in first })
         switch (identified.count == columns.count, locations.count == pairs.count) {
         case (true, true):
             self.columns = identified
-            self.cardLocations = locations
+            self.locations = locations
         default: return nil
         }
     }
 
     // --- [QUERIES]
 
-    public func columnID(containing cardID: Card.ID) -> ID? { cardLocations[cardID].map { location in columns[location.column].id } }
+    public func location(of cardID: Card.ID) -> Location? { locations[cardID] }
+
+    public func columnID(containing cardID: Card.ID) -> ID? { locations[cardID].map { location in columns[location.column].id } }
 
     public func isEmptyColumn(_ id: ID) -> Bool { columns[id: id]?.cards.isEmpty == true }
 
     public func destination(_ direction: BoardDirection, for cardID: Card.ID) -> ReorderDifference<Card.ID, ID>.Destination? {
-        cardLocations[cardID].flatMap { source in
+        locations[cardID].flatMap { source in
             let sourceCount = columns[source.column].cards.count
             let target: (column: Int, row: Int)? =
                 switch direction {
@@ -108,11 +113,11 @@ public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where C
 
     public func plan(_ ids: [Card.ID], to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool = { _, _, _ in true }) -> Move? {
         let moving = Set(ids)
-        let sources = ids.compactMap { cardLocations[$0] }
+        let sources = ids.compactMap { locations[$0] }
         let target = columns.index(id: destination.collectionID)
         let row = target.flatMap { target in
             switch destination.position {
-            case .before(let anchorID): moving.contains(anchorID) ? nil : cardLocations[anchorID].flatMap { anchor in anchor.column == target ? anchor.row : nil }
+            case .before(let anchorID): moving.contains(anchorID) ? nil : locations[anchorID].flatMap { anchor in anchor.column == target ? anchor.row : nil }
             case .end: columns[target].cards.endIndex
             }
         }
@@ -145,8 +150,8 @@ public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where C
             updated.columns[move.destination.column].cards.insert(contentsOf: incoming, at: move.destination.row)
 
             let affected = Set(removals.keys).union([move.destination.column])
-            let locations = affected.flatMap { column in updated.columns[column].cards.enumerated().map { row, card in (card.id, Location(column: column, row: row)) } }
-            updated.cardLocations.merge(locations) { _, new in new }
+            let updatedLocations = affected.flatMap { column in updated.columns[column].cards.enumerated().map { row, card in (card.id, Location(column: column, row: row)) } }
+            updated.locations.merge(updatedLocations) { _, new in new }
             return updated
         default: return self
         }

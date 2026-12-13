@@ -3,7 +3,7 @@ public import CoreGraphics
 public import Foundation
 public import Interface
 public import PaperKit
-internal import PencilKit
+public import PencilKit
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -72,7 +72,7 @@ public enum PaperMarkupAdornmentEvent: Sendable {
     override func viewDidLayout() {
         super.viewDidLayout()
         switch (session?.paper, session?.restoreFrame) {
-        case let (paper?, frame?) where !paper.view.bounds.isEmpty:
+        case (let paper?, let frame?) where !paper.view.bounds.isEmpty:
             session?.restoreFrame = nil
             paper.contentVisibleFrame = frame
         default: break
@@ -118,22 +118,22 @@ public enum PaperMarkupAdornmentEvent: Sendable {
             switch session {
             case let current? where current.accepted.id == markup.id && current.paper.supportedFeatureSet == features: paper = current.paper
             default:
-                switch session?.accepted.id {
-                case markup.id: break
-                default: localUndo.removeAllActions()
+                switch session?.accepted.id == markup.id ? nil : markup.id {
+                case .some: localUndo.removeAllActions()
+                case nil: break
                 }
                 paper = replacePaper(with: markup, using: nativeToolbar, options: options)
             }
             let selected = options.selection?.wrappedValue ?? paper.selection
-            switch paper.markup {
-            case let installed? where installed == markup: break
-            default: paper.markup = markup
+            switch paper.markup == markup ? nil : markup {
+            case let next?: paper.markup = next
+            case nil: break
             }
             session?.accepted = markup
             let selection = selected.filter { markup.subelements[$0] != nil }
-            switch paper.selection {
-            case selection: break
-            default: paper.selection = selection
+            switch paper.selection == selection ? nil : selection {
+            case let next?: paper.selection = next
+            case nil: break
             }
             switch options.validZoomRange ?? session?.defaultZoomRange {
             case let range? where range != paper.zoomRange: paper.zoomRange = range
@@ -150,9 +150,9 @@ public enum PaperMarkupAdornmentEvent: Sendable {
             default: break
             }
             let adornments = options.adornments?.wrappedValue ?? []
-            switch paper.adornments {
-            case adornments: break
-            default: paper.adornments = adornments
+            switch paper.adornments == adornments ? nil : adornments {
+            case let next?: paper.adornments = next
+            case nil: break
             }
             nativeToolbar.delegate = editingEnabled ? paper : nil
             nativeToolbar.view.isHidden = !editingEnabled
@@ -196,10 +196,12 @@ public enum PaperMarkupAdornmentEvent: Sendable {
     }
 
     private func removePaper() {
-        session.take().map { current in
+        switch session.take() {
+        case let current?:
             current.paper.delegate = nil
             current.paper.view.removeFromSuperview()
             current.paper.removeFromParent()
+        case nil: break
         }
     }
 
@@ -219,7 +221,10 @@ public enum PaperMarkupAdornmentEvent: Sendable {
         let defaultZoomRange = paper.zoomRange
         paper.zoomRange = options.validZoomRange ?? defaultZoomRange
         options.configureScroll?(paper.scrollConfiguration)
-        savedScale.map { paper.scrollConfiguration.zoomScale = $0 }
+        switch savedScale {
+        case let scale?: paper.scrollConfiguration.zoomScale = scale
+        case nil: break
+        }
         paper.selection = selection.filter { markup.subelements[$0] != nil }
         session = Session(paper: paper, defaultZoomRange: defaultZoomRange, accepted: markup, restoreFrame: savedFrame.flatMap { Self.valid($0) ? $0 : nil })
         return paper
@@ -247,9 +252,9 @@ public enum PaperMarkupAdornmentEvent: Sendable {
         switch (!synchronizing && session?.paper === paper, configuration?.visibleFrame, paper.contentVisibleFrame) {
         case (true, let binding?, let frame) where Self.valid(frame):
             session?.requestedFrame = frame
-            switch binding.wrappedValue {
-            case frame: break
-            default: binding.wrappedValue = frame
+            switch binding.wrappedValue == frame ? nil : frame {
+            case let next?: binding.wrappedValue = next
+            case nil: break
             }
         default: break
         }
@@ -281,7 +286,11 @@ public enum PaperMarkupAdornmentEvent: Sendable {
 
     private func runAdornmentAction(_ event: PaperMarkupAdornmentEvent, in paper: PaperMarkupViewController) {
         switch (editingEnabled && !committing && !synchronizing, session, configuration?.onAdornment) {
-        case (true, let current?, let action?) where current.paper === paper: action(event, current.accepted).map { apply($0, from: paper) }
+        case (true, let current?, let action?) where current.paper === paper:
+            switch action(event, current.accepted) {
+            case let updated?: apply(updated, from: paper)
+            case nil: break
+            }
         default: break
         }
     }
@@ -314,19 +323,49 @@ public enum PaperMarkupAdornmentEvent: Sendable {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension PaperMarkup {
+    public init(drawing: PKDrawing, bounds: CGRect) {
+        self.init(bounds: bounds)
+        subelements.append(contentsOf: drawing.strokes)
+    }
+}
+
+extension PKDrawing {
+    public init?(paperMarkup: PaperMarkup) {
+        let elements = paperMarkup.subelements
+        let decoded: [PKStroke] = elements.ids.compactMap { element in
+            switch element {
+            case .stroke(let id):
+                elements[id].map { stroke in
+                    PKStroke(
+                        ink: stroke.ink, path: stroke.path, transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed, id: id, renderGroupID: stroke.renderGroupID,
+                        renderState: stroke.renderState)
+                }
+            default: nil
+            }
+        }
+        switch paperMarkup.backgroundColor {
+        case nil where decoded.count == elements.count: self.init(strokes: decoded)
+        default: return nil
+        }
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct PaperMarkupCanvas<ID: Hashable>: View {
-    fileprivate let markup: EditableField<ID, PaperMarkup>
-    fileprivate let features: FeatureSet?
-    fileprivate let maximumLinearExposure: CGFloat?
-    fileprivate let configureScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?
-    fileprivate let validZoomRange: ClosedRange<CGFloat>?
-    fileprivate let selection: Binding<Set<MarkupOrderedSet.ElementID>>?
-    fileprivate let visibleFrame: Binding<CGRect>?
-    fileprivate let adornments: Binding<[MarkupAdornment]>?
-    fileprivate let adornmentAnchor: (@MainActor (UUID, MarkupAdornment.Anchor) -> MarkupAdornment.Anchor?)?
-    fileprivate let onAdornment: (@MainActor (PaperMarkupAdornmentEvent, PaperMarkup) -> PaperMarkup?)?
+    let markup: EditableField<ID, PaperMarkup>
+    let features: FeatureSet?
+    let maximumLinearExposure: CGFloat?
+    let configureScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?
+    let validZoomRange: ClosedRange<CGFloat>?
+    let selection: Binding<Set<MarkupOrderedSet.ElementID>>?
+    let visibleFrame: Binding<CGRect>?
+    let adornments: Binding<[MarkupAdornment]>?
+    let adornmentAnchor: (@MainActor (UUID, MarkupAdornment.Anchor) -> MarkupAdornment.Anchor?)?
+    let onAdornment: (@MainActor (PaperMarkupAdornmentEvent, PaperMarkup) -> PaperMarkup?)?
 
     public init(
         markup: EditableField<ID, PaperMarkup>, features: FeatureSet? = nil, maximumLinearExposure: CGFloat? = nil,

@@ -70,7 +70,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
         public func resume() {
             switch GlobalHotKey.suspensions.remove(id) {
             case .some: GlobalHotKey.updateAdmission()
-            case nil: break
+            case nil: ()
             }
         }
 
@@ -129,7 +129,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
     public func retryRegistration() {
         switch availability {
         case .unavailable: dispatcher.update(for: shortcut)
-        case .registered, .appLocalWhileTracking, .suspended, .cancelled: break
+        case .registered, .appLocalWhileTracking, .suspended, .cancelled: ()
         }
     }
 
@@ -175,8 +175,16 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             }
         }
 
-        private enum Mode { case global, menu, suspended }
-        private enum PressSource { case carbon, menu }
+        private enum Mode {
+            case global
+            case menu
+            case suspended
+        }
+
+        private enum PressSource {
+            case carbon
+            case menu
+        }
 
         private struct Registration {
             struct Press {
@@ -246,7 +254,10 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
         }
 
         func observeAvailability(of id: UUID, for shortcut: SystemShortcut, _ onChange: (@MainActor @Sendable () -> Void)?) {
-            _ = registrations[shortcut]?.listeners.firstIndex { $0.id == id }.map { index in registrations[shortcut]?.listeners[index].availabilityChanged = onChange }
+            switch registrations[shortcut]?.listeners.firstIndex(where: { $0.id == id }) {
+            case let index?: registrations[shortcut]?.listeners[index].availabilityChanged = onChange
+            case nil: ()
+            }
         }
 
         private func availability(for listener: Listener, native: Native, in mode: Mode) -> Availability {
@@ -269,7 +280,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             let existing = registrations[shortcut]
             switch existing {
             case let registration? where !registration.listeners.isEmpty && registration.sharing != sharing: throw .init(.sharingConflict(shortcut))
-            default: break
+            default: ()
             }
             let native = reconcile(existing?.native ?? .inactive, for: shortcut, sharing: mode == .global ? sharing : nil)
             let changes = existing.map { availabilityChanges(for: shortcut, from: $0, in: mode, to: native) } ?? []
@@ -281,7 +292,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             case nil:
                 switch existing?.listeners.first {
                 case nil: registrations[shortcut] = Registration(sharing: sharing)
-                case .some: break
+                case .some: ()
                 }
                 registrations[shortcut]?.native = native
                 registrations[shortcut]?.listeners.append(listener)
@@ -304,7 +315,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                 }
                 updateMenuMonitors()
                 emit([cancelled, failure].compactMap(\.self) + [.availabilityChanged(shortcut, listener, .cancelled)])
-            case nil: break
+            case nil: ()
             }
         }
 
@@ -378,7 +389,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                 deliveries = events[...]
                 sequence(state: ()) { [self] _ in deliveries?.popFirst() }.forEach(deliver)
                 deliveries = nil
-            case (_, nil): break
+            case (_, nil): ()
             }
         }
 
@@ -389,21 +400,21 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                 case let current? where current.press?.id == press && current.listeners.contains(where: { $0.id == listener.id }):
                     registrations[shortcut]?.press?.entered.insert(listener.id)
                     listener.deliver(.pressed)
-                default: break
+                default: ()
                 }
             case .repeated(let shortcut, let press, let listener):
                 switch registrations[shortcut]?.press {
                 case let current? where current.id == press && current.entered.contains(listener.id): listener.deliver(.repeated)
-                default: break
+                default: ()
                 }
             case .immediate(let listener, let kind): listener.deliver(kind)
             case .availabilityChanged(let shortcut, let listener, let status) where availability(of: listener.id, for: shortcut) == status:
                 listener.availabilityChanged?()
                 switch status {
                 case .unavailable(let failure) where availability(of: listener.id, for: shortcut) == status: listener.deliver(.unavailable(failure))
-                default: break
+                default: ()
                 }
-            case .availabilityChanged: break
+            case .availabilityChanged: ()
             }
         }
 
@@ -418,7 +429,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                     registrations[shortcut]?.press = press
                     switch (source, listeners.first { $0.repeats == .systemCadence }) {
                     case (.carbon, .some): scheduleRepeats(for: shortcut, press: press.id)
-                    default: break
+                    default: ()
                     }
                     emit(listeners.map { .pressed(shortcut, press.id, $0) })
                     return true
@@ -448,13 +459,13 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             let (delay, interval) = (NSEvent.keyRepeatDelay, NSEvent.keyRepeatInterval)
             let cadence = delay.isFinite && interval.isFinite && delay > 0 && interval > 0 ? (delay, interval) : nil
             switch cadence {
-            case let (delay, interval)?:
+            case (let delay, let interval)?:
                 let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.repeatPress(for: shortcut, press: press) } }
                 timer.fireDate = Date(timeIntervalSinceNow: delay)
                 RunLoop.main.add(timer, forMode: .common)
                 RunLoop.main.add(timer, forMode: .eventTracking)
                 registrations[shortcut]?.press?.repeatTimer = timer
-            case nil: break
+            case nil: ()
             }
         }
 
@@ -480,23 +491,25 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                     default: return event
                     }
                 }
-                let tracking = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeSources.rawValue, true, 0) { [weak self] _, _ in MainActor.assumeIsolated { self?.drainMenuEvents() } }
+                let tracking = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeSources.rawValue, true, 0) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.drainMenuEvents() }
+                }
                 switch tracking {
                 case let tracking?: CFRunLoopAddObserver(CFRunLoopGetMain(), tracking, CFRunLoopMode(RunLoop.Mode.eventTracking.rawValue as CFString))
-                case nil: break
+                case nil: ()
                 }
                 menuMonitors = MenuMonitors(local: local, tracking: tracking)
             case (nil, let monitors?):
                 menuMonitors = nil
                 switch monitors.local {
                 case let local?: NSEvent.removeMonitor(local)
-                case nil: break
+                case nil: ()
                 }
                 switch monitors.tracking {
                 case let tracking?: CFRunLoopObserverInvalidate(tracking)
-                case nil: break
+                case nil: ()
                 }
-            default: break
+            default: ()
             }
         }
 
@@ -514,23 +527,24 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             case .keyDown where !event.isARepeat:
                 let claimed = localClaims[event.keyCode]
                 switch (claimed, claimed.flatMap { registrations[$0]?.press?.source }) {
-                case (let shortcut?, .some(.menu)): return shortcut
+                case (let shortcut?, .menu?): return shortcut
                 case (_?, _):
                     localClaims[event.keyCode] = nil
                     updateMenuMonitors()
-                case (nil, _): break
+                case (nil, _): ()
                 }
                 let observed =
                     mode == .menu
-                    ? SystemShortcut(event: event, functionHeld: event.modifierFlags.contains(.function) && CGEventSource.keyState(.combinedSessionState, key: Key.Special.fn.codes.key)) : nil
+                    ? SystemShortcut(event: event, functionHeld: event.modifierFlags.contains(.function) && CGEventSource.keyState(.combinedSessionState, key: Key.Special.fn.codes.key))
+                    : nil
                 return observed.flatMap { candidate in
-                    switch registrations[candidate]?.acceptsMenuEvents {
-                    case true?: return candidate
-                    case _ where candidate.modifierMask.contains(.capsLock):
-                        let ordinary = SystemShortcut(keyCode: candidate.keyCode, modifierMask: candidate.modifierMask.subtracting(.capsLock))
-                        return registrations[ordinary]?.acceptsMenuEvents == true ? ordinary : nil
-                    default: return nil
-                    }
+                    let ordinary =
+                        candidate.modifierMask.contains(.capsLock)
+                        ? SystemShortcut(keyCode: candidate.keyCode, modifierMask: candidate.modifierMask.subtracting(.capsLock))
+                        : nil
+                    return registrations[candidate]?.acceptsMenuEvents == true
+                        ? candidate
+                        : ordinary.flatMap { registrations[$0]?.acceptsMenuEvents == true ? $0 : nil }
                 }
             case .keyDown, .keyUp: return localClaims[event.keyCode]
             default: return nil
@@ -545,16 +559,16 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             case .keyDown where event.isARepeat:
                 switch registrations[shortcut]?.press {
                 case let press? where press.source == .menu: repeatPress(for: shortcut, press: press.id)
-                default: break
+                default: ()
                 }
             case .keyUp:
                 localClaims[event.keyCode] = nil
                 updateMenuMonitors()
                 switch registrations[shortcut]?.press?.source {
-                case .some(.menu): emit(endPress(for: shortcut, with: .released))
-                case .some(.carbon), nil: break
+                case .menu?: emit(endPress(for: shortcut, with: .released))
+                case .carbon?, nil: ()
                 }
-            default: break
+            default: ()
             }
         }
 

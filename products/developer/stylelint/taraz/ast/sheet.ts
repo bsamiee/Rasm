@@ -82,10 +82,7 @@ class Registry extends Data.Class<{
             customProperties: new Set(each((entry) => entry.customProperties)),
             registered: new Map(each((entry) => entry.registered)),
             customMedia: new Set(each((entry) => entry.customMedia)),
-            functions: Map.groupBy(
-                new Map(each((entry) => entry.functions.values()).flatMap((definitions) => definitions.map((definition) => [definition.toString(), definition] as const))).values(),
-                (definition) => definition.getName(),
-            ),
+            functions: Map.groupBy(new Map(each((entry) => entry.functions.values()).flatMap((definitions) => definitions.map((definition) => [definition.toString(), definition] as const))).values(), (definition) => definition.getName()),
             layers: { declared: HashSet.fromIterable(each((entry) => entry.layers.declared)), scopes: HashSet.fromIterable(each((entry) => entry.layers.scopes)) },
             scrollStateContainer: registries.some((entry) => entry.scrollStateContainer),
             directionProperties: new Set(each((entry) => entry.directionProperties)),
@@ -148,15 +145,8 @@ class Sheet extends Data.Class<{
     }
 
     mediaFeatures(): readonly { readonly node: AtRule | Declaration; readonly feature: MediaFeature }[] {
-        return [
-            ...this.atRules.filter(({ name }) => MEDIA_PRELUDE.test(name)),
-            ...this.declarations.filter(({ value }) => MEDIA_FUNCTION.test(value) || value.includes('\\')),
-        ].flatMap((node) =>
-            Sheet.#media.getOrInsertComputed(Value.parsed(node), ({ nodes }) =>
-                node instanceof Declaration
-                    ? Value.collect(nodes, (part) => (Value.isCall('media')(part) ? { emit: Value.media(part), recurse: false } : {}))
-                    : Sheet.#mediaPrelude(node, nodes),
-            ).map((feature) => ({ node, feature })),
+        return [...this.atRules.filter(({ name }) => MEDIA_PRELUDE.test(name)), ...this.declarations.filter(({ value }) => MEDIA_FUNCTION.test(value) || value.includes('\\'))].flatMap((node) =>
+            Sheet.#media.getOrInsertComputed(Value.parsed(node), ({ nodes }) => (node instanceof Declaration ? Value.collect(nodes, (part) => (Value.isCall('media')(part) ? { emit: Value.media(part), recurse: false } : {})) : Sheet.#mediaPrelude(node, nodes))).map((feature) => ({ node, feature })),
         );
     }
 

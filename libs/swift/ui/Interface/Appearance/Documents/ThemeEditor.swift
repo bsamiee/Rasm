@@ -35,14 +35,14 @@ public struct ThemeEditor<Preview: View>: View {
             editor
             preview.themeDocument(session).environment(\.colorScheme, scheme).environment(\._colorSchemeContrast, contrast)
         }.safeAreaInset(edge: .bottom) {
-            HStack {
-                error.map { error in Text(error.localizedDescription).foregroundStyle(.secondary) }
+            HStack(spacing: inherited.spacing.item) {
+                error.map { error in Text(error.localizedDescription).font(inherited.typography.callout).foregroundStyle(inherited.colors.secondary) }
                 Spacer()
                 Button("Undo", systemImage: "arrow.uturn.backward", action: session.undoManager.undo).disabled(!session.undoManager.canUndo)
                 Button("Redo", systemImage: "arrow.uturn.forward", action: session.undoManager.redo).disabled(!session.undoManager.canRedo)
                 Button("Revert Changes", action: session.discardChanges).disabled(!session.hasChanges || session.isSaving)
                 Button("Save") { saveRequest = UUID() }.keyboardShortcut(.defaultAction).disabled(session.isSaving || saveRequest != nil)
-            }.padding().background(.bar)
+            }.padding(inherited.spacing.contentPadding).background(TrackMaterial.bar.swiftUIMaterial)
         }.onChange(of: session.validationError?.reason.case) { previous, next in
             switch (previous, next) {
             case (let cleared?, nil) where saveError?.error.reason.case == cleared: saveError = nil

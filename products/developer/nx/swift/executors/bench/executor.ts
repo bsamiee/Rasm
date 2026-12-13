@@ -240,6 +240,9 @@ const bench = Object.assign(
                 ),
                 Match.when(Match.is('bench', 'paired'), (measured) =>
                     Effect.gen(function* () {
+                        yield* measured === 'paired' && Array.isReadonlyArrayNonEmpty(words)
+                            ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'paired benchmarking requires a complete suite', findings: words }, project.name))
+                            : Effect.void;
                         yield* Effect.flatMap(
                             instrumentation,
                             Array.match({
@@ -255,7 +258,6 @@ const bench = Object.assign(
                             Match.when({ measured: 'paired', dryRun: true }, () => Console.log(`would compare Swift timing at HEAD and its merge base with ${baseRef}`)),
                             Match.when({ measured: 'paired' }, () =>
                                 Effect.gen(function* () {
-                                    yield* Array.isReadonlyArrayNonEmpty(words) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'paired benchmarking requires a complete suite', findings: words }, project.name)) : Effect.void;
                                     const { sha, tree } = yield* BenchGate.base({ root, ref: baseRef });
                                     const base = { cwd: join(tree, packagePath), scratch: join(tree, '.cache', packagePath, basename(scratch)) };
                                     const pair = (index: number) => {

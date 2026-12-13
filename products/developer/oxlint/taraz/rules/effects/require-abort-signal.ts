@@ -26,7 +26,7 @@ const signalField = (sourceCode: SourceCode, expression: ESTree.Node | undefined
     const argument = Scopes.value(sourceCode, expression);
     const signal = Scopes.property(sourceCode, expression, 'signal');
     const value = Scopes.value(sourceCode, signal);
-    const omitted = expression === undefined || (argument !== undefined && (argument.value == null || typeof argument.value === 'string'));
+    const omitted = expression === undefined || (argument !== undefined && (argument.value === null || argument.value === undefined || typeof argument.value === 'string'));
     return omitted || (value !== undefined && value.value === undefined) ? null : signal;
 };
 
@@ -37,7 +37,8 @@ const requestSignal = (sourceCode: SourceCode, input: ESTree.Node | undefined, s
     const namedUrl = reference !== undefined && 'typeAnnotation' in reference && reference.typeAnnotation?.typeAnnotation.type === 'TSStringKeyword';
     const isUrl = request?.type === 'TemplateLiteral' || typeof Scopes.value(sourceCode, request)?.value === 'string' || namedUrl || (constructor !== undefined && Scopes.isGlobal(sourceCode, constructor, 'URL'));
     const options = request?.type === 'NewExpression' && constructor !== undefined && Scopes.isGlobal(sourceCode, constructor, 'Request') ? signalField(sourceCode, request.arguments[1]) : undefined;
-    return isUrl ? null : options === null && request?.type === 'NewExpression' && !seen.has(request) ? requestSignal(sourceCode, request.arguments[0], new Set([...seen, request])) : options;
+    const inherited = options === null && request?.type === 'NewExpression' && !seen.has(request) ? requestSignal(sourceCode, request.arguments[0], new Set([...seen, request])) : options;
+    return isUrl ? null : inherited;
 };
 
 const deadline = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
@@ -91,7 +92,8 @@ const requireAbortSignal = Rule.make(import.meta.url, {
                               const standalone = factory !== undefined && Nodes.key(factory) === 'timeout' && Scopes.isGlobal(sourceCode, factory.object, 'AbortSignal');
                               const missing = signal === null || Scopes.value(sourceCode, supplied)?.value === null;
                               const uncancelled = missing || (signal !== undefined && (reads.length === 0 || standalone));
-                              const messageId = (parameter?.type === 'AssignmentPattern' || parameter?.type === 'RestElement') && forwarded ? 'defaulted' : timed ? 'timeout' : 'dropped';
+                              const timeout = timed ? 'timeout' : 'dropped';
+                              const messageId = (parameter?.type === 'AssignmentPattern' || parameter?.type === 'RestElement') && forwarded ? 'defaulted' : timeout;
                               return name !== undefined && (missing || (timed && uncancelled) || messageId === 'defaulted') && !node.arguments.some(Nodes.is('SpreadElement')) ? [{ node, messageId, data: { name } }] : [];
                           });
             }),

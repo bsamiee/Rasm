@@ -28,11 +28,6 @@
         <BenchHost>rhino</BenchHost>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino for Mac" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
-        <_RhinoFrameworks>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(RhinoApplication)', 'Contents', 'Frameworks'))</_RhinoFrameworks>
-        <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(_RhinoFrameworks)', 'RhCore.framework', 'Resources'))</_RhinoResources>
-    </PropertyGroup>
-
     <PropertyGroup Label="Rhino for Windows" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(TargetPlatformIdentifier)' == 'windows' and '$(RhinoApplication)' != ''">
         <_RhinoResources>$([MSBuild]::NormalizeDirectory($([System.IO.Path]::GetDirectoryName('$(RhinoApplication)')), 'netcore'))</_RhinoResources>
     </PropertyGroup>

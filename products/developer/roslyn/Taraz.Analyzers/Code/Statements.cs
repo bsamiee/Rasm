@@ -100,11 +100,10 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
         };
         bool Acts(IOperation operation, CancellationToken token) => NativeAction(operation)
             || (operation is IInvocationOperation { SemanticModel: { } model } call && Sourced(call.TargetMethod)
-                && effects.GetOrAdd(call.TargetMethod.OriginalDefinition, method => ControlFlow.Trace<IMethodSymbol, IOperation>([method], held =>
-                    (SourceActions(held, model, token) is var actions
-                        ? actions.OfType<IInvocationOperation>().Select(static step => step.TargetMethod.OriginalDefinition)
-                        : [],
-                    actions.Where(NativeAction)), depthFirst: false, token).Any()));
+                && effects.GetOrAdd(call.TargetMethod.OriginalDefinition, method => ControlFlow.Trace<IMethodSymbol, IOperation>([method], held => {
+                    ImmutableArray<IOperation> actions = SourceActions(held, model, token);
+                    return (actions.OfType<IInvocationOperation>().Select(static step => step.TargetMethod.OriginalDefinition), actions.Where(NativeAction));
+                }, depthFirst: false, token).Any()));
 
         IEnumerable<IOperation> BufferWrites(IOperation operation, CancellationToken token) =>
             operation switch {
@@ -174,18 +173,23 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
                 : [];
             IOperation? test = loop switch { IForLoopOperation counted => counted.Condition, IWhileLoopOperation guarded => guarded.Condition, _ => null };
             bool scanning = loop is IWhileLoopOperation && test is not null && Reads(test) && body.Select(Reassigned).OfType<ILocalSymbol>().Intersect(Locals(test), SymbolEqualityComparer.Default).Any();
-            return (writes.Any() || !totals.IsEmpty || !text.IsEmpty || !actions.IsEmpty || scanning)
+            return (writes.Count > 0 || !totals.IsEmpty || !text.IsEmpty || !actions.IsEmpty || scanning)
                 && statements.All(operation => writes.Contains(operation) || borrowed.Contains(operation) || text.Contains(operation) || actions.Contains(operation) || Seeks(operation)
                     || Destination(operation) is { } destination && Slots(destination).All(target => target is ILocalReferenceOperation { Local.IsRef: false } or IDiscardOperation
                         || Storage(target) is { } buffer && Owns(buffer)))
-                ? (ControlFlow.Trace<ILocalSymbol, ISymbol>(writes.Select(static row => row.Key).Concat(totals).Concat(text).Concat(actions).Concat(borrowed)
-                    .Concat(test is null ? [] : [test]).SelectMany(Locals),
-                    local => (body.SelectMany(operation => operation switch {
-                        IVariableDeclaratorOperation { Initializer.Value: { } value } declared when Same(declared.Symbol, local) => Locals(value),
-                        IAssignmentOperation assignment when Slots(assignment.Target).Any(target => Same(Variable(target), local)) => Locals(assignment.Value),
-                        _ => [],
-                    }), [local]), depthFirst: false, token).ToImmutableHashSet(SymbolEqualityComparer.Default), borrowed)
+                ? (State(), borrowed)
                 : null;
+
+            ImmutableHashSet<ISymbol> State() {
+                var definitions = body.SelectMany(static operation => operation switch {
+                    IVariableDeclaratorOperation { Initializer.Value: { } value } declared => [(Local: declared.Symbol, Value: value)],
+                    IAssignmentOperation assignment => Slots(assignment.Target).Select(Variable).OfType<ILocalSymbol>().Select(local => (Local: local, assignment.Value)),
+                    _ => [],
+                }).ToLookup(static row => row.Local, static row => row.Value, SymbolEqualityComparer.Default);
+                return ControlFlow.Trace<ILocalSymbol, ISymbol>(writes.Select(static row => row.Key).Concat(totals).Concat(text).Concat(actions).Concat(borrowed)
+                    .Concat(test is null ? [] : [test]).SelectMany(Locals), local => (definitions[local].SelectMany(Locals), [local]), depthFirst: false, token)
+                    .ToImmutableHashSet(SymbolEqualityComparer.Default);
+            }
         }
 
         ImmutableHashSet<IOperation> Borrowed(ImmutableArray<IOperation> body, ImmutableArray<IOperation> statements, ILookup<IOperation, IOperation> writes) {
@@ -212,10 +216,11 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
                 let region = Region(buffer, destination: true)
                 where region.Root is not null
                 select (Site: write.Key.Parent, Region: region)).ToLookup(static entry => entry.Region.Root, SymbolEqualityComparer.Default);
-            var consumed = (from write in writes.Select(static group => group.Key).OfType<IAssignmentOperation>()
+            var consumed = (from write in writes.Select(static entry => entry.Key).OfType<IAssignmentOperation>()
                 from read in write.Value.DescendantsAndSelf()
-                where Indexed(read) is { }
-                let region = Region(Indexed(read)!, destination: false)
+                let view = Indexed(read)
+                where view is not null
+                let region = Region(view, destination: false)
                 where region.Root is not null
                 select (Site: read, Region: region)).ToLookup(static entry => entry.Region.Root, SymbolEqualityComparer.Default);
             return [.. from call in calls
@@ -237,7 +242,7 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
         bool Shaped(IOperation statement, CancellationToken token) => statement switch {
             IConditionalOperation { WhenTrue: var yes, WhenFalse: { } no } =>
                 Assigned(Single(yes)) is { } target && Same(Assigned(Single(no)), target) || Returned(yes) && Returned(no) || Branch(yes, token) && Branch(no, token),
-            IConditionalOperation { WhenTrue: var yes, WhenFalse: null } conditional => Branch(yes, token)
+            IConditionalOperation { WhenTrue: var yes, WhenFalse: null } conditional => Terminates(yes) || Branch(yes, token)
                 || Single(yes) is IInvocationOperation { TargetMethod.ReturnsVoid: true } && EnclosingOperations(conditional).OfType<ITryOperation>().Any(attempt =>
                     attempt.Finally is { } cleanup && cleanup.Syntax.Span.Contains(conditional.Syntax.Span)
                     && Locals(conditional.Condition).Any(local => attempt.Body.Descendants().Any(step => Extent(step) == Extent(conditional) && Same(Reassigned(step), local)))),

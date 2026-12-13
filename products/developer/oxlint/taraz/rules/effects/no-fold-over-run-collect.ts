@@ -17,13 +17,12 @@ const completion = (sourceCode: SourceCode, stages: readonly ESTree.Node[], seen
     const [first, ...steps] = stages;
     const start = Scopes.origin(sourceCode, first);
     const active = start === undefined ? seen : new Set([...seen, start]);
-    const read = (node: ESTree.Node | undefined) => node === undefined ? 'unknown' : completion(sourceCode, [node], active);
     const apply = (stage: ESTree.Node | undefined, prior?: ReturnType<typeof completion>): ReturnType<typeof completion> => {
         const member = Members.of(sourceCode, Nodes.head(stage));
         const name = member?.module === 'Stream' ? member.name : undefined;
         const [head, tail, options] = stage?.type === 'CallExpression' ? stage.arguments : [];
         const argument = prior === undefined ? tail : head;
-        const incoming = () => prior ?? read(head);
+        const incoming = () => prior ?? completion(sourceCode, head === undefined ? [] : [head], active);
         const repeats = name === 'forever' || (name === 'repeat' && Members.is(sourceCode, Scopes.origin(sourceCode, argument), { Schedule: ['forever'] }));
         const passes = name !== undefined && (PRESERVES_COMPLETION.has(name) || (name === 'take' && Scopes.value(sourceCode, argument)?.value === Infinity) || ((name === 'takeWhile' || name === 'takeUntil') && Nodes.isLiteral(Nodes.returned(argument), name === 'takeWhile')));
         const once = name === 'fromEventListener' ? Scopes.property(sourceCode, options, 'once') : undefined;
@@ -31,13 +30,10 @@ const completion = (sourceCode: SourceCode, stages: readonly ESTree.Node[], seen
         const listener = options === undefined || (capture !== undefined && (capture.value === undefined || typeof capture.value === 'boolean')) || once === null || Scopes.value(sourceCode, once)?.value === false;
         const periodic = name === 'never' || name === 'tick' || name === 'iterate';
         const endless = prior === undefined && (periodic || (name === 'fromEventListener' && tail !== undefined && listener) || (name === 'fromSchedule' && Members.is(sourceCode, Scopes.origin(sourceCode, head), { Schedule: ['forever'] })) || (name === 'range' && Number.isFinite(Scopes.value(sourceCode, head)?.value) && Scopes.value(sourceCode, tail)?.value === Infinity));
-        return endless
-            ? 'open'
-            : repeats
-              ? incoming() === 'unknown' ? 'unknown' : 'open'
-              : passes
-                ? incoming()
-                : prior === undefined && (name === 'make' || name === 'succeed') ? 'finite' : 'unknown';
+        const repeated = repeats && incoming() !== 'unknown';
+        const preserved = passes ? incoming() : undefined;
+        const source = prior === undefined && (name === 'make' || name === 'succeed') ? 'finite' : 'unknown';
+        return endless || repeated ? 'open' : (preserved ?? source);
     };
     const nested = Pipes.steps(sourceCode, start);
     return start === undefined || seen.has(start) ? 'unknown' : steps.reduce((prior, stage) => apply(Scopes.origin(sourceCode, stage), prior), nested.length === 0 ? apply(start) : completion(sourceCode, nested, active));

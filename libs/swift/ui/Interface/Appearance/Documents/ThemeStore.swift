@@ -6,6 +6,7 @@ internal import Dispatch
 internal import Encoding
 internal import Files
 public import Foundation
+internal import HashTreeCollections
 internal import Logging
 internal import System
 internal import UniformTypeIdentifiers
@@ -92,22 +93,27 @@ public actor ThemeStore {
         case files(Set<URL>)
     }
 
-    private enum StagingCleanup { case onlyIfEmpty, includingContents }
+    private enum StagingCleanup {
+        case onlyIfEmpty
+        case includingContents
+    }
 
     private static let logger = Logger(label: String(reflecting: ThemeStore.self))
 
     public let directory: URL
+    private let watcherLatency: Duration
     private let moveToTrash: @Sendable (URL) throws(FileError) -> Void
     private let identity = UUID()
     private let fileExecutor = DispatchSerialQueue(label: String(reflecting: ThemeStore.self))
     private var broadcast = Broadcast<Result<Catalog, InterfaceError>>()
-    private var indexedFiles: [URL: IndexedFile] = [:]
+    private var indexedFiles: TreeDictionary<URL, IndexedFile> = [:]
     private var catalog = Catalog(resolutions: [:], issues: [], entries: [:], fileCounts: [:])
 
-    public init(directory: URL) { self.init(directory: directory) { file throws(FileError) in _ = try file.trash() } }
+    public init(directory: URL, watcherLatency: Duration = .milliseconds(150)) { self.init(directory: directory, watcherLatency: watcherLatency) { file throws(FileError) in _ = try file.trash() } }
 
-    init(directory: URL, moveToTrash: @escaping @Sendable (URL) throws(FileError) -> Void) {
+    init(directory: URL, watcherLatency: Duration = .milliseconds(150), moveToTrash: @escaping @Sendable (URL) throws(FileError) -> Void) {
         self.directory = directory.resolvingSymlinksInPath()
+        self.watcherLatency = watcherLatency > .zero ? watcherLatency : .milliseconds(150)
         self.moveToTrash = moveToTrash
     }
 
@@ -211,7 +217,9 @@ public actor ThemeStore {
                     let published = try publish(id: document.id, data: original, in: directory)
                     _ = try reconcile(in: directory)
                     return published
-                } catch where error.reason[case: \.duplicateDocument] == document.id { return try publishCopy(in: try reconcile(in: directory)) }
+                } catch where error.reason[case: \.duplicateDocument] == document.id {
+                    return try publishCopy(in: try reconcile(in: directory))
+                }
             }
         }
     }
@@ -225,8 +233,9 @@ public actor ThemeStore {
     private func startWatcher() throws(InterfaceError) -> @Sendable () -> Void {
         let parent = directory.deletingLastPathComponent()
         try InterfaceError.filing(parent) { try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true) }
+        let latency = watcherLatency
         let task = Task { [weak store = self] in
-            let stopped = await FileEvent.events(of: [parent], latency: .milliseconds(150)).first { delivery in await store?.processDelivery(delivery, parent: parent) != true }
+            let stopped = await FileEvent.events(of: [parent], latency: latency).first { delivery in await store?.processDelivery(delivery, parent: parent) != true }
             switch stopped {
             case nil: await store?.finishUpdates()
             case .some: break
@@ -280,7 +289,10 @@ public actor ThemeStore {
         switch Result(catching: Task.checkCancellation) {
         case .failure: break
         case .success:
-            _ = error.map { broadcast.yield(.failure($0)) }
+            switch error {
+            case let error?: broadcast.yield(.failure(error))
+            case nil: break
+            }
             broadcast = Broadcast()
         }
     }
@@ -289,11 +301,11 @@ public actor ThemeStore {
 
     private func reconcile(in directory: URL, _ scan: Scan = .directory(reloadBytes: false)) throws(InterfaceError) -> Catalog {
         try validateDirectory(directory)
-        let updated: [URL: IndexedFile]
+        let updated: TreeDictionary<URL, IndexedFile>
         switch scan {
         case .directory(let reloadBytes):
             let files = try Self.themeFiles(in: directory)
-            updated = Dictionary(uniqueKeysWithValues: files.map { file in (file, index(file, at: Self.revision(of: file), previous: indexedFiles[file], reloadBytes: reloadBytes)) })
+            updated = TreeDictionary(uniqueKeysWithValues: files.map { file in (file, index(file, at: Self.revision(of: file), previous: indexedFiles[file], reloadBytes: reloadBytes)) })
         case .files(let files):
             let statuses = files.map { file in (file: file, status: Self.revision(of: file)) }
             let inaccessible = statuses.first { entry in entry.status[case: \.failure].map { $0 != .noSuchFileOrDirectory } ?? false }
@@ -320,7 +332,7 @@ public actor ThemeStore {
         }
     }
 
-    private func install(_ files: [URL: IndexedFile]) {
+    private func install(_ files: TreeDictionary<URL, IndexedFile>) {
         indexedFiles = files
         let savedDocuments = files.values.compactMap { file in file[case: \.saved] }
         let fileIssues = files.values.compactMap(\.issue)
@@ -461,9 +473,7 @@ public actor ThemeStore {
     }
 
     private static func stage(_ data: Data, near destination: URL, named name: String) throws(InterfaceError) -> (directory: URL, file: URL) {
-        let directory = try InterfaceError.filing(destination) {
-            try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)
-        }
+        let directory = try InterfaceError.filing(destination) { try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true) }
         let file = directory.appending(component: name)
         switch Result(catching: { () throws(InterfaceError) in try InterfaceError.filing(file) { try data.write(to: file, options: .withoutOverwriting) } }) {
         case .success: return (directory, file)
@@ -485,7 +495,10 @@ public actor ThemeStore {
             case .includingContents: _ = try InterfaceError.filing(directory) { try directory.ifPresent { try FileManager.default.removeItem(at: directory) } }
             }
         }
-        _ = outcome[case: \.failure].map { error in logger.warning("Retained theme staging directory", metadata: ["error": "\(error.localizedDescription)"]) }
+        switch outcome {
+        case .success: break
+        case .failure(let error): logger.warning("Retained theme staging directory", metadata: ["error": "\(error.localizedDescription)"])
+        }
     }
 
     private static func isThemeFile(_ file: URL) -> Bool { !file.lastPathComponent.hasPrefix(".") && UTType(filenameExtension: file.pathExtension)?.conforms(to: .json) == true }
@@ -541,7 +554,5 @@ public actor ThemeStore {
         }
     }
 
-    private static func decode(_ data: Data, from file: URL) throws(InterfaceError) -> ThemeDocument {
-        try InterfaceError.decoded(ThemeDocument.self, from: data, at: file)
-    }
+    private static func decode(_ data: Data, from file: URL) throws(InterfaceError) -> ThemeDocument { try InterfaceError.decoded(ThemeDocument.self, from: data, at: file) }
 }

@@ -31,8 +31,8 @@ const noEagerAcquire = Rule.make(import.meta.url, {
                 const callee = Nodes.head(acquire);
                 const argument = acquire?.type === 'CallExpression' ? acquire.arguments[0] : undefined;
                 const immediate = Members.is(sourceCode, callee, { Effect: ['succeed'] });
-                const callback = Scopes.origin(sourceCode, Scopes.property(sourceCode, argument, 'try') ?? argument);
-                const value = immediate ? argument : Members.is(sourceCode, callee, { Effect: ['sync', 'try'] }) ? Nodes.returned(callback) : undefined;
+                const callback = Members.is(sourceCode, callee, { Effect: ['sync', 'try'] }) ? Scopes.origin(sourceCode, Scopes.property(sourceCode, argument, 'try') ?? argument) : undefined;
+                const value = immediate ? argument : Nodes.returned(callback);
                 const origin = Scopes.origin(sourceCode, value);
                 const constructor = origin?.type === 'NewExpression';
                 const resource = constructor || origin?.type === 'CallExpression' ? Scopes.origin(sourceCode, origin.callee) : undefined;

@@ -3,6 +3,14 @@ public import Foundation
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum JSONLines: Sendable {
+    // --- [CONFIGURATION]
+
+    public struct Configuration: Equatable, Sendable {
+        public var maxBytes: Int
+
+        public init(maxBytes: Int = .max) { self.maxBytes = max(0, maxBytes) }
+    }
+
     // --- [CONSTANTS]
 
     private static let newline = UInt8(ascii: "\n")
@@ -78,16 +86,18 @@ public enum JSONLines: Sendable {
 
     // --- [CODING]
 
-    public static func encode(_ value: some Encodable, using encoder: JSONEncoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)) throws(CodingError)
-        -> Data
-    {
+    public static func encode(
+        _ value: some Encodable, using encoder: JSONEncoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
+    ) throws(CodingError) -> Data {
         switch encoder.outputFormatting.intersection(.prettyPrinted) {
         case []: try CodingError.catching { try encoder.encode(value) } + [newline]
         default: throw CodingError(.prettyPrinted)
         }
     }
 
-    public static func decode<Value: Decodable>(_ type: Value.Type, from line: Data, using decoder: JSONDecoder = JSONDecoder(dateDecodingStrategy: .iso8601)) throws(CodingError) -> Value {
+    public static func decode<Value: Decodable>(
+        _ type: Value.Type, from line: Data, using decoder: JSONDecoder = JSONDecoder(dateDecodingStrategy: .iso8601)
+    ) throws(CodingError) -> Value {
         let body = line.last == newline ? line.dropLast() : line
         return switch body.indices.first(where: { index in body[index] == 0 || body[index] == newline }) {
         case let stray?: throw CodingError(.unexpectedByte(body[stray], offset: body.distance(from: body.startIndex, to: stray)))
@@ -101,7 +111,13 @@ public enum JSONLines: Sendable {
         }
     }
 
-    public static func chunks<Source: AsyncSequence>(_ source: Source, maxBytes: Int = .max) -> Chunks<Source> where Source.Element == Data { Chunks(source: source, maxBytes: max(0, maxBytes)) }
+    public static func chunks<Source: AsyncSequence>(_ source: Source, configuration: Configuration) -> Chunks<Source> where Source.Element == Data {
+        Chunks(source: source, maxBytes: configuration.maxBytes)
+    }
+
+    public static func chunks<Source: AsyncSequence>(_ source: Source, maxBytes: Int = .max) -> Chunks<Source> where Source.Element == Data {
+        chunks(source, configuration: Configuration(maxBytes: maxBytes))
+    }
 }
 
 extension JSONLines.Chunks: Sendable where Source: Sendable {}

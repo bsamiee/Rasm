@@ -136,13 +136,22 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
 
     // --- [READS]
 
-    static reads<A>(nodes: readonly ComponentValue[], { kind, rangeOnly = false, guarded = false, property, call = Array.empty }: {
-        readonly kind: 'var' | 'style';
-        readonly rangeOnly?: boolean;
-        readonly guarded?: boolean;
-        readonly property: (read: Read) => readonly A[];
-        readonly call?: (node: FunctionNode) => readonly A[];
-    }): readonly A[] {
+    static reads<A>(
+        nodes: readonly ComponentValue[],
+        {
+            kind,
+            rangeOnly = false,
+            guarded = false,
+            property,
+            call = Array.empty,
+        }: {
+            readonly kind: 'var' | 'style';
+            readonly rangeOnly?: boolean;
+            readonly guarded?: boolean;
+            readonly property: (read: Read) => readonly A[];
+            readonly call?: (node: FunctionNode) => readonly A[];
+        },
+    ): readonly A[] {
         const reader = new Reader({ rangeOnly, guarded, property, call });
         return Value.collect(nodes, (node) => (isFunctionNode(node) ? reader.handle(node, kind) : {}));
     }
@@ -152,12 +161,14 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
     static media(source: FunctionNode | CustomMedia | readonly ComponentValue[]): readonly MediaFeature[] {
         return isCustomMedia(source)
             ? Value.#features(source.mediaQueryList ?? [])
-            : pipe(isFunctionNode(source) ? source.value : source, (nodes) => nodes.flatMap((part) => part.tokens()), (tokens) => {
-                  const features = Value.#features(parseFromTokens(tokens));
-                  return features.length === 0 && isFunctionNode(source)
-                      ? Value.#features(parseFromTokens([[TokenType.OpenParen, '(', source.name[3], source.name[3], undefined], ...tokens, [TokenType.CloseParen, ')', source.endToken[2], source.endToken[3], undefined]]))
-                      : features;
-              });
+            : pipe(
+                  isFunctionNode(source) ? source.value : source,
+                  (nodes) => nodes.flatMap((part) => part.tokens()),
+                  (tokens) => {
+                      const features = Value.#features(parseFromTokens(tokens));
+                      return features.length === 0 && isFunctionNode(source) ? Value.#features(parseFromTokens([[TokenType.OpenParen, '(', source.name[3], source.name[3], undefined], ...tokens, [TokenType.CloseParen, ')', source.endToken[2], source.endToken[3], undefined]])) : features;
+                  },
+              );
     }
 
     static #features(queries: readonly MediaQuery[]): readonly MediaFeature[] {

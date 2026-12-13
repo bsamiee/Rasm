@@ -25,6 +25,18 @@ impl Gauge {
     const fn with(level: u32) -> Self { Self { level } }
 }
 
+trait Calibration {
+    type Value;
+
+    fn adjust(value: Self::Value) -> u64;
+}
+
+impl Calibration for Gauge {
+    type Value = u32;
+
+    fn adjust(value: u32) -> u64 { u64::from(value).strict_add(1) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn scaled(value: u32, factor: u32) -> u32 { value.strict_mul(factor) } //~ forwarding_function
@@ -48,6 +60,10 @@ fn prefix<const N: usize>(bytes: &[u8]) -> &[u8] { bytes.get(..N).unwrap_or(byte
 fn signature_bytes(bytes: &[u8]) -> &[u8] { prefix::<2>(bytes) }
 
 fn relayed_prefix<const N: usize>(bytes: &[u8]) -> &[u8] { prefix::<N>(bytes) } //~ forwarding_function
+
+fn calibrated<Format: Calibration>(value: Format::Value) -> u64 { Format::adjust(value).strict_mul(2) }
+
+fn gauge_calibration(value: u32) -> u64 { calibrated::<Gauge>(value) }
 
 fn discarded(value: u32) { scaled(value, value); }
 
@@ -80,5 +96,5 @@ async fn main() {
     discarded(5);
     relayed(6);
     black_box(awaited(7).await);
-    black_box((parsed("42").ok(), signature_bytes(b"magic"), relayed_prefix::<1>(b"magic")));
+    black_box((parsed("42").ok(), signature_bytes(b"magic"), relayed_prefix::<1>(b"magic"), gauge_calibration(4)));
 }

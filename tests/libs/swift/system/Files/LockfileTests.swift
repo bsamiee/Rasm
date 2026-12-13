@@ -82,7 +82,7 @@ private struct WorkError: Error, Equatable {}
             }, { 42 })
         try await holder
         expectNoDifference(result.outcome, .success(42))
-        expectNoDifference(result.released, nil)
+        #expect(result.released == nil)
         #expect(!FileManager.default.fileExists(atPath: lock.path(percentEncoded: false)))
     }
 
@@ -91,7 +91,7 @@ private struct WorkError: Error, Equatable {}
         let lock = folder.appending(component: "work.lock")
         let result = try await Lockfile.withLocks([Lockfile(lock)], clock: ImmediateClock(), wallClock: { .testEpoch }, { () async throws(WorkError) -> Int in throw WorkError() })
         expectNoDifference(result.outcome, .failure(WorkError()))
-        expectNoDifference(result.released, nil)
+        #expect(result.released == nil)
         #expect(!FileManager.default.fileExists(atPath: lock.path(percentEncoded: false)))
     }
 }

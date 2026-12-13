@@ -48,7 +48,7 @@ Packages declare one primary target named for the package, and a second target o
 C++ reads no file as a package root, so `CMakeLists.txt` roots each package and a source entry file exists only where a reader requires one:
 - `CMakeLists.txt` declares targets, links, and file sets by role, its `HEADERS` set holding the package's public headers
 - Manifests glob their own folder with `CONFIGURE_DEPENDS` where extension decides role, and list files where one extension takes 2 roles
-- `module.modulemap` exists where Swift imports a package, one `header` line per public header of its own, `<Module>.apinotes` beside it
+- `module.modulemap` exists where Swift imports a package, one `header` line per public header, `<Module>.apinotes` beside it, both listed in a `clang_module` file set so header verification skips them
 - `module.cppm` exists where a package is a named module, holding `export module <category>.<package>;` and `export import :<concept>;` per partition
 - Packages whose operations refuse declare one refusal enumeration in `errors.hpp`, and the C status of a published C ABI in `errors.h` beside it
 - Components of one shared library read both files from the component every other one links, declaring none of their own
@@ -153,7 +153,7 @@ Header, units, and kernels of one concept sit together in its domain folder, fil
 Objective-C, Objective-C++, and MSL files sit in the package of their domain beside the C and C++ they share:
 - `.mm` units hold calls into Objective-C frameworks or SDK headers needing them, and C++ logic stays in `.cpp` and `.hpp` files every family compiles
 - `.m` units define C declarations over Apple frameworks where no C++ takes part
-- Layouts host and shader share are freestanding C `.h` files that C++, MSL, Swift, and C# read, at the level of the `.metal` files reading them
+- Layouts host and shader share are freestanding C `.h` files with `static_assert` size, alignment, and `__builtin_offsetof` checks that C++, MSL, Swift, and C# compile at the level of `.metal` files reading them
 - Packages hold the kernels and MSL headers of their domain, which consumers compile into their own `.metallib` through the `kernels` file set
 - `.metal` files hold one effect family each, in domain folders named for the effect (optics, color, procedural)
 
@@ -214,15 +214,16 @@ Names derive from the path, `<library>` being an installed package's name after 
 
 ## [11]-[ENFORCEMENT]
 
-| [INDEX] | [CHECK]                             | [REFUSES]                                             | [SOURCE]                      |
-| :-----: | :---------------------------------- | :---------------------------------------------------- | :---------------------------- |
-|  [01]   | `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` | Link items naming a library in place of a target      | Root `CMakeLists.txt`         |
-|  [02]   | Header units                        | Headers failing alone, C++ in `.h` files              | `package.cmake` lint trees    |
-|  [03]   | Symbol-graph export lists           | Shared library exports beyond public C functions      | `package.cmake`               |
-|  [04]   | `custom-attribute-ban`              | Visibility attributes                                 | `.clang-tidy`                 |
-|  [05]   | `misc-include-cleaner`              | Unused includes, names reached through another header | `.clang-tidy`                 |
-|  [06]   | `misc-header-include-cycle`         | Include cycles                                        | `.clang-tidy`                 |
-|  [07]   | `misc-use-internal-linkage`         | External linkage on declarations no header declares   | `.clang-tidy`                 |
-|  [08]   | `misc-use-anonymous-namespace`      | `static` at namespace scope                           | `.clang-tidy`                 |
-|  [09]   | `google-global-names-in-headers`    | `using` declarations in headers                       | `.clang-tidy`                 |
-|  [10]   | `tests-layout`                      | `add_library` in benchmark manifests                  | `nx.json` `conformance.rules` |
+| [INDEX] | [CHECK]                             | [REFUSES]                                               | [SOURCE]                      |
+| :-----: | :---------------------------------- | :------------------------------------------------------ | :---------------------------- |
+|  [01]   | `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` | Link items naming a library in place of a target        | Root `CMakeLists.txt`         |
+|  [02]   | Header units                        | Headers failing alone, C++ in `.h` files                | `package.cmake` lint trees    |
+|  [03]   | Symbol-graph export lists           | Shared library exports beyond public C functions        | `package.cmake`               |
+|  [04]   | `custom-attribute-ban`              | Visibility attributes                                   | `.clang-tidy`                 |
+|  [05]   | `misc-include-cleaner`              | Unused includes, names reached through another header   | `.clang-tidy`                 |
+|  [06]   | `misc-header-include-cycle`         | Include cycles                                          | `.clang-tidy`                 |
+|  [07]   | `misc-use-internal-linkage`         | External linkage on declarations no header declares     | `.clang-tidy`                 |
+|  [08]   | `misc-use-anonymous-namespace`      | `static` at namespace scope                             | `.clang-tidy`                 |
+|  [09]   | `google-global-names-in-headers`    | `using` declarations in headers                         | `.clang-tidy`                 |
+|  [10]   | `clang-tidy-config`                 | Invalid `.clang-tidy` options or `CustomChecks` queries | `.config/hk.pkl`              |
+|  [11]   | `tests-layout`                      | `add_library` in benchmark manifests                    | `nx.json` `conformance.rules` |

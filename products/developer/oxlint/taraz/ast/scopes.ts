@@ -56,11 +56,13 @@ const Scopes = {
     origin: (sourceCode: SourceCode, node: ESTree.Node | null | undefined, mode: 'value' | 'unescaped' = 'value'): ESTree.Node | undefined => {
         const read = (value: ESTree.Node, seen: ReadonlySet<ESTree.Node>): ESTree.Node | undefined => {
             const held = Nodes.unwrap(value);
+            const revisited = seen.has(held);
             const shared = mode === 'unescaped' && Scopes.resolve(sourceCode, held)?.references.some(({ identifier, init }) => !init && identifier !== held) === true;
-            const initializer = shared ? undefined : Scopes.initializer(sourceCode, held);
-            return seen.has(held) ? undefined : initializer === undefined ? held : read(initializer, new Set([...seen, held]));
+            const initializer = revisited || shared ? undefined : Scopes.initializer(sourceCode, held);
+            const origin = initializer === undefined ? held : read(initializer, new Set([...seen, held]));
+            return revisited ? undefined : origin;
         };
-        return node == null ? undefined : read(node, new Set());
+        return node === null || node === undefined ? undefined : read(node, new Set());
     },
     property: (sourceCode: SourceCode, node: ESTree.Node | null | undefined, name: string): ESTree.Node | null | undefined => {
         const read = (value: ESTree.Node | null | undefined, seen: ReadonlySet<ESTree.Node>): ESTree.Node | null | undefined => {
@@ -69,13 +71,12 @@ const Scopes = {
                 ? undefined
                 : object.properties.reduceRight<ESTree.Node | null | undefined>((later, field) => {
                       const key = Nodes.key(field);
-                      return later !== null
-                          ? later
-                          : field.type === 'SpreadElement'
-                            ? read(field.argument, new Set([...seen, object]))
-                            : key === name
-                              ? field.kind === 'init' ? field.value : undefined
-                              : key === undefined || (key === '__proto__' && !field.computed && !field.shorthand && !field.method) ? undefined : null;
+                      const inherited = key === '__proto__' && field.type === 'Property' && !field.computed && !field.shorthand && !field.method;
+                      const value = key === name && field.type === 'Property' && field.kind === 'init' ? field.value : undefined;
+                      const missing = key !== undefined && key !== name && !inherited;
+                      const own = missing ? null : value;
+                      const result = later === null && field.type === 'SpreadElement' ? read(field.argument, new Set([...seen, object])) : own;
+                      return later === null ? result : later;
                   }, null);
         };
         return read(node, new Set());

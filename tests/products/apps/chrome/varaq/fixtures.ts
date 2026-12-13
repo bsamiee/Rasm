@@ -20,10 +20,8 @@ const decodeTabInfo = Schema.decodeUnknownSync(
 
 const decodeMonolith = Schema.decodeUnknownSync(
     Schema.Struct({
-        popoverOpen: Schema.Boolean,
         backdropFilter: Schema.String,
         borderStyle: Schema.String,
-        backgroundImage: Schema.String,
     }),
 );
 
@@ -38,6 +36,7 @@ const it = FixtureServer.test.extend<{
     readonly waitOverlay: (page: Page) => Promise<Frame>;
     readonly openOverlay: (page: Page, trigger?: 'command' | 'action') => Promise<Frame>;
     readonly waitClosed: (page: Page) => Promise<void>;
+    readonly dismissOverlay: (page: Page) => Promise<void>;
     readonly activeTab: () => Promise<ReturnType<typeof decodeTabInfo>>;
     readonly activeTabUrl: () => Promise<string>;
     readonly monolith: (page: Page) => Promise<ReturnType<typeof decodeMonolith>>;
@@ -70,7 +69,13 @@ const it = FixtureServer.test.extend<{
             }).pipe(Effect.runPromise),
         ),
     openOverlay: ({ extension, waitOverlay }, use) => use((page, trigger = 'command') => Effect.promise(() => (trigger === 'action' ? extension.act(page) : extension.command('cycle-forward', page))).pipe(Effect.andThen(Effect.promise(() => waitOverlay(page))), Effect.runPromise)),
-    waitClosed: ({ extension }, use) => use((page) => expect.poll(() => page.frames().some((frame) => frame.url().startsWith(`chrome-extension://${extension.id}/`))).toBe(false)),
+    waitClosed: ({}, use) => use((page) => expect(page.locator('varaq-switcher')).toHaveCount(0)),
+    dismissOverlay: ({ waitClosed }, use) =>
+        use(async (page) => {
+            await expect(page.locator('varaq-switcher')).toBeAttached();
+            const closed = waitClosed(page);
+            await Promise.race([closed, page.keyboard.down('Escape').then(() => closed)]).finally(() => page.keyboard.up('Escape'));
+        }),
     activeTab: ({ extension }, use) =>
         use(() =>
             Effect.promise(() => extension.liveWorker()).pipe(
@@ -98,12 +103,12 @@ const it = FixtureServer.test.extend<{
     activeTabUrl: ({ activeTab }, use) => use(() => activeTab().then(Struct.get('url'))),
     monolith: ({ extension }, use) =>
         use((page) =>
-            Effect.promise(() =>
-                extension.evaluate(
+            extension
+                .evaluate(
                     page,
-                    "(() => { const host = document.querySelector('varaq-switcher'); const root = host && browser.dom.openOrClosedShadowRoot(host); const pop = root?.querySelector('[popover]'); const style = pop ? getComputedStyle(pop, '::before') : undefined; return { popoverOpen: Boolean(pop?.matches(':popover-open')), backdropFilter: style?.backdropFilter ?? '', borderStyle: style?.borderTopStyle ?? '', backgroundImage: style?.backgroundImage ?? '' }; })()",
-                ),
-            ).pipe(Effect.map(decodeMonolith), Effect.runPromise),
+                    "(() => { const host = document.querySelector('varaq-switcher'); const popover = (host && browser.dom.openOrClosedShadowRoot(host))?.querySelector(':popover-open'); const style = popover && getComputedStyle(popover, '::before'); return style && { backdropFilter: style.backdropFilter, borderStyle: style.borderTopStyle }; })()",
+                )
+                .then(decodeMonolith),
         ),
 });
 

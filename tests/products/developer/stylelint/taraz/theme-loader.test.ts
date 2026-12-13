@@ -31,6 +31,7 @@ describe('stylelint-taraz/theme-loader', () => {
                 referenceFiles: [reference],
                 rules: {
                     'no-unknown-custom-media': true,
+                    'no-unknown-custom-properties': true,
                     'value-type-custom-property-required-list': [['color', 'easing-function']],
                     'declaration-property-value-no-unknown': true,
                     'taraz/no-unknown-references': true,
@@ -68,6 +69,19 @@ describe('stylelint-taraz/theme-loader', () => {
         });
 
         expect(result.results[0]?.warnings).toStrictEqual([]);
+    });
+
+    it('checks a signature once when its own sheet is a reference', async () => {
+        using scratch = mkdtempDisposableSync(join(tmpdir(), 'stylelint-taraz-'));
+        const sheet = join(scratch.path, 'function.css');
+        writeFileSync(sheet, '@function --step(--length <length>) { result: var(--length); } .a { width: --step(red); }', 'utf-8');
+
+        const result = await stylelint.lint({
+            files: [sheet],
+            config: { plugins: [...taraz.plugins], referenceFiles: [sheet], rules: { 'taraz/no-unknown-references': true } },
+        });
+
+        expect(result.results[0]?.warnings.map(({ text }) => text)).toStrictEqual(['Argument "--length" in "--step()" does not match "<length>" (taraz/no-unknown-references)']);
     });
 
     it('propagates render rejection to stylelint.lint', async () => {

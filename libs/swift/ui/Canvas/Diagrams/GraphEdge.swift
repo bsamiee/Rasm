@@ -1,15 +1,15 @@
 internal import Algorithms
-internal import Interface
 public import CoreGraphics
 internal import Desktop
 public import Foundation
+internal import Interface
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum GraphEdgeStyle: Equatable, Hashable, Sendable {
-    case bezier(curvature: CGFloat = 0.45)
-    case orthogonal(cornerRadius: CGFloat = 8)
+    case bezier(curvature: CGFloat? = nil)
+    case orthogonal(cornerRadius: CGFloat? = nil)
     case straight
 }
 
@@ -22,14 +22,18 @@ struct GraphEdgeGeometry: Equatable, Sendable {
     let endEdge: Edge
     let style: GraphEdgeStyle
     let clearance: CGFloat?
+    let edgeStyle: GraphStyle.Edge
 
-    init(start: CGPoint, end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, style: GraphEdgeStyle = .bezier(), clearance: CGFloat? = nil) {
+    init(
+        start: CGPoint, end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, style: GraphEdgeStyle = .bezier(), clearance: CGFloat? = nil, edgeStyle: GraphStyle.Edge = .standard
+    ) {
         self.start = start
         self.end = end
         self.startEdge = startEdge
         self.endEdge = endEdge
         self.style = style
         self.clearance = clearance.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        self.edgeStyle = edgeStyle
     }
 
     var isValid: Bool { start.isFinite && end.isFinite }
@@ -38,7 +42,7 @@ struct GraphEdgeGeometry: Equatable, Sendable {
         let distance = hypot(end.x - start.x, end.y - start.y)
         let curvature: CGFloat =
             switch style {
-            case .bezier(let factor): factor.isFinite ? max(0.05, factor) : 0.45
+            case .bezier(let factor): factor.flatMap { value in value.isFinite ? max(edgeStyle.minimumCurvature, value) : nil } ?? edgeStyle.curvature
             case .orthogonal, .straight: 0
             }
         let handle = max(clearance ?? 0, distance * curvature)
@@ -60,7 +64,7 @@ struct GraphEdgeGeometry: Equatable, Sendable {
                     path.addCurve(to: end, control1: c1, control2: c2)
                 case .orthogonal(let cornerRadius):
                     let vertices = orthogonalVertices()
-                    let radius = cornerRadius.isFinite ? max(0, cornerRadius) : 0
+                    let radius = cornerRadius.flatMap { value in value.isFinite ? max(0, value) : nil } ?? edgeStyle.orthogonalCornerRadius
                     Self.appendOrthogonal(vertices, cornerRadius: radius, to: &path)
                 }
             } : Path()
@@ -131,7 +135,10 @@ struct GraphEdgeGeometry: Equatable, Sendable {
                 default: path.addLine(to: corner)
                 }
             }
-            _ = vertices.last.map { path.addLine(to: $0) }
+            switch vertices.last {
+            case let end?: path.addLine(to: end)
+            case nil: break
+            }
         default: path.addLines(vertices)
         }
     }
@@ -140,15 +147,23 @@ struct GraphEdgeGeometry: Equatable, Sendable {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct GraphEdge<Label: View>: View {
+    @Environment(\.graphStyle) private var graphStyle
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.suppressesPointerHover) private var suppressesPointerHover
     @Environment(\.accessibilityDifferentiateWithoutColor) private var usesNonColorCue
     @State private var isHovered = false
 
-    private let geometry: GraphEdgeGeometry
+    private let start: CGPoint
+    private let end: CGPoint
+    private let startEdge: Edge
+    private let endEdge: Edge
+    private let style: GraphEdgeStyle
+    private let clearance: CGFloat?
     private let isSelected: Bool
-    private let lineWidth: CGFloat
+    private let requestedLineWidth: CGFloat?
     private let dash: [CGFloat]
     private let accessibilityLabel: LocalizedStringResource?
     private let color: Color?
@@ -157,12 +172,17 @@ public struct GraphEdge<Label: View>: View {
 
     public init(
         from start: CGPoint, to end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, style: GraphEdgeStyle = .bezier(), clearance: CGFloat? = nil, isSelected: Bool = false,
-        lineWidth: CGFloat = 1.5, dash: [CGFloat] = [], color: Color? = nil, accessibilityLabel: LocalizedStringResource? = nil, action: (() -> Void)? = nil,
+        lineWidth: CGFloat? = nil, dash: [CGFloat] = [], color: Color? = nil, accessibilityLabel: LocalizedStringResource? = nil, action: (() -> Void)? = nil,
         @ContentBuilder label: () -> Label = { EmptyView() }
     ) {
-        self.geometry = GraphEdgeGeometry(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style, clearance: clearance)
+        self.start = start
+        self.end = end
+        self.startEdge = startEdge
+        self.endEdge = endEdge
+        self.style = style
+        self.clearance = clearance
         self.isSelected = isSelected
-        self.lineWidth = max(0.5, lineWidth.isFinite ? lineWidth : 1.5)
+        requestedLineWidth = lineWidth
         self.color = color
         self.dash = dash.filter { length in length.isFinite && length > 0 }
         self.accessibilityLabel = accessibilityLabel
@@ -171,15 +191,19 @@ public struct GraphEdge<Label: View>: View {
     }
 
     public var body: some View {
+        let edgeStyle = graphStyle.edge
+        let geometry = GraphEdgeGeometry(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style, clearance: clearance, edgeStyle: edgeStyle)
         let edgePath = geometry.path
         let adaptiveStroke = isSelected || isHovered ? theme.colors.accent : theme.colors.border
         let resolvedColor = color ?? adaptiveStroke.color(for: colorScheme, contrast: contrast).swiftUIColor
-        let strokeWidth = isSelected ? max(2, lineWidth + 0.5) : lineWidth
-        let hitPath = edgePath.strokedPath(StrokeStyle(lineWidth: max(12, strokeWidth * 4)))
-        let strokeDash = usesNonColorCue && isSelected && dash.isEmpty ? [theme.spacing.xxs, theme.spacing.xxs] : dash
+        let lineWidth = requestedLineWidth.flatMap { width in width.isFinite ? max(edgeStyle.minimumLineWidth, width) : nil } ?? edgeStyle.lineWidth
+        let selectedMinimum = edgeStyle.selectedLineWidthMinimum ?? theme.controls.focusRingWidth
+        let strokeWidth = isSelected ? max(selectedMinimum, lineWidth + edgeStyle.selectedLineWidthIncrement) : lineWidth
+        let hitPath = edgePath.strokedPath(StrokeStyle(lineWidth: max(edgeStyle.minimumHitWidth, strokeWidth * edgeStyle.hitWidthMultiplier)))
+        let strokeDash = usesNonColorCue && isSelected && dash.isEmpty ? (edgeStyle.selectedDashPattern ?? [theme.spacing.xxs, theme.spacing.xxs]) : dash
         let interactivePath = edgePath.stroke(resolvedColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round, dash: strokeDash)).contentShape(hitPath).onHoverIntent {
             admitted in isHovered = admitted
-        }.cursorStyle(action != nil ? .link : nil)
+        }.pointerStyle(isEnabled && !suppressesPointerHover && action != nil ? .link : nil)
 
         ZStack {
             switch action {

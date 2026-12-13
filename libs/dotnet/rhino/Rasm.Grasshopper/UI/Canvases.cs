@@ -139,12 +139,15 @@ public static class Canvases {
                      from applied in parsed.Success && !assistant.Same(parsed.Value, prior.Value)
                          ? from written in assign(parsed.Value)
                            from withdraw in prior.Withdraw.Match(Some: static held => IO.pure(held), None: () => DocumentEdits.Recorded(owner, new Record(new VerbNoun("Edit", owner.Nomen.Name), undo)))
-                           from saved in IO.lift(() => last.Swap(_ => (parsed.Value, Some(withdraw))))
+                           from saved in last.SwapIO(_ => (parsed.Value, Some(withdraw)))
                            select unit
                          : unitIO
                  select (IResult)parsed).Catch(error => IO.pure<IResult>(Result<T>.Fail(error.Message, text))).As(),
                 Result<T>.Fail("", text)),
-               () => last.Value.Withdraw.Iter(withdraw => Session.Run(when(!assistant.Same(last.Value.Value, current), assign(current)).As() >> withdraw, unit))))
+               () => {
+                   (T value, Option<IO<Unit>> withdraw) = last.Value;
+                   withdraw.Iter(remove => Session.Run(assistant.Same(value, current) ? remove : assign(current) >> remove, unit));
+               }))
         select unit;
 
     // --- [DRAWING]
@@ -232,12 +235,13 @@ public static class Canvases {
                     constraints.SnapRectangle(start.Move(offset.Width, offset.Height), SnappingSettings.Current, visible, out SnappingAction? horizontal, out SnappingAction? vertical);
                     return (horizontal, vertical);
                 }).IfNone((null, null));
-                (held.Canvas.SnapXAction, held.Canvas.SnapYAction, SizeF move) = (orthogonal, Math.Abs(offset.Width) > Math.Abs(offset.Height)) switch {
+                (SnappingAction? snapX, SnappingAction? snapY, SizeF move) = (orthogonal, Math.Abs(offset.Width) > Math.Abs(offset.Height)) switch {
                     (true, true) => (x, SnappingAction.HorizontalOrthoAction(start.Center.Round(), visible), new SizeF(offset.Width, 0f)),
                     (true, false) => (SnappingAction.VerticalOrthoAction(start.Center.Round(), visible), y, new SizeF(0f, offset.Height)),
                     _ => (x, y, offset),
                 };
-                return start.Move(move.Width + (held.Canvas.SnapXAction?.ΔX ?? 0f), move.Height + (held.Canvas.SnapYAction?.ΔY ?? 0f));
+                (held.Canvas.SnapXAction, held.Canvas.SnapYAction) = (snapX, snapY);
+                return start.Move(move.Width + (snapX?.ΔX ?? 0f), move.Height + (snapY?.ΔY ?? 0f));
             },
             None: () => start.Move(offset.Width, offset.Height));
 

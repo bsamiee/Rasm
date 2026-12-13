@@ -1,7 +1,7 @@
-public import Interface
 internal import Color
 internal import CoreGraphics
 public import Foundation
+public import Interface
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,15 +21,17 @@ public enum GraphNodeState: Equatable, Hashable, CaseIterable, Sendable {
         }
     }
 
-    fileprivate var isSelectedState: Bool { self == .selected || self == .inSelection }
+    var isSelectedState: Bool { self == .selected || self == .inSelection }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct GraphNode<ContextMenuContent: View>: View {
+    @Environment(\.graphStyle) private var graphStyle
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.suppressesPointerHover) private var suppressesPointerHover
     @FocusState private var isFocused: Bool
     @State private var isHovered = false
     @State private var isDragging = false
@@ -68,8 +70,15 @@ public struct GraphNode<ContextMenuContent: View>: View {
     }
 
     @ViewBuilder private var interactiveCard: some View {
-        let interactive = card.onHoverIntent { admitted in isHovered = admitted }.cursorStyle(onDrag != nil ? (isDragging ? .grabActive : .grabIdle) : (action != nil ? .link : nil)).pointerDrag(
-            dragConfiguration ?? Drag.Configuration(minimumDistance: 3), isEnabled: isEnabled && onDrag != nil,
+        let pointerStyle: PointerStyle? =
+            switch (isEnabled && !suppressesPointerHover, onDrag != nil, isDragging, action != nil) {
+            case (true, true, true, _): .grabActive
+            case (true, true, false, _): .grabIdle
+            case (true, false, _, true): .link
+            default: nil
+            }
+        let interactive = card.onHoverIntent { admitted in isHovered = admitted }.pointerStyle(pointerStyle).pointerDrag(
+            dragConfiguration ?? Drag.Configuration(minimumDistance: graphStyle.node.dragMinimumDistance), isEnabled: isEnabled && onDrag != nil,
             onTransition: { transition in
                 isDragging = transition.phase == .active
                 onDrag?(transition)
@@ -83,25 +92,27 @@ public struct GraphNode<ContextMenuContent: View>: View {
     }
 
     private var card: some View {
+        let nodeStyle = graphStyle.node
         let shape = RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
         let surface = theme.colors.surface
+        let selectedBorderWidth = nodeStyle.selectedBorderWidth ?? theme.controls.focusRingWidth
         let (borderColor, stroke): (AdaptiveColor, StrokeStyle) =
             switch state {
-            case .normal: (isHovered ? theme.colors.accent : theme.colors.border, StrokeStyle(lineWidth: 1))
-            case .current: (theme.colors.accent, StrokeStyle(lineWidth: 1, lineCap: .round, dash: [1, 3]))
-            case .selected: (theme.colors.accent, StrokeStyle(lineWidth: 2))
-            case .inSelection: (theme.colors.accent, StrokeStyle(lineWidth: 2, dash: [4, 3]))
+            case .normal: (isHovered ? theme.colors.accent : theme.colors.border, StrokeStyle(lineWidth: nodeStyle.borderWidth))
+            case .current: (theme.colors.accent, StrokeStyle(lineWidth: nodeStyle.borderWidth, lineCap: .round, dash: nodeStyle.currentDashPattern))
+            case .selected: (theme.colors.accent, StrokeStyle(lineWidth: selectedBorderWidth))
+            case .inSelection: (theme.colors.accent, StrokeStyle(lineWidth: selectedBorderWidth, dash: nodeStyle.inSelectionDashPattern))
             }
         let outline = theme.colors.foreground(borderColor, on: surface, requirement: .ui)
         let primaryInk = theme.colors.foreground(theme.colors.primary, on: surface, requirement: .text)
         let secondaryInk = theme.colors.foreground(theme.colors.secondary, on: surface, requirement: .text)
-        let glyphSize = max(12, theme.spacing.md)
-        let accentBarWidth = max(2, theme.spacing.xxs)
+        let glyphSize = max(nodeStyle.minimumGlyphSize, theme.spacing.md)
+        let accentBarWidth = max(nodeStyle.minimumTagBarWidth, theme.spacing.xxs)
 
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
                 symbol.map { Glyph($0, size: glyphSize).accessibilityHidden(true) }
-                title.font(.caption.weight(.semibold)).lineLimit(1)
+                title.font(theme.typography.caption.weight(.semibold)).lineLimit(1)
                 switch badge {
                 case let badge?:
                     Spacer(minLength: theme.spacing.xs)

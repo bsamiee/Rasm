@@ -73,6 +73,7 @@ let package = Package(
 - Package defaults reach each target that omits a settings array, `[.defaults, <setting>]` adds to them, and `[]` opts a target out
 - `.defaults` takes no condition, and a setting stated twice resolves to its last value
 - Products derive from module rows, so a new module is one row with its suite's extra dependencies, or `nil` for none
+- C targets, macro targets, and build-tool executables publish no `.library` product, as clients link them through Swift library products depending on them
 - Traits enabled by another trait's `enabledTraits` stay out of `traits:`, which names `.defaults` and the traits nothing else turns on
 - SwiftPM processes `.xcstrings` and `.xcassets` with no `resources:` row and skips `.xcodeproj` folders, so neither appears in a target row
 - `unsafeFlags` refuses a package as a versioned dependency of another, so a published library keeps them out of the targets its products name
@@ -189,8 +190,9 @@ Swift Build compiles `.metal` files a target holds as resources with default fla
 |  [04]   | `MTL_ENABLE_DEBUG_INFO`   | `INCLUDE_SOURCE`          | `-gline-tables-only -frecord-sources` |
 |  [05]   | Any of them               | `UseLanguageDefault`      | None                                  |
 
-- Shaders sit in a `Metal/` folder the target excludes, and the plugin compiles it with the `.metal` files of the target's direct C dependencies
-- Command output `default.metallib` joins the target's resource bundle, which `makeDefaultLibrary(bundle: .module)` loads
+- Shaders sit in an excluded `Metal/` folder inside each module dispatching them, and the plugin compiles it with `.metal` files of direct C dependencies
+- Command output `default.metallib` joins the target's resource bundle, which `makeDefaultLibrary(bundle: .module)` and `ShaderLibrary.bundle(.module)` load
+- Static analysis (`metal --analyze`) suppresses compiler warnings, so checks run `-fsyntax-only` and `--analyze` separately under identical `--config` and `-I` flags
 - `--config <file>.cfg` holds the flag policy as a clang config file, and flags after it on the command line override it
 - `<CFGDIR>` expands to the config file's folder, and `-Xclang -fdepfile-entry=<CFGDIR>/<file>.cfg` lists the policy in each dependency file
 - `metal` reads `MACOSX_DEPLOYMENT_TARGET` from its environment and derives triple and language revision, so no command passes `-std=metal*`

@@ -28,10 +28,12 @@ it('filters across all 7 grammar scopes, ranks multi-field matches, and folds di
         await Promise.all(marks.entries().flatMap(([host, mark]) => all.flatMap(({ url, id }) => (id !== undefined && url?.includes(host) === true ? [mark(id)] : []))));
     });
 
-    const otherWindowPage = context.waitForEvent('page');
-    await worker.evaluate(() => browser.windows.create({ url: 'https://other-win.example/', focused: false }));
-    const otherPage = await otherWindowPage;
-    await otherPage.waitForLoadState('domcontentloaded').catch(() => undefined);
+    await context.route('https://other-win.example/', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Other Window</title>' }));
+    const [otherPage] = await Promise.all([
+        context.waitForEvent('page'),
+        worker.evaluate(() => browser.windows.create({ url: 'https://other-win.example/', focused: false })),
+    ]);
+    await expect(otherPage).toHaveTitle('Other Window');
 
     await page.goto(fixtures.url('/'));
     await page.bringToFront();
@@ -39,12 +41,14 @@ it('filters across all 7 grammar scopes, ranks multi-field matches, and folds di
     const panel = await openOverlay(page, 'action');
     const query = panel.locator('.query-input');
     await expect(query).toHaveAttribute('placeholder', 'Type to search');
-    expect(await query.getAttribute('placeholder')).not.toMatch(/\.\.\.|…/u);
 
     const checkScope = async (input: string, expectedTitle: string) => {
         await query.fill(input);
         await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText(expectedTitle);
     };
+
+    const otherWindow = panel.getByText('Other Window', { exact: true });
+    await expect(otherWindow).toHaveCount(1);
 
     await checkScope('cafe', 'Café Espresso Guide');
     await expect(panel.locator('.card[aria-selected="true"] mark.match')).toHaveText(/café/iu);
@@ -58,8 +62,8 @@ it('filters across all 7 grammar scopes, ranks multi-field matches, and folds di
     await checkScope('/c', 'Archived Report');
 
     await query.fill('/w');
-    const windowCards = await panel.locator('.card .card-title').allTextContents();
-    expect(windowCards.some((title) => title.includes('other-win.example'))).toBe(false);
+    await expect(otherWindow).toHaveCount(0);
+    await expect(panel.getByText('Café Espresso Guide', { exact: true })).toHaveCount(1);
 });
 
 it('shows zero-shift overflow counters and pages cleanly across more than 5 tabs', async ({ page, fixtures, openSite, openOverlay }) => {

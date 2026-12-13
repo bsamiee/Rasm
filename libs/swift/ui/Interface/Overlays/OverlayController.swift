@@ -129,7 +129,7 @@ public enum OverlayControllerEvent: Equatable, Sendable {
 
     fileprivate func apply(_ next: OverlayLifecyclePhase) {
         switch (phase, next) {
-        case let (old, new) where old == new: break
+        case (let old, let new) where old == new: break
         case (.awaitingCloseVeto, .presenting), (.awaitingCloseVeto, .presented):
             completed = nil
             publish(next)
@@ -543,14 +543,19 @@ public struct SurfaceLease: ~Copyable, Sendable {
             }
             registrations[id]?.publishPhase(phase)
         case .presented(let id):
-            registrations[id].map { registration in
+            switch registrations[id] {
+            case let registration?:
                 registration.markPresented()
                 broadcast.yield(.presented(id: id, lane: registration.entry.lane))
+            case nil: break
             }
         case .resolveHandle(let id, let outcome):
             let registration = registrations.removeValue(forKey: id)
             vetoTasks.removeValue(forKey: id)?.cancel()
-            registration.map { registration in broadcast.yield(.finished(id: id, lane: registration.entry.lane, reason: outcome)) }
+            switch registration {
+            case let registration?: broadcast.yield(.finished(id: id, lane: registration.entry.lane, reason: outcome))
+            case nil: break
+            }
         case .publishLane(let lane):
             laneVersion &+= 1
             laneRegistrar(for: lane).withMutation(of: self, keyPath: \.laneVersion) {}
@@ -586,15 +591,12 @@ public struct SurfaceLease: ~Copyable, Sendable {
                 (
                     target,
                     Task { @MainActor [weak self, clock] in
-                        do throws(CancellationError) {
-                            try await clock.sleep(until: target)
-                            switch self {
-                            case let owner? where !Task.isCancelled && owner.wakeup?.deadline == target:
-                                owner.wakeup = nil
-                                owner.dispatch(.wakeupFired(now: clock.now))
-                            default: break
-                            }
-                        } catch {}
+                        switch (await Result { () async throws(CancellationError) in try await clock.sleep(until: target) }, self) {
+                        case (.success, let owner?) where !Task.isCancelled && owner.wakeup?.deadline == target:
+                            owner.wakeup = nil
+                            owner.dispatch(.wakeupFired(now: clock.now))
+                        default: break
+                        }
                     }
                 )
             }
@@ -705,7 +707,12 @@ public struct SurfaceLease: ~Copyable, Sendable {
             }
     }
 
-    private func completePanelRemoval(id: UUID) { mountID.map { dispatch(.didRemove(id: id, mountID: $0, now: clock.now)) } }
+    private func completePanelRemoval(id: UUID) {
+        switch mountID {
+        case let mount?: dispatch(.didRemove(id: id, mountID: mount, now: clock.now))
+        case nil: break
+        }
+    }
 
     private func dismissPanelBackend(id: UUID, animated: Bool) {
         let entry = reducerState.entry(id: id)
@@ -732,13 +739,6 @@ public struct SurfaceLease: ~Copyable, Sendable {
             panel.onDismiss = nil
             panel.dismiss(reason: .programmatic, animated: false)
         case (nil, _): completePanelRemoval(id: id)
-        }
-    }
-
-    func repositionPanel(id: UUID, at placement: PanelPlacement) {
-        switch panels[id] {
-        case .native(let panel, _): panel.updateFrame(at: placement, size: entry(for: id)?.layout.panelSize)
-        case nil, .headless: break
         }
     }
 }

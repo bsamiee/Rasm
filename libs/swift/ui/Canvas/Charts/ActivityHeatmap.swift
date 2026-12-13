@@ -1,8 +1,8 @@
 internal import Algorithms
-internal import Interface
 internal import Charts
 internal import Color
 public import Foundation
+internal import Interface
 internal import OrderedCollections
 public import SwiftUI
 
@@ -26,10 +26,11 @@ public struct ActivityHeatmap: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.suppressesPointerHover) private var suppressesPointerHover
+    @Environment(\.chartStyle) private var chartStyle
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @ScaledMetric(relativeTo: .caption2) private var cellMetric: CGFloat = 13
+    @ScaledMetric(relativeTo: .caption2) private var dynamicTypeScale: CGFloat = 1
     @State private var visibleWeekCount = 1
     @State private var scrollWeek = 0.0
     @State private var pinned: Date?
@@ -60,16 +61,18 @@ public struct ActivityHeatmap: View {
         }
     }
 
+    private var cellMetric: CGFloat { chartStyle.heatmap.cellSize * dynamicTypeScale }
+
     private var selected: Binding<Date?> { selection ?? $pinned }
     private var scrollPosition: Binding<Double> { scroll ?? $scrollWeek }
 
-    private var intensityRamp: [SwiftUI.Color] { customColors ?? Self.defaultRamp(theme: theme, colorScheme: colorScheme, contrast: contrast) }
+    private var intensityRamp: [SwiftUI.Color] { customColors ?? Self.defaultRamp(theme: theme, colorScheme: colorScheme, contrast: contrast, stops: chartStyle.heatmap.intensityStops) }
 
-    private static func defaultRamp(theme: Theme, colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> [SwiftUI.Color] {
+    private static func defaultRamp(theme: Theme, colorScheme: ColorScheme, contrast: ColorSchemeContrast, stops: [Double]) -> [SwiftUI.Color] {
         let resolved = theme.colors.resolved(for: colorScheme, contrast: contrast)
         let base = resolved[.surface]
         let accent = resolved[.accent]
-        return [0.0, 0.25, 0.5, 0.75, 1.0].map { ratio in base.mixed(with: accent, ratio: ratio, in: .oklab).swiftUIColor }
+        return stops.map { ratio in base.mixed(with: accent, ratio: ratio, in: .oklab).swiftUIColor }
     }
 
     // --- [VIEWPORT]
@@ -98,7 +101,8 @@ public struct ActivityHeatmap: View {
                     let level = min(colors.count - 1, max(0, value))
                     let label = input?.accessibilityLabel.map(Text.init) ?? Text(date, format: dayFormat)
                     return ActivityCell(
-                        date: date, week: Double(entry.index), weekday: calendar.component(.weekday, from: date), color: colors[level], label: label, value: Text(value, format: .number))
+                        date: date, week: Double(entry.index), weekday: calendar.component(.weekday, from: date), color: colors[level], label: label, value: Text(value, format: .number),
+                        fillRatio: chartStyle.heatmap.cellFillRatio)
                 }
             } ?? []
         }
@@ -119,7 +123,11 @@ public struct ActivityHeatmap: View {
                     let forward = (press.key == .rightArrow) == (layoutDirection == .leftToRight)
                     switch press.key {
                     case .home: setSelection(dates.days.lowerBound, in: dates)
-                    case .end: dates.calendar.date(byAdding: .day, value: -1, to: dates.days.upperBound).map { setSelection($0, in: dates) }
+                    case .end:
+                        switch dates.calendar.date(byAdding: .day, value: -1, to: dates.days.upperBound) {
+                        case let date?: setSelection(date, in: dates)
+                        case nil: break
+                        }
                     case .upArrow: step(-1, in: dates)
                     case .downArrow: step(1, in: dates)
                     default: step(forward ? 7 : -7, in: dates)
@@ -154,7 +162,7 @@ public struct ActivityHeatmap: View {
         let inspectedCell = (pin ?? (showsHover && !suppressesPointerHover ? hovered : nil)).flatMap { target in cells.first { $0.date == target } }
         let plot = Chart {
             RectanglePlot(
-                cells, xStart: .value(weekLabel, \.start), xEnd: .value(weekLabel, \.end), y: .value(Text("Weekday", bundle: .module), \.weekday), height: .ratio(CGFloat(ActivityCell.fillRatio))
+                cells, xStart: .value(weekLabel, \.start), xEnd: .value(weekLabel, \.end), y: .value(Text("Weekday", bundle: .module), \.weekday), height: .ratio(CGFloat(chartStyle.heatmap.cellFillRatio))
             ).foregroundStyle(\.color).accessibilityLabel(\.label).accessibilityValue(\.value)
 
             switch inspectedCell {
@@ -211,7 +219,10 @@ public struct ActivityHeatmap: View {
         let current = (selected.wrappedValue ?? hovered).flatMap { date in dates.days.contains(date) ? date : nil }
         let initial = days < 0 ? dates.calendar.date(byAdding: .day, value: -1, to: dates.days.upperBound) : dates.days.lowerBound
         let next = current.flatMap { dates.calendar.date(byAdding: .day, value: days, to: $0) } ?? initial
-        next.map { setSelection($0, in: dates) }
+        switch next {
+        case let date?: setSelection(date, in: dates)
+        case nil: break
+        }
     }
 
     private func setSelection(_ date: Date, in dates: ActivityCalendar) {
@@ -232,12 +243,13 @@ public struct ActivityHeatmap: View {
     }
 
     private func legend(colors: [SwiftUI.Color]) -> some View {
-        let swatchSide = max(8, cellMetric * 0.78)
-        let corner = min(theme.radii.control, swatchSide * 0.25)
+        let heatmap = chartStyle.heatmap
+        let swatchSide = max(theme.spacing.sm, cellMetric * heatmap.legendSwatchScale)
+        let corner = min(theme.radii.control, swatchSide * heatmap.legendSwatchCornerRatio)
         return HStack(spacing: theme.spacing.xxs) {
             Text("Less", bundle: .module)
             ForEach(colors.enumerated(), id: \.offset) { _, color in RoundedRectangle(cornerRadius: corner, style: .continuous).fill(color).frame(width: swatchSide, height: swatchSide) }
             Text("More", bundle: .module)
-        }.font(.caption2).accessibilityHidden(true)
+        }.font(theme.typography.caption2).accessibilityHidden(true)
     }
 }

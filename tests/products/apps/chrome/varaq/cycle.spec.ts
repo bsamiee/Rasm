@@ -1,32 +1,25 @@
-import { expect, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { it } from '#/fixtures';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const dismissOverlay = async (page: Page, waitClosed: (target: Page) => Promise<void>) => {
-    const esc = page.keyboard.down('Escape').catch(() => undefined);
-    await waitClosed(page);
-    await Promise.race([esc, Promise.resolve()]);
-    await page.keyboard.up('Escape').catch(() => undefined);
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('opens cold after service-worker stop and opens warm after cancel', async ({ page, fixtures, extension, openSite, openOverlay, waitClosed }) => {
+it('opens cold after service-worker stop and opens warm after cancel', async ({ page, fixtures, extension, openSite, openOverlay, dismissOverlay }) => {
     await openSite('https://alpha.example/one', 'Alpha One');
     await page.goto(fixtures.url('/'));
     await page.bringToFront();
+    await page.getByRole('textbox', { name: 'Input' }).focus();
     await extension.stop(page);
 
     const cold = await openOverlay(page);
     await expect(cold.locator('.card[aria-selected="true"] .card-title')).toHaveText('Alpha One');
-    await dismissOverlay(page, waitClosed);
+    await dismissOverlay(page);
+    await expect(page.getByRole('textbox', { name: 'Input' })).toBeFocused();
 
     const warm = await openOverlay(page);
     await expect(warm.locator('.card[aria-selected="true"] .card-title')).toHaveText('Alpha One');
 });
 
-it('coalesces rapid double-taps within 15ms and commits fast release-before-draw without revealing the overlay', async ({ page, fixtures, extension, openSite, waitOverlay, waitClosed, activeTabUrl }) => {
+it('coalesces rapid double-taps within 15ms and commits fast release-before-draw without revealing the overlay', async ({ page, fixtures, extension, openSite, waitOverlay, dismissOverlay, activeTabUrl }) => {
     await openSite('https://one.example/', 'Tab One');
     await openSite('https://two.example/', 'Tab Two');
     await openSite('https://three.example/', 'Tab Three');
@@ -41,7 +34,7 @@ it('coalesces rapid double-taps within 15ms and commits fast release-before-draw
     });
     const coalesced = await waitOverlay(page);
     await expect(coalesced.locator('.card[aria-selected="true"] .card-title')).toHaveText('Tab Two');
-    await dismissOverlay(page, waitClosed);
+    await dismissOverlay(page);
 
     await extension.messages.watch();
     await extension.messages.clear();
@@ -56,7 +49,7 @@ it('coalesces rapid double-taps within 15ms and commits fast release-before-draw
     expect(revealed).toBe(false);
 });
 
-it('transitions Hold to Latched on typing, stays Latched with focus on delete-all, cancels on 1 Escape, and unlatches on Alt+Tab', async ({ page, fixtures, openSite, openOverlay, waitClosed, activeTabUrl }) => {
+it('transitions Hold to Latched on typing, stays Latched with focus on delete-all, cancels on 1 Escape, and unlatches on Alt+Tab', async ({ page, fixtures, openSite, openOverlay, dismissOverlay, waitClosed, activeTabUrl }) => {
     await openSite('https://atlas.example/', 'Atlas Map');
     await openSite('https://beacon.example/', 'Beacon Log');
     await page.goto(fixtures.url('/'));
@@ -75,7 +68,7 @@ it('transitions Hold to Latched on typing, stays Latched with focus on delete-al
     await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
     await expect(panel.locator('.query-input')).toBeFocused();
 
-    await dismissOverlay(page, waitClosed);
+    await dismissOverlay(page);
     expect(await activeTabUrl()).toBe(fixtures.url('/'));
 
     const latched = await openOverlay(page, 'action');
@@ -93,12 +86,11 @@ it('relays keyup release from a cross-origin subframe to commit the selected tab
     await openSite('https://peer.example/', 'Peer Destination');
     await page.goto(fixtures.url('/cross-origin-frame'));
     await page.bringToFront();
-    await page.frameLocator('#cross-origin').locator('#inner-input').click();
+    const input = page.frameLocator('#cross-origin').getByRole('textbox', { name: 'Inner' });
+    await input.click();
 
     await openOverlay(page);
-    const subframe = page.frames().find((frame) => frame.url().startsWith(fixtures.crossOrigin));
-    expect(subframe).toBeDefined();
-    await subframe?.evaluate(() => globalThis.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true })));
+    await input.dispatchEvent('keyup', { key: 'Alt' });
 
     await waitClosed(page);
     await expect.poll(activeTabUrl).toBe('https://peer.example/');
