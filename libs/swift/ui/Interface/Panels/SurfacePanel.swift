@@ -355,14 +355,14 @@ extension NSView { fileprivate func topLeftPoint(_ point: CGPoint) -> CGPoint { 
     var notchKeepsContentVisible = true
 
     var theme: Theme
-    var chrome: PanelChromeConfiguration
+    var profile: PanelProfile
 
     var panelTheme: Theme { windowScope?.panelTheme ?? theme }
 
-    init(content: Content, theme: Theme, chrome: PanelChromeConfiguration) {
+    init(content: Content, theme: Theme, profile: PanelProfile) {
         self.content = content
         self.theme = theme
-        self.chrome = chrome
+        self.profile = profile
     }
 }
 
@@ -382,7 +382,7 @@ private struct SurfacePanelRootView<Content: View>: View {
         let scope = box.windowScope
         let direction = scope?.layoutDirection ?? layoutDirection
         let theme = box.panelTheme
-        let chrome = box.chrome.resolved(in: theme)
+        let chrome = box.profile.chrome.resolved(in: theme)
         let allowsGlass = theme.surface.usesGlass(reduceTransparency: reduceTransparency)
         let notch = box.notchOutline
         let native = notch == nil && chrome.usesNativeGlass(in: theme, reduceTransparency: reduceTransparency) ? chrome : nil
@@ -398,7 +398,7 @@ private struct SurfacePanelRootView<Content: View>: View {
             case (false, _, let notch?): Color.clear.surface(.notchBezel(box.notchKeepsContentVisible ? .expanded : .compact), in: notch).allowsHitTesting(false)
             default: EmptyView()
             }
-        }.clipShape(outline).environment(\.theme, theme).onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(
+        }.clipShape(outline).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(
             \.windowState, windowObserver.state
         ).environment(\.panelAvailableSize, availableSize).onGeometryChange(for: CGSize.self, of: \.size) { _ in onFittingSizeChange() }.onChange(of: direction) { _, _ in onFittingSizeChange() }
             .inheritedWindowScope(scope)
@@ -430,7 +430,7 @@ private struct SurfacePanelRootView<Content: View>: View {
     private static var fallbackPanelSize: CGSize { CGSize(width: 320, height: 240) }
 
     public let overlays: OverlayController
-    public private(set) var profile: PanelProfile
+    public var profile: PanelProfile { contentBox.profile }
     public var theme: Theme {
         get { contentBox.theme }
         set { contentBox.theme = newValue }
@@ -494,7 +494,6 @@ private struct SurfacePanelRootView<Content: View>: View {
         overlays: OverlayController? = nil, makePanel: (@MainActor () -> SurfacePanelWindow)? = nil, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
         presenter: SurfacePanelPresenter = .live, @ContentBuilder content: () -> Content
     ) {
-        self.profile = profile
         self.transitionConfiguration = transitionConfiguration
         let gate = SurfaceSleepGate()
         gate.setOccluded(true)
@@ -504,7 +503,7 @@ private struct SurfacePanelRootView<Content: View>: View {
         self.overlays = overlays ?? OverlayController(windowSpaceBinder: spaceBinder)
         self.spaceBinder = spaceBinder
         self.presenter = presenter
-        self.contentBox = SurfacePanelContentBox(content: content(), theme: theme, chrome: profile.chrome)
+        self.contentBox = SurfacePanelContentBox(content: content(), theme: theme, profile: profile)
     }
 
     isolated deinit {
@@ -744,8 +743,7 @@ private struct SurfacePanelRootView<Content: View>: View {
     }
 
     public func applyProfile(_ updated: PanelProfile) {
-        profile = updated
-        contentBox.chrome = updated.chrome
+        contentBox.profile = updated
         panelWindow.map { window in
             tearDownMonitorsAndObservers()
             configure(window, with: updated)
@@ -800,7 +798,7 @@ private struct SurfacePanelRootView<Content: View>: View {
         configure(panel, with: profile)
         spaceBinder(panel)
 
-        switch focusOwner ?? NSApp.keyWindow {
+        switch focusOwner ?? NSApp?.keyWindow {
         case let owner? where profile.allowsKeyWindow && pendingFocusRestore == nil && owner !== panel && owner.isKeyWindow:
             pendingFocusRestore = FocusTarget(window: owner, responder: FocusRestoreStack.unwrapResponder(owner.firstResponder))
         default: break
@@ -1186,23 +1184,12 @@ private struct SurfacePanelRootView<Content: View>: View {
 
     private var motionPolicy: MotionPolicy {
         let system: MotionPolicy = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .reduced : .system
-        return max(system, inheritedScope?.requestedPanelMotion ?? .system)
+        return max(system, profile.motionPolicy, inheritedScope?.requestedPanelMotion ?? .system)
     }
 
     private var anchorsTransitionAtTop: Bool { frameRequest == nil || contentBox.notchBehavior != nil }
 
-    private var resolvedTransition: SurfaceTransitionConfiguration {
-        switch motionPolicy {
-        case .system: transitionConfiguration ?? .standard
-        case .reduced:
-            transitionConfiguration.map { configured in
-                let reduced = SurfaceTransitionConfiguration.reduced
-                return SurfaceTransitionConfiguration(
-                    openDuration: min(configured.openDuration, reduced.openDuration), closeDuration: min(configured.closeDuration, reduced.closeDuration), closedScale: 1, curve: reduced.curve)
-            } ?? .reduced
-        case .disabled: .instant
-        }
-    }
+    private var resolvedTransition: SurfaceTransitionConfiguration { .resolved(for: motionPolicy, scale: contentBox.panelTheme.motion, configuration: transitionConfiguration) }
 
     private func resolvedPanelSize(explicit: CGSize?) -> CGSize { explicit.flatMap { $0.isPositiveFinite ? $0 : nil } ?? measuredPanelSize ?? Self.fallbackPanelSize }
 

@@ -122,7 +122,7 @@ auto topology_edit(ON_Brep& staged, const rasm_rhino_brep_topology_edit& edit) -
 
 auto split_disjoint(const ON_Brep& source, ON_SimpleArray<ON_Geometry*>& out, ON_SimpleArray<int>& origins) -> std::expected<void, Refusal> {
     ON_Brep staged{source};
-    std::ranges::for_each(staged.m_F, [](ON_BrepFace& face) { face.m_face_user.j[1] = face.m_face_index; });
+    std::ranges::for_each(staged.m_F, [](ON_BrepFace& face) { face.m_face_user = ON_U{.j = {0, face.m_face_index}}; });
     ON_SimpleArray<ON_Brep*> pieces;
     const auto cleanup = boost::scope::scope_exit{[&] { std::ranges::for_each(pieces, [](ON_Brep* piece) { const std::unique_ptr<ON_Brep> discarded{piece}; }); }};
     ON_ClassArray<ON_SimpleArray<int>> keys;

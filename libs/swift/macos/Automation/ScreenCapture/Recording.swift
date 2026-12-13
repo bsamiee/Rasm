@@ -309,16 +309,23 @@ extension ApplicationSession {
             return try await Capture.granted("record of \(instance.displayName)") { () async throws(AutomationError) in
                 try await presenting(options.source[case: \.element].map { ref in [ref] } ?? []) { _ async throws(AutomationError) -> Result<Selection, AutomationError> in
                     await Result { () async throws(AutomationError) -> Selection in
-                        let content = try await CapturePlan.shareable()
-                        let plans = try await capturePlan(options.source, showing: false, content: content).map { plan throws(AutomationError) in try plan.get() }
-                        let area = plans.map(\.frame).reduce(CGRect.null) { joint, frame in joint.union(frame) }
-                        let subject = "\(SCStream.self) of \(plans.map(\.subject).formatted(.list(type: .and)))"
-                        let windows = Array(plans.flatMap(\.windows).uniqued())
+                        let requested = options.source[case: \.windows].map { numbers in Array(numbers.uniqued()) }
+                        let independent = requested?.count == 1
+                        let content = try await CapturePlan.shareable(onScreenWindowsOnly: !independent)
+                        let plans: [CapturePlan] =
+                            switch requested {
+                            case .some: []
+                            case nil: try await capturePlan(options.source, showing: false, content: content).map { plan throws(AutomationError) in try plan.get() }
+                            }
+                        let names = requested.map { numbers in numbers.map { number in "window \(number)" } } ?? plans.map(\.subject)
+                        let subject = "\(SCStream.self) of \(names.formatted(.list(type: .and)))"
+                        let windows = requested ?? Array(plans.flatMap(\.windows).uniqued())
                         let wanted = Set(windows)
                         let selected = content.windows.filter { window in wanted.contains(window.windowID) && window.owningApplication?.processID == pid }
+                        let area = (requested == nil ? plans.map(\.frame) : selected.map(\.frame)).reduce(CGRect.null) { joint, frame in joint.union(frame) }
                         let displays = content.displays.filter { display in display.frame.intersects(area) }
                         let (filter, scope, origin): (SCContentFilter, StreamedWindowFrame.Scope, CGPoint?) =
-                            switch (selected.first, selected.count == wanted.count, options.source[case: \.windows] != nil && plans.count == 1 && wanted.count == 1, displays.first, displays.count) {
+                            switch (selected.first, selected.count == wanted.count, independent, displays.first, displays.count) {
                             case (nil, _, _, _, _), (_, false, _, _, _): throw .init(subject: subject, reason: .absent)
                             case (let window?, true, true, _, _): (SCContentFilter(desktopIndependentWindow: window), .window(window.windowID, initialBounds: window.frame), nil)
                             case (_, true, false, nil, _): throw .init(subject: subject, reason: .outsideDisplays)

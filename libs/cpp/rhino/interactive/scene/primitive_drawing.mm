@@ -378,7 +378,8 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Geometry& geometry, Pr
         prepared.m_FrontMaterial.SetDiffuse(textured ? ON_Color::White : ON_Color{fill.Red(), fill.Green(), fill.Blue()});
         prepared.m_FrontMaterial.SetTransparency(fill.FractionAlpha());
     });
-    std::ranges::for_each(material && built.form ? render_form(built) : std::nullopt, [&](const ON_Brep& form) { pipeline.DrawShadedBrep(&form, &*material, &built.filled); });
+    const auto form = material && built.form ? render_form(built, borrowed<const CRhinoDoc>(pipeline.GeometrySource())) : std::nullopt;
+    std::ranges::for_each(form, [&](const ON_Brep& shaded) { pipeline.DrawShadedBrep(&shaded, &*material, &built.filled); });
     std::ranges::for_each(visible(stroke) ? borrowed(built.form.get()) : std::nullopt, [&](const ON_Brep& form) { pipeline.DrawBrep(&form, stroke, 1, false, &built.wires); });
     const auto colored = [&](std::invocable auto drawn) {
         pipeline.PushObjectColor(stroke);

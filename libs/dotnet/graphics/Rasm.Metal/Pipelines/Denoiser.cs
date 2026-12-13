@@ -14,9 +14,7 @@ namespace Rasm.Metal.Pipelines;
 internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     private readonly Lock _gate = new();
     private Option<nint> _opened;
-    private Option<(long Ticket, rasm_metal_denoise_kind Kind)> _pending;
-    private HashMap<long, Error> _failed = [];
-    private long _issued;
+    private Option<Memo<Fin<Unit>>> _pending;
     private bool _disposed;
 
     // --- [EXECUTION]
@@ -24,15 +22,15 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     internal Fin<Func<Fin<Unit>>> Executed(rasm_metal_denoise_request request) {
         lock (_gate) {
             return Open().Bind(denoiser => {
-                Settle(denoiser);
+                Settle();
                 rasm_metal_denoise_request bound = request;
                 rasm_metal_error* error = null;
                 try {
                     rasm_metal_status status = NativeMethods.rasm_metal_denoiser_execute((rasm_metal_denoiser*)denoiser, &bound, &error);
                     return Denoiser.Status(status, error, request.kind).Map(_ => {
-                        long ticket = ++_issued;
-                        _pending = (ticket, request.kind);
-                        return (Func<Fin<Unit>>)(() => Joined(ticket));
+                        Memo<Fin<Unit>> completion = memo(() => Try.lift(() => Synchronized(denoiser, request.kind)).Run());
+                        _pending = completion;
+                        return (Func<Fin<Unit>>)(() => Joined(completion));
                     });
                 } finally {
                     NativeMethods.rasm_metal_error_destroy(error);
@@ -41,27 +39,27 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
         }
     }
 
-    private Fin<Unit> Joined(long ticket) {
+    private Fin<Unit> Joined(Memo<Fin<Unit>> completion) {
         lock (_gate) {
-            if (_pending.Exists(run => run.Ticket == ticket))
-                _opened.Iter(Settle);
-            Option<Error> failure = _failed.Find(ticket);
-            _failed = _failed.Remove(ticket);
-            return failure.Match<Fin<Unit>>(Some: static error => error, None: static () => unit);
+            Fin<Unit> result = completion.Value;
+            _pending = _pending.Filter(held => !ReferenceEquals(held, completion));
+            return result;
         }
     }
 
-    private void Settle(nint denoiser) {
-        _pending.Iter(run => {
-            rasm_metal_error* error = null;
-            try {
-                rasm_metal_status status = NativeMethods.rasm_metal_denoiser_sync((rasm_metal_denoiser*)denoiser, &error);
-                Denoiser.Status(status, error, run.Kind).IfFail(failure => { _failed = _failed.Add(run.Ticket, failure); });
-            } finally {
-                NativeMethods.rasm_metal_error_destroy(error);
-            }
-        });
+    private void Settle() {
+        _pending.Iter(static completion => { _ = completion.Value; });
         _pending = None;
+    }
+
+    private static Fin<Unit> Synchronized(nint denoiser, rasm_metal_denoise_kind kind) {
+        rasm_metal_error* error = null;
+        try {
+            rasm_metal_status status = NativeMethods.rasm_metal_denoiser_sync((rasm_metal_denoiser*)denoiser, &error);
+            return Denoiser.Status(status, error, kind);
+        } finally {
+            NativeMethods.rasm_metal_error_destroy(error);
+        }
     }
 
     private Fin<nint> Open() {
@@ -96,7 +94,7 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
                 return;
             _opened = None;
             try {
-                Settle(handle);
+                Settle();
             } finally {
                 NativeMethods.rasm_metal_denoiser_destroy((rasm_metal_denoiser*)handle);
             }
@@ -141,11 +139,11 @@ internal static unsafe class Denoiser {
 
     private static IO<Unit> Filtered(
         CommandScope scope, rasm_metal_denoise_kind kind, rasm_metal_denoise_flags flags, DenoiseQuality quality, MPSImage source, Option<MPSImage> albedo, Option<MPSImage> normal, MPSImage destination) =>
-        (from extent in source.Colored
-         from written in destination.Colored
+        (from extent in Plane(source)
+         from written in Plane(destination)
          from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
-         from albedoChecked in albedo.TraverseM(image => image.Colored.Bind(size => IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent))))).As()
-         from normalChecked in normal.TraverseM(image => image.Colored.Bind(size => IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent))))).As()
+         from albedoChecked in albedo.TraverseM(image => Plane(image).Bind(size => IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent))))).As()
+         from normalChecked in normal.TraverseM(image => Plane(image).Bind(size => IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent))))).As()
          let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
          let bytes = row * (nuint)extent.Height
          from shared in PrivateBuffer(scope.Encoder.Device, bytes, extent)
@@ -161,7 +159,7 @@ internal static unsafe class Denoiser {
              scope.Buffer.CommitAndContinue();
              return unit;
          })
-         from completion in IO.lift(scope.Encoder.Oidn.Executed(new rasm_metal_denoise_request {
+         from submitted in IO.lift(() => scope.Encoder.Oidn.Executed(new rasm_metal_denoise_request {
              image_buffer = (void*)shared.Handle,
              output_buffer = null,
              albedo_buffer = albedoBuffer.Case is IMTLBuffer heldAlbedo ? (void*)heldAlbedo.Handle : null,
@@ -174,8 +172,7 @@ internal static unsafe class Denoiser {
              quality = quality.Code(),
              flags = flags,
              reserved = 0u,
-         }))
-         from awaited in IO.lift(() => scope.Buffer.Awaiting(completion))
+         }).Map(scope.Buffer.Awaiting))
          from loaded in IO.lift(() => {
              using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
              blit.CopyFromBuffer(shared, 0, row, bytes, new MTLSize(extent.Width, extent.Height, 1), destination.Texture, 0, 0, new MTLOrigin(0, 0, 0));
@@ -183,6 +180,11 @@ internal static unsafe class Denoiser {
              return unit;
          })
          select loaded).Bracket();
+
+    private static IO<PixelExtent> Plane(MPSImage image) =>
+        from extent in image.Colored
+        from planar in IO.lift(Fault.Unless(image.Texture.ArrayLength == 1, ImagingReason.Unsupported, image.Texture.ArrayLength))
+        select extent;
 
     private static IO<IMTLBuffer> PrivateBuffer(IMTLDevice device, nuint bytes, PixelExtent extent) =>
         use(IO.lift(() => Optional(device.CreateBuffer(bytes, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height)))));

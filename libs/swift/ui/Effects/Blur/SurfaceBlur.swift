@@ -48,9 +48,16 @@ private struct SurfaceBlurRecipe {
     var mode: UInt32 = 0
     var taps: Int = 1
 
-    var sourceSupport: Double {
+    var isCopy: Bool {
         switch passes {
-        case .sample(let kernel) where kernel.usesSourcePyramid: Double(parameters.x) / Double(taps).squareRoot()
+        case .sample(.copy): true
+        default: false
+        }
+    }
+
+    func sourceSupport(sampleLength: Float) -> Double {
+        switch passes {
+        case .sample(let kernel) where kernel.usesSourcePyramid: Double(parameters.x) / (Double(sampleLength) * Double(taps).squareRoot())
         default: 0
         }
     }
@@ -110,18 +117,26 @@ extension BlurEffect {
         let device = graph.commandQueue.device
         let session = session ?? ComputeEffectSession(device: device)
         let crop = try source.blurCrop(sourcePixelExtent, device: device)
+        let recipe = try surfaceRecipe(context: context, budget: budget, raster: radiusField)
+        let radiusField = recipe.isCopy ? nil : radiusField
+        let applicationMask = recipe.isCopy ? nil : applicationMask
         try destination.validateField(inputs: [source] + [radiusField, applicationMask].compactMap { $0?.texture }, device: device, matchingSize: false)
         try PassGraph.require(
             session.device === device && destination.pixelFormat.isBlurColor && (destination.usage.isEmpty || destination.usage.contains(.shaderWrite)) && !destination.isFramebufferOnly
                 && destination.storageMode != .memoryless, subject: label, message: "Blur requires a shader-writable color destination and a session on the command-queue device")
-        let recipe = try surfaceRecipe(context: context, budget: budget, raster: radiusField)
         let pixelLength = Float(context.pixelLength)
         let points = SIMD2(Float(destination.width), Float(destination.height)) * pixelLength
-        let density = SIMD2(Float(crop.z), Float(crop.w)) / points
+        let sampleLengths = points / SIMD2(Float(crop.z), Float(crop.w))
+        let sourceSampleLength =
+            switch (crop.z, crop.w) {
+            case (1, _): sampleLengths.y
+            case (_, 1): sampleLengths.x
+            default: max(sampleLengths.x, sampleLengths.y)
+            }
         try PassGraph.require(
-            [points.x, points.y, density.x, density.y].allSatisfy(\.isFinite)
+            [points.x, points.y, sourceSampleLength].allSatisfy(\.isFinite)
                 && [recipe.parameters, recipe.geometry, recipe.coverage, recipe.tint].allSatisfy { value in value.x.isFinite && value.y.isFinite && value.z.isFinite && value.w.isFinite }
-                && pixelLength > 0 && density.x > 0 && density.y > 0, subject: label, message: "Blur controls and texture scale must be finite")
+                && pixelLength > 0 && sourceSampleLength > 0, subject: label, message: "Blur controls and texture scale must be finite")
         let radiusFit: CoverageField.ImageFit? =
             switch self {
             case .variableRadius(_, let field, _):
@@ -139,7 +154,7 @@ extension BlurEffect {
         let height = Int(crop.w)
         let fullSource = width == source.width && height == source.height
         let aligned = width == destination.width && height == destination.height
-        let targetLevel = min(Int(ceil(log2(max(1, recipe.sourceSupport * Double(min(density.x, density.y)))))), Self.levelCount(width: width, height: height) - 1)
+        let targetLevel = min(Int(ceil(log2(max(1, recipe.sourceSupport(sampleLength: sourceSampleLength))))), Self.levelCount(width: width, height: height) - 1)
         let workingEncoding: UInt32 = sourceEncoding == 1 || sourceEncoding == 2 ? 1 : 0
         let format = source.pixelFormat.blurIntermediate
         let (working, preparation): (any MTLTexture, [ProceduralDispatch])
@@ -162,7 +177,7 @@ extension BlurEffect {
             let original = final ? (aligned ? source : working) : input
             let uniforms = SurfaceBlurUniforms(
                 parameters: stage.parameters, geometry: recipe.geometry, coverage: recipe.coverage, tint: recipe.tint, radiusField: field, applicationMask: final ? mask : BlurImageField(),
-                pixelLength: pixelLength, taps: Float(recipe.taps), edge: UInt32(recipe.edge.rawValue), mode: stage.mode, sourceEncoding: final && aligned ? sourceEncoding : workingEncoding,
+                pixelLength: sourceSampleLength, taps: Float(recipe.taps), edge: UInt32(recipe.edge.rawValue), mode: stage.mode, sourceEncoding: final && aligned ? sourceEncoding : workingEncoding,
                 destinationEncoding: final ? destinationEncoding : workingEncoding, maxLOD: Float(targetLevel), reserved: 0, extent: points)
             let buffer = try graph.scratch.allocate(uniforms).binding
             return ProceduralDispatch(
@@ -217,12 +232,13 @@ extension BlurEffect {
     private func surfaceRecipe(context: EffectContext, budget: EffectBudget, raster: CoverageField.Raster?) throws(MetalPipelineError) -> SurfaceBlurRecipe {
         let scale = budget.sampleScale
         let taps = max(1, budget.maxBlurTaps)
-        switch self {
-        case .variableRadius: break
+        let active = budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency)
+        switch (self, active) {
+        case (_, false): return SurfaceBlurRecipe(passes: .sample(.copy))
+        case (.variableRadius, true): break
         default: try PassGraph.require(raster == nil, subject: "Effects.SurfaceBlur", message: "A radius texture requires a variable-radius blur")
         }
         switch self {
-        case _ where !budget.permitsShaders || (context.reduceTransparency && degradesOnReduceTransparency): return SurfaceBlurRecipe(passes: .sample(.copy))
         case .variableRadius(let maxRadius, let field, let edge):
             let maximum = Float(max(0, maxRadius) * scale)
             let shape = field.layout
@@ -239,13 +255,19 @@ extension BlurEffect {
                 passes: .sample(reach < 0.25 ? .copy : .squircle), parameters: SIMD4(reach, Float(center.x), Float(center.y), 0),
                 geometry: SIMD4(Float(extent.width), Float(extent.height), Float(max(0, cornerRadius)), Float(max(0.02, feather))), coverage: SIMD4(0, inverted ? 1 : 0, 0, 0), taps: taps)
         case .backdrop(let radius, let saturation, let tint, let opacity):
+            let reach = Float(max(0, radius) * scale)
+            let saturation = Float(min(max(0, saturation), 2))
             let strength = min(max(0, opacity), 1)
             let color = EffectContext.convertLinearDisplayP3(context.resolveColor(tint, fallback: \.surface, opacity: strength), to: .extendedLinearSRGB)
-            return SurfaceBlurRecipe(passes: .sample(.backdrop), parameters: SIMD4(Float(max(0, radius) * scale), Float(min(max(0, saturation), 2)), 0, 0), tint: color, taps: taps + 2)
+            let neutral = reach < 0.25 && saturation == 1 && color.w == 0
+            return SurfaceBlurRecipe(passes: .sample(neutral ? .copy : .backdrop), parameters: SIMD4(reach, saturation, 0, 0), tint: color, taps: taps + 2)
         case .directional(let mode, let strength, let angle, let center):
+            let reach = Float(max(0, strength) * scale)
             return SurfaceBlurRecipe(
-                passes: .sample(.directional), parameters: SIMD4(Float(max(0, strength) * scale), Float(center.x), Float(center.y), Float(angle.radians)), mode: mode.rawValue, taps: taps + 1)
-        case .spectralRainbow(let spread, let angle): return SurfaceBlurRecipe(passes: .sample(.spectral), parameters: SIMD4(Float(max(0, spread) * scale), Float(angle.radians), 0, 0))
+                passes: .sample(reach < 0.25 ? .copy : .directional), parameters: SIMD4(reach, Float(center.x), Float(center.y), Float(angle.radians)), mode: mode.rawValue, taps: taps + 1)
+        case .spectralRainbow(let spread, let angle):
+            let reach = Float(max(0, spread) * scale)
+            return SurfaceBlurRecipe(passes: .sample(reach < 0.1 ? .copy : .spectral), parameters: SIMD4(reach, Float(angle.radians), 0, 0))
         case .gaussian(let radius, let sigma, let axis, let edge):
             let reach = Float(max(0, radius) * scale)
             return SurfaceBlurRecipe(

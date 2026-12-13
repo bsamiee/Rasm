@@ -36,7 +36,7 @@ struct CapturePlan: Sendable {
 
     // --- [OPERATIONS]
 
-    static func shareable() async throws(AutomationError) -> SCShareableContent {
+    static func shareable(onScreenWindowsOnly: Bool = true) async throws(AutomationError) -> SCShareableContent {
         let subject = String(describing: SCShareableContent.self)
         return try await AutomationError.catching(
             subject: subject,
@@ -48,7 +48,7 @@ struct CapturePlan: Sendable {
             }
         ) {
             try Task.checkCancellation()
-            let content = await Result { try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) }
+            let content = await Result { try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: onScreenWindowsOnly) }
             try Task.checkCancellation()
             return try content.get()
         }

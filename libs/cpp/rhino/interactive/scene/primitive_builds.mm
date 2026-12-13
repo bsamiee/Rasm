@@ -440,27 +440,31 @@ auto image_box_of(const Reader& reader, const rasm_rhino_image& image, const ON_
 
 auto curve_of(const Reader& reader, rasm_rhino_range places, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve> { return curve_through(places_of(reader, places), degree, flags); }
 
-auto render_form(Primitive_cache& built) -> std::optional<const ON_Brep&> {
+auto render_form(Primitive_cache& built, std::optional<const CRhinoDoc&> document) -> std::optional<const ON_Brep&> {
     const auto missing = [](const ON_BrepFace& face) { return face.Mesh(ON::render_mesh) == nullptr; };
-    const auto prepare = [&](const ON_Brep& source) {
-        auto form = std::make_shared<ON_Brep>(source);
-        ON_SimpleArray<ON_Mesh*> generated;
-        const boost::scope::scope_exit release{[&generated] noexcept { std::ranges::for_each(generated, [](ON_Mesh* raw) { const std::unique_ptr<ON_Mesh> owned{raw}; }); }};
-        const ON_MeshParameters& parameters = ON_MeshParameters::FastRenderMesh;
-        const bool complete = form->CreateMesh(parameters, generated) == form->m_F.Count() && generated.Count() == form->m_F.Count();
-        auto missing_faces = std::views::indices(form->m_F.Count()) | std::views::filter([&](int index) { return missing(form->m_F[index]); });
-        std::ranges::for_each(missing_faces, [&](int index) {
-            ON_BrepFace& face = form->m_F[index];
-            const std::shared_ptr<const ON_Mesh> mesh{complete && generated[index] != nullptr ? std::exchange(generated[index], nullptr) : face.CreateMesh(parameters)};
-            const auto _ = mesh && face.SetMesh(ON::render_mesh, mesh);
-        });
-        built.filled.Reset();
-        built.wires.Reset();
-        built.form = std::move(form);
+    const auto resolve = [&](const ON_Brep& source [[clang::lifetimebound]]) -> const ON_Brep& {
+        const ON_MeshParameters& parameters = document ? document->Properties().RenderMeshParameters() : ON_MeshParameters::FastRenderMesh;
+        const ON_SHA1_Hash key = parameters.GeometryHash();
+        const auto prepare = [&] {
+            auto form = std::make_shared<ON_Brep>(source);
+            ON_SimpleArray<ON_Mesh*> generated;
+            const boost::scope::scope_exit release{[&generated] noexcept { std::ranges::for_each(generated, [](ON_Mesh* raw) { const std::unique_ptr<ON_Mesh> owned{raw}; }); }};
+            const bool complete = form->CreateMesh(parameters, generated) == form->m_F.Count() && generated.Count() == form->m_F.Count();
+            auto missing_faces = std::views::indices(form->m_F.Count()) | std::views::filter([&](int index) { return missing(form->m_F[index]); });
+            std::ranges::for_each(missing_faces, [&](int index) {
+                ON_BrepFace& face = form->m_F[index];
+                const std::shared_ptr<const ON_Mesh> mesh{complete && generated[index] != nullptr ? std::exchange(generated[index], nullptr) : face.CreateMesh(parameters)};
+                const auto _ = mesh && face.SetMesh(ON::render_mesh, mesh);
+            });
+            built.filled.Reset();
+            return Render_form{.form = std::move(form), .parameters = key};
+        };
+        const auto generated = [&] -> const ON_Brep& {
+            return *(built.rendered && built.rendered->parameters == key ? *built.rendered : built.rendered.emplace(prepare())).form;
+        };
+        return built.rendered || std::ranges::any_of(source.m_F, missing) ? generated() : source;
     };
-    std::ranges::for_each(!built.meshed && built.form && std::ranges::any_of(built.form->m_F, missing) ? borrowed(built.form.get()) : std::nullopt, prepare);
-    built.meshed = true;
-    return borrowed(built.form.get());
+    return borrowed(built.form.get()).and_then([&](const ON_Brep& source) { return std::optional<const ON_Brep&>{resolve(source)}; });
 }
 
 auto build(const Reader& reader, std::uint32_t primitive) -> void {

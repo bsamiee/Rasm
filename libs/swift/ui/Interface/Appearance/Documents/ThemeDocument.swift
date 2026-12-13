@@ -155,7 +155,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
             var theme = inherited
             theme.colors = palette
             theme.typography = document.typography?.merging(over: inherited.typography) ?? inherited.typography
-            document.metrics.map { theme.apply($0) }
+            _ = document.metrics.map { theme.apply($0) }
             return theme
         }
     }

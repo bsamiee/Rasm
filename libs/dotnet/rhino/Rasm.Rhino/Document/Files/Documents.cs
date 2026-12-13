@@ -243,7 +243,7 @@ public static class Documents {
                     rasm_rhino_write_destination.template => new SaveDestination.Template(destination),
                     rasm_rhino_write_destination.clipboard => new SaveDestination.Clipboard(),
                 }, held.autosave is not 0, held.selected is not 0, held.batch is not 0, Some(state),
-                    held.failure is not 0 || state is WriteState.Failed ? Some(new WriteFailure(held.failure, reason.ToString())) : None);
+                    Conversions.Present(held.failure is not 0, new WriteFailure(held.failure, reason.ToString())));
             });
     }
 

@@ -4,6 +4,7 @@ internal import Synchronization
 // --- [SERVICES] ------------------------------------------------------------------------
 
 extension GlobalHotKey {
+    /// One subscription owns its registrations and accepts a single iterator. Create a subscription per reader.
     public struct Events: AsyncSequence, Sendable {
         public enum Overflow: Error, Sendable { case bufferCapacity(Int) }
 
@@ -30,6 +31,7 @@ extension GlobalHotKey {
             return AsyncIterator(lease: priorClaim ? nil : IteratorLease(owner: owner), events: owner.events.makeAsyncIterator())
         }
 
+        /// Cancels each delivered press, releases registrations, and finishes the subscription.
         @MainActor public func stop() { owner.stop() }
     }
 
@@ -104,6 +106,7 @@ extension GlobalHotKey {
         }
     }
 
+    /// Reserves buffer space for the terminal edge of each admitted press. Repeats may be coalesced by dropping them under backpressure.
     public static func events(
         for shortcuts: some Sequence<SystemShortcut>, sharing: Sharing = .shared, menu: MenuPolicy = .menusTakePrecedence, repeats: RepeatPolicy = .oncePerPress, capacity: Int = 64
     ) throws(KeyboardError) -> Events {

@@ -386,8 +386,7 @@ public final class Renderer: Sendable {
 
     private static func encode(_ dispatches: [Dispatch], into graph: inout PassGraph) throws(MetalPipelineError) {
         let tables = try dispatches.map { dispatch throws(MetalPipelineError) in try dispatch.arguments.makeTable(in: &graph) }
-        let usages = dispatches.flatMap(\.usages)
-        try graph.computePass(label: dispatches.first?.name, usages: usages) { scope in
+        try graph.computePass(label: dispatches.first?.name) { scope in
             zip(dispatches, tables).forEach { dispatch, table in scope.encode(accessing: dispatch.usages) { encoder in dispatch.encode(table: table, into: &encoder) } }
         }
     }
@@ -521,7 +520,11 @@ public final class Renderer: Sendable {
             let bound = try ReflectedArguments(bindings, arguments: command.sharedArguments, stages: stage.stages.hazards, label: label, device: device, overriding: command.stageArguments[stage])
             return (stage: stage, bindings: bound)
         }
-        try PassResourceUsage.validateTextureBindings(arguments.flatMap { $0.bindings.usages }, label: label)
+        let usages = arguments.flatMap { $0.bindings.usages }
+        try PassResourceUsage.validateTextureBindings(usages, label: label)
+        try PassGraph.require(
+            !StorageIdentity.overlaps(attachments.usages.flatMap(\.storageRegions), usages.flatMap(\.storageRegions)),
+            subject: label, message: "Draw resources overlap a render attachment")
         let memoryLimit = device.maxThreadgroupMemoryLength
         let objectMemory = arguments.first { $0.stage == .object }?.bindings.threadgroupMemory ?? []
         let allocated = objectMemory.reduce(0) { total, binding in binding.length <= memoryLimit - total ? total + binding.length : memoryLimit + 1 }

@@ -56,6 +56,11 @@ public enum WheelOwnership<Owner> {
         _ timing: WheelTiming, policy: WheelRoutingPolicy = .init(), interrupt: (Owner) -> Void = { _ in }, admit: () -> Owner?
     ) -> (ownership: Self, owner: Owner?, startsSequence: Bool) {
         let now = timing.timestamp
+        let previous: TimeInterval? =
+            switch self {
+            case .idle: nil
+            case .direct(_, let timestamp), .handoff(_, let timestamp), .momentum(_, let timestamp): timestamp
+            }
         let active: Self =
             switch self {
             case .handoff(_, let previous) where now >= previous && !policy.admitsMomentum(after: previous, at: now): .idle
@@ -66,20 +71,21 @@ public enum WheelOwnership<Owner> {
         case (.impulse, _):
             let owner = admit()
             return (active, owner, owner != nil)
+        case (_, _) where previous.map({ now < $0 }) == true: return (active, nil, false)
         case (.begin, _), (.update, .idle):
             active.owner.map(interrupt)
             let canAdmit = timing.stage == .begin || (policy.admitsOrphanChange && timing.phase.contains(.changed))
             return (canAdmit ? admit() : nil).map { (.direct($0, timestamp: now), $0, true) } ?? (.idle, nil, false)
-        case (.update, .direct(let owner, let previous)) where now >= previous: return (.direct(owner, timestamp: now), owner, false)
-        case (.release, .direct(let owner, let previous)) where now >= previous: return (.handoff(owner, timestamp: now), owner, false)
-        case (.cancel, .direct(let owner, let previous)) where now >= previous: return (.idle, owner, false)
-        case (.momentumBegin, .direct(let owner, let previous)) where policy.admitsMomentum(after: previous, at: now), (.momentumBegin, .handoff(let owner, let previous)) where now >= previous,
-            (.momentumUpdate, .handoff(let owner, let previous)) where now >= previous:
+        case (.update, .direct(let owner, _)): return (.direct(owner, timestamp: now), owner, false)
+        case (.release, .direct(let owner, _)): return (.handoff(owner, timestamp: now), owner, false)
+        case (.cancel, .direct(let owner, _)): return (.idle, owner, false)
+        case (.momentumBegin, .direct(let owner, let previous)) where policy.admitsMomentum(after: previous, at: now), (.momentumBegin, .handoff(let owner, _)),
+            (.momentumUpdate, .handoff(let owner, _)):
             return (.momentum(owner, timestamp: now), owner, false)
-        case (.momentumUpdate, .momentum(let owner, let previous)) where now >= previous: return (.momentum(owner, timestamp: now), owner, false)
-        case (.momentumEnd, .momentum(let owner, let previous)) where now >= previous, (.momentumCancel, .momentum(let owner, let previous)) where now >= previous,
-            (.cancel, .handoff(let owner, let previous)) where now >= previous, (.momentumEnd, .handoff(let owner, let previous)) where now >= previous,
-            (.momentumCancel, .handoff(let owner, let previous)) where now >= previous, (.momentumCancel, .direct(let owner, let previous)) where policy.admitsMomentum(after: previous, at: now):
+        case (.momentumUpdate, .momentum(let owner, _)): return (.momentum(owner, timestamp: now), owner, false)
+        case (.momentumEnd, .momentum(let owner, _)), (.momentumCancel, .momentum(let owner, _)),
+            (.cancel, .handoff(let owner, _)), (.momentumEnd, .handoff(let owner, _)), (.momentumCancel, .handoff(let owner, _)),
+            (.momentumCancel, .direct(let owner, let previous)) where policy.admitsMomentum(after: previous, at: now):
             return (.idle, owner, false)
         default: return (active, nil, false)
         }

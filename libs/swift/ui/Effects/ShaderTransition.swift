@@ -6,8 +6,23 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ShaderTransition: Transition, Equatable, Sendable {
+    public enum WipeWidth: Equatable, Sendable {
+        case fraction(CGFloat)
+        case points(CGFloat)
+
+        fileprivate func fraction(of extent: CGFloat) -> Float {
+            let value =
+                switch self {
+                case .fraction(let fraction): Float(fraction)
+                case .points(let points): extent > 0 ? Float(points / extent) : 0
+                }
+            return value.isFinite ? max(0, value) : 0
+        }
+    }
+
     public enum Kind: Equatable, Sendable {
-        case liquidWipe(edge: Edge = .leading, amplitude: CGFloat = 0.06)
+        case liquidWipe(
+            edge: Edge = .leading, amplitude: CGFloat = 0.06, refraction: CGFloat = 8, feather: WipeWidth = .fraction(0.04), meniscus: WipeWidth = .fraction(1.0 / 24.0))
         case genie(targetX: CGFloat = 0.5)
         case crosswarp
         case swirl(radius: CGFloat = 0.75)
@@ -23,7 +38,11 @@ public struct ShaderTransition: Transition, Equatable, Sendable {
 
     public nonisolated init(_ kind: Kind) { self.kind = kind }
 
-    public nonisolated static func liquidWipe(edge: Edge = .leading, amplitude: CGFloat = 0.06) -> Self { Self(.liquidWipe(edge: edge, amplitude: amplitude)) }
+    /// During removal the wipe starts at `edge`, resolved in the current layout direction. Insertion reverses the same path.
+    /// The peak refraction is in points. Feather and meniscus are half-widths along the wipe axis.
+    public nonisolated static func liquidWipe(
+        edge: Edge = .leading, amplitude: CGFloat = 0.06, refraction: CGFloat = 8, feather: WipeWidth = .fraction(0.04), meniscus: WipeWidth = .fraction(1.0 / 24.0)
+    ) -> Self { Self(.liquidWipe(edge: edge, amplitude: amplitude, refraction: refraction, feather: feather, meniscus: meniscus)) }
     public nonisolated static func genie(targetX: CGFloat = 0.5) -> Self { Self(.genie(targetX: targetX)) }
     public nonisolated static var crosswarp: Self { Self(.crosswarp) }
     public nonisolated static func swirl(radius: CGFloat = 0.75) -> Self { Self(.swirl(radius: radius)) }
@@ -70,19 +89,23 @@ private nonisolated struct AnimatedShaderTransitionModifier: ViewModifier, Anima
             return id.pass(uniforms: uniforms) { _ in SIMD2(reach.width, reach.height) }
         }
         return switch kind {
-        case .liquidWipe(let edge, let amplitude):
+        case .liquidWipe(let edge, let amplitude, let refraction, let feather, let meniscus):
             {
-                let refraction: Float = 8
-                let vertical = CGSize(width: 0, height: CGFloat(refraction))
-                let horizontal = CGSize(width: CGFloat(refraction), height: 0)
-                let (edgeIndex, offset): (UInt32, CGSize) =
+                let wave = Float(amplitude)
+                let sampleReach = Float(refraction)
+                let (edgeIndex, axis): (UInt32, SIMD2<Double>) =
                     switch edge {
-                    case .bottom: (0, vertical)
-                    case .top: (1, vertical)
-                    case .leading: (2, horizontal)
-                    case .trailing: (3, horizontal)
+                    case .bottom: (0, SIMD2(0, 1))
+                    case .top: (1, SIMD2(0, 1))
+                    case .leading: (2, SIMD2(1, 0))
+                    case .trailing: (3, SIMD2(1, 0))
                     }
-                return pass(.transitionLiquidWipe, SIMD4(Float(max(0.01, amplitude)), refraction, 0, 0), edgeIndex, offset)
+                let extent = axis.x == 1 ? size.width : size.height
+                let band = meniscus.fraction(of: extent)
+                let reach = band > 0 && sampleReach.isFinite ? max(sampleReach, 0) : 0
+                let offset = axis * Double(reach)
+                let parameters = SIMD4(wave.isFinite ? max(wave, 0) : 0, reach, feather.fraction(of: extent), band)
+                return pass(.transitionLiquidWipe, parameters, edgeIndex, CGSize(width: offset.x, height: offset.y))
             }()
         case .genie(let targetX):
             {

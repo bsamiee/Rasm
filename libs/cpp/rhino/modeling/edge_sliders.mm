@@ -2,6 +2,9 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
+#include <dispatch/dispatch.h>
+#include <pthread.h>
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -41,6 +44,8 @@ namespace rasm::rhino::modeling {
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto slider_thread() noexcept -> std::expected<void, Refusal> { return require(pthread_main_np() != 0, Refusal::declined); }
 
 // --- [CREATION]
 
@@ -120,25 +125,38 @@ extern "C" rasm_rhino_status rasm_rhino_modeling_edge_slider_create(const void* 
     double minimum_edge_length,
     rasm_rhino_edge_slider* _Nullable* _Nonnull slider) noexcept {
     return boundary(borrowed(slider), [geometry, edges, edge_count, vertices, vertex_count, minimum_edge_length] {
-        return build_from(create_slider, geometry_of<ON_Geometry>(geometry), elements_of(edges, edge_count), elements_of(vertices, vertex_count), valid(minimum_edge_length));
+        return slider_thread().and_then([&] {
+            return build_from(create_slider, geometry_of<ON_Geometry>(geometry), elements_of(edges, edge_count), elements_of(vertices, vertex_count), valid(minimum_edge_length));
+        });
     });
 }
 
 extern "C" void rasm_rhino_modeling_edge_slider_destroy(rasm_rhino_edge_slider* _Nullable slider) noexcept {
-    contain([slider] { const std::unique_ptr<rasm_rhino_edge_slider> adopted{slider}; });
+    constexpr auto destroy = [](void* _Nullable address) static noexcept {
+        contain([address] { const std::unique_ptr<rasm_rhino_edge_slider> adopted{static_cast<rasm_rhino_edge_slider*>(address)}; });
+    };
+    slider == nullptr || pthread_main_np() != 0 ? destroy(slider) : dispatch_async_f(dispatch_get_main_queue(), slider, destroy);
 }
 
 extern "C" rasm_rhino_status rasm_rhino_modeling_edge_slider_track(
     rasm_rhino_edge_slider* slider, rasm_rhino_point point, rasm_rhino_edge_slide slide, rasm_rhino_edge_slider_track_result* tracked) noexcept {
     return boundary(borrowed(tracked), [&] {
-        return build_from(
-            [slide](rasm_rhino_edge_slider& held, const ON_3dPoint& at, double) { return track_edges(held, at, slide); }, present(slider, Refusal::invalid), point_of(point), valid(slide.smoothness));
+        return slider_thread().and_then([&] {
+            return build_from(
+                [slide](rasm_rhino_edge_slider& held, const ON_3dPoint& at, double) { return track_edges(held, at, slide); },
+                present(slider, Refusal::invalid),
+                point_of(point),
+                valid(slide.smoothness));
+        });
     });
 }
 
 extern "C" rasm_rhino_status rasm_rhino_modeling_edge_slider_slide(rasm_rhino_edge_slider* slider, rasm_rhino_edge_slide slide, void* _Nullable* _Nonnull slid) noexcept {
     return boundary(borrowed(slid), [&] {
-        return build_from([slide](rasm_rhino_edge_slider& held, double, double) { return slide_edges(held, slide); }, present(slider, Refusal::invalid), valid(slide.amount), valid(slide.smoothness));
+        return slider_thread().and_then([&] {
+            return build_from(
+                [slide](rasm_rhino_edge_slider& held, double, double) { return slide_edges(held, slide); }, present(slider, Refusal::invalid), valid(slide.amount), valid(slide.smoothness));
+        });
     });
 }
 

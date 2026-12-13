@@ -177,7 +177,7 @@ extension ApplicationSession {
     func pruneHandles() {
         let live: Set<AccessibilityElement.ID>? =
             handleStore.table.count > policy.handleLimit
-            ? Set(handleStore.located.values).union(handleStore.liveReferences.keys).union(
+            ? Set(handleStore.located.values).union(handleStore.liveHandleIDs).union(
                 ([applicationElement] + reconciliation.notifiedWindows.values).compactMap { element in handleStore.table[element] }) : nil
         live.map { live in handleStore.table.compactMap { element, id in live.contains(id) ? nil : element } }?.forEach { element in handleStore.forget(element) }
     }

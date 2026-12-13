@@ -70,12 +70,12 @@ static inline auto image_luminance_key(const float4 color) -> uint {
 }
 
 static inline auto image_covered_count(const device uint2* const points, const uint slots) -> uint {
-    uint count = 0U;
-    for (uint step = slots; step > 0U; step >>= 1U) {
+    const auto search = [&](const auto& self, const uint count, const uint step) -> uint {
         const uint candidate = count + step;
-        count = candidate <= slots && (points[candidate - 1U].x & 0x7FFFFFFFU) != 0U ? candidate : count;
-    }
-    return count;
+        const uint covered = candidate <= slots && points[candidate - 1U].x != 0U ? candidate : count;
+        return step > 1U ? self(self, covered, step >> 1U) : covered;
+    };
+    return search(search, 0U, slots);
 }
 
 static inline auto image_rank(const uint index, const uint count, const uint total) -> uint { return uint(((ulong(index) * 2UL + 1UL) * count) / (2UL * total)); }
@@ -113,8 +113,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const float4 fit = bounds[first ? 0U : 1U];
         return color.a > settings.z ? (ordering.y == 0U ? image_position_key((fit.xy + uv * fit.zw) / settings.xy) : image_luminance_key(color)) : 0U;
     };
-    const uint group = first ? 0x80000000U : 0U;
-    keys[index] = uint2(group | (slot < lattice.x * lattice.y ? key() : 0U), slot);
+    keys[index] = uint2(slot < lattice.x * lattice.y ? key() : 0U, slot);
 }
 
 [[kernel]] void image_particle_coverage(const device uint2* const keys [[buffer(0)]],
@@ -167,15 +166,15 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const float movement = metal::sinpi(progress);
         const float along = metal::smoothstep(0.0F, 1.0F, progress);
         const float2 path_uv = from.x >= 0.0F && to.x >= 0.0F ? metal::mix(from, to, along) : metal::max(from, to);
-        const float2 displacement = particle_curl(path_uv, 0.12F, parameters.z) * (motion.y * movement);
-        const float4 from_ink = endpoints[0].visible ? particle_image_sample(source, from, 0.25F / float2(lattices.xy)) : float4(0.0F);
-        const float4 to_ink = endpoints[1].visible ? particle_image_sample(target, to, 0.25F / float2(lattices.zw)) : float4(0.0F);
+        const float excursion = motion.y * movement;
+        const float2 displacement = excursion != 0.0F ? particle_curl(path_uv, 0.12F, parameters.z) * excursion : float2(0.0F);
+        const auto from_ink = [&]() { return endpoints[0].visible ? particle_image_sample(source, from, 0.25F / float2(lattices.xy)) : float4(0.0F); };
+        const auto to_ink = [&]() { return endpoints[1].visible ? particle_image_sample(target, to, 0.25F / float2(lattices.zw)) : float4(0.0F); };
+        const float4 ink = progress == 0.0F ? from_ink() : progress == 1.0F ? to_ink() : metal::mix(from_ink(), to_ink(), progress);
         const float radius = motion.z * metal::mix(0.7F, 1.0F, movement);
-        return {float4(metal::mix(first, second, along) + displacement, radius, 0.0F), metal::mix(from_ink, to_ink, progress)};
+        return {float4(metal::mix(first, second, along) + displacement, radius, 0.0F), ink};
     };
-    if (parameters.x != 1U || index < total) {
-        particles[index] = evaluate();
-    }
+    particles[index] = parameters.x != 1U || index < total ? evaluate() : Image_particle{float4(0.0F), float4(0.0F)};
 }
 
 [[vertex]] auto image_particles_vertex(
@@ -228,7 +227,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
 
 [[kernel]] void curl_ribbons_step(device Ribbon_sample* const history [[buffer(0)]],
     const device uint4& head [[buffer(1)]],
-    constant uint2& settings [[buffer(2)]],
+    constant uint4& settings [[buffer(2)]],
     constant float4* const bounds [[buffer(3)]],
     const metal::texture2d<float> planar [[texture(0), function_constant(ribbon_planar)]],
     const metal::texture3d<float> volume [[texture(0), function_constant(ribbon_volume)]],
@@ -262,13 +261,15 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     history[start + (last + 1U) % length] = inside ? continued() : ribbon_birth(uint3(index, settings.y, head.z + 1U), bounds);
 }
 
-[[kernel]] void curl_ribbons_advance(device uint4& head [[buffer(0)]], constant uint2& settings [[buffer(1)]]) {
-    head = uint4((head.x + 1U) % settings.x, metal::min(settings.x, metal::max(1U, head.y) + 1U), head.z + 1U, 0U);
+[[kernel]] void curl_ribbons_advance(device uint4& head [[buffer(0)]], constant uint4& settings [[buffer(1)]], device uint4& draw [[buffer(2)]]) {
+    const uint valid = metal::min(settings.x, metal::max(1U, head.y) + 1U);
+    head = uint4((head.x + 1U) % settings.x, valid, head.z + 1U, 0U);
+    draw = uint4((valid - 1U) * settings.w, settings.z, 0U, 0U);
 }
 
 [[vertex]] auto curl_ribbons(const device Ribbon_sample* const history [[buffer(0)]],
     const device uint4& head [[buffer(1)]],
-    constant uint2& settings [[buffer(2)]],
+    constant uint4& settings [[buffer(2)]],
     constant float4* const layout [[buffer(3)]],
     constant float4* const camera [[buffer(4), function_constant(ribbon_volume)]],
     const uint vertex_id [[vertex_id]],

@@ -167,7 +167,7 @@ public struct ResourceUsage: Encodable, Equatable, Sendable {
 
 extension ResourceUsage {
     public init(of instance: ProcessInstance) throws(Errno) {
-        self = try instance.read(exited: Errno.noSuchProcess) { () throws(Errno) -> Self in
+        self = try instance.read { () throws(Errno) -> Self in
             let task = try information(of: instance.pid, PROC_PIDTASKALLINFO, as: proc_taskallinfo.self)
             switch ProcessInstance(task.pbsd) {
             case instance: break

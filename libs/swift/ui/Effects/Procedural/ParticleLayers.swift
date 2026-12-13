@@ -320,7 +320,9 @@ public enum ParticleLayers: Sendable {
     }
 
     public enum RibbonWidth: Sendable {
+        /// A half-width measured in destination pixels, independent of camera zoom.
         case pixels(Float)
+        /// A half-width measured in the volumetric field's world coordinates.
         case world(Float)
     }
 
@@ -377,17 +379,20 @@ public enum ParticleLayers: Sendable {
         }
         let stride = 2 * MemoryLayout<SIMD4<Float>>.stride
         let capacity = min(Int(UInt32.max), device.maxBufferLength / stride)
+        let verticesPerSegment = 6
         try PassGraph.require(
-            length > 1 && length <= min(capacity, Int(UInt32.max) / 6) && 1...(capacity / length) ~= count && width.amount.isFinite && width.amount > 0 && interval.isFinite && interval >= 0 && sampled
-                && destination.textureType == .type2D && destination.device === device && destination.usage.contains(.renderTarget), subject: "Curl ribbons")
+            length > 1 && length <= min(capacity, Int(UInt32.max) / verticesPerSegment) && 1...(capacity / length) ~= count && width.amount.isFinite && width.amount > 0 && interval.isFinite
+                && interval >= 0 && sampled && destination.textureType == .type2D && destination.device === device && destination.usage.contains(.renderTarget), subject: "Curl ribbons")
+        let drawOffset = MemoryLayout<SIMD4<UInt32>>.stride
         let shape = (domain.minimum, domain.extent, count, length, seed)
         let cache: RibbonHistory = try session.resources(of: RibbonHistory.self, for: shape, in: graph) { () throws(MetalPipelineError) in
             let samples = try session.makeBuffer(length: count * length * stride, options: .storageModePrivate, label: "Ribbons.Samples")
-            let head = try session.makeBuffer(length: MemoryLayout<SIMD4<UInt32>>.stride, options: .storageModeShared, label: "Ribbons.Head")
+            let head = try session.makeBuffer(length: drawOffset + MemoryLayout<MTLDrawPrimitivesIndirectArguments>.stride, options: .storageModeShared, label: "Ribbons.Head")
             unsafe head.contents().storeBytes(of: SIMD4<UInt32>.zero, as: SIMD4<UInt32>.self)
+            unsafe head.contents().storeBytes(of: MTLDrawPrimitivesIndirectArguments(), toByteOffset: drawOffset, as: MTLDrawPrimitivesIndirectArguments.self)
             return RibbonHistory(samples: samples, head: head)
         }
-        let settings = try graph.scratch.allocate(SIMD2(UInt32(length), seed)).binding
+        let settings = try graph.scratch.allocate(SIMD4(UInt32(length), seed, UInt32(count), UInt32(verticesPerSegment))).binding
         let ring: [BufferBinding] = [.buffer(cache.samples), .buffer(cache.head), settings]
         let constants: FunctionConstants = [0: .bool(domain.velocity != nil && !volume), 1: .bool(volume)]
         switch interval {
@@ -399,15 +404,16 @@ public enum ParticleLayers: Sendable {
                 "curl_ribbons_step", textures: flowTextures, buffers: ring + [bounds], reads: [cache.head, cache.samples] + flowTextures, writes: [cache.samples],
                 grid: MTLSize(width: count, height: 1, depth: 1))
             let turn = ProceduralDispatch(
-                "curl_ribbons_advance", textures: [], buffers: [.buffer(cache.head), settings], reads: [cache.head], writes: [cache.head], grid: MTLSize(width: 1, height: 1, depth: 1))
+                "curl_ribbons_advance", textures: [], buffers: [.buffer(cache.head), settings, .buffer(cache.head, offset: drawOffset)], reads: [cache.head], writes: [cache.head],
+                grid: MTLSize(width: 1, height: 1, depth: 1))
             try ProceduralDispatch.encode([advance, turn], into: &graph, constants: constants)
         }
         let style = [SIMD4(pixels.x, pixels.y, width.amount, width.worldSpace ? 1 : 0), root, tip]
         let layout = try graph.scratch.allocate(style.span).binding
         let view = try domain.camera.map { camera throws(MetalPipelineError) in try graph.scratch.allocate(camera.uniforms.span).binding }
         try draw(
-            ("curl_ribbons", "curl_ribbons_ink"), destination: destination, vertices: (length - 1) * 6, instances: count, buffers: ring + [layout] + [view].compactMap(\.self), into: &graph,
-            primitive: .triangle, constants: constants)
+            ("curl_ribbons", "curl_ribbons_ink"), destination: destination, vertices: (length - 1) * verticesPerSegment, instances: count, buffers: ring + [layout] + [view].compactMap(\.self),
+            into: &graph, primitive: .triangle, constants: constants, indirect: (cache.head, drawOffset))
     }
 
     // --- [DRAWING]

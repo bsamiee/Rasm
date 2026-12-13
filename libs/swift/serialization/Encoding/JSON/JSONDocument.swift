@@ -2,6 +2,8 @@ public import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+/// Reads a keyed model while retaining every original JSON field. On encode, the model's writes replace its owned fields.
+/// Use `Keys` for aliases and wire spelling at the document boundary. The decoder's key strategy must leave that boundary unchanged.
 public struct JSONDocument<Known: Codable & Sendable>: Codable, DecodableWithConfiguration, EncodableWithConfiguration, Sendable {
     // --- [KEYS]
 
@@ -89,7 +91,7 @@ public struct JSONDocument<Known: Codable & Sendable>: Codable, DecodableWithCon
         let capture = DocumentEncoder<Known>(source: keys, destination: configuration, context: EncodingContext(codingPath: encoder.codingPath, userInfo: encoder.userInfo))
         try known.encode(to: capture)
         try capture.validate(known)
-        let untouched = Dictionary(uniqueKeysWithValues: fields.lazy.compactMap { key, value in capture.owners[key] == nil ? (key, WireField(value: value)) : nil })
+        let untouched = Dictionary(uniqueKeysWithValues: fields.lazy.compactMap { key, value in capture.owners[key] == nil ? (key, WireField.value(value)) : nil })
         var container = encoder.singleValueContainer()
         try container.encode(untouched.merging(capture.values, uniquingKeysWith: { _, known in known }))
     }
@@ -164,12 +166,22 @@ private struct DocumentDecodingFields<Key: CodingKey, Known: Codable & Sendable>
     }
 }
 
-private struct WireField: Encodable {
-    let value: any Encodable
+private enum WireField: Encodable {
+    case value(any Encodable)
+    case object(RecordedValue)
+    case array(RecordedArray)
+
+    var contents: any Encodable {
+        switch self {
+        case .value(let value): value
+        case .object(let value): value
+        case .array(let value): value
+        }
+    }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
-        try container.encode(value)
+        try container.encode(contents)
     }
 }
 
@@ -204,7 +216,13 @@ private final class DocumentEncoder<Known: Codable & Sendable>: Encoder {
 
     func container<Key: CodingKey>(keyedBy _: Key.Type) -> KeyedEncodingContainer<Key> {
         shape.openKeyedContainer()
-        return KeyedEncodingContainer(RecordedFields<Key>(context: context, write: record))
+        return KeyedEncodingContainer(
+            RecordedFields<Key>(
+                context: context, childKey: { StringCodingKey(stringValue: self.destination[$0.stringValue].name) },
+                read: { key in
+                    let name = self.destination[key.stringValue].name
+                    return self.owners[name] == key.stringValue ? self.values[name] : nil
+                }, write: record))
     }
 
     func unkeyedContainer() -> any UnkeyedEncodingContainer {
@@ -225,7 +243,7 @@ private final class DocumentEncoder<Known: Codable & Sendable>: Encoder {
         }
     }
 
-    private func record(_ key: any CodingKey, _ value: (any Encodable)?) {
+    private func record(_ key: any CodingKey, _ value: WireField?) {
         let modelKey = key.stringValue
         let field = destination[modelKey]
         (field.spellings + source[modelKey].spellings).forEach { spelling in
@@ -234,7 +252,7 @@ private final class DocumentEncoder<Known: Codable & Sendable>: Encoder {
             owners[spelling] = owner
         }
         switch value {
-        case let value?: values[field.name] = WireField(value: value)
+        case let value?: values[field.name] = value
         case nil: break
         }
     }
@@ -242,42 +260,54 @@ private final class DocumentEncoder<Known: Codable & Sendable>: Encoder {
 
 private struct RecordedFields<Key: CodingKey>: KeyedEncodingContainerProtocol {
     let context: EncodingContext
-    let write: (any CodingKey, (any Encodable)?) -> Void
+    let childKey: (any CodingKey) -> any CodingKey
+    let read: (any CodingKey) -> WireField?
+    let write: (any CodingKey, WireField?) -> Void
 
     var codingPath: [any CodingKey] { context.codingPath }
 
-    func encodeNil(forKey key: Key) throws { write(key, Optional<Never>.none as any Encodable) }
-    func encode<Value: Encodable>(_ value: Value, forKey key: Key) throws { write(key, value) }
-    func encode(_ value: Int128, forKey key: Key) throws { write(key, value) }
-    func encode(_ value: UInt128, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent<Value: Encodable>(_ value: Value?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: Bool?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: String?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: Double?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: Float?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: Int?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: Int8?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: Int16?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: Int32?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: Int64?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: Int128?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: UInt?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: UInt8?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: UInt16?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: UInt32?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: UInt64?, forKey key: Key) throws { write(key, value) }
-    func encodeIfPresent(_ value: UInt128?, forKey key: Key) throws { write(key, value) }
+    func encodeNil(forKey key: Key) throws { write(key, .value(Optional<Never>.none)) }
+    func encode<Value: Encodable>(_ value: Value, forKey key: Key) throws { write(key, .value(value)) }
+    func encode(_ value: Int128, forKey key: Key) throws { write(key, .value(value)) }
+    func encode(_ value: UInt128, forKey key: Key) throws { write(key, .value(value)) }
+    func encodeIfPresent<Value: Encodable>(_ value: Value?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: Bool?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: String?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: Double?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: Float?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: Int?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: Int8?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: Int16?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: Int32?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: Int64?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: Int128?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: UInt?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: UInt8?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: UInt16?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: UInt32?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: UInt64?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+    func encodeIfPresent(_ value: UInt128?, forKey key: Key) throws { writeOptional(value, forKey: key) }
+
+    private func writeOptional<Value: Encodable>(_ value: Value?, forKey key: Key) { write(key, value.map { .value($0) }) }
 
     func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) -> KeyedEncodingContainer<NestedKey> {
-        let nested = RecordedValue(context: context.appending(key))
-        write(key, nested)
-        return nested.container(keyedBy: type)
+        switch read(key) {
+        case .some(.object(let nested)): return nested.container(keyedBy: type)
+        default:
+            let nested = RecordedValue(context: context.appending(childKey(key)))
+            write(key, .object(nested))
+            return nested.container(keyedBy: type)
+        }
     }
 
     func nestedUnkeyedContainer(forKey key: Key) -> any UnkeyedEncodingContainer {
-        let nested = RecordedArray(context: context.appending(key))
-        write(key, nested)
-        return nested
+        switch read(key) {
+        case .some(.array(let nested)): return nested
+        default:
+            let nested = RecordedArray(context: context.appending(childKey(key)))
+            write(key, .array(nested))
+            return nested
+        }
     }
 
     func superEncoder() -> any Encoder { child(for: StringCodingKey(stringValue: "super")) }
@@ -285,8 +315,8 @@ private struct RecordedFields<Key: CodingKey>: KeyedEncodingContainerProtocol {
     func superEncoder(forKey key: Key) -> any Encoder { child(for: key) }
 
     private func child(for key: any CodingKey) -> RecordedValue {
-        let child = RecordedValue(context: context.appending(key))
-        write(key, child)
+        let child = RecordedValue(context: context.appending(childKey(key)))
+        write(key, .value(child))
         return child
     }
 }
@@ -294,6 +324,7 @@ private struct RecordedFields<Key: CodingKey>: KeyedEncodingContainerProtocol {
 private final class RecordedValue: Encoder, Encodable, SingleValueEncodingContainer {
     let context: EncodingContext
     private var writes: [(any Encoder) throws -> Void] = []
+    private var fields: [String: WireField] = [:]
 
     var codingPath: [any CodingKey] { context.codingPath }
     var userInfo: [CodingUserInfoKey: Any] { context.userInfo }
@@ -303,14 +334,15 @@ private final class RecordedValue: Encoder, Encodable, SingleValueEncodingContai
     func container<Key: CodingKey>(keyedBy type: Key.Type) -> KeyedEncodingContainer<Key> {
         writes.append { _ = $0.container(keyedBy: type) }
         return KeyedEncodingContainer(
-            RecordedFields<Key>(context: context) { key, value in
-                value.map { value in
+            RecordedFields<Key>(context: context, childKey: { $0 }, read: { self.fields[$0.stringValue] }) { key, value in
+                value.map { field in
+                    self.fields[key.stringValue] = field
                     self.writes.append { encoder in
-                        func write<Value: Encodable, Field: CodingKey>(_ value: Value, at field: Field) throws {
+                        func write<Field: CodingKey>(at key: Field) throws {
                             var container = encoder.container(keyedBy: Field.self)
-                            try container.encode(value, forKey: field)
+                            try container.encode(field.contents, forKey: key)
                         }
-                        try write(value, at: key)
+                        try write(at: key)
                     }
                 }
             })
@@ -331,9 +363,9 @@ private final class RecordedValue: Encoder, Encodable, SingleValueEncodingContai
         }
     }
 
-    func encode<Value: Encodable>(_ value: Value) throws { writes.append { try WireField(value: value).encode(to: $0) } }
-    func encode(_ value: Int128) throws { writes.append { try WireField(value: value).encode(to: $0) } }
-    func encode(_ value: UInt128) throws { writes.append { try WireField(value: value).encode(to: $0) } }
+    func encode<Value: Encodable>(_ value: Value) throws { writes.append { try WireField.value(value).encode(to: $0) } }
+    func encode(_ value: Int128) throws { writes.append { try WireField.value(value).encode(to: $0) } }
+    func encode(_ value: UInt128) throws { writes.append { try WireField.value(value).encode(to: $0) } }
 
     func encode(to encoder: any Encoder) throws {
         switch writes.count {

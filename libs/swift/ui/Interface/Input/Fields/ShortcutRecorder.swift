@@ -163,7 +163,7 @@ private enum ShortcutDestination {
         var candidate: PhysicalShortcut?
     }
 
-    @ObservationIgnored private var monitors: (EventMonitor, GlobalHotKey.Suspension, @MainActor () -> Void)?
+    @ObservationIgnored private var monitors: (monitor: EventMonitor, suspension: GlobalHotKey.Suspension, center: CommandCenter?)?
     private var capture: Capture?
     private(set) var validation: ShortcutRecorderValidation = .valid
 
@@ -194,9 +194,8 @@ private enum ShortcutDestination {
                 }
             }
             (monitor.isActive ? monitor : nil).map { installed in
-                let alreadySuspended = commandCenter?.suspendsShortcuts ?? false
-                commandCenter?.suspendsShortcuts = true
-                monitors = (installed, GlobalHotKey.Suspension(), { [weak commandCenter] in commandCenter?.suspendsShortcuts = alreadySuspended })
+                commandCenter?.setShortcutSuspended(true, by: self)
+                monitors = (installed, GlobalHotKey.Suspension(), commandCenter)
                 capture = Capture(keys: PhysicalKeys(modifiers: PhysicalKeys.heldModifiers))
                 validation = .valid
             }
@@ -204,9 +203,9 @@ private enum ShortcutDestination {
     }
 
     func stop() {
-        monitors.take().map { monitor, _, restoreCommands in
-            monitor.cancel()
-            restoreCommands()
+        monitors.take().map { active in
+            active.monitor.cancel()
+            active.center?.setShortcutSuspended(false, by: self)
         }
         capture = nil
     }

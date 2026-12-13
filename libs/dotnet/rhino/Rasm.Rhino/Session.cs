@@ -119,7 +119,7 @@ public static class Session {
         Threading.RunSafe().Bind(threading => threading.Factory.Run(() => RunSafeAsync(effect, token)));
 
     public static Task<Fin<T>> RunSafeAsync<T>(IO<T> effect, CancellationToken token, IDisposable? owned = null) =>
-        IO.liftVAsync(async _ => {
+        IO.liftVAsync<Fin<T>>(async _ => {
             using (owned)
                 return token.IsCancellationRequested ? Errors.Cancelled : await effect.RunAsync(token).ConfigureAwait(false);
         }).RunSafeAsync().AsTask();
@@ -156,7 +156,7 @@ public static class Session {
                 return await body.RunAsync(environment).ConfigureAwait(false);
             }));
             Fin<T> answer = await RunSafeAsync(work, token, owned).ConfigureAwait(false);
-            if (!closing) answer.IfFail(error => bound.Logger.Value.IfSucc(logger => logger.Failed(error, member)));
+            Conversions.Present(!closing, answer).Iter(held => held.IfFail(error => bound.Logger.Value.IfSucc(logger => logger.Failed(error, member))));
             return answer;
         }).Task);
 

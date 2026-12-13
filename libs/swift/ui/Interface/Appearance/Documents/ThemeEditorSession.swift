@@ -22,7 +22,7 @@ public import SwiftUI
 
     public private(set) var draft: ThemeDocument
     public var preview: ThemeDocument.Resolved? { validation?[case: \.success] }
-    public var validationError: ThemeError? { validation?[case: \.failure] }
+    public var validationError: ThemeError? { observationFailure ?? validation?[case: \.failure] }
     public let undoManager = UndoManager()
 
     private(set) var parentThemes: [ThemeDocument] = []
@@ -30,6 +30,7 @@ public import SwiftUI
     private var source: Source
     private var saving: ThemeDocument?
     private var validation: Result<ThemeDocument.Resolved, ThemeError>?
+    private var observationFailure: ThemeError?
 
     public init(_ source: Source, in store: ThemeStore) {
         self.source = source
@@ -76,18 +77,19 @@ public import SwiftUI
 
     fileprivate func observePreview() async {
         switch await Result(catching: { () async throws(ThemeError) in try await store.updates() }) {
-        case .failure(let error) where !Task.isCancelled: validation = .failure(error)
+        case .failure(let error) where !Task.isCancelled: observationFailure = error
         case .failure: break
         case .success(let updates):
             await combineLatest(Observations { self.draft }, updates).forEach { document, update in
                 switch (Task.isCancelled, document == draft, update) {
-                case (false, true, .failure(let error)): validation = .failure(error)
+                case (false, _, .failure(let error)): observationFailure = error
                 case (false, true, .success(let catalog)):
                     let (resolution, parents) = await Self.resolve(document, in: catalog)
                     switch document {
                     case draft where !Task.isCancelled:
                         parentThemes = parents
                         validation = resolution
+                        observationFailure = nil
                     default: break
                     }
                 case (true, _, _), (false, false, _): break
@@ -134,27 +136,24 @@ private struct StoredThemeModifier: ViewModifier {
     let store: ThemeStore
     let onFailure: (@MainActor (ThemeError) -> Void)?
 
-    @State private var selection: (store: ObjectIdentifier, update: Result<ThemeStore.Catalog, ThemeError>)?
+    @State private var selection: (store: ObjectIdentifier, catalog: ThemeStore.Catalog?, failure: ThemeError?)?
 
     func body(content: Content) -> some View {
         let identity = ObjectIdentifier(store)
-        let resolution: Result<ThemeDocument.Resolved, ThemeError>? =
-            switch (selection, document) {
-            case (let snapshot?, let id?) where snapshot.store == identity:
-                snapshot.update.flatMap { catalog in catalog.resolutions[id] ?? .failure(.init(document: id, reason: .staleDocument(id))) }
-            case (let snapshot?, nil) where snapshot.store == identity: snapshot.update[case: \.failure].map(Result.failure)
-            default: nil
-            }
-        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: resolution?[case: \.failure], initial: true) { _, failure in
+        let snapshot = selection.flatMap { $0.store == identity ? $0 : nil }
+        let resolution = snapshot?.catalog.flatMap { catalog in document.map { id in catalog.resolutions[id] ?? .failure(.init(document: id, reason: .staleDocument(id))) } }
+        let failure = snapshot?.failure ?? resolution?[case: \.failure]
+        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: failure, initial: true) { _, failure in
             _ = failure.map { onFailure?($0) }
         }.task(id: identity) {
             switch await Result(catching: { () async throws(ThemeError) in try await store.updates() }) {
-            case .failure(let error) where !Task.isCancelled: selection = (identity, .failure(error))
+            case .failure(let error) where !Task.isCancelled: selection = (identity, snapshot?.catalog, error)
             case .failure: break
             case .success(let updates):
                 await updates.forEach { update in
                     switch (Task.isCancelled, update) {
-                    case (false, _): selection = (identity, update)
+                    case (false, .success(let catalog)): selection = (identity, catalog, nil)
+                    case (false, .failure(let error)): selection = (identity, selection?.catalog, error)
                     case (true, _): break
                     }
                 }

@@ -24,6 +24,8 @@ typedef enum rasm_metal_sampling_code {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto coordinate_remainder(const float point, const float period) -> float { return metal::abs(point) < period ? point : metal::fmod(point, period); }
+
 static inline auto folded(const rasm_metal_wrap_mode_code wrap, const float point, const float size, const float offset) -> float2 {
 #pragma METAL fp math_mode(safe)
     const bool mirror = wrap == rasm_metal_wrap_mode_code_mirror;
@@ -33,7 +35,7 @@ static inline auto folded(const rasm_metal_wrap_mode_code wrap, const float poin
         return float2(mirror ? metal::min(span, period - span) : metal::select(turn, turn + period, turn < 0.0F), 1.0F);
     };
     return wrap == rasm_metal_wrap_mode_code_periodic || mirror
-               ? cycled(metal::fmod(metal::fmod(point, period) + metal::fmod(offset, period), period))
+               ? cycled(coordinate_remainder(coordinate_remainder(point, period) + coordinate_remainder(offset, period), period))
                : float2(metal::clamp(point + offset, 0.5F, size - 0.5F),
                      wrap == rasm_metal_wrap_mode_code_black ? metal::saturate(point + offset + 0.5F) * metal::saturate(size + 0.5F - point - offset) : 1.0F);
 }
@@ -44,17 +46,17 @@ static inline auto bounded(const rasm_metal_wrap_mode_code wrap, const rasm_meta
 }
 
 static inline auto wrapped_index(const rasm_metal_wrap_mode_code wrap, const int index, const int extent) -> int {
+    const bool mirror = wrap == rasm_metal_wrap_mode_code_mirror;
     const auto cycled = [&] {
-        const bool mirror = wrap == rasm_metal_wrap_mode_code_mirror;
         const int period = mirror ? 2 * extent : extent;
         const int remainder = index % period;
         const int positive = metal::select(remainder, remainder + period, remainder < 0);
         return mirror ? metal::min(positive, period - 1 - positive) : positive;
     };
-    return uint(index) < uint(extent) ? index
-           : wrap == rasm_metal_wrap_mode_code_black ? -1
-           : wrap == rasm_metal_wrap_mode_code_clamp ? metal::clamp(index, 0, extent - 1)
-                                                    : cycled();
+    return uint(index) < uint(extent)                              ? index
+           : wrap == rasm_metal_wrap_mode_code_black               ? -1
+           : wrap == rasm_metal_wrap_mode_code_periodic || mirror ? cycled()
+                                                                    : metal::clamp(index, 0, extent - 1);
 }
 
 template <typename Texture>
@@ -94,7 +96,7 @@ static inline auto sampled(
     const float support = float(reach);
     const auto confined = [pad = support + 1.0F](const rasm_metal_wrap_mode_code wrap, const float at, const float extent) {
         const float period = wrap == rasm_metal_wrap_mode_code_mirror ? 2.0F * extent : extent;
-        return wrap == rasm_metal_wrap_mode_code_periodic || wrap == rasm_metal_wrap_mode_code_mirror ? (metal::abs(at) < period ? at : metal::fmod(at, period)) : metal::clamp(at, -pad, extent + pad);
+        return wrap == rasm_metal_wrap_mode_code_periodic || wrap == rasm_metal_wrap_mode_code_mirror ? coordinate_remainder(at, period) : metal::clamp(at, -pad, extent + pad);
     };
     const float2 at = float2(confined(across, point.x, float(size.x)), confined(down, point.y, float(size.y)));
     const float2 origin = metal::floor(at - 0.5F);

@@ -733,10 +733,23 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
             indirectBuffer: indirectBuffer.gpuAddress + UInt64(indirectOffset))
     }
 
+    /// Declare the resources used by the commands, including pipelines stored in the indirect buffer.
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, range: Range<Int>, usages: [PassResourceUsage]) throws(MetalPipelineError) {
         try buffer.validateExecution(range, label: encoder.label ?? "RenderPass")
         try prepareDraw([PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .object, .mesh]))] + usages)
         encoder.executeCommands(buffer: buffer, range: range)
+    }
+
+    /// Executes a GPU-produced range. The producer must keep that range within the command buffer.
+    public mutating func executeCommands(
+        buffer: any MTLIndirectCommandBuffer, rangeBuffer: any MTLBuffer, rangeOffset: Int = 0, usages: [PassResourceUsage]
+    ) throws(MetalPipelineError) {
+        let stages: MTLStages = [.vertex, .object, .mesh]
+        let range = try PassResourceUsage(
+            buffer: rangeBuffer, offset: rangeOffset, length: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.size, access: .read(stages: stages),
+            label: encoder.label ?? "RenderPass", alignment: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.alignment)
+        try prepareDraw([PassResourceUsage(resource: buffer, access: .read(stages: stages)), range] + usages)
+        encoder.executeCommands(buffer: buffer, indirectBuffer: rangeBuffer.gpuAddress + UInt64(rangeOffset))
     }
 
     private func indexBytes(_ indices: Range<Int>, in buffer: any MTLBuffer, type: MTLIndexType) throws(MetalPipelineError) -> Range<Int> {
@@ -881,11 +894,25 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         }
     }
 
+    /// Declare the resources used by the commands, including pipelines stored in the indirect buffer.
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, range: Range<Int>, usages: [PassResourceUsage]) throws(MetalPipelineError) {
         try buffer.validateExecution(range, label: encoder.label ?? "ComputePass")
         let access = try commands.prepareCommand(
             [PassResourceUsage(resource: buffer, access: .read(stages: .dispatch))] + usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
         encoder.executeCommands(buffer: buffer, range: range)
+        commands.record(access, source: .encoder)
+    }
+
+    /// Executes a GPU-produced range. The producer must keep that range within the command buffer.
+    public mutating func executeCommands(
+        buffer: any MTLIndirectCommandBuffer, rangeBuffer: any MTLBuffer, rangeOffset: Int = 0, usages: [PassResourceUsage]
+    ) throws(MetalPipelineError) {
+        let range = try PassResourceUsage(
+            buffer: rangeBuffer, offset: rangeOffset, length: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.size, access: .read(stages: .dispatch),
+            label: encoder.label ?? "ComputePass", alignment: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.alignment)
+        let access = try commands.prepareCommand(
+            [PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)), range] + usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
+        encoder.executeCommands(buffer: buffer, indirectBuffer: rangeBuffer.gpuAddress + UInt64(rangeOffset))
         commands.record(access, source: .encoder)
     }
 

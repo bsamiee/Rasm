@@ -23,7 +23,7 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
 
     public static let standard = Self(openDuration: defaultOpenDuration, closeDuration: defaultCloseDuration, closedScale: defaultClosedScale, curve: .easeOut)
 
-    public static let reduced = Self(openDuration: MotionScale.reducedDuration, closeDuration: MotionScale.reducedDuration, closedScale: 1, curve: .easeInOut)
+    public static let reduced = resolved(for: .reduced)
 
     public static let instant = Self(openDuration: 0, closeDuration: 0, closedScale: 1, curve: .linear)
 
@@ -34,10 +34,13 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
         self.curve = curve
     }
 
-    package static func resolved(for policy: MotionPolicy) -> Self {
+    package static func resolved(for policy: MotionPolicy, scale: MotionScale = .standard, configuration: Self? = nil) -> Self {
         switch policy {
-        case .system: .standard
-        case .reduced: .reduced
+        case .system: configuration ?? Self(openDuration: defaultOpenDuration, closeDuration: defaultCloseDuration, curve: scale.decelerateCurve)
+        case .reduced:
+            Self(
+                openDuration: min(configuration?.openDuration ?? scale.reducedDuration, scale.reducedDuration), closeDuration: min(configuration?.closeDuration ?? scale.reducedDuration, scale.reducedDuration),
+                closedScale: 1, curve: scale.decelerateCurve)
         case .disabled: .instant
         }
     }

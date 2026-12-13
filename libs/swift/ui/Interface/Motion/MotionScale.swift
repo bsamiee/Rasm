@@ -27,7 +27,7 @@ public struct MotionScale: Equatable, Hashable, Sendable {
     public var accelerateCurve: UnitCurve
     public var decelerateCurve: UnitCurve
     public var sharpCurve: UnitCurve
-    public var reducedDuration: TimeInterval
+    public var reducedDuration: TimeInterval { didSet { reducedDuration = reducedDuration.isFinite && reducedDuration > 0 ? reducedDuration : oldValue } }
 
     public init(
         micro: Spring = Spring(duration: 0.16, bounce: 0.0), snappy: Spring = .snappy(duration: 0.26), smooth: Spring = .smooth(duration: 0.36), gentle: Spring = .smooth(duration: 0.52),

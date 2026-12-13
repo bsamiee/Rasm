@@ -150,8 +150,13 @@ public struct SystemShortcut: Codable, Hashable, Sendable {
     package init?(event: NSEvent, heldModifiers: SidedModifierMask) { self.init(event: event, functionHeld: heldModifiers.contains(.function)) }
 
     public init?(event: CGEvent, functionHeld: Bool = false) {
-        switch ([CGEventType.keyDown, .keyUp].contains(event.type), CGKeyCode(exactly: event.getIntegerValueField(.keyboardEventKeycode))) {
-        case (true, let code?) where code != Key.unmappedCode: self.init(nativeKeyCode: code, modifierMask: ModifierMask(flags: event.flags), functionHeld: functionHeld)
+        let code: CGKeyCode? =
+            switch event.type {
+            case .keyDown, .keyUp: CGKeyCode(exactly: event.getIntegerValueField(.keyboardEventKeycode))
+            default: nil
+            }
+        switch code {
+        case let code? where code != Key.unmappedCode: self.init(nativeKeyCode: code, modifierMask: ModifierMask(flags: event.flags), functionHeld: functionHeld)
         default: return nil
         }
     }

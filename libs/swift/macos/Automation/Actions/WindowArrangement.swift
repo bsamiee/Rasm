@@ -72,7 +72,7 @@ extension ApplicationSession {
         _ request: WindowArrangement, at ref: Int, motion: ActionStep.WindowMotion, policy: ActionPolicy, clock: some Clock<Duration>
     ) async throws(AutomationError) -> ActionStep.StepOutcome {
         let workAreas = await Display.workAreas()
-        let id = ref < 0 ? AccessibilityElement.ID(rawValue: ~ref) : open[ref].flatMap { _ in handleStore.located[ref] }
+        let id = open[ref].flatMap { _ in handleStore.located[ref] }
         let element = try window(ref, held: id)
         let read = element.attributes([.role, .enabled, .position, .size])
         let (number, before, display): (CGWindowID, CGRect, DisplayFrame) =

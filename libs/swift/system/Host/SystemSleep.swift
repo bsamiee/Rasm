@@ -270,7 +270,7 @@ extension SystemSleep {
     }
 
     package static func assertions(of process: ProcessInstance) throws(HostError) -> [String: [String]] {
-        try process.read(exited: HostError(subject: process.rawValue, reason: .system(.noSuchProcess))) { () throws(HostError) in
+        try process.read(classifyingIdentityFailure: { .init(subject: process.rawValue, reason: .system($0)) }) { () throws(HostError) in
             let table = try unsafe readAssertions("IOPMCopyAssertionsByProcess", IOPMCopyAssertionsByProcess)
             return try parseAssertionsByProcess(table, pid: process.pid)
         }

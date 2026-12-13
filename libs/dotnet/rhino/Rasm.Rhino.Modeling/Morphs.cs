@@ -209,7 +209,7 @@ public static class Morphs {
                     IO.lift(plan.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, part))))))
                 from lowered in NativeAvailable && AreNative(parts)
                     ? NativeSequence(parts)
-                    : IO.pure(Right<MorphControl, SpaceMorph>(new PointSpaceMorph(point => parts.Fold(point, static (at, part) => PointSpaceMorph.MappedPoint(part, at)))))
+                    : IO.pure(Right<MorphControl, SpaceMorph>(new PointSpaceMorph((point, settings) => parts.Fold(point, (at, part) => PointSpaceMorph.MappedPoint(part, at, settings)))))
                 select lowered,
             point: static (_, of) => IO.pure(Right<MorphControl, SpaceMorph>(new PointSpaceMorph(of.Map))),
             lattice: static (_, of) => NativeAvailable ? NativeLattice(of) :

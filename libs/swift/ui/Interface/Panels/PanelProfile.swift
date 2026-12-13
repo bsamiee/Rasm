@@ -122,6 +122,7 @@ public struct PanelProfile: Equatable, Sendable {
     public var constrainToVisibleFrame = true
     public var prefersMouseMovedEvents = true
     public var chrome = PanelChromeConfiguration()
+    public var motionPolicy = MotionPolicy.system
     public var dismissal = PanelDismissalPolicy()
     public var notchPresentation: NotchPresentation = .expanded
 }

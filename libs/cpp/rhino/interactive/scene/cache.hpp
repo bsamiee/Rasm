@@ -124,6 +124,11 @@ struct Marks {
     ON_SHA1_Hash digest{};
 };
 
+struct Render_form {
+    std::shared_ptr<const ON_Brep> form;
+    ON_SHA1_Hash parameters;
+};
+
 struct Primitive_cache {
     std::unique_ptr<ON_Annotation, std::default_delete<ON_Object>> annotation{};
     std::shared_ptr<const ON_Brep> form{};
@@ -136,7 +141,7 @@ struct Primitive_cache {
     Marks marks{};
     std::optional<ON_Hatch> fill{};
     std::optional<CDisplayPipelineMaterial> material{};
-    bool meshed{};
+    std::optional<Render_form> rendered{};
     ON_SHA1_Hash digest{};
 };
 
@@ -431,7 +436,7 @@ auto curve_of(const Reader& reader, rasm_rhino_range places, int degree, rasm_rh
 
 auto build(const Reader& reader, std::uint32_t primitive) -> void;
 
-auto render_form(Primitive_cache& built [[clang::lifetimebound]]) -> std::optional<const ON_Brep&>;
+auto render_form(Primitive_cache& built [[clang::lifetimebound]], std::optional<const CRhinoDoc&> document) -> std::optional<const ON_Brep&>;
 
 auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 

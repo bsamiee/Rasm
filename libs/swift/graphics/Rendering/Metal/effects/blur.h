@@ -42,8 +42,6 @@ static inline auto blur_taps(const Sample sample, const Blur_domain domain) {
     };
 }
 
-static inline auto blur_average(const metal::float2x4 sum) -> float4 { return sum[0] / metal::max(sum[1].x, FLT_MIN); }
-
 static inline auto blur_mask_coverage(const float2 local, const float2 extent, const float4 shape, const bool inverted) -> float {
     const float feather = metal::max(shape.w * metal::min(extent.x, extent.y), 1.0F);
     const float distance = sdf_continuous_squircle(local, metal::max(shape.xy, 0.05F) * extent, shape.z) / feather;
@@ -77,34 +75,6 @@ template <typename Tap>
         return blur_average(sum);
     };
     return gathered(gathered, 1.0F, tap(footprint.position, footprint.center_weight));
-}
-
-template <typename Tap, typename Weight>
-[[gnu::always_inline]] static inline auto blur_karis(const Tap tap, const float2 position, const float2 spacing, const Weight response) -> float4 {
-    const auto at = [&](const float x, const float y) { return tap(position + float2(x, y) * spacing, 0.25F); };
-    const auto a = at(-2.0F, -2.0F);
-    const auto b = at(0.0F, -2.0F);
-    const auto c = at(2.0F, -2.0F);
-    const auto f = at(-2.0F, 0.0F);
-    const auto g = at(0.0F, 0.0F);
-    const auto h = at(2.0F, 0.0F);
-    const auto k = at(-2.0F, 2.0F);
-    const auto l = at(0.0F, 2.0F);
-    const auto m = at(2.0F, 2.0F);
-    const auto group = [&](const metal::float2x4 sum, const float weight) { return sum * (weight * response(blur_average(sum))); };
-    return blur_average(group(at(-1.0F, -1.0F) + at(1.0F, -1.0F) + at(-1.0F, 1.0F) + at(1.0F, 1.0F), 0.5F) + group(a + b + f + g, 0.125F) + group(b + c + g + h, 0.125F) + group(f + g + k + l, 0.125F)
-                        + group(g + h + l + m, 0.125F));
-}
-
-template <bool Upsample, typename Tap>
-[[gnu::always_inline]] static inline auto blur_kawase(const Tap tap, const float2 position, const float2 spacing) -> float4 {
-    const auto ring = [&](const auto... corners) {
-        return (...
-                + (tap(position + float2(corners) * spacing, Upsample ? 2.0F : 1.0F)
-                    + (Upsample ? tap(position + float2(corners.x - corners.y, corners.x + corners.y) * spacing, 1.0F) : metal::float2x4(0.0F))));
-    };
-    const auto neighbors = ring(int2(-1, -1), int2(1, -1), int2(1, 1), int2(-1, 1));
-    return blur_average(Upsample ? neighbors : neighbors + tap(position, 4.0F));
 }
 
 template <typename Tap>

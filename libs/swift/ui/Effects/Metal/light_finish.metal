@@ -12,20 +12,22 @@
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Surface_finish_kind : uint { foil, glitter, coat, sweep, glare };
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQRT1_2_F, M_SQRT1_2_F));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[stitchable]] half4 iridescent_foil(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
+static inline auto foil_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 arg_primary) -> half4 {
 #pragma METAL fp math_mode(fast)
-    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const auto foiled = [&]() -> half4 {
         const auto [tilt_x, tilt_y, intensity] = uniforms.params0.xyw;
         const float scale = uniforms.params0.z;
-        const float2 uv = swiftui_normalized_uv(position, bounds);
         const float2 local = uv - 0.5F;
         const auto cracked = [](const Noise_sample first, const Noise_sample second) { return first.site.x * 0.5F + (second.value - first.value); };
         const auto spiral = [&] {
@@ -43,25 +45,26 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
             const float core = metal::max(1.0F - 3.0F * metal::fast::length(metal::fract(star_field) - 0.5F), 0.0F);
             return 0.22F * gradient_noise(uv * 4.0F * scale, uniforms.seed) + 0.55F * star * core;
         };
-        const float relief = uniforms.mode == 1U   ? 0.25F * metal::fast::sin(uv.x * 24.0F * scale) * metal::fast::cos(uv.y * 24.0F * scale)
+        const float depth = uniforms.params1.y;
+        const float relief = depth == 0.0F       ? 0.0F
+                             : uniforms.mode == 1U ? 0.25F * metal::fast::sin(uv.x * 24.0F * scale) * metal::fast::cos(uv.y * 24.0F * scale)
                              : uniforms.mode == 2U ? 0.35F * gradient_noise(uv * 6.0F * scale, uniforms.seed)
                              : uniforms.mode == 3U ? cell_ranked(2, float4(uv * 5.0F * scale, 0.0F, 0.0F), 2.0F, 1.0F, uniforms.seed, cracked)
                              : uniforms.mode == 4U ? galaxy()
                              : uniforms.mode == 5U ? spiral()
                              : uniforms.mode == 6U ? flare()
                                                    : 0.0F;
-        const float phase = metal::dot(local, float2(tilt_x, tilt_y)) * scale + uniforms.time * 0.15F + relief;
+        const float phase = metal::dot(local, float2(tilt_x, tilt_y)) * scale + uniforms.time + relief * depth;
         const half3 foil = foil_interference(half(phase), half(uniforms.params1.x)) * half3(primary.rgb) * half(intensity * primary.a);
         return screen_surface(current_color, foil);
     };
-    return current_color.a < 1e-4H ? current_color : foiled();
+    return current_color.a < 1e-4H || uniforms.params0.w <= 0.0F ? current_color : foiled();
 }
 
-[[stitchable]] half4 micro_glitter(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
+static inline auto glitter_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 arg_primary) -> half4 {
 #pragma METAL fp math_mode(fast)
-    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
-    const float2 scaled = swiftui_normalized_uv(position, bounds) * uniforms.params0.x;
+    const float2 scaled = uv * uniforms.params0.x;
     const float3 draw = unit_draws(pcg(uint3(as_type<uint2>(int2(metal::floor(scaled))), uniforms.seed + 17U)));
     const float align = metal::saturate(1.0F - metal::fast::distance((draw.yz - 0.5F) * 2.0F, uniforms.params0.zw));
     const float sparkle = align * align * align * align * (1.0F - metal::smoothstep(0.08F, 0.45F, metal::fast::length(metal::fract(scaled) - 0.5F)));
@@ -69,32 +72,113 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
     return screen_surface(current_color, half3(primary.rgb) * (glint * half(primary.a)));
 }
 
-[[stitchable]] half4 metallic_coat(
-    const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary, const half4 arg_secondary) {
+static inline auto coat_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 arg_primary, const half4 arg_secondary) -> half4 {
 #pragma METAL fp math_mode(fast)
-    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
     const float4 secondary = unpremultiply(float4(arg_secondary));
     const auto coated = [&]() -> half4 {
         const auto [roughness, metalness, brush] = uniforms.params0.xyz;
-        const float2 uv = swiftui_normalized_uv(position, bounds);
         const float grain = brush > 0.0F ? gradient_noise(2, float4(uv * float2(180.0F, 12.0F), 0.0F, 0.0F), uniforms.seed) * brush : 0.0F;
         const float cos_theta = metal::saturate(1.0F - metal::fast::length(uv - uniforms.params1.xy + float2(grain * 0.125F, 0.0F)));
         const half shine = half(fresnel_schlick(cos_theta, 0.85F) + metal::fast::powr(cos_theta, metal::mix(64.0F, 4.0F, roughness)));
-        const half3 tint = metal::mix(half3(1.0H), half3(primary.rgb), half(metalness));
-        const half4 tinted = half4(metal::clamp(current_color.rgb * tint, 0.0H, current_color.a), current_color.a);
-        return screen_surface(tinted, half3(secondary.rgb) * (shine * 0.45H));
+        const half3 tint = metal::mix(half3(1.0H), half3(primary.rgb), half(metalness * primary.a));
+        const half4 tinted = half4(current_color.rgb * tint, current_color.a);
+        return screen_surface(tinted, half3(secondary.rgb) * (shine * half(0.45F * secondary.a)));
     };
     return current_color.a < 1e-4H ? current_color : coated();
 }
 
-[[stitchable]] half4 specular_sweep(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {
+static inline auto sweep_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 arg_primary) -> half4 {
 #pragma METAL fp math_mode(fast)
-    const shader_effect_uniforms uniforms = load_uniforms<shader_effect_uniforms>(ptr, size);
     const float4 primary = unpremultiply(float4(arg_primary));
-    const half band = half(specular_sweep_band(swiftui_normalized_uv(position, bounds), uniforms.params0.xy, uniforms.params0.z, uniforms.params0.w));
+    const half band = half(specular_sweep_band(uv, uniforms.params0.xy, uniforms.params0.z, uniforms.params0.w));
     const half3 light = half3(primary.rgb) * (band * half(uniforms.params1.x * primary.a));
     return screen_surface(current_color, light);
+}
+
+static inline auto glare_finish(const float2 delta, const half4 current_color, const shader_effect_uniforms uniforms, const half4 arg_primary) -> half4 {
+    const auto [radius, intensity] = uniforms.params0.zw;
+    const float2 distance = delta / metal::max(radius, FLT_MIN);
+    const float gain = radius > 0.0F ? intensity * (1.0F - metal::smoothstep(0.0F, 1.0F, metal::length_squared(distance))) : 0.0F;
+    return screen_surface(current_color, arg_primary.rgb * half(gain));
+}
+
+static inline auto coated_color(const Surface_finish_kind kind,
+    const float2 uv,
+    const float2 extent,
+    const half4 current_color,
+    const shader_effect_uniforms uniforms,
+    const half4 primary,
+    const half4 secondary) -> half4 {
+    switch (kind) {
+    case Surface_finish_kind::foil: return foil_finish(uv, current_color, uniforms, primary);
+    case Surface_finish_kind::glitter: return glitter_finish(uv, current_color, uniforms, primary);
+    case Surface_finish_kind::coat: return coat_finish(uv, current_color, uniforms, primary, secondary);
+    case Surface_finish_kind::sweep: return sweep_finish(uv, current_color, uniforms, primary);
+    case Surface_finish_kind::glare: return glare_finish((uv - uniforms.params0.xy) * extent, current_color, uniforms, primary);
+    }
+    return current_color;
+}
+
+static inline auto masked_finish(const float2 uv,
+    const float2 extent,
+    const half4 current_color,
+    const device void* const ptr,
+    const int size,
+    const half4 primary,
+    const half4 secondary,
+    const float kind,
+    const float coverage) -> half4 {
+    const auto mixed = [&]() {
+        const auto result = coated_color(Surface_finish_kind(uint(kind)), uv, extent, current_color, load_uniforms<shader_effect_uniforms>(ptr, size), primary, secondary);
+        return coverage >= 1.0F ? result : half4(half3(metal::mix(float3(current_color.rgb), float3(result.rgb), coverage)), current_color.a);
+    };
+    return coverage > 0.0F ? mixed() : current_color;
+}
+
+[[stitchable]] half4 surface_finish(const float2 position,
+    const half4 current_color,
+    const float4 bounds,
+    const device void* const ptr,
+    const int size,
+    const half4 primary,
+    const half4 secondary,
+    const float kind,
+    const float4 shape,
+    const float4 control) {
+    return masked_finish(swiftui_normalized_uv(position, bounds), bounds.zw, current_color, ptr, size, primary, secondary, kind, analytic_coverage(position, bounds, shape, control));
+}
+
+[[stitchable]] half4 image_surface_finish(const float2 position,
+    const half4 current_color,
+    const float4 bounds,
+    const device void* const ptr,
+    const int size,
+    const half4 primary,
+    const half4 secondary,
+    const float kind,
+    const float4,
+    const float4 control,
+    const metal::texture2d<half> image) {
+    const float2 uv = swiftui_normalized_uv(position, bounds);
+    return masked_finish(uv, bounds.zw, current_color, ptr, size, primary, secondary, kind, texture_coverage(uv, bounds.zw, control, image));
+}
+
+[[stitchable]] half4 iridescent_foil(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 primary) {
+    return foil_finish(swiftui_normalized_uv(position, bounds), current_color, load_uniforms<shader_effect_uniforms>(ptr, size), primary);
+}
+
+[[stitchable]] half4 micro_glitter(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 primary) {
+    return glitter_finish(swiftui_normalized_uv(position, bounds), current_color, load_uniforms<shader_effect_uniforms>(ptr, size), primary);
+}
+
+[[stitchable]] half4 metallic_coat(
+    const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 primary, const half4 secondary) {
+    return coat_finish(swiftui_normalized_uv(position, bounds), current_color, load_uniforms<shader_effect_uniforms>(ptr, size), primary, secondary);
+}
+
+[[stitchable]] half4 specular_sweep(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 primary) {
+    return sweep_finish(swiftui_normalized_uv(position, bounds), current_color, load_uniforms<shader_effect_uniforms>(ptr, size), primary);
 }
 
 [[stitchable]] half4 physical_bloom(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_primary) {

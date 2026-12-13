@@ -9,6 +9,7 @@ public import Encoding
 public import Foundation
 internal import Processes
 internal import Search
+internal import Synchronization
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -33,6 +34,14 @@ extension SessionRegistry {
         let clock = ContinuousClock()
         let expires = deadline.map { duration in clock.now.advanced(by: duration) }
         let expired = deadline.map { duration in AutomationError(subject: "launch of \(installation.name)", reason: .pastReplyDeadline(duration)) }
+        let lane = Mutex<AsyncStream<LaunchEvent>.Continuation?>(output)
+        let emit = { @Sendable (event: LaunchEvent) in lane.withLock { active in _ = active?.yield(event) } }
+        let finish = { @Sendable (replies: [LaunchEvent]) in
+            _ = lane.withLock { active in active.take() }.map { active in
+                replies.forEach { reply in _ = active.yield(reply) }
+                active.finish()
+            }
+        }
         let work = { @Sendable () async -> [LaunchEvent] in
             let launched = await Result { () async throws(AutomationError) -> ApplicationSession? in
                 try AutomationError.catching(subject: installation.name, Task.checkCancellation)
@@ -60,8 +69,14 @@ extension SessionRegistry {
                         }
                     }
                     let created = !before.contains(instance.process)
+                    switch Task.isCancelled {
+                    case true:
+                        _ = (created && instance.isHidden ? instance : nil)?.application.unhide()
+                        throw .init(subject: installation.name, reason: .cancelled)
+                    case false: break
+                    }
                     let replacedOnDisk: Bool = !created && Result { () throws(TrustError) in try CodeSignature.runsInstalledCode(instance.process) } == .success(false)
-                    output.yield(.launched(instance: ApplicationIdentity(instance.process), identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
+                    emit(.launched(instance: ApplicationIdentity(instance.process), identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
                     let attached = await Result { () async throws(AutomationError) in try await self.session(for: instance) }
                     let session: ApplicationSession
                     switch attached {
@@ -85,7 +100,7 @@ extension SessionRegistry {
                     }
                     let settled: InstanceState? = await merge(states, finished).reductions(into: unsettled) {
                         (step: inout (state: InstanceState?, done: Bool), element: (state: InstanceState?, done: Bool)) in
-                        _ = element.state.flatMap { (state: InstanceState) -> InstanceState? in state == step.state ? nil : state }.map { state in output.yield(.state(state: state)) }
+                        _ = element.state.flatMap { (state: InstanceState) -> InstanceState? in state == step.state ? nil : state }.map { state in emit(.state(state: state)) }
                         step = (element.state ?? step.state, element.done)
                     }.first(where: \.done)?.state
                     let requested: Bool? = await created ? session.reveal() : nil
@@ -93,12 +108,12 @@ extension SessionRegistry {
                     let refusal: AutomationError.Reason? = await [unhiding].async.compacted().first { _ in await !instance.wait(for: \.isHidden, equals: false) }
                     switch (Task.isCancelled, refusal) {
                     case (true, _): throw .init(subject: installation.name, reason: .cancelled)
-                    case (false, let reason?): output.yield(.failed(failure: AutomationError(subject: "Unhiding \(installation.name)", reason: reason)))
+                    case (false, let reason?): emit(.failed(failure: AutomationError(subject: "Unhiding \(installation.name)", reason: reason)))
                     case (false, nil): break
                     }
                     return settled?.running.flatMap { (activity: InstanceState.Activity) -> ApplicationSession? in activity.prompting ? nil : session }
                 }
-                _ = hold.released.map { released in output.yield(.failed(failure: released)) }
+                _ = hold.released.map { released in emit(.failed(failure: released)) }
                 return try hold.value.get()
             }
             return switch (launched, opening) {
@@ -130,14 +145,19 @@ extension SessionRegistry {
             }
         }
         let launching = Task {
-            defer { output.finish() }
-            let replies: [LaunchEvent] =
-                switch (expires, expired) {
-                case let (end?, failure?) where clock.now >= end: [.failed(failure: failure)]
-                case let (end?, failure?): await Task.withDeadline(end, clock: clock, work) ?? [.failed(failure: failure)]
-                case (_, _): await work()
+            switch (expires, expired) {
+            case let (end?, failure?) where clock.now >= end: finish([.failed(failure: failure)])
+            case let (end?, failure?):
+                let watchdog = Task {
+                    do {
+                        try await clock.sleep(until: end)
+                        finish([.failed(failure: failure)])
+                    } catch {}
                 }
-            replies.forEach { reply in _ = output.yield(reply) }
+                defer { watchdog.cancel() }
+                finish(await work())
+            case (_, _): finish(await work())
+            }
         }
         output.onTermination = { _ in launching.cancel() }
         return events

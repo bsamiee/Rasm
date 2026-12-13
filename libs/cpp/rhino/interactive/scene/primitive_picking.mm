@@ -174,7 +174,7 @@ auto pick_form(const CRhinoPickContext& context, Primitive_cache& built, const R
         const Look look = look_of(reader, reader.evaluation().at);
         const ON_Xform& model = context.m_bModelXformIsIdentity ? ON_Xform::IdentityTransformation : context.m_model_xform;
         const auto faces = [&] {
-            return render_form(built).and_then([&](const ON_Brep& form) {
+            return render_form(built, document_of(reader.evaluation())).and_then([&](const ON_Brep& form) {
                 return pick_sequence(form.m_F, context, [&](const ON_BrepFace& face) {
                     return borrowed(face.Mesh(ON::render_mesh)).and_then([&](const ON_Mesh& mesh) { return mesh_hit(context, mesh, Mesh_pick::shaded); });
                 });

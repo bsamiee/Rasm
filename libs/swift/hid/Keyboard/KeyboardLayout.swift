@@ -51,6 +51,7 @@ public struct KeyboardLayout: Sendable {
     private let modifierTables: [UInt8]
     private let defaultModifierTable: UInt16
     private let commandPositions: [CGKeyCode: CGKeyCode]
+    private let legends: (standard: [CGKeyCode: String], command: [CGKeyCode: String])
     private let standard: ReverseIndex
     private let command: ReverseIndex
 
@@ -155,18 +156,21 @@ public struct KeyboardLayout: Sendable {
         let keys = 0..<keyCount
         let index = unsafe Self.withLayout(data) { layout in
             let command = Modifier.command.layoutState
-            let unmodified = Dictionary(
-                uniqueKeysWithValues: keys.compactMap { code in
-                    (try? unsafe Self.read(layout, key: code, modifiers: 0, keyboardType: keyboardType, capacity: capacity, action: .legend).get()).flatMap { result in
-                        result.text.isEmpty ? nil : (code, result.text)
-                    }
-                })
-            let ordinary = Dictionary(grouping: keys.filter { code in unmodified[code] != nil }) { code in unmodified[code, default: ""] }
+            let legends: [[CGKeyCode: String]] = [UInt32.zero, command].map { modifiers in
+                Dictionary(
+                    uniqueKeysWithValues: keys.compactMap { code in
+                        (try? unsafe Self.read(layout, key: code, modifiers: modifiers, keyboardType: keyboardType, capacity: capacity, action: .legend).get()).flatMap { result in
+                            result.text.isEmpty ? nil : (code, result.text)
+                        }
+                    })
+            }
+            let (unmodified, commanded) = (legends[0], legends[1])
+            let ordinary = Dictionary(grouping: unmodified, by: \.value)
             let positions = Dictionary(
                 uniqueKeysWithValues: keys.compactMap { code in
-                    let result = try? unsafe Self.read(layout, key: code, modifiers: command, keyboardType: keyboardType, capacity: capacity, action: .legend).get()
-                    return switch (result, result.flatMap { hit in ordinary[hit.text] }) {
-                    case (let hit?, let candidates?) where hit.text != unmodified[code] && candidates.count == 1: candidates.first.map { (code, $0) }
+                    let result = commanded[code]
+                    return switch (result, result.flatMap { ordinary[$0] }) {
+                    case (let hit?, let candidates?) where hit != unmodified[code] && candidates.count == 1: candidates.first.map { (code, $0.key) }
                     default: nil
                     }
                 })
@@ -214,10 +218,10 @@ public struct KeyboardLayout: Sendable {
                 let composed = Dictionary(entries(states.dropFirst().lazy.flatMap(\.candidates)).filter { direct[$0.0] == nil }, uniquingKeysWith: { first, _ in first })
                 return ReverseIndex(direct: direct, composed: composed)
             }
-            return (positions, index[0], index[1])
+            return (positions: positions, legends: (unmodified, commanded), standard: index[0], command: index[1])
         }
-        (map, self.keyCount, outputCapacity, modifierTables, defaultModifierTable, commandPositions) = (dataKey, keyCount, capacity, tables, defaultTable, index.0)
-        (standard, command) = (index.1, index.2)
+        (map, self.keyCount, outputCapacity, modifierTables, defaultModifierTable, commandPositions) = (dataKey, keyCount, capacity, tables, defaultTable, index.positions)
+        (legends, standard, command) = (index.legends, index.standard, index.command)
     }
 
     public func strokes(typing character: Character, holding modifiers: Set<Modifier> = []) -> [Stroke]? {
@@ -239,13 +243,18 @@ public struct KeyboardLayout: Sendable {
     }
 
     public func legend(for keyCode: CGKeyCode, modifiers: ModifierMask = []) -> String? {
-        let (key, state) = Self.translationInput(for: keyCode, modifiers: modifiers.layoutState, using: commandPositions, tables: modifierTables, fallback: defaultModifierTable)
-        return key < keyCount
-            ? unsafe Self.withLayout(map.data) { layout in
-                (try? unsafe Self.read(layout, key: key, modifiers: state, keyboardType: keyboardType, capacity: outputCapacity, action: .legend).get()).flatMap { result in
-                    result.text.isEmpty ? nil : result.text
-                }
-            } : nil
+        switch modifiers.layoutState {
+        case 0: return legends.standard[keyCode]
+        case Modifier.command.layoutState: return legends.command[keyCode]
+        case let modifiers:
+            let (key, state) = Self.translationInput(for: keyCode, modifiers: modifiers, using: commandPositions, tables: modifierTables, fallback: defaultModifierTable)
+            return key < keyCount
+                ? unsafe Self.withLayout(map.data) { layout in
+                    (try? unsafe Self.read(layout, key: key, modifiers: state, keyboardType: keyboardType, capacity: outputCapacity, action: .legend).get()).flatMap { result in
+                        result.text.isEmpty ? nil : result.text
+                    }
+                } : nil
+        }
     }
 
     public func translate(_ keyCode: CGKeyCode, modifiers: ModifierMask = [], after deadKey: DeadKey? = nil) throws(KeyboardError) -> Translation? {

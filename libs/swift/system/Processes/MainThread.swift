@@ -23,7 +23,7 @@ public struct MainThread: Sendable {
 
 extension MainThread {
     public init(of instance: ProcessInstance) throws(Errno) {
-        let (process, id, thread) = try instance.read(exited: Errno.noSuchProcess) { () throws(Errno) -> (proc_bsdinfo, UInt64, proc_threadinfo) in
+        let (process, id, thread) = try instance.read { () throws(Errno) -> (proc_bsdinfo, UInt64, proc_threadinfo) in
             let process = try information(of: instance.pid, PROC_PIDTBSDINFO, as: proc_bsdinfo.self)
             let id = try information(of: instance.pid, PROC_PIDLISTTHREADS, as: UInt64.self)
             let thread = try information(of: instance.pid, PROC_PIDTHREADINFO, as: proc_threadinfo.self, argument: id)

@@ -278,8 +278,11 @@ private:
                 })
                 .value_or(std::expected<void, Refusal>{std::unexpect, Refusal::invalid});
         };
-        const auto saved = [&] { return projected(host, cell.projection, viewport::Depth_buffer::clear_and_restore, [&] { return paint(host, port); }); };
-        const auto result = pooled_catch(outcome_of, [&] { return host.CanSaveDepthBuffer() ? saved() : draw_offscreen_cell(host, cell.projection, port, paint); });
+        const auto result = pooled_catch(outcome_of, [&] {
+            return projected(host, cell.projection, viewport::Depth_buffer::clear_and_restore, [&] { return paint(host, port); }).or_else([&](Refusal reason) -> std::expected<void, Refusal> {
+                return reason == Refusal::unsupported ? draw_offscreen_cell(host, cell.projection, port, paint) : std::unexpected{reason};
+            });
+        });
         return result.or_else([&](Refusal reason) -> std::expected<void, Refusal> {
             std::erase_if(evaluation_.get().candidates, belongs);
             return std::unexpected{reason};

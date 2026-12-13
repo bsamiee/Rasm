@@ -88,13 +88,17 @@ extension ProcessInstance {
     }
 
     package func read<Value, Failure: Error>(exited: Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
-        switch exitPresence {
-        case .some: throw exited
-        case nil:
-            let outcome = Result(catching: body)
-            return try (hasExited ? .failure(exited) : outcome).get()
-        }
+        try read(classifyingIdentityFailure: { _ in exited }, body)
     }
+
+    package func read<Value, Failure: Error>(classifyingIdentityFailure classify: (Errno) -> Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
+        do throws(Errno) { try requireLive() } catch { throw classify(error) }
+        let outcome = Result(catching: body)
+        do throws(Errno) { try requireLive() } catch { throw classify(error) }
+        return try outcome.get()
+    }
+
+    func read<Value>(_ body: () throws(Errno) -> Value) throws(Errno) -> Value { try read(classifyingIdentityFailure: { $0 }, body) }
 
     public static func current() throws(ProcessError) -> Self {
         let pid: pid_t = getpid()
@@ -162,7 +166,7 @@ extension ProcessInstance {
     }
 
     public func executable() throws(Errno) -> FilePath {
-        try read(exited: .noSuchProcess) { () throws(Errno) -> FilePath in try unsafe Self.executable { path, capacity in unsafe proc_pidpath(pid, path, capacity) } }
+        try read { () throws(Errno) -> FilePath in try unsafe Self.executable { path, capacity in unsafe proc_pidpath(pid, path, capacity) } }
     }
 
     public static func executable(of token: audit_token_t) throws(Errno) -> FilePath {
@@ -190,7 +194,7 @@ extension ProcessInstance {
 
     // --- [EXECUTION]
 
-    public func invocation() throws(Errno) -> Invocation { try read(exited: .noSuchProcess) { () throws(Errno) in try Self.parseInvocation(from: Self.argumentArea(of: pid)) } }
+    public func invocation() throws(Errno) -> Invocation { try read { () throws(Errno) in try Self.parseInvocation(from: Self.argumentArea(of: pid)) } }
 
     private static func argumentArea(of pid: pid_t) throws(Errno) -> [UInt8] {
         var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
@@ -241,7 +245,7 @@ extension ProcessInstance {
     }
 
     public func workingDirectory() throws(Errno) -> FilePath {
-        let directory = try read(exited: .noSuchProcess) { () throws(Errno) -> proc_vnodepathinfo in try information(of: pid, PROC_PIDVNODEPATHINFO) }.pvi_cdir.vip_path
+        let directory = try read { () throws(Errno) -> proc_vnodepathinfo in try information(of: pid, PROC_PIDVNODEPATHINFO) }.pvi_cdir.vip_path
         return try withUnsafeBytes(of: directory) { (bytes: UnsafeRawBufferPointer) throws(Errno) -> FilePath in
             let path = unsafe bytes.bindMemory(to: CChar.self)
             return switch (unsafe path.firstIndex(of: 0), path.baseAddress) {
@@ -253,20 +257,20 @@ extension ProcessInstance {
     }
 
     public func architecture() throws(Errno) -> String? {
-        let architecture = try read(exited: .noSuchProcess) { () throws(Errno) -> proc_archinfo in try information(of: pid, PROC_PIDARCHINFO) }
+        let architecture = try read { () throws(Errno) -> proc_archinfo in try information(of: pid, PROC_PIDARCHINFO) }
         return unsafe macho_arch_name_for_cpu_type(architecture.p_cputype, architecture.p_cpusubtype).map { (name: UnsafePointer<CChar>) -> String in unsafe String(cString: name) }
     }
 
     // --- [RELATIONS]
 
     public func children() throws(Errno) -> [Self] {
-        try read(exited: .noSuchProcess) { () throws(Errno) -> [Self] in
+        try read { () throws(Errno) -> [Self] in
             try unsafe Self.instances(PROC_PPID_ONLY, of: UInt32(bitPattern: pid)) { (row: kinfo_proc) -> Bool in unsafe row.kp_eproc.e_ppid == pid }
         }
     }
 
     public func processGroup() throws(Errno) -> [Self] {
-        try read(exited: .noSuchProcess) { () throws(Errno) -> [Self] in
+        try read { () throws(Errno) -> [Self] in
             let group = try information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_pgid
             return try unsafe Self.instances(PROC_PGRP_ONLY, of: group) { (row: kinfo_proc) -> Bool in unsafe row.kp_eproc.e_pgid == pid_t(bitPattern: group) }
         }
@@ -275,7 +279,7 @@ extension ProcessInstance {
     // --- [POLICY]
 
     public func background() throws(Errno) -> BackgroundRequest {
-        let flags: UInt32 = try read(exited: .noSuchProcess) { () throws(Errno) -> UInt32 in try information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_flags }
+        let flags: UInt32 = try read { () throws(Errno) -> UInt32 in try information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_flags }
         return BackgroundRequest(byProcess: flags & UInt32(PROC_FLAG_DARWINBG) != 0, byOthers: flags & UInt32(PROC_FLAG_EXT_DARWINBG) != 0)
     }
 
@@ -293,7 +297,7 @@ extension ProcessInstance {
     }
 
     public func securityConfiguration() throws(Errno) -> os_security_config_t {
-        try read(exited: .noSuchProcess) { () throws(Errno) -> os_security_config_t in
+        try read { () throws(Errno) -> os_security_config_t in
             switch pid {
             case getpid(): return os_security_config_get()
             default:
@@ -370,7 +374,7 @@ extension ProcessInstance {
     }
 
     public func listeningPorts() throws(Errno) -> [in_port_t] {
-        try read(exited: .noSuchProcess) { () throws(Errno) -> [in_port_t] in
+        try read { () throws(Errno) -> [in_port_t] in
             let descriptors = try fileDescriptors(of: pid)
             let sockets: [socket_fdinfo] = descriptors.compactMap { descriptor in
                 switch descriptor.proc_fdtype {

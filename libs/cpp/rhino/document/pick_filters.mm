@@ -90,10 +90,14 @@ public:
 
 private:
     auto passes(const CRhinoPickContext& context, const CRhinoObject& object) const -> bool {
+        const auto matches_attributes = [&] {
+            const auto* const geometry = object.Geometry();
+            return geometry != nullptr && getter_.PassesGeometryAttributeFilter(&object, geometry, ON_COMPONENT_INDEX::UnsetComponentIndex);
+        };
         return (rule_.types == 0U || (rule_.types & std::to_underlying(object.ObjectType())) != 0U)
                && (rule_.ids.empty() || std::ranges::binary_search(rule_.ids, object.ModelObjectId(), [](const ON_UUID& left, const ON_UUID& right) static { return ON_UuidCompare(left, right) < 0; }))
                && (rule_.styles.empty() || std::ranges::contains(rule_.styles, std::to_underlying(context.m_pick_style)))
-               && (rule_.attributes == 0U || getter_.PassesGeometryAttributeFilter(&object, object.Geometry(), ON_COMPONENT_INDEX::UnsetComponentIndex));
+               && (rule_.attributes == 0U || matches_attributes());
     }
 
     auto accepts(const CRhinoPickContext& context, const CRhinoObject& object, bool ignore_selection, bool ignore_locking, bool ignore_visibility) const -> bool {
@@ -177,7 +181,7 @@ auto dispatcher() -> Pick_dispatcher& {
 }
 
 auto destroy_filter(Defined_pick_filter* filter) noexcept -> void {
-    constexpr auto destroy = [](void* address) static noexcept {
+    constexpr auto destroy = [](void* _Nullable address) static noexcept {
         const std::unique_ptr<Defined_pick_filter> owned{static_cast<Defined_pick_filter*>(address)};
     };
     pthread_main_np() != 0 ? destroy(filter) : dispatch_async_f(dispatch_get_main_queue(), filter, destroy);

@@ -15,7 +15,7 @@ public struct ThemeEditor<Preview: View>: View {
     @State private var role: Palette.Role = .accent
     @State private var fontRole: Typography.Role = .body
     @State private var saveRequest: UUID?
-    @State private var saveError: ThemeError?
+    @State private var saveError: (draft: ThemeDocument, error: ThemeError)?
 
     private let session: ThemeEditorSession
     private let preview: Preview
@@ -29,26 +29,34 @@ public struct ThemeEditor<Preview: View>: View {
 
     public var body: some View {
         let (scheme, contrast) = appearance
-        HSplitView {
+        let error = session.validationError ?? saveError.flatMap { $0.draft == session.draft ? $0.error : nil }
+        return HSplitView {
             editor
             preview.themeDocument(session).environment(\.colorScheme, scheme).environment(\._colorSchemeContrast, contrast)
         }.safeAreaInset(edge: .bottom) {
             HStack {
-                (saveError ?? session.validationError).map { error in Text(error.localizedDescription).foregroundStyle(.secondary) }
+                error.map { error in Text(error.localizedDescription).foregroundStyle(.secondary) }
                 Spacer()
                 Button("Undo", systemImage: "arrow.uturn.backward", action: session.undoManager.undo).disabled(!session.undoManager.canUndo)
                 Button("Redo", systemImage: "arrow.uturn.forward", action: session.undoManager.redo).disabled(!session.undoManager.canRedo)
                 Button("Revert Changes", action: session.discardChanges).disabled(!session.hasChanges || session.isSaving)
                 Button("Save") { saveRequest = UUID() }.keyboardShortcut(.defaultAction).disabled(session.isSaving || saveRequest != nil)
             }.padding().background(.bar)
+        }.onChange(of: session.validationError) { previous, next in
+            switch (previous, next) {
+            case (let error?, nil) where saveError?.error == error: saveError = nil
+            default: break
+            }
         }.task(id: saveRequest) {
             switch saveRequest {
             case nil: break
             case .some:
+                let submitted = session.draft
+                saveError = nil
                 defer { saveRequest = nil }
                 switch await Result(catching: { () async throws(ThemeError) in try await session.save() }) {
-                case .success: saveError = nil
-                case .failure(let error): saveError = error
+                case .success: break
+                case .failure(let error): saveError = (submitted, error)
                 }
             }
         }

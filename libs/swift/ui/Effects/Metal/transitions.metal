@@ -17,23 +17,29 @@ static inline auto transition_mask(const float progress, const float moving) -> 
 #pragma METAL fp math_mode(fast)
     const shader_transition_uniforms uniforms = load_uniforms<shader_transition_uniforms>(ptr, size);
     const float progress = metal::saturate(uniforms.progress);
-    const float2 uv = swiftui_normalized_uv(position, bounds);
-    const bool horizontal = uniforms.edge >= 2U;
-    const bool mirrored = metal::select(uniforms.edge == 0U, (uniforms.edge == 2U) == (uniforms.rtl != 0U), horizontal);
-    const float2 axis = float2(bool2(horizontal, !horizontal));
-    const float2 flow = mirrored ? -axis : axis;
-    const float2 flow_uv = metal::select(uv, 1.0F - uv, flow < 0.0F);
-    const float wave = gradient_noise(2, float4(flow_uv * 6.0F, 0.0F, 0.0F), 71U, gradient_shift(71U)) * uniforms.params.x;
-    const float edge_pos = progress * 1.15F - 0.075F;
-    const float signed_d = metal::dot(flow_uv, axis) + wave - edge_pos;
-    const float mask = metal::smoothstep(-0.04F, 0.04F, signed_d);
-    const float meniscus = metal::fast::exp(-576.0F * signed_d * signed_d);
-    const half4 base = swiftui_sample_clamped(layer, position, bounds);
-    const half4 sampled = meniscus == 0.0F ? base : swiftui_sample_clamped(layer, position + flow * (meniscus * uniforms.params.y), bounds);
-    const half alpha = metal::min(sampled.a, base.a);
-    const half scale = alpha / metal::max(sampled.a, 1e-4H);
-    const half4 wiped = half4(sampled.rgb * scale, alpha) * half(mask);
-    return metal::select(wiped, base * half(1.0F - progress), bool4(metal::fract(progress) == 0.0F));
+    const auto base = [&] { return swiftui_sample_clamped(layer, position, bounds); };
+    const auto wipe = [&] {
+        const float2 uv = swiftui_normalized_uv(position, bounds);
+        const bool horizontal = uniforms.edge >= 2U;
+        const bool mirrored = metal::select(uniforms.edge == 0U, (uniforms.edge == 2U) == (uniforms.rtl != 0U), horizontal);
+        const float2 axis = float2(bool2(horizontal, !horizontal));
+        const float2 flow = mirrored ? -axis : axis;
+        const float2 flow_uv = metal::select(uv, 1.0F - uv, flow < 0.0F);
+        const auto [amplitude, reach, feather, band] = uniforms.params;
+        const float wave = amplitude > 0.0F ? amplitude * metal::clamp(gradient_noise(flow_uv * 6.0F, 71U), -1.0F, 1.0F) : 0.0F;
+        const float margin = amplitude + feather;
+        const float edge = metal::mix(-margin, 1.0F + margin, progress);
+        const float distance = metal::dot(flow_uv, axis) + wave - edge;
+        const float mask = feather > 0.0F ? metal::smoothstep(-feather, feather, distance) : metal::step(0.0F, distance);
+        const float fade = metal::saturate(metal::min(progress, 1.0F - progress) / metal::max(margin, FLT_EPSILON));
+        const float normalized_distance = distance / metal::max(band, FLT_EPSILON);
+        const float offset = reach * fade * metal::fast::exp(-normalized_distance * normalized_distance);
+        const half4 original = base();
+        const half4 sampled = offset == 0.0F ? original : swiftui_sample_clamped(layer, position + flow * offset, bounds);
+        const half alpha_scale = sampled.a > original.a ? original.a / sampled.a : 1.0H;
+        return sampled * (alpha_scale * half(mask));
+    };
+    return progress == 0.0F ? base() : progress == 1.0F ? half4(0.0H) : wipe();
 }
 
 [[stitchable]] half4 transition_genie_warp(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {

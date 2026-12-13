@@ -25,16 +25,14 @@ extension RunningApplication {
         let process: ProcessInstance =
             switch live {
             case let pid?:
-                try ApplicationError.catching(subject: application.displayName) {
-                    let observed = try ProcessInstance(of: pid)
-                    return switch NSRunningApplication(processIdentifier: pid) {
-                    case let current? where current.isEqual(application) && !current.isTerminated && !observed.hasExited: observed
-                    default: throw ApplicationError(subject: application.displayName, reason: .notRunning)
-                    }
-                }
+                try ApplicationError.catching(subject: application.displayName) { try ProcessInstance(of: pid) }
             case nil: throw .init(subject: application.displayName, reason: .notRunning)
             }
-        self.init(application: application, process: process)
+        self =
+            switch NSRunningApplication(processIdentifier: process.pid) {
+            case let current? where current.isEqual(application) && !current.isTerminated && !process.hasExited: Self(application: application, process: process)
+            default: throw .init(subject: application.displayName, reason: .notRunning)
+            }
     }
 
     package init(_ process: ProcessInstance) throws(ApplicationError) {
@@ -58,14 +56,17 @@ extension RunningApplication {
 
     package func wait<Value: Equatable & Sendable>(for property: KeyPath<NSRunningApplication, Value>, equals target: Value) async -> Bool {
         let (outcomes, outcome) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let termination = \NSRunningApplication.isTerminated
+        let isTermination = property == termination
+        let matchesTermination = isTermination && (true as? Value) == target
         let observations = [
-            application.observe(\.isTerminated, options: [.initial, .new]) { _, change in
-                _ = change.newValue.flatMap { terminated in terminated ? false : nil }.map { matched in outcome.yield(matched) }
+            application.observe(termination, options: [.initial, .new]) { _, change in
+                _ = change.newValue.flatMap { terminated in terminated ? matchesTermination : nil }.map { matched in outcome.yield(matched) }
             },
             application.observe(property, options: [.initial, .new]) { _, change in _ = change.newValue.flatMap { value in value == target ? true : nil }.map { matched in outcome.yield(matched) } }
         ]
         defer { observations.forEach { observation in observation.invalidate() } }
         let matched = await outcomes.first { _ in true } ?? false
-        return matched && !application.isTerminated && !process.hasExited
+        return matched && (isTermination ? application[keyPath: property] == target : !application.isTerminated && !process.hasExited)
     }
 }

@@ -33,8 +33,10 @@ package struct LoginSession: Codable, Equatable, Sendable {
 
     package static func current() -> Self {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        let displays = (try? Display.ids(.online)) ?? [CGMainDisplayID()]
         return Self(
-            onConsole: session?[kCGSessionOnConsoleKey] as? Bool == true, locked: session?["CGSSessionScreenIsLocked"] as? Bool == true, asleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0,
+            onConsole: session?[kCGSessionOnConsoleKey] as? Bool == true, locked: session?["CGSSessionScreenIsLocked"] as? Bool == true,
+            asleep: !displays.isEmpty && displays.allSatisfy { display in CGDisplayIsAsleep(display) != 0 },
             secureInput: isSecureInputEnabled())
     }
 
@@ -50,6 +52,7 @@ package struct LoginSession: Codable, Equatable, Sendable {
         active.onTermination = { _ in tokens.forEach { token in workspace.removeObserver(token) } }
         let screens = merge(workspace.messages(for: NSWorkspace.ScreensDidSleepMessage.self).map { _ in () }, workspace.messages(for: NSWorkspace.ScreensDidWakeMessage.self).map { _ in () }, activity)
         let locks = DistributedNotification.stream(names: ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"])
-        return chain([()].async, merge(screens, locks, extraTriggers)).map { _ in read() }.removeDuplicates()
+        let displays = (try? Display.changes()) ?? AsyncStream(unfolding: { nil })
+        return chain([()].async, merge(merge(screens, displays), locks, extraTriggers)).map { _ in read() }.removeDuplicates()
     }
 }

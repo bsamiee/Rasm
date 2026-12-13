@@ -108,12 +108,33 @@ enum RPCSocket {
         let listener = try open(subject: subject)
         let fd = listener.descriptor.rawValue
         let directoryFD = directory.descriptor.rawValue
-        try removeStale(name, in: directoryFD, address: address)
-        try unsafe require(address.call { pointer, length in unsafe Darwin.bind(fd, pointer, length) }, subject: subject)
-        let bound = try status(name, in: directoryFD, subject: subject).map(Entry.init)
-        defer { _ = try? unlink(name, in: directoryFD, matching: bound, subject: subject) }
-        try require(name.withCString { path in unsafe Darwin.fchmodat(directoryFD, path, 0o600, AT_SYMLINK_NOFOLLOW) }, subject: subject)
-        try require(Darwin.listen(fd, SOMAXCONN), subject: subject)
+        let bound: Entry
+        do throws(RPCError) {
+            // A bound socket refuses connections until listen. Hold the directory lock while publishing it so another server cannot reclaim it as stale.
+            do throws(Errno) { try await directory.descriptor.lock(.exclusive) } catch {
+                throw RPCError(subject: subject, cause: Task.isCancelled ? CancellationError() : error)
+            }
+            defer { _ = try? directory.descriptor.unlock() }
+            do { try Task.checkCancellation() } catch { throw RPCError(subject: subject, cause: error) }
+            try removeStale(name, in: directoryFD, address: address)
+            try unsafe require(address.call { pointer, length in unsafe Darwin.bind(fd, pointer, length) }, subject: subject)
+            let entry = try status(name, in: directoryFD, subject: subject)
+            switch entry {
+            case let socket? where (socket.st_mode & S_IFMT) == S_IFSOCK: bound = Entry(socket)
+            case .some: throw RPCError(subject: subject, cause: Errno.notSocket)
+            case nil: throw RPCError(subject: subject, cause: Errno.noSuchFileOrDirectory)
+            }
+            do throws(RPCError) {
+                try require(name.withCString { path in unsafe Darwin.fchmodat(directoryFD, path, 0o600, AT_SYMLINK_NOFOLLOW) }, subject: subject)
+                try require(Darwin.listen(fd, SOMAXCONN), subject: subject)
+            } catch {
+                let primary = error
+                do throws(RPCError) { try unlink(name, in: directoryFD, matching: bound, subject: subject) } catch {
+                    throw RPCError(subject: subject, cause: AggregateError(first: primary, remaining: [error]))
+                }
+                throw primary
+            }
+        }
         let (clients, source, closed) = accepting(on: listener, allowedUID: allowedUID, subject: subject, onDrop: onDrop)
         onReady()
         let ended = await Result { () async throws in
@@ -126,9 +147,16 @@ enum RPCSocket {
         }
         source.cancel()
         await withTaskCancellationShield { _ = try? await closed.wait() }
-        switch ended {
-        case .success, .failure(is CancellationError): break
-        case .failure(let error): throw RPCError(subject: subject, cause: error)
+        let cleanup = Result { () throws(RPCError) in
+            try withExtendedLifetime(listener) { () throws(RPCError) in try unlink(name, in: directoryFD, matching: bound, subject: subject) }
+        }
+        let outcome: Result<Void, RPCError> =
+            switch ended {
+            case .success, .failure(is CancellationError): .success(())
+            case .failure(let error): .failure(RPCError(subject: subject, cause: error))
+            }
+        try AggregateError.reconcile(outcome, cleanup: cleanup) { primary, cleanup in
+            RPCError(subject: subject, cause: AggregateError(first: primary, remaining: [cleanup]))
         }
     }
 
@@ -175,9 +203,9 @@ enum RPCSocket {
         }
     }
 
-    private static func unlink(_ name: String, in directory: Int32, matching expected: Entry?, subject: String) throws(RPCError) {
-        switch (expected, try status(name, in: directory, subject: subject).map(Entry.init)) {
-        case (let owned?, let current?) where owned == current: try require(name.withCString { path in unsafe Darwin.unlinkat(directory, path, 0) }, subject: subject)
+    private static func unlink(_ name: String, in directory: Int32, matching expected: Entry, subject: String) throws(RPCError) {
+        switch try status(name, in: directory, subject: subject).map(Entry.init) {
+        case expected?: try require(name.withCString { path in unsafe Darwin.unlinkat(directory, path, 0) }, subject: subject)
         default: break
         }
     }

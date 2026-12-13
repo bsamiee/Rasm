@@ -259,8 +259,10 @@ extension ApplicationSession {
         private(set) var table: [AXUIElement: AccessibilityElement.ID] = [:]
         private(set) var handles: [AccessibilityElement.ID: AXUIElement] = [:]
         private var next = 0
+        private var nextSlot = 0
+        private var liveSlots: [AccessibilityElement.ID: Int] = [:]
+        private var liveReferences: OrderedDictionary<Int, (handle: AccessibilityElement.ID, owner: ProcessInstance, receiver: ProcessInstance)> = [:]
         var located: [Int: AccessibilityElement.ID] = [:]
-        var liveReferences: OrderedDictionary<AccessibilityElement.ID, (owner: ProcessInstance, receiver: ProcessInstance)> = [:]
         var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
         var owners: [AccessibilityElement.ID: Int] = [:]
         var controls: [Int: (control: Control, container: Int)] = [:]
@@ -312,11 +314,39 @@ extension ApplicationSession {
         mutating func forget(_ element: AXUIElement) {
             _ = table.removeValue(forKey: element).map { id in
                 (handles[id], owners[id]) = (nil, nil)
-                liveReferences[id] = nil
+                _ = liveSlots.removeValue(forKey: id).map { slot in liveReferences.removeValue(forKey: slot) }
             }
         }
 
         // --- [LOOKUP]
+
+        var liveHandleIDs: some Collection<AccessibilityElement.ID> { liveSlots.keys }
+
+        mutating func bind(_ target: ScopedQueryElement, limiting limit: Int) -> Int {
+            let handle = intern(target.element)
+            let slot =
+                switch liveSlots[handle].flatMap({ slot in liveReferences.removeValue(forKey: slot).map { (slot, $0) } }) {
+                case let (slot, previous)? where previous.owner == target.owner && previous.receiver == target.receiver: slot
+                case .some, nil: nextSlot
+                }
+            nextSlot = max(nextSlot, slot + 1)
+            liveSlots[handle] = slot
+            liveReferences[slot] = (handle, target.owner, target.receiver)
+            let excess = max(0, liveReferences.count - limit)
+            let retired = liveReferences.values.prefix(excess).map(\.handle)
+            retired.forEach { handle in liveSlots[handle] = nil }
+            liveReferences.removeFirst(excess)
+            return slot
+        }
+
+        func target(in slot: Int, ownedBy scope: ProcessInstance) -> ScopedQueryElement? {
+            liveReferences[slot].flatMap { held in
+                switch handles[held.handle].flatMap({ element in ScopedQueryElement(element, in: scope) }) {
+                case let target? where target.owner == held.owner && target.receiver == held.receiver: target
+                case .some, nil: nil
+                }
+            }
+        }
 
         func element(_ ref: Int) -> AXUIElement? { located[ref].flatMap { id in handles[id] } }
 

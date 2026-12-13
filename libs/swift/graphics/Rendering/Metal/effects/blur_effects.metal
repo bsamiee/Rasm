@@ -107,6 +107,19 @@ template <Blur_operation Operation>
     const auto raw = [&]() { return source_image.read(gid + aligned_crop.xy); };
     const auto original = [&]() { return aligned ? blur_linear_source(raw(), uniforms.source_encoding) : source_image.sample(linear_clamp, uv); };
     const float mask = Operation != Blur_operation::copy && uniforms.application_mask.extent.z > 0.0F ? blur_raster_coverage(application_mask, uv, extent, uniforms.application_mask) : 1.0F;
+    constexpr bool variable = Operation == Blur_operation::field || Operation == Blur_operation::squircle;
+    const auto radius_coverage = [&]() {
+        if constexpr (Operation == Blur_operation::field) {
+            const auto raster = [&]() { return coverage_value(blur_raster_coverage(radius_field, uv, extent, uniforms.radius_field), uniforms.coverage.y); };
+            return uniforms.radius_field.extent.z > 0.0F ? raster() : analytic_coverage(position, bounds, uniforms.geometry, uniforms.coverage);
+        } else if constexpr (Operation == Blur_operation::squircle) {
+            return blur_mask_coverage(position - uniforms.parameters.yz * extent, extent, uniforms.geometry, uniforms.coverage.y > 0.5F);
+        } else {
+            return 1.0F;
+        }
+    };
+    const float reach = mask > 0.0F ? uniforms.parameters.x * radius_coverage() : 0.0F;
+    const bool identity = Operation == Blur_operation::copy || mask <= 0.0F || (variable && reach < 0.25F);
     const bool source_p3 = blur_p3(uniforms.source_encoding);
     constexpr bool uses_srgb = Operation == Blur_operation::backdrop || Operation == Blur_operation::spectral;
     const auto to_working = [&](const float4 color) { return uses_srgb && source_p3 ? float4(display_p3_to_srgb * color.rgb, color.a) : color; };
@@ -114,8 +127,11 @@ template <Blur_operation Operation>
         if constexpr (Operation == Blur_operation::copy) {
             return original();
         } else if constexpr (Operation == Blur_operation::gaussian) {
-            const Blur_footprint footprint{position, uniforms.parameters.x, uniforms.taps, uniforms.parameters.w, 1.0F};
-            return blur_gaussian(blur_taps(sample, domain), footprint, float3(uniforms.parameters.yz, uniforms.pixel_length));
+            const float2 direction = uniforms.parameters.yz;
+            const float2 grid = float2(input.get_width(), input.get_height()) / extent;
+            const float spacing = 1.0F / metal::max(metal::fast::length(grid * direction), FLT_MIN);
+            const Blur_footprint footprint{position, reach, uniforms.taps, uniforms.parameters.w, 1.0F};
+            return blur_gaussian(blur_taps(sample, domain), footprint, float3(direction, spacing));
         } else if constexpr (Operation == Blur_operation::karis || Operation == Blur_operation::downsample || Operation == Blur_operation::upsample) {
             const auto tap = blur_taps(sample, domain);
             const float2 spacing(uniforms.parameters.x);
@@ -129,29 +145,17 @@ template <Blur_operation Operation>
                 return blur_kawase<Operation == Blur_operation::upsample>(tap, position, spacing);
             }
         } else if constexpr (Operation == Blur_operation::directional || Operation == Blur_operation::spectral) {
-            const float reach = uniforms.parameters.x;
             const auto bounded = blur_taps(sample, domain);
             const auto tap = [&](const float2 point) { return to_working(bounded(point, 1.0F)[0]); };
             if constexpr (Operation == Blur_operation::directional) {
-                return reach >= 0.25F ? blur_directional(tap, position, bounds, uniforms.parameters, uniforms.mode, uniforms.taps) : original();
+                return blur_directional(tap, position, bounds, uniforms.parameters, uniforms.mode, uniforms.taps);
             } else {
-                return reach >= 0.1F ? blur_spectral(tap, position, reach * bearing(uniforms.parameters.y)) : to_working(original());
+                return blur_spectral(tap, position, reach * bearing(uniforms.parameters.y));
             }
         } else {
-            const float coverage = [&]() {
-                if constexpr (Operation == Blur_operation::field) {
-                    const auto raster = [&]() { return coverage_value(blur_raster_coverage(radius_field, uv, extent, uniforms.radius_field), uniforms.coverage.y); };
-                    return uniforms.radius_field.extent.z > 0.0F ? raster() : analytic_coverage(position, bounds, uniforms.geometry, uniforms.coverage);
-                } else if constexpr (Operation == Blur_operation::squircle) {
-                    return blur_mask_coverage(position - uniforms.parameters.yz * extent, extent, uniforms.geometry, uniforms.coverage.y > 0.5F);
-                } else {
-                    return 1.0F;
-                }
-            }();
-            const float reach = uniforms.parameters.x * coverage;
             const auto blurred = [&]() {
-                const float2 density = float2(input.get_width(), input.get_height()) / extent;
-                const float lod = metal::min(uniforms.max_lod, metal::log2(metal::max(1.0F, reach * metal::min(density.x, density.y) * metal::rsqrt(uniforms.taps))));
+                const float support = reach * metal::rsqrt(uniforms.taps) / uniforms.pixel_length;
+                const float lod = metal::min(uniforms.max_lod, metal::log2(metal::max(1.0F, support)));
                 const auto mip = [&](const float2 point) __attribute__((always_inline)) { return lod > 0.0F ? input.sample(mip_clamp, point / extent, metal::level(lod)) : sample(point); };
                 const bool backdrop = Operation == Blur_operation::backdrop;
                 return blur_spiral(blur_taps(mip, domain), Blur_footprint{position, reach, uniforms.taps, backdrop ? 0.55F : 0.5F, backdrop ? 1.2F : 1.0F});
@@ -160,9 +164,12 @@ template <Blur_operation Operation>
             return Operation == Blur_operation::backdrop ? blur_tint(color, uniforms.parameters.y, uniforms.tint) : color;
         }
     };
-    const auto blended = [&]() { return mask >= 1.0F ? evaluated() : mask > 0.0F ? metal::mix(to_working(original()), evaluated(), mask) : to_working(original()); };
-    const bool exact = (Operation == Blur_operation::copy || mask <= 0.0F) && aligned && uniforms.source_encoding == uniforms.destination_encoding;
-    output.write(exact ? raw() : blur_store_color(blended(), source_p3 && !uses_srgb, uniforms.destination_encoding), gid);
+    const auto render = [&]() {
+        const float4 color = identity ? original() : mask >= 1.0F ? evaluated() : metal::mix(to_working(original()), evaluated(), mask);
+        return blur_store_color(color, source_p3 && (identity || !uses_srgb), uniforms.destination_encoding);
+    };
+    const bool exact = identity && aligned && uniforms.source_encoding == uniforms.destination_encoding;
+    output.write(exact ? raw() : render(), gid);
 }
 
 template [[host_name("blur_surface_copy")]] [[kernel]] decltype(blur_surface<Blur_operation::copy>) blur_surface<Blur_operation::copy>;

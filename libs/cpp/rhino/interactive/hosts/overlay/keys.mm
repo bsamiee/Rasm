@@ -118,7 +118,8 @@ auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
     NSResponder* const responder = window.firstResponder;
     NSView* const focused = [responder isKindOfClass:NSView.class] ? static_cast<NSView*>(responder) : nil;
     const bool editing_text = [focused isKindOfClass:NSTextView.class] && static_cast<NSTextView*>(focused).isEditable;
-    if (viewport == nil || viewport.window != window || !window.isKeyWindow || editing_text || ![focused isDescendantOf:viewport]) {
+    const bool in_viewport = focused == viewport || [focused isDescendantOf:viewport];
+    if (viewport == nil || viewport.window != window || !window.isKeyWindow || editing_text || !in_viewport) {
         return false;
     }
     const auto edit = key_stroke_of(Key_delivery::key_down, 0U, 0U, event).and_then([&](const Key_stroke& stroke) { return stroke.edit_in(*list->rows); });

@@ -123,8 +123,8 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
 
     public func cancel() { dispatcher.remove(id, from: shortcut) }
 
-    /// Replaces this token's observer. Read `availability` for the initial state or from the callback.
-    public func observeAvailability(_ onChange: @escaping @MainActor @Sendable () -> Void) { dispatcher.observeAvailability(of: id, for: shortcut, onChange) }
+    /// Replaces this token's observer. Pass `nil` to clear it. Read `availability` for the initial state or from the callback.
+    public func observeAvailability(_ onChange: (@MainActor @Sendable () -> Void)?) { dispatcher.observeAvailability(of: id, for: shortcut, onChange) }
 
     public func retryRegistration() {
         switch availability {
@@ -238,7 +238,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             }
         }
 
-        func observeAvailability(of id: UUID, for shortcut: SystemShortcut, _ onChange: @escaping @MainActor @Sendable () -> Void) {
+        func observeAvailability(of id: UUID, for shortcut: SystemShortcut, _ onChange: (@MainActor @Sendable () -> Void)?) {
             _ = registrations[shortcut]?.listeners.firstIndex { $0.id == id }.map { index in
                 registrations[shortcut]?.listeners[index].availabilityChanged = onChange
             }
@@ -514,14 +514,16 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                     updateMenuMonitors()
                 case (nil, _): break
                 }
-                let observed = mode == .menu ? SystemShortcut(event: event, functionHeld: CGEventSource.keyState(.combinedSessionState, key: Key.Special.fn.codes.key)) : nil
+                let observed =
+                    mode == .menu
+                    ? SystemShortcut(event: event, functionHeld: event.modifierFlags.contains(.function) && CGEventSource.keyState(.combinedSessionState, key: Key.Special.fn.codes.key)) : nil
                 return observed.flatMap { candidate in
-                    switch (registrations[candidate]?.acceptsMenuEvents, candidate.modifierMask.contains(.capsLock)) {
-                    case (true?, _): candidate
-                    case (_, true):
+                    switch registrations[candidate]?.acceptsMenuEvents {
+                    case true?: return candidate
+                    case _ where candidate.modifierMask.contains(.capsLock):
                         let ordinary = SystemShortcut(keyCode: candidate.keyCode, modifierMask: candidate.modifierMask.subtracting(.capsLock))
                         return registrations[ordinary]?.acceptsMenuEvents == true ? ordinary : nil
-                    default: nil
+                    default: return nil
                     }
                 }
             case .keyDown, .keyUp: return localClaims[event.keyCode]

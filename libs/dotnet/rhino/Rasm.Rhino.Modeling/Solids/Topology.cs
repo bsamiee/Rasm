@@ -52,7 +52,7 @@ public static class SolidTopology {
     // --- [SPLITS]
 
     public static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitDisjointPieces(Brep brep) =>
-        NativeAvailable ? SplitNative(brep) : SplitManaged(brep);
+        IO.pure(brep).Bind(static held => NativeAvailable ? SplitNative(held) : SplitManaged(held));
 
     [SupportedOSPlatformGuard("macos")]
     private static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
@@ -77,8 +77,8 @@ public static class SolidTopology {
         Products.OnGeometry([brep], IO.lift(() => Adjacency.Dual.OfBrep(brep).ConnectedComponents()).Bind(components => components.Count < 2
             ? IO.pure(Seq<Grouped<Brep, ComponentIndex>>())
             : Products.Each(components.Map(faces =>
-                Products.Of(() => brep.DuplicateSubBrep(faces)).Map(piece => new Grouped<Brep, ComponentIndex>(piece,
-                    faces.Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict()))))));
+                Products.Acquired(Products.Of(() => brep.DuplicateSubBrep(faces))).Map(piece => new Grouped<Brep, ComponentIndex>(piece,
+                    faces.Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict())))))).BracketFail();
 
     public static IO<(Seq<Brep> Pieces, Option<bool> ToleranceWasRaised)> Split(Tolerances tolerances, Brep brep, BrepCut cut) =>
         cut.Switch(

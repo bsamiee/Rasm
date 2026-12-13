@@ -481,26 +481,15 @@ extension ApplicationSession {
     func bind(_ element: AXUIElement) -> ElementReference? { (policy.handleLimit > 0 ? ScopedQueryElement(element, in: instance.process) : nil).map(bind) }
 
     private func bind(_ target: ScopedQueryElement) -> ElementReference {
-        switch handleStore.table[target.element].flatMap({ id in handleStore.liveReferences[id] }) {
-        case let previous? where previous.owner != target.owner || previous.receiver != target.receiver: handleStore.forget(target.element)
-        case .some, nil: break
-        }
-        let id = intern(target.element)
-        handleStore.liveReferences[id] = nil
-        handleStore.liveReferences[id] = (target.owner, target.receiver)
-        handleStore.liveReferences.removeFirst(max(0, handleStore.liveReferences.count - policy.handleLimit))
-        return ElementReference(session: referenceScope, slot: id.rawValue)
+        ElementReference(session: referenceScope, slot: handleStore.bind(target, limiting: policy.handleLimit))
     }
 
     func element(_ reference: ElementReference) throws(AutomationError) -> AXUIElement { try scopedElement(reference).element }
 
     func scopedElement(_ reference: ElementReference) throws(AutomationError) -> ScopedQueryElement {
-        let id = AccessibilityElement.ID(rawValue: reference.slot)
-        let generation = reference.session == referenceScope ? handleStore.liveReferences[id] : nil
-        let target = generation.flatMap { _ in handleStore.handles[id].flatMap { element in ScopedQueryElement(element, in: instance.process) } }
-        return switch (generation, target) {
-        case let (generation?, target?) where target.owner == generation.owner && target.receiver == generation.receiver: target
-        case (_, _): throw stale(reference.binding)
+        switch reference.session == referenceScope ? handleStore.target(in: reference.slot, ownedBy: instance.process) : nil {
+        case let target?: target
+        case nil: throw stale(reference.binding)
         }
     }
 }

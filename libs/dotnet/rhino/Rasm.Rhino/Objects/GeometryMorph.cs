@@ -75,38 +75,49 @@ internal sealed unsafe class NativeGeometryMorph : SpaceMorph, IDisposable {
     }
 }
 
-internal sealed class PointSpaceMorph(Func<Point3d, Point3d> map) : SpaceMorph {
+internal sealed class PointSpaceMorph(Func<Point3d, rasm_rhino_morph_settings?, Point3d> map) : SpaceMorph {
     private readonly Atom<Fin<Unit>> _outcome = Atom(Fin.Succ(unit));
 
+    internal PointSpaceMorph(Func<Point3d, Point3d> map) : this((point, _) => map(point)) { }
+
     public override Point3d MorphPoint(Point3d point) =>
-        Try.lift(() => _outcome.Value.IsFail ? point : map(point)).Run().IfFail(error => {
+        Try.lift(() => _outcome.Value.IsFail ? point : map(point, null)).Run().IfFail(error => {
             _outcome.Swap(held => held.Bind(Fin<Unit> (_) => error));
             return point;
         });
 
-    internal static Point3d MappedPoint(SpaceMorph morph, Point3d point) {
+    internal static Point3d MappedPoint(SpaceMorph morph, Point3d point, rasm_rhino_morph_settings? settings = null) {
         lock (morph)
-            return morph is PointSpaceMorph managed ? managed.Map(point) : morph.MorphPoint(point);
+            return morph switch {
+                PointSpaceMorph managed => managed.Map(point, settings),
+                _ when settings is { } configured => WithSettings(morph, configured, () => morph.MorphPoint(point)),
+                _ => morph.MorphPoint(point),
+            };
     }
 
-    private Point3d Map(Point3d point) => map(point);
+    private Point3d Map(Point3d point, rasm_rhino_morph_settings? settings) => map(point, settings);
 
     internal static rasm_rhino_morph_settings Settings(SpaceMorph morph) {
         lock (morph)
             return new() { tolerance = morph.Tolerance, preserve_structure = morph.PreserveStructure, quick_preview = morph.QuickPreview };
     }
 
-    internal static Fin<T> WithSettings<T>(SpaceMorph morph, rasm_rhino_morph_settings settings, Func<PointSpaceMorph, Fin<T>> apply) {
+    internal static Fin<T> WithSettings<T>(SpaceMorph morph, rasm_rhino_morph_settings settings, Func<PointSpaceMorph, Fin<T>> apply) =>
+        WithSettings(morph, settings, () => {
+            // RhinoCommon calls MorphPoint from unmanaged code. Keep exceptions inside the callback.
+            return apply(new PointSpaceMorph(point => morph is PointSpaceMorph managed ? managed.Map(point, settings) : morph.MorphPoint(point)) {
+                Tolerance = settings.tolerance,
+                PreserveStructure = settings.preserve_structure,
+                QuickPreview = settings.quick_preview,
+            });
+        });
+
+    private static T WithSettings<T>(SpaceMorph morph, rasm_rhino_morph_settings settings, Func<T> apply) {
         lock (morph) {
             (double, bool, bool) previous = (morph.Tolerance, morph.PreserveStructure, morph.QuickPreview);
             try {
                 (morph.Tolerance, morph.PreserveStructure, morph.QuickPreview) = (settings.tolerance, settings.preserve_structure, settings.quick_preview);
-                // RhinoCommon calls MorphPoint from unmanaged code. Keep exceptions inside the callback.
-                return apply(new PointSpaceMorph(morph is PointSpaceMorph managed ? managed.Map : morph.MorphPoint) {
-                    Tolerance = settings.tolerance,
-                    PreserveStructure = settings.preserve_structure,
-                    QuickPreview = settings.quick_preview,
-                });
+                return apply();
             } finally {
                 (morph.Tolerance, morph.PreserveStructure, morph.QuickPreview) = previous;
             }
@@ -169,22 +180,26 @@ public static class ObjectMorphs {
                       .Bind(_ => Fault.Unless(moved.IsValid, RhinoReason.Invalid, id))
                       .Map(_ => Transform.PlaneToPlane(frame, moved));
               }))
-              from moved in IO.lift(() => Editable(doc, id, serial).Bind(current =>
-                  Conversions.Required(Conversions.Present(doc.Objects.Transform(current, transform, replace)))))
+              from moved in IO.lift(env => {
+                  env.Token.ThrowIfCancellationRequested();
+                  return Editable(doc, id, serial).Bind(current => Conversions.Required(Conversions.Present(doc.Objects.Transform(current, transform, replace))));
+              })
               select moved
             : (from copy in use(Products.Of(original.DuplicateGeometry))
                from staged in copy is Extrusion extrusion
-                   ? use(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false)).Map(brep => {
-                       UserData.Copy(extrusion, brep);
-                       return brep;
-                   }))
+                   ? from brep in use(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false)))
+                     from copied in IO.lift(() => UserData.Copy(extrusion, brep))
+                     select brep
                    : IO.pure(copy)
                let options = settings with { preserve_structure = settings.preserve_structure && copy is not Extrusion && staged is not Brep { Faces.Count: > 1 } }
                from morphed in IO.lift(() => PointSpaceMorph.WithSettings(morph, options, configured => configured.Apply(() => configured.Morph(staged), id)))
                from valid in Products.Of(() => staged)
-               from written in IO.lift(() => Editable(doc, id, serial).Bind(current => replace
-                   ? Fault.Unless(doc.Objects.Replace(id, valid, ignoreModes: false), RhinoReason.Declined, id).Map(_ => id)
-                   : Conversions.Required(Conversions.Present(doc.Objects.Add(valid, current.Attributes)))))
+               from written in IO.lift(env => {
+                   env.Token.ThrowIfCancellationRequested();
+                   return Editable(doc, id, serial).Bind(current => replace
+                       ? Fault.Unless(doc.Objects.Replace(id, valid, ignoreModes: false), RhinoReason.Declined, id).Map(_ => id)
+                       : Conversions.Required(Conversions.Present(doc.Objects.Add(valid, current.Attributes))));
+               })
                select written).Bracket()
         select result;
 

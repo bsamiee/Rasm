@@ -17,7 +17,6 @@
 #include <optional>
 #include <ranges>
 #include <utility>
-#include <vector>
 
 #include "graphics/denoising/error.hpp"
 
@@ -73,12 +72,11 @@ using rasm::denoising::Failure;
 struct rasm_metal_denoiser {
     oidn::DeviceRef device;
     std::mutex mutex{};
-    std::vector<oidn::FilterRef> submitted{};
+    std::optional<oidn::FilterRef> submitted{};
+    std::optional<Failure> deferred_failure{};
 
     explicit rasm_metal_denoiser(oidn::DeviceRef device_in)
-        : device(std::move(device_in)) {
-        submitted.reserve(4U);
-    }
+        : device(std::move(device_in)) {}
 };
 
 namespace {
@@ -220,7 +218,14 @@ auto bind_images(oidn::DeviceRef& device, oidn::FilterRef& filter, const Denoise
     });
 }
 
-auto build_filter(oidn::DeviceRef& device, const Denoise_request& request) -> std::expected<oidn::FilterRef, Failure> {
+auto wait_for_filter(rasm_metal_denoiser& denoiser) -> std::expected<void, Failure> {
+    denoiser.device.sync();
+    denoiser.submitted.reset();
+    return check_device(denoiser.device);
+}
+
+auto build_filter(rasm_metal_denoiser& denoiser, const Denoise_request& request) -> std::expected<oidn::FilterRef, Failure> {
+    auto& device = denoiser.device;
     auto filter = device.newFilter(request.filter.type);
     const auto bound = filter ? bind_images(device, filter, request) : std::unexpected{check_device(device).error_or(Failure{.status = rasm_metal_status_failed})};
     return bound
@@ -231,6 +236,12 @@ auto build_filter(oidn::DeviceRef& device, const Denoise_request& request) -> st
             return check_device(device);
         })
         .and_then([&] {
+            // A new OIDN filter waits for earlier work during its first commit.
+            // Retire that work here so sync reports its error independently of this request.
+            auto previous = denoiser.submitted ? wait_for_filter(denoiser) : std::expected<void, Failure>{};
+            denoiser.deferred_failure = std::move(denoiser.deferred_failure).or_else([&]() -> std::optional<Failure> {
+                return previous ? std::nullopt : std::optional{std::move(previous).error()};
+            });
             filter.commit();
             return check_device(device);
         })
@@ -248,9 +259,9 @@ auto make_denoiser(id<MTLCommandQueue> queue) -> std::expected<std::unique_ptr<r
 }
 
 auto synchronize(rasm_metal_denoiser& denoiser) -> std::expected<void, Failure> {
-    denoiser.device.sync();
-    denoiser.submitted.clear();
-    return check_device(denoiser.device);
+    auto current = wait_for_filter(denoiser);
+    auto previous = std::exchange(denoiser.deferred_failure, std::nullopt);
+    return previous ? std::unexpected{std::move(*previous)} : std::move(current);
 }
 
 auto log_synchronization_failure(const Failure& failure) noexcept -> void {
@@ -258,10 +269,9 @@ auto log_synchronization_failure(const Failure& failure) noexcept -> void {
 }
 
 auto submit_filter(rasm_metal_denoiser& denoiser, oidn::FilterRef filter) -> std::expected<void, Failure> {
-    denoiser.submitted.push_back(std::move(filter));
-    denoiser.submitted.back().executeAsync();
+    denoiser.submitted.emplace(std::move(filter)).executeAsync();
     return check_device(denoiser.device).or_else([&](Failure failure) -> std::expected<void, Failure> {
-        const auto synchronized = synchronize(denoiser);
+        const auto synchronized = wait_for_filter(denoiser);
         const auto cleanup_failure = synchronized ? std::nullopt : std::optional<const Failure&>{synchronized.error()};
         std::ranges::for_each(cleanup_failure, log_synchronization_failure);
         return std::unexpected{std::move(failure)};
@@ -300,7 +310,7 @@ extern "C" rasm_metal_status rasm_metal_denoiser_execute(
     return rasm::denoising::boundary(rasm::denoising::borrowed(error), [&] -> std::expected<void, Failure> {
         return denoiser == nullptr || request == nullptr ? std::unexpected{Failure{.status = rasm_metal_status_invalid}} : decode_request(*request).and_then([&](const Denoise_request& job) {
             const std::scoped_lock lock{denoiser->mutex};
-            return build_filter(denoiser->device, job).and_then([&](oidn::FilterRef filter) { return submit_filter(*denoiser, std::move(filter)); });
+            return build_filter(*denoiser, job).and_then([&](oidn::FilterRef filter) { return submit_filter(*denoiser, std::move(filter)); });
         });
     });
 }
