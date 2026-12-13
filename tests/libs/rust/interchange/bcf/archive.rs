@@ -3,7 +3,7 @@ use std::assert_matches;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
-use color::{AlphaColor, Srgb};
+use color::{AlphaColor, Rgba8, Srgb};
 use enum_map::EnumMap;
 use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, EitherOrBoth};
@@ -382,9 +382,11 @@ fn dangling_comment_viewpoint_and_document_reference_are_accumulated() -> Result
 }
 
 #[rstest]
-#[case::six_hex_rgb("1a2b3c", AlphaColor::<Srgb>::from_rgb8(0x1A, 0x2B, 0x3C))]
-#[case::eight_hex_argb("80FF00AA", AlphaColor::<Srgb>::from_rgba8(0xFF, 0x00, 0xAA, 0x80))]
-fn coloring_decodes_six_and_eight_hex_argb(#[case] hex: &str, #[case] want: AlphaColor<Srgb>) -> Result<(), Failure> {
+#[case::six_hex_rgb("1a2b3c", Ok(Rgba8 { r: 0x1A, g: 0x2B, b: 0x3C, a: 0xFF }))]
+#[case::eight_hex_argb("80FF00AA", Ok(Rgba8 { r: 0xFF, g: 0x00, b: 0xAA, a: 0x80 }))]
+#[case::wrong_length("FF", Err(Either::Left(Constraint::Color(1))))]
+#[case::non_hex("ZZZZZZ", Err(Either::Right(Alphabet::Hexadecimal)))]
+fn coloring_decodes_rgb_and_argb_or_reports_the_malformed_color(#[case] hex: &str, #[case] expected: Result<Rgba8, Either<Constraint, Alphabet>>) -> Result<(), Failure> {
     let tid = topic_uuid(0x8100);
     let vid = viewpoint_uuid(0x8101);
     let markup = format!(
@@ -405,60 +407,21 @@ fn coloring_decodes_six_and_eight_hex_argb(#[case] hex: &str, #[case] want: Alph
 </VisualizationInfo>"#
     );
     let bytes = zip_bytes(&[("bcf.version", VERSION_3.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes()), (&format!("{tid}/{vid}.bcfv"), bcfv.as_bytes())])?;
-    let issues = read(Cursor::new(bytes))?;
-    let vis = issues.topics[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing(Missing::Visualization))?;
-    assert_eq!(vis.components.coloring[0].color.to_rgba8(), want.to_rgba8(), "color `{hex}`");
-    Ok(())
-}
-
-#[rstest]
-#[case::wrong_length("FF", Either::Left(Constraint::Color(1)))]
-#[case::non_hex("ZZZZZZ", Either::Right(Alphabet::Hexadecimal))]
-fn coloring_refuses_malformed_hex(#[case] bad_hex: &str, #[case] expected: Either<Constraint, Alphabet>) -> Result<(), Failure> {
-    let tid = topic_uuid(0x8102);
-    let vid = viewpoint_uuid(0x8103);
-    let markup = format!(
-        r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>BadColor</Title>
-  <CreationDate>2026-03-15T10:30:00Z</CreationDate><CreationAuthor>a@b.c</CreationAuthor>
-  <Viewpoints><ViewPoint Guid="{vid}"><Viewpoint>{vid}.bcfv</Viewpoint></ViewPoint></Viewpoints>
-</Topic></Markup>"#
-    );
-    let bcfv = format!(
-        r#"<VisualizationInfo Guid="{vid}">
-  <Components><Coloring><Color Color="{bad_hex}"><Components><Component IfcGuid="0000000000000000000001"/></Components></Color></Coloring></Components>
-  <PerspectiveCamera>
-    <CameraViewPoint><X>0</X><Y>0</Y><Z>0</Z></CameraViewPoint>
-    <CameraDirection><X>0</X><Y>0</Y><Z>1</Z></CameraDirection>
-    <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>
-    <FieldOfView>60</FieldOfView><AspectRatio>1</AspectRatio>
-  </PerspectiveCamera>
-</VisualizationInfo>"#
-    );
-    let bytes = zip_bytes(&[("bcf.version", VERSION_3.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes()), (&format!("{tid}/{vid}.bcfv"), bcfv.as_bytes())])?;
     let actual = match read(Cursor::new(bytes)) {
-        Ok(_) => Err(Failure::Missing(Missing::ColorRefusal)),
-        Err(errors) => match errors.first() {
-            BcfError::Content { source: BcfError::Constrained(constraint), .. } => Ok(Either::Left(constraint.clone())),
-            BcfError::Content { source: BcfError::Encoded { alphabet, .. }, .. } => Ok(Either::Right(*alphabet)),
-            BcfError::Content { .. } => Err(Failure::Missing(Missing::ColorConstraintOrEncodingError)),
-            BcfError::Constrained(_)
-            | BcfError::Number { .. }
-            | BcfError::Integer { .. }
-            | BcfError::Timestamp { .. }
-            | BcfError::Uuid { .. }
-            | BcfError::Uri { .. }
-            | BcfError::Encoded { .. }
-            | BcfError::Size { .. }
-            | BcfError::Version { .. }
-            | BcfError::Archive { .. }
-            | BcfError::Entry { .. }
-            | BcfError::Xml { .. }
-            | BcfError::Element { .. }
-            | BcfError::Duplicate { .. }
-            | BcfError::Dangling { .. } => Err(Failure::Missing(Missing::ColorContentError)),
+        Ok(issues) => {
+            let visualization = issues.topics[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing(Missing::Visualization))?;
+            Ok(Ok(visualization.components.coloring.iter().map(|coloring| coloring.color.to_rgba8()).collect::<Vec<_>>()))
+        }
+        Err(errors) => match errors.split_first() {
+            (BcfError::Content { source, .. }, []) => match source.as_ref() {
+                BcfError::Constrained(constraint) => Ok(Err(Either::Left(constraint.clone()))),
+                BcfError::Encoded { text, alphabet, .. } if text.as_ref() == hex => Ok(Err(Either::Right(*alphabet))),
+                _ => Err(Failure::from(errors)),
+            },
+            _ => Err(Failure::from(errors)),
         },
     }?;
-    assert_eq!(actual, expected, "color `{bad_hex}`");
+    assert_eq!(actual, expected.map(|color| vec![color]), "color `{hex}`");
     Ok(())
 }
 

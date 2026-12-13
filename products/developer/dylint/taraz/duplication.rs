@@ -4,6 +4,7 @@ use core::ops::ControlFlow;
 use std::rc::Rc;
 
 use clippy_utils::res::MaybeQPath as _;
+use clippy_utils::source::SpanExt as _;
 use clippy_utils::{SpanlessEq, over, tokenize_with_text};
 use itertools::Itertools as _;
 use rustc_data_structures::fingerprint::Fingerprint;
@@ -20,7 +21,7 @@ use rustc_middle::ty::{
     self, Binder, BottomUpFolder, Clauses, FnSig, GenericArgKind, GenericArgs, PolyFnSig, Ty, TyCtxt, TypeFoldable, TypeFolder, TypeSuperFoldable as _, TypeVisitableExt as _, TypeckResults,
     TypingEnv, Unnormalized,
 };
-use rustc_span::{BytePos, Pos as _, SyntaxContext, kw};
+use rustc_span::{SyntaxContext, kw};
 use rustc_trait_selection::traits::{ObligationCause, ObligationCtxt};
 
 use crate::{awaited_output, constructed, impl_owner, parameters_match};
@@ -120,8 +121,10 @@ impl<'tcx> Bodies<'tcx> {
                 let nested = match (ex.kind, typeck.expr_ty(ex).kind()) {
                     (ExprKind::Closure(closure), ty::Closure(_, args)) => Some((args.as_closure().sig_as_fn_ptr_ty(), closure.body)),
                     (ExprKind::Closure(closure), ty::CoroutineClosure(_, args)) => Some((args.as_coroutine_closure().signature_parts_ty(), closure.body)),
-                    (ExprKind::Closure(closure), ty::Coroutine(_, args)) =>
-                        Some(args.as_coroutine().sig()).map(|signature| (Ty::new_tup(tcx, &[signature.resume_ty, signature.yield_ty, signature.return_ty]), closure.body)),
+                    (ExprKind::Closure(closure), ty::Coroutine(_, args)) => {
+                        let signature = args.as_coroutine().sig();
+                        Some((Ty::new_tup(tcx, &[signature.resume_ty, signature.yield_ty, signature.return_ty]), closure.body))
+                    }
                     (ExprKind::ConstBlock(constant), _) => Some((tcx.type_of(constant.def_id).instantiate_identity().skip_normalization(), constant.body)),
                     _ => None,
                 };
@@ -217,25 +220,19 @@ impl<'tcx> Bodies<'tcx> {
                 && !block.stmts.is_empty()
                 && !span.from_expansion()
                 && block.stmts.iter().all(|statement| {
-                    statement.span.ctxt() == span.ctxt()
+                    span.contains(statement.span) && statement.span.ctxt() == span.ctxt()
                         && match statement.kind {
                             StmtKind::Semi(Expr { kind: ExprKind::Call(callee, args) | ExprKind::MethodCall(_, callee, args, _), .. }) => atom(callee) && args.iter().all(atom),
                             _ => false,
                         }
                 })
-                && cx.tcx.sess.source_map().span_to_snippet(span).is_ok_and(|source| {
-                    let offset = |position: BytePos| (position - span.lo()).to_usize();
-                    iter::once(span.lo()).chain(block.stmts.iter().map(|statement| statement.span.hi())).zip(block.stmts.iter().map(|statement| statement.span.lo()).chain([span.hi()])).all(
-                        |(start, end)| {
-                            start >= span.lo()
-                                && end >= start
-                                && source.get(offset(start)..offset(end)).is_some_and(|gap| {
-                                    tokenize_with_text(gap).all(|(kind, ..)| {
-                                        matches!(kind, Whitespace | OpenBrace | CloseBrace | Semi | LineComment { doc_style: None } | BlockComment { doc_style: None, terminated: true })
-                                    })
-                                })
-                        },
-                    )
+                && iter::once(span.shrink_to_lo()).chain(block.stmts.iter().map(|statement| statement.span)).chain([span.shrink_to_hi()]).tuple_windows().all(|(left, right)| {
+                    left.hi() <= right.lo()
+                        && (left.hi()..right.lo()).check_text(cx, |gap| {
+                            tokenize_with_text(gap).all(|(kind, ..)| {
+                                matches!(kind, Whitespace | OpenBrace | CloseBrace | Semi | LineComment { doc_style: None } | BlockComment { doc_style: None, terminated: true })
+                            })
+                        })
                 })
         };
         (iter::from_fn(|| bodies.borrow_mut().pop()).all(|(left, right)| {

@@ -53,32 +53,29 @@ const noDuplicateBody = Rule.make(import.meta.url, {
                     return Map.groupBy(
                         candidates.map(({ scope, node, callable, body, method }) => {
                             const parts = [callable.typeParameters, ...callable.params, callable.returnType, body].flatMap((part) => (part === undefined || part === null ? [] : [{ part, tokens: sourceCode.getTokens(part) }]));
-                            const locals = new Map(bindings(scope).flatMap(({ identifiers, references }, position) =>
-                                [...identifiers, ...references.map(({ identifier }) => identifier)].flatMap((identifier) => {
-                                    const { parent, range } = identifier;
-                                    const property = parent.type === 'AssignmentPattern' && parent.left === identifier ? parent.parent : parent;
-                                    return property.type === 'Property' && property.shorthand && property.key.range[0] === range[0] ? [] : [[range[0], -position - 1] as const];
-                                })));
-                            const tokens = [
-                                Number(callable.async),
-                                Number(callable.generator),
-                                method === undefined ? -1 : Number(method.static),
-                                callable.params.length,
-                                ...parts.flatMap(({ tokens }) => [tokens.length, ...tokens.flatMap(({ type, range, value }) => [atom(type), locals.get(range[0]) ?? atom(value)])]),
-                            ];
-                            return { node, method, parts, tokens, hash: crc32(Uint32Array.from(tokens)) };
+                            const locals = new Map(
+                                bindings(scope).flatMap(({ identifiers, references }, position) =>
+                                    [...identifiers, ...references.map(({ identifier }) => identifier)].flatMap((identifier) => {
+                                        const { parent, range } = identifier;
+                                        const property = parent.type === 'AssignmentPattern' && parent.left === identifier ? parent.parent : parent;
+                                        return property.type === 'Property' && property.shorthand && property.key.range[0] === range[0] ? [] : [[range[0], -position - 1] as const];
+                                    }),
+                                ),
+                            );
+                            const fingerprint = [Number(callable.async), Number(callable.generator), method === undefined ? -1 : Number(method.static), callable.params.length, ...parts.flatMap(({ tokens }) => [tokens.length, ...tokens.flatMap(({ type, range, value }) => [atom(type), locals.get(range[0]) ?? atom(value)])])];
+                            return { node, method, parts, fingerprint, hash: crc32(Uint32Array.from(fingerprint)) };
                         }),
                         ({ hash }) => hash,
                     )
                         .values()
                         .filter((peers) => peers.length > 1)
                         .flatMap((peers) => {
-                            const parsed = peers.flatMap(({ node, method, parts, tokens }) => {
+                            const parsed = peers.flatMap(({ node, method, parts, fingerprint }) => {
                                 const syntax = parts.map(({ part, tokens }) => ({ nodes: Nodes.all(sourceCode, part, { matches: () => true }), tokens }));
                                 const ownsContext = syntax.every(({ nodes }) => nodes.every((held) => held.type !== 'WithStatement' && (method !== undefined || (!Nodes.is('ThisExpression', 'Super')(held) && (held.type !== 'MetaProperty' || held.meta.name !== 'new')))));
                                 const shape = [
-                                    tokens.length,
-                                    ...tokens,
+                                    fingerprint.length,
+                                    ...fingerprint,
                                     ...syntax.flatMap(({ nodes, tokens }) => {
                                         const starts = new Map(tokens.map(({ range }, position) => [range[0], position]));
                                         const ends = new Map(tokens.map(({ range }, position) => [range[1], position]));

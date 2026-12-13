@@ -1,8 +1,7 @@
 import { isFunctionNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
 import { isTokenCloseParen, TokenType } from '@csstools/css-tokenizer';
-import { Equal, Hash, Match, Option, Predicate } from 'effect';
+import { Equal, Hash, Option, Predicate } from 'effect';
 import { AtRule, type Container, Declaration, Rule } from 'postcss';
-import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -77,22 +76,19 @@ const selectorFeatures = (rule: Rule) =>
         Option.flatMap((ast) =>
             Option.all(
                 Selector.nodes(ast).map((node) =>
-                    Match.value(node).pipe(
-                        Match.withReturnType<Option.Option<string | undefined>>(),
-                        Match.when(selectorParser.isPseudo, (pseudo) => {
-                            const name = Selector.pseudoName(pseudo);
-                            const [args] = pseudo.nodes;
-                            const sole = args?.first;
-                            const simpleNot = name === ':not' && pseudo.nodes.length === 1 && args?.nodes.length === 1 && (sole?.type !== 'pseudo' || SIMPLE_PSEUDOS.has(Selector.pseudoName(sole)));
-                            return pseudo.nodes.length === 0 || simpleNot ? Option.liftPredicate(undefined, () => simpleNot || SIMPLE_PSEUDOS.has(name)) : Option.liftPredicate(name, (feature) => SELECTOR_LIST_PSEUDOS.has(feature));
-                        }),
-                        Match.orElse((part) => {
-                            const selector = part.type !== 'string' && (!('qualifiedName' in part) || part.qualifiedName('') === '');
-                            const attribute = part.type !== 'attribute' || (part.insensitive !== true && part.sensitive !== true);
-                            const combinator = part.type !== 'combinator' || COMBINATORS.has(part.value);
-                            return Option.liftPredicate(undefined, () => selector && attribute && combinator);
-                        }),
-                    ),
+                    {
+                        const pseudo = node.type === 'pseudo' ? node : undefined;
+                        const name = pseudo === undefined ? undefined : Selector.pseudoName(pseudo);
+                        const [args] = pseudo?.nodes ?? [];
+                        const sole = args?.first;
+                        const simpleNot = name === ':not' && pseudo?.nodes.length === 1 && args?.nodes.length === 1 && (sole?.type !== 'pseudo' || SIMPLE_PSEUDOS.has(Selector.pseudoName(sole)));
+                        const required = args !== undefined && !simpleNot ? name : undefined;
+                        const supported = required === undefined ? name === undefined || simpleNot || SIMPLE_PSEUDOS.has(name) : SELECTOR_LIST_PSEUDOS.has(required);
+                        const selector = node.type !== 'string' && (!('qualifiedName' in node) || node.qualifiedName('') === '');
+                        const attribute = node.type !== 'attribute' || (node.insensitive !== true && node.sensitive !== true);
+                        const combinator = node.type !== 'combinator' || COMBINATORS.has(node.value);
+                        return Option.liftPredicate(required, () => supported && selector && attribute && combinator);
+                    },
                 ),
             ),
         ),
@@ -105,7 +101,7 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
     messages: {
         repeated: (selector: string) => `These declarations repeat "${selector}". Share the block while preserving each selector's specificity`,
         repeatedPrefix: (selector: string) => `This block starts with the declarations of "${selector}". Share that prefix and keep the overrides after it`,
-        repeatedFunction: (name: string) => `This function repeats the signature and result of "${name}". Use one implementation`,
+        repeatedFunction: (name: string) => `This function repeats the implementation of "${name}". Share the computation while preserving argument bindings`,
     },
     options: {},
     check: ({ sheet }) => {
@@ -126,9 +122,7 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
                         const names = new Map(signature.parameters.map((parameter, slot) => [parameter.getName(), slot]));
                         const declared = [...new Set(body.flatMap(({ decl }) => Option.toArray(Sheet.customProperty(decl))))].filter((name) => !names.has(name));
                         const scope = new Map([...names, ...declared.map((name, slot) => [name, names.size + slot] as const)]);
-                        const eligible = body.some(({ decl }) => decl.prop.toLowerCase() === 'result');
-                        return eligible
-                            ? Option.all({
+                        return Option.all({
                                   parameters: Option.all(
                                       signature.parameters.map((parameter) => {
                                           const type = parameter.getParameterType();
@@ -145,8 +139,7 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
                                               : Option.all([subject, scopedValue(Value.of(decl), scope)]).pipe(Option.map(([target, value]) => [target, conditions.map((group) => [group.name.toLowerCase(), valueKey(Value.of(group))]), value] as const));
                                       }),
                                   ),
-                              })
-                            : Option.none();
+                              }).pipe(Option.filter(({ declarations: entries }) => entries.some(([target]) => target === 'result')));
                     }),
                     Option.map((signatureBody) => ({ node, name: signature.getName(), key: [signature.getReturnType(), signatureBody] as const })),
                     Option.toArray,

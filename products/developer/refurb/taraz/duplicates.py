@@ -210,7 +210,7 @@ def check(node: MypyFile | ClassDef | FuncDef, errors: list[Error]) -> None:
         for function in siblings
         if isinstance(function, FuncDef)
         and not function.name.startswith("__")
-        and (not isinstance(node, ClassDef) or not any(base.get(function.name) is not None for base in node.info.mro[1:]))
+        and (not isinstance(node, ClassDef) or not any(function.name in base.names for base in node.info.mro[1:]))
         and (found := returned(function)) is not None
         for key, traversal in (found,)
     )

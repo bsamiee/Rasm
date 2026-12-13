@@ -630,13 +630,10 @@ auto track_gesture(Gesture& gesture, const std::shared_ptr<scene::List>& list, s
     };
     const auto advance = [&](const Change& change) {
         const auto held = gesture.held ? std::optional<Hold&>{*gesture.held} : ended ? std::nullopt : view.and_then(begin);
-        return held
-            .transform([&](Hold& active) {
-                std::ranges::for_each(scene::indices_of(change.components),
-                    [&](std::uint32_t component) { move(*list, active, component, std::fma(list->values[component].current, change.factor, change.offset), now); });
-                return true;
-            })
-            .value_or(false);
+        return held && std::ranges::fold_left(scene::indices_of(change.components), false, [&](bool moved, std::uint32_t component) {
+            const auto value = std::fma(list->values[component].current, change.factor, change.offset);
+            return apply_move(*list, *held, component, value, now).has_value() || moved;
+        });
     };
     const bool moved = !canceled && change_of(*list, part, view, event).transform(advance).value_or(false);
     return ended || canceled ? finish_gesture(gesture, *list, ended ? NSEventPhaseEnded : NSEventPhaseCancelled, now) : moved;
@@ -848,6 +845,10 @@ auto window_pick_of(CRhinoView& view, const ON_4iRect& rectangle) -> std::option
     });
 }
 
+auto finish_move(scene::List& list, Hold held, const std::expected<void, Refusal>& applied, scene::Clock::time_point now) -> std::expected<void, Refusal> {
+    return applied ? drop(list, std::move(held), now) : (cancel(list, std::move(held), now), applied);
+}
+
 auto enclose(const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> CRhinoCommand::result {
     const std::uint32_t keys = modifiers();
     const auto chooses = [keys](
@@ -869,14 +870,15 @@ auto enclose(const std::shared_ptr<scene::List>& list, std::uint32_t part, const
             .transform([&](Hold held) {
                 const scene::Reader reader{*list, scene::evaluation_of(*list, *pipeline, now), part};
                 const auto places = places_of(reader, input.places) | std::ranges::to<std::vector>();
-                std::ranges::for_each(std::views::zip(places, members), [&](const auto& entry) {
+                const auto writable = [&](const auto& entry) { return !scene::is_locked(*list->rows, std::get<1>(entry).component); };
+                const auto applied = try_for_each(std::views::zip(places, members) | std::views::filter(writable), [&](const auto& entry) {
                     const auto& [place, join] = entry;
                     double depth = 0.0;
                     double distance = 0.0;
                     const bool inside = context->PickPoint(reader.placement().sized * place, &depth, &distance);
-                    move(*list, held, join.component, chooses(scene::equal(list->values[join.component].current, 1.0), inside) ? 1.0 : 0.0, now);
+                    return apply_move(*list, held, join.component, chooses(scene::equal(list->values[join.component].current, 1.0), inside) ? 1.0 : 0.0, now);
                 });
-                return result_of(drop(*list, std::move(held), now));
+                return result_of(finish_move(*list, std::move(held), applied, now));
             })
             .value_or(getter.CommandResult());
     };
@@ -888,8 +890,8 @@ auto enter_number(const std::shared_ptr<scene::List>& list, double number, std::
     return component
         .transform([&](std::uint32_t selected) {
             return press(list, std::array{selected}, document).and_then([&](Hold held) {
-                move(*list, held, selected, number / scene::scale_of(format_of(*list, selected)), now);
-                return drop(*list, std::move(held), now);
+                const auto applied = apply_move(*list, held, selected, number / scene::scale_of(format_of(*list, selected)), now);
+                return finish_move(*list, std::move(held), applied, now);
             });
         })
         .value_or(std::expected<void, Refusal>{});
@@ -926,9 +928,8 @@ auto step_gizmo(scene::State& state, const std::shared_ptr<scene::List>& list, s
         return std::expected<void, Refusal>{std::unexpected{answer.error_or(command == CRhinoCommand::failure ? Refusal::failed : Refusal::declined)}};
     };
     const auto advanced = [&] -> std::optional<std::expected<void, Refusal>> {
-        const auto commit = [&](Hold active) { return typed ? drop(*list, std::move(active), cursor) : (cancel(*list, std::move(active), cursor), typed); };
         const std::expected<void, Refusal> placed =
-            held ? commit(*std::move(held)) : number.transform([&](double value) { return enter_number(list, value, serial, cursor); }).value_or(std::expected<void, Refusal>{});
+            held ? finish_move(*list, *std::move(held), typed, cursor) : number.transform([&](double value) { return enter_number(list, value, serial, cursor); }).value_or(std::expected<void, Refusal>{});
         return result == CRhinoGet::nothing || placed.error_or(Refusal::declined) != Refusal::declined ? std::optional{placed} : std::nullopt;
     };
     return accepts(result) ? advanced() : std::optional{interrupted()};

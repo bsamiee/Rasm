@@ -79,7 +79,7 @@ public sealed class DuplicateBodyAnalyzer() : RuleAnalyzer(Descriptors.s_duplica
         && method.Parameters.All(static parameter => parameter is { RefKind: RefKind.None, ScopedKind: ScopedKind.None, IsParams: false, IsOptional: false } && parameter.GetAttributes().IsEmpty)
         && blocks is [var held] && (held is IMethodBodyOperation body ? body.BlockBody ?? body.ExpressionBody : held as IBlockOperation) is { } root
         && root.DescendantsAndSelf().ToImmutableArray() is var operations
-        && operations.Where(static step => step is IBinaryOperation or IUnaryOperation or IInvocationOperation or IObjectCreationOperation or IConditionalOperation or ISwitchExpressionOperation or IAssignmentOperation or IWithOperation)
+        && operations.Where(static step => step is IBinaryOperation or IUnaryOperation or IInvocationOperation or IObjectCreationOperation or IConditionalOperation or ISwitchExpressionOperation or IAssignmentOperation or IWithOperation or IInterpolationOperation)
             .Skip(1).Any()
         && method.Parameters.Cast<ISymbol>().Concat(operations.SelectMany(static operation => operation switch {
             IAnonymousFunctionOperation function => function.Symbol.Parameters.Cast<ISymbol>(),

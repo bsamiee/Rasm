@@ -25,9 +25,6 @@ enum Missing {
     NamespacedCamera,
     DanglingReferenceErrors,
     Visualization,
-    ColorRefusal,
-    ColorContentError,
-    ColorConstraintOrEncodingError,
     UpgradedDocument,
     Visibility,
 }
