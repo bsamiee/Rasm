@@ -7,7 +7,7 @@ use itertools::Itertools as _;
 use merman::svg::export::{NativeFontContext, NativeFontLimits};
 use merman::{OperationControl, RenderError, RenderEvidence, RenderOutput, RenderRequest, Renderer, SvgOutput, SvgRequest};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rayon::iter::{Either, IntoParallelIterator, ParallelIterator, walk_tree_prefix};
+use rayon::iter::{Either, IntoParallelIterator, IntoParallelRefIterator as _, ParallelIterator, walk_tree_prefix};
 use typst::diag::Warned;
 use typst::foundations::{Bytes, Output, Repr as _};
 use typst::syntax::ast::{Raw, Text};
@@ -33,12 +33,10 @@ pub fn svg_request<'family, I>(fonts: &FontStore, families: I, request: SvgReque
 where I: IntoIterator<Item = &'family str> {
     let buffers = families
         .into_iter()
-        .flat_map(|family| match fonts.book().select_family(&family.to_lowercase()).collect::<Vec<_>>() {
-            [] => {
-                tracing::warn!(family, "font family holds no face");
-                Vec::new()
-            }
-            indices => indices,
+        .flat_map(|family| {
+            let mut indices = fonts.book().select_family(&family.to_lowercase()).peekable();
+            indices.peek().is_none().then(|| tracing::warn!(family, "font family holds no face"));
+            indices
         })
         .filter_map(|index| fonts.font(index).ok_or(index).inspect_err(|index| tracing::warn!(index, "font index holds no readable face")).ok())
         .map(|font| font.data().clone())
@@ -96,19 +94,26 @@ where
             })
             .collect()
     }
-    fn round<T, F>(project: &mut Project<F>, renderer: &Renderer, request: &SvgRequest, control: &OperationControl, module: FileId, Round { current, evidence, failures }: Round) -> Compilation<T>
+    fn round<T, F>(
+        project: &mut Project<F>,
+        renderer: &Renderer,
+        request: &SvgRequest,
+        control: &OperationControl,
+        module: FileId,
+        Round { current, mut evidence, mut failures }: Round,
+    ) -> Compilation<T>
     where
         T: Output,
         F: DerefMut<Target = FileStore<Files>> + Send + Sync,
     {
         let settled = |files: &Files, refused: &HashMap<FileId, RenderError>, id: FileId| files.diagrams.contains_key(&id) || refused.contains_key(&id);
-        let pending = current.iter().filter(|&(&id, _)| !settled(project.files.loader(), &failures, id)).map(|(&id, text)| (id, text.as_str())).collect::<Vec<_>>();
+        let pending = current.par_iter().filter(|&(&id, _)| !settled(project.files.loader(), &failures, id)).map(|(&id, text)| (id, text.as_str()));
         let ((images, reports), refused): ((Vec<_>, Vec<_>), Vec<_>) = svg(renderer, request, control, pending).partition_map(|(id, result)| match result.map(SvgOutput::into_parts) {
             Ok((svg, report)) => Either::Left(((id, Bytes::from_string(svg)), (id, report))),
             Err(source) => Either::Right((id, source)),
         });
-        let evidence = iter::chain(evidence, reports).collect::<Vec<_>>();
-        let failures = iter::chain(failures, refused).collect::<HashMap<_, _>>();
+        evidence.extend(reports);
+        failures.extend(refused);
         let files = project.files.loader_mut();
         files.diagrams.extend(images);
         files.diagrams.retain(|id, _| current.contains_key(id));

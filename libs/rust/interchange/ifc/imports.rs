@@ -1,4 +1,3 @@
-use core::cmp::Reverse;
 use core::num::NonZero;
 use core::{convert, iter};
 #[cfg(feature = "fetch")]
@@ -146,7 +145,7 @@ where
     .partition_map(convert::identity);
     let lock = fetch.lock;
     blocking::unblock(move || {
-        let (nodes, imports): (Vec<_>, Vec<_>) = loaded.into_iter().map(|(position, url, layer, bytes, targets)| ((position, url, layer, bytes), (position, targets))).unzip();
+        let (mut nodes, imports): (HashMap<_, _>, Vec<_>) = loaded.into_iter().map(|(position, url, layer, bytes, targets)| ((position, (url, layer, bytes)), (position, targets))).unzip();
         let imports = iter::once((0, head_targets)).chain(imports).collect::<Vec<_>>();
         let graph = imports.iter().flat_map(|(importer, targets)| targets.iter().rev().map(move |&(target, _)| (*importer, target))).collect::<DiGraphMap<usize, ()>>();
         let declarations = imports.into_iter().flat_map(|(_, targets)| targets).filter_map(|(target, integrity)| integrity.map(|integrity| (target, integrity))).into_group_map();
@@ -164,12 +163,12 @@ where
                 .ok_or_else(|| IfcError::Refused { url: url.clone(), reason: Refusal::Integrity })
                 .map(|()| (Import { uri: url.as_str().into(), integrity: bytes.zip(lock).map(|(bytes, sri)| format!("{sri}-{}", BASE64.encode_display(&sri.digest(bytes))).into_boxed_str()) }, layer))
         };
-        let ranks = DfsPostOrder::new(&graph, 0).iter(&graph).enumerate().map(|(rank, index)| (index, Reverse(rank))).collect::<HashMap<_, _>>();
-        let dependencies = nodes
+        let dependencies = DfsPostOrder::new(&graph, 0)
+            .iter(&graph)
+            .collect::<Vec<_>>()
             .into_iter()
-            .filter_map(|(position, url, layer, bytes)| ranks.get(&position).map(|&rank| (rank, (position, url, layer, bytes))))
-            .sorted_unstable_by_key(|&(rank, _)| rank)
-            .map(|(_, (position, url, layer, bytes))| resolved(position, &url, layer, Some(bytes)))
+            .rev()
+            .filter_map(|position| nodes.remove(&position).map(|(url, layer, bytes)| resolved(position, &url, layer, Some(bytes))))
             .collect();
         Validated::from(resolved(0, &main, head, head_bytes)).map3(refusals, dependencies, |first, (), rest: Vec<_>| NEVec::from((first, rest))).ok()
     })

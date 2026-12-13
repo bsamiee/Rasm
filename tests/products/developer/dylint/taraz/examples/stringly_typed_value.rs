@@ -6,6 +6,8 @@ use core::ops::Deref;
 use std::collections::BTreeMap;
 use std::io::{self, BufRead};
 
+use xot::{NameId, NamespaceId, PrefixId, Xot};
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 trait Severity {
@@ -27,6 +29,7 @@ trait Severity {
 
 const DONE: &str = "done";
 const PAUSE: &str = "pause";
+const VISUALIZATION: &str = "http://www.buildingsmart-tech.org/bcf/visinfo/2";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -208,6 +211,21 @@ fn counted<'word>(words: &[&'word str]) -> BTreeMap<&'word str, usize> {
     })
 }
 
+fn element(xot: &Xot, name: NameId) -> bool { xot.local_name_str(name) == "VisualizationInfo" }
+
+fn namespace(xot: &Xot, namespace: NamespaceId) -> bool { xot.namespace_str(namespace) == VISUALIZATION } //~ stringly_typed_value NamespaceId
+
+fn uri(xot: &Xot, name: NameId) -> bool { Xot::uri_str(xot, name) == VISUALIZATION } //~ stringly_typed_value namespace_for_name
+
+fn prefix(xot: &Xot, prefix: PrefixId) -> bool { xot.prefix_str(prefix) == "bcf" } //~ stringly_typed_value PrefixId
+
+fn label_after_read(xot: &Xot, prefix: PrefixId) -> &'static str {
+    black_box(xot.prefix_str(prefix));
+    "Recorded"
+}
+
+fn recorded(xot: &Xot, prefix: PrefixId) -> bool { label_after_read(xot, prefix) == "Recorded" }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn main() {
@@ -234,4 +252,10 @@ fn main() {
         (speed(&input), flag(&input), format_of(&Request { kind: input.clone() })),
         trimmed(&Trimmed(input.clone())),
     ));
+    let mut xot = Xot::new();
+    let scope = xot.add_namespace(VISUALIZATION);
+    let first = xot.add_name_ns("VisualizationInfo", scope);
+    let second = xot.add_name("VisualizationInfo");
+    let short = xot.add_prefix("bcf");
+    black_box((element(&xot, first), element(&xot, second), namespace(&xot, scope), uri(&xot, first), prefix(&xot, short), recorded(&xot, short)));
 }
