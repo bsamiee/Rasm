@@ -2,7 +2,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertTrue } from '@effect/vitest/utils';
 import { ProcessTree } from '@rasm/process/tree';
-import { ByteSize, DateTime, Duration, Effect, FileSystem, Number, Option, PlatformError, Sink, Stream } from 'effect';
+import { ByteSize, DateTime, Effect, FileSystem, Number, Option, PlatformError, Sink, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { vi } from 'vitest';
 
@@ -14,9 +14,9 @@ const LATER = DateTime.makeUnsafe('2026-01-01T00:00:20.000Z');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const row = (pid: number, parent: number, { seconds = 0, command = 'fixture' }: { readonly seconds?: number; readonly command?: string } = {}) => ({ pid, parent, cpu: Duration.seconds(seconds), command });
+const row = (pid: number, parent: number, command = 'fixture') => ({ pid, parent, command });
 
-const tree = new ProcessTree({ processes: [row(1, 0, { seconds: 1 }), row(10, 1, { seconds: 2 }), row(20, 10, { seconds: 3 }), row(30, 20, { seconds: 5 }), row(40, 1, { seconds: 7 })] });
+const tree = new ProcessTree({ processes: [row(1, 0), row(10, 1), row(20, 10), row(30, 20), row(40, 1)] });
 
 const replying = (stdout: string, stderr = '', status: ChildProcessSpawner.ExitStatus = OK) => {
     const handle = ChildProcessSpawner.makeHandle({
@@ -63,29 +63,29 @@ const errorAt = (tag: PlatformError.SystemErrorTag, path: string) => PlatformErr
 
 describe(ProcessTree, () => {
     it.effect.each([
-        { name: 'minutes and fractional seconds', line: '   10     1    00:12.25 /usr/bin/parent --title a:b', pid: 10, parent: 1, time: 12_250, command: '/usr/bin/parent --title a:b' },
-        { name: 'hours', line: '   20    10    01:02:03 /usr/bin/child arg1', pid: 20, parent: 10, time: 3_723_000, command: '/usr/bin/child arg1' },
-        { name: 'days with hours and fractional seconds', line: '    1     0 1-02:03:04.50 /sbin/init --flag value', pid: 1, parent: 0, time: 93_784_500, command: '/sbin/init --flag value' },
+        { name: 'arguments holding colons', line: '   10     1 /usr/bin/parent --title a:b', pid: 10, parent: 1, command: '/usr/bin/parent --title a:b' },
+        { name: 'a command name in parentheses', line: '    1     0 (launchd)', pid: 1, parent: 0, command: '(launchd)' },
+        { name: 'arguments with inner spacing', line: '   20    10 /usr/bin/child  arg1', pid: 20, parent: 10, command: '/usr/bin/child  arg1' },
     ])(
         'parses ps $name',
-        Effect.fnUntraced(function* ({ line, pid, parent, time, command }) {
+        Effect.fnUntraced(function* ({ line, pid, parent, command }) {
             const observed = yield* ProcessTree.read.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, replying(line).service));
-            assert.deepStrictEqual(observed.processes, [{ pid, parent, cpu: Duration.millis(time), command }]);
+            assert.deepStrictEqual(observed.processes, [row(pid, parent, command)]);
         }),
     );
 
     it.effect(
         'requests an untruncated locale-independent process table',
         Effect.fnUntraced(function* () {
-            const reply = replying('1 0 00:02.00 init\nmalformed line ignored\n2 1 00:01.00 worker\n');
+            const reply = replying('1 0 init\nmalformed line ignored\n2 1 worker\n');
             const observed = yield* ProcessTree.read.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service));
-            assert.deepStrictEqual(observed.processes, [row(1, 0, { seconds: 2, command: 'init' }), row(2, 1, { seconds: 1, command: 'worker' })]);
+            assert.deepStrictEqual(observed.processes, [row(1, 0, 'init'), row(2, 1, 'worker')]);
             const [call] = reply.respond.mock.calls;
             assertDefined(call);
             const [command] = call;
             assertTrue(ChildProcess.isStandardCommand(command));
             assert.strictEqual(command.command, 'ps');
-            assert.deepStrictEqual(command.args, ['-Aww', '-o', 'pid=,ppid=,time=,args=']);
+            assert.deepStrictEqual(command.args, ['-Aww', '-o', 'pid=,ppid=,args=']);
             assert.strictEqual(command.options.env?.['LC_ALL'], 'C');
         }),
     );
@@ -94,7 +94,6 @@ describe(ProcessTree, () => {
         const sub = tree.subtree(10);
         assertTrue(Option.isSome(sub));
         assert.deepStrictEqual(sub.value.processes.map(({ pid }) => pid).toSorted(Number.Order), [10, 20, 30]);
-        assert.strictEqual(Duration.toMillis(sub.value.cpu), 10_000);
     });
 
     it('returns no subtree for an absent root', () => {
@@ -139,8 +138,8 @@ describe(ProcessTree, () => {
     });
 
     it('uses the last row for a duplicate PID without retaining stale ancestry', () => {
-        const duplicated = new ProcessTree({ processes: [row(1, 0), row(2, 0), row(10, 1, { seconds: 2, command: 'stale' }), row(10, 2, { seconds: 3, command: 'current' })] });
-        assert.deepStrictEqual(duplicated.get(10), Option.some(row(10, 2, { seconds: 3, command: 'current' })));
+        const duplicated = new ProcessTree({ processes: [row(1, 0), row(2, 0), row(10, 1, 'stale'), row(10, 2, 'current')] });
+        assert.deepStrictEqual(duplicated.get(10), Option.some(row(10, 2, 'current')));
         assert.deepStrictEqual(
             duplicated.ancestor(10, ({ pid }) => pid === 1),
             Option.none(),
