@@ -341,14 +341,14 @@ pub fn set(document: &CadDocument, name: &str, drawing: &str, pages: &[(Arc<str>
         .iter()
         .map(|(key, page)| {
             (
-                [SheetField::Number, SheetField::Title, SheetField::Description].map(|field| page.fields.get(<&str>::from(field)).map_or_default(AsRef::as_ref)),
+                [SheetField::Number, SheetField::Title, SheetField::Description].map(|field| page.fields.get(<&str>::from(field)).map(AsRef::as_ref)),
                 LayoutReference { file_name: drawing.to_owned(), name: key.to_string(), handle: layouts.and_then(|layouts| layouts.get(key)).map_or_default(|handle| format!("{handle:X}")) },
                 page,
             )
         })
         .for_each(|([number, title, description], reference, page)| {
             database
-                .add_sheet(&parent, number, title, description)
+                .add_sheet(&parent, number.unwrap_or_default(), title.unwrap_or_default(), description.unwrap_or_default())
                 .filter(|sheet| database.set_layout_reference(sheet, REFERENCE, &reference))
                 .and_then(|sheet| database.find_mut(&sheet))
                 .into_iter()
