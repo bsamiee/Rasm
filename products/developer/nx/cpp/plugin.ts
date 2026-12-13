@@ -264,6 +264,7 @@ const plugin = Plugin({
                         const benchmarking = building.filter(({ member, configuration }) => member.executables.length > 0 && configuration.buildType === 'Release');
                         const installing = runnable.filter(({ member, configuration }) => member.install && installRoots.get(configuration)?.has(member.root) === true);
                         const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && other.targets.length > 0 && other.directory !== member.directory && NxWorkspace.ancestors(other.directory).includes(member.directory)).map(Struct.get('name'))));
+                        const cachedTests = !hosted && !tested.some(({ member, configuration }) => member.appRuntimeTests || configuration.members.some((other) => covered.includes(other.name) && other.appRuntimeTests));
                         const testEnvironment = Array.dedupe(tested.flatMap(({ configuration }) => configuration.testEnvironment)).map((variable) => ({ env: variable }));
                         const packing = runnable.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset })));
                         const manifests = Array.dedupeWith(
@@ -354,7 +355,7 @@ const plugin = Plugin({
                                     target: {
                                         executor: cmake,
                                         parallelism: false,
-                                        cache: !hosted && !held.some(({ member, configuration }) => member.appRuntimeTests || configuration.members.some((other) => covered.includes(other.name) && other.appRuntimeTests)),
+                                        cache: cachedTests,
                                         ...configured(held, ({ preset, member, configuration }) => ({ tree, presets: [{ configure: configuration.configure }], commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] })),
                                         dependsOn: [`^${buildTarget}`, ...(building.length > 0 ? [buildTarget] : []), ...emit(covered, () => [{ projects: covered, target: buildTarget }])],
                                         inputs: [...taskInputs(held), ...testEnvironment, ...emit(covered, () => [{ input: 'default', projects: covered }])],
