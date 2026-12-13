@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checks } from '@rasm/vite/checks';
-import { Formatter, Option, Record } from 'effect';
+import { Formatter, Record } from 'effect';
 import { build, createLogger, type Plugin, type Rolldown } from 'vite';
 import { describe, expect, it } from 'vitest';
 
@@ -27,7 +27,7 @@ const built = ({
     readonly plugins?: readonly Plugin[];
     readonly sourcemap?: boolean | 'hidden';
 }) => {
-    const logged: (string | undefined)[] = [];
+    const logged = { warn: new Array<string | undefined>(), info: new Array<string | undefined>(), debug: new Array<string | undefined>() };
     const sources: Plugin = {
         name: 'sources',
         enforce: 'pre',
@@ -37,13 +37,11 @@ const built = ({
     const seen: Plugin = {
         name: 'seen',
         onLog(level, log) {
-            if (Option.isSome(Option.liftPredicate(level, (entry) => entry === 'warn'))) {
-                logged.push(log.code);
-            }
+            logged[level].push(log.code);
         },
     };
     const result = build({ configFile: false, root: import.meta.dirname, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [sources, ...plugins, seen], build: { write: false, sourcemap, rolldownOptions: { input: Record.keys(modules).slice(0, 1), ...options } } });
-    return { result, logged };
+    return { result, logged: logged.warn };
 };
 
 const cycle = (entry: string, peer: string, head = '1') => ({
