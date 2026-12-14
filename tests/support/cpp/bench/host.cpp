@@ -8,12 +8,14 @@
 #include <exception>
 #include <functional>
 #include <print>
+#include <string_view>
 
 #ifdef __linux__
-#include <cstddef>
+#include <algorithm>
+#include <array>
+#include <limits>
 #include <memory>
 #include <string>
-#include <string_view>
 #endif
 
 #include "bench/allocation_tracker.hpp"
@@ -27,7 +29,7 @@ auto thermal_state() noexcept -> Thermal_state { return Thermal_state::nominal; 
 
 namespace {
 
-template <std::invocable Operation, std::invocable<const char*> Failure>
+template <std::invocable Operation, std::invocable<std::string_view> Failure>
 auto boundary(Operation run, Failure fail) noexcept -> int try {
     return std::invoke(run);
 } catch (const std::exception& error) {
@@ -36,23 +38,24 @@ auto boundary(Operation run, Failure fail) noexcept -> int try {
     return fail("benchmark: unknown exception");
 }
 
-auto report_failure(const char* const message) noexcept -> int {
+auto report_failure(std::string_view message) noexcept -> int {
     return boundary(
         [message] {
             std::println(stderr, "{}", message);
             return EXIT_FAILURE;
         },
-        [](const char*) noexcept { return EXIT_FAILURE; });
+        [](std::string_view) noexcept { return EXIT_FAILURE; });
 }
 
 #ifdef __linux__
 auto perf_event_paranoid() -> std::string {
     const std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> input{std::fopen("/proc/sys/kernel/perf_event_paranoid", "r")};
-    std::unique_ptr<char, std::constant_wrapper<std::free>> data;
-    std::size_t capacity{};
-    const auto length = input ? ::getline(std::out_ptr(data), &capacity, input.get()) : -1;
-    const std::string_view line = length > 0 ? data.get() : "absent";
-    return std::string{line.substr(0U, line.find('\n'))};
+    std::array<char, std::numeric_limits<int>::digits10 + 3U> level{};
+    std::ranges::generate(level, [&] {
+        const int byte = input && std::feof(input.get()) == 0 && std::ferror(input.get()) == 0 ? std::fgetc(input.get()) : EOF;
+        return byte == EOF ? '\n' : static_cast<char>(byte);
+    });
+    return level.front() == '\n' ? "absent" : std::string{level.begin(), std::ranges::find(level, '\n')};
 }
 #endif
 
