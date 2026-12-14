@@ -1,0 +1,92 @@
+id: no-catch-all-arm
+snapshots:
+    'auto held = row.visit(Overloaded{[](const Line&) { return 1; }, [](const Arc&) { return 2; }, [](const auto&) { return 0; }});':
+        labels:
+            - source: '[](const auto&) { return 0; }'
+              style: primary
+              start: 94
+              end: 123
+            - source: auto
+              style: secondary
+              start: 103
+              end: 107
+            - source: const auto&
+              style: secondary
+              start: 97
+              end: 108
+            - source: (const auto&)
+              style: secondary
+              start: 96
+              end: 109
+            - source: (const auto&)
+              style: secondary
+              start: 96
+              end: 109
+            - source: '[](const Arc&) { return 2; }'
+              style: secondary
+              start: 64
+              end: 92
+            - source: '{[](const Line&) { return 1; }, [](const Arc&) { return 2; }, [](const auto&) { return 0; }}'
+              style: secondary
+              start: 32
+              end: 124
+    'auto held = row.visit(Overloaded{[](const auto&) { return 0; }, [](const Line&) { return 1; }, [](Arc) { return 2; }});':
+        labels:
+            - source: '[](const auto&) { return 0; }'
+              style: primary
+              start: 33
+              end: 62
+            - source: auto
+              style: secondary
+              start: 42
+              end: 46
+            - source: const auto&
+              style: secondary
+              start: 36
+              end: 47
+            - source: (const auto&)
+              style: secondary
+              start: 35
+              end: 48
+            - source: (const auto&)
+              style: secondary
+              start: 35
+              end: 48
+            - source: '[](Arc) { return 2; }'
+              style: secondary
+              start: 95
+              end: 116
+            - source: '{[](const auto&) { return 0; }, [](const Line&) { return 1; }, [](Arc) { return 2; }}'
+              style: secondary
+              start: 32
+              end: 117
+    'auto held = std::visit(Overloaded{[](const Line&, const Arc&) { return 1; }, [](const Arc&, const Line&) { return 2; }, [](auto&&, auto&&) static { return 0; }}, first, second);':
+        labels:
+            - source: '[](auto&&, auto&&) static { return 0; }'
+              style: primary
+              start: 120
+              end: 159
+            - source: auto
+              style: secondary
+              start: 123
+              end: 127
+            - source: auto&&
+              style: secondary
+              start: 123
+              end: 129
+            - source: (auto&&, auto&&)
+              style: secondary
+              start: 122
+              end: 138
+            - source: (auto&&, auto&&)
+              style: secondary
+              start: 122
+              end: 138
+            - source: '[](const Arc&, const Line&) { return 2; }'
+              style: secondary
+              start: 77
+              end: 118
+            - source: '{[](const Line&, const Arc&) { return 1; }, [](const Arc&, const Line&) { return 2; }, [](auto&&, auto&&) static { return 0; }}'
+              style: secondary
+              start: 33
+              end: 160

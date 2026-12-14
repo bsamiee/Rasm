@@ -1,0 +1,26 @@
+language: cpp
+severity: error
+utils:
+    erased:
+        kind: parameter_declaration
+        not: { any: [{ has: { field: declarator, has: { stopBy: end, kind: identifier } } }, { has: { field: declarator, kind: identifier } }, { has: { field: type, has: { field: constraint, pattern: $_ } } }] }
+        has: { field: type, kind: placeholder_type_specifier }
+    erasing:
+        kind: lambda_expression
+        not: { has: { field: template_parameters, pattern: $_ } }
+        has:
+            field: declarator
+            has:
+                field: parameters
+                all:
+                    - has: { matches: erased }
+                    - not: { has: { kind: 'parameter_declaration, optional_parameter_declaration, variadic_parameter_declaration', not: { matches: erased } } }
+rule:
+    matches: erasing
+    inside:
+        kind: initializer_list
+        has:
+            kind: lambda_expression
+            not: { matches: erasing }
+            nthChild: { position: 2, ofRule: { kind: lambda_expression, not: { matches: erasing } } }
+message: 'Arm takes every alternative no other arm names and hides one added later, name the alternatives it answers for'

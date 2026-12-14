@@ -39,10 +39,6 @@ rule:
         - matches: recovered-keyword
         - kind: conditional_expression
           has: { regex: '^(?:void(?:\(\)|\{\})|\(void\)[\t ]*0|static_cast<void>\(0\))$' }
-        - kind: call_expression
-          all:
-              - has: { field: function, regex: '(?:^|::)for_each$' }
-              - has: { field: arguments, has: { nthChild: 1, any: [&gate { kind: conditional_expression, has: { any: [{ kind: 'null' }, { regex: '^(?:std::nullopt|std::optional<.*>\{\})$' }] } }, { kind: call_expression, has: { field: arguments, has: { nthChild: 1, all: [*gate] } } }] } }
 transform:
     HEAD: { replace: { source: $STATEMENT, replace: '(?s)[\t-\r ]*\{?[\t-\r ]*\n.*$', by: '' } }
-message: '`$HEAD` branches or loops as a statement, hold an effect in the `std::optional` or row that decides it, select a value with `?:`, an alternative visit over `Overloaded`, an enumerator-indexed `std::array`, or Metal `select`, continue an `std::optional` or `std::expected` with `and_then` and `transform`, and traverse with a `std::ranges` or `std::views` member or a Metal lane fold. Three statements stay: an `@available` test, a `switch` without `default` returning a value from each case, and the loop of one generic algorithm over a step its callers pass'
+message: '`$HEAD` branches or loops as a statement, return the command an effect runs as data, select a value with `?:`, an alternative visit over `Overloaded`, or Metal `select`, continue an `std::optional` or `std::expected` with `and_then` and `transform`, and traverse with a `std::ranges` or `std::views` member or a Metal lane fold. Three statements stay: an `@available` test, a `switch` without `default` returning a value from each case, and the loop of one generic algorithm over a step its callers pass'

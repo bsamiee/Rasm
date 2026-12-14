@@ -1,0 +1,11 @@
+id: no-catch-all-arm
+valid:
+    - 'auto held = row.visit(Overloaded{[](const Line& line) { return line.size(); }, [](const auto&) { return 0UZ; }});'
+    - 'auto held = row.visit(Overloaded{[](const Line&) { return 1; }, [](const Arc&) { return 2; }, [](const One_of<Plane, Circle> auto&) { return 0; }});'
+    - 'auto held = row.visit(Overloaded{[](const Line&) { return 1; }, [](const Arc&) { return 2; }, [](const auto& rest) { return size_of(rest); }});'
+    - 'auto held = std::visit(Overloaded{[](const Line&, const Arc&) { return 1; }, [](const Arc&, const Line&) { return 2; }, [](const Open&, const auto&) { return 0; }}, first, second);'
+    - 'auto rows = std::views::indices(count) | std::views::transform([&](auto) { return next(); });'
+invalid:
+    - 'auto held = row.visit(Overloaded{[](const Line&) { return 1; }, [](const Arc&) { return 2; }, [](const auto&) { return 0; }});'
+    - 'auto held = row.visit(Overloaded{[](const auto&) { return 0; }, [](const Line&) { return 1; }, [](Arc) { return 2; }});'
+    - 'auto held = std::visit(Overloaded{[](const Line&, const Arc&) { return 1; }, [](const Arc&, const Line&) { return 2; }, [](auto&&, auto&&) static { return 0; }}, first, second);'

@@ -634,7 +634,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       cache = true
       check = new CommandSpec {
         command =
-          #"clang-tidy --verify-config --config-file={{workspace_indicator}} && clang-tidy --experimental-custom-checks --config-file={{workspace_indicator}} --checks='-*,custom-*' --warnings-as-errors='*' --quiet /dev/null -- -xc++"#
+          #"clang-tidy --verify-config --allow-enabling-analyzer-alpha-checkers --config-file={{workspace_indicator}} && clang-tidy --experimental-custom-checks --config-file={{workspace_indicator}} --checks='-*,custom-*' --warnings-as-errors='*' --quiet /dev/null -- -xc++"#
         effect = "read"
       }
     }

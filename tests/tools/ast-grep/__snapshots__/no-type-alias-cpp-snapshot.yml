@@ -1,0 +1,26 @@
+id: no-type-alias-cpp
+snapshots:
+    'namespace views = std::ranges::views;':
+        labels:
+            - source: namespace views = std::ranges::views;
+              style: primary
+              start: 0
+              end: 37
+    'struct Table { using Rows = std::vector<Row>; };':
+        labels:
+            - source: using Rows = std::vector<Row>;
+              style: primary
+              start: 15
+              end: 45
+    'struct Traits { using type = int; };':
+        labels:
+            - source: using type = int;
+              style: primary
+              start: 16
+              end: 33
+    'using Rows = std::vector<Row>;':
+        labels:
+            - source: using Rows = std::vector<Row>;
+              style: primary
+              start: 0
+              end: 30

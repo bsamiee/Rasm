@@ -1,0 +1,32 @@
+id: no-comment-cpp
+language: cpp
+severity: error
+rule:
+    kind: comment
+    pattern: $COMMENT
+    not: { regex: '^//(?: --- \[| @\w+\r?$|[\t ]*(?:NOLINT|clang-format (?:off|on)\b|IWYU pragma:))' }
+transform:
+    LINE: { replace: { source: $COMMENT, replace: '(?s)^//.*$', by: '' } }
+    GAP: { replace: { source: $LINE, replace: '(?s)^/\*.*$', by: ' ' } }
+message: '`$COMMENT` restates or annotates code, delete it, and keep comments to `// --- [LABEL]` dividers and the directives a compiler, checker, or harness reads'
+fix: $GAP
+---
+id: no-comment-in-directive
+language: cpp
+severity: error
+rule: { kind: preproc_arg, pattern: $TEXT, regex: '\s//', not: { regex: '"' } }
+transform:
+    KEPT: { replace: { source: $TEXT, replace: '\s+//.*$', by: '' } }
+message: 'Comment on a preprocessor line, delete it'
+fix: $KEPT
+---
+id: divider-label
+language: cpp
+severity: error
+rule: { kind: comment, pattern: $DIVIDER, regex: '^// --- \[', not: { regex: '^// --- \[[0-9A-Z]+(?:_[0-9A-Z]+)*\](?: -+)?\r?$' } }
+transform:
+    JOINED: { replace: { source: $DIVIDER, replace: '([0-9A-Za-z])[ -]([0-9A-Za-z])', by: '${1}_${2}' } }
+    ALONE: { replace: { source: $JOINED, replace: '\][^\]]*[^\] -][^\]]*$', by: ']' } }
+    LABEL: { convert: { source: $ALONE, toCase: upperCase } }
+message: '`$DIVIDER` is no divider, write `// --- [UPPER_SNAKE]` with dashes to column 90 or none'
+fix: $LABEL

@@ -1,0 +1,14 @@
+id: no-comment-cpp
+valid:
+    - '// --- [OPERATIONS] ----------------------------------------------------------------------'
+    - "// clang-format off\nint table[]{1,\n 2};\n// clang-format on"
+    - '#include "bridge.h" // IWYU pragma: export'
+    - 'auto value = size - 1; // @breakpoint'
+    - 'constexpr auto site = "https://example.com/*";'
+invalid:
+    - '// why'
+    - 'auto total() -> int; // trailing'
+    - 'auto scaled(int/* unit */value) -> int;'
+    - "/* first\n   second */"
+    - '// @breakpoint stops here'
+    - '#define EXTENT 4 /* lanes */'
