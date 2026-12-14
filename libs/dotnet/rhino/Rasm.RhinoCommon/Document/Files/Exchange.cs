@@ -120,9 +120,9 @@ public static class Exchange {
         [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => Recorded(doc, path, redraw, use(static () => new FileReadOptions { ImportMode = true, BatchMode = true }).Bind(fileOptions => Products.Accepted(() => reader(path, doc, options(fileOptions)), member, line)).Bracket());
 
-    public static IO<Committed<Unit>> ReadFile(InputPath path, RedrawPolicy redraw, Action<FileReadOptions> mode)
-        => Documents.With(new DocumentSource.Active(), active => Recorded(active, path, redraw,
-            use(static () => new FileReadOptions { BatchMode = true }).Bind(fileOptions => IO.lift(() => mode(fileOptions)) >> Products.Accepted(() => RhinoDoc.ReadFile(path, fileOptions))).Bracket()));
+    public static IO<Committed<Unit>> ReadFile(RhinoDoc active, InputPath path, RedrawPolicy redraw, Action<FileReadOptions> mode)
+        => IO.lift(() => Fault.Unless(Conversions.Serial(RhinoDoc.ActiveDoc) == Some(active.RuntimeSerialNumber), RhinoReason.Unavailable, active.RuntimeSerialNumber)) >> Recorded(active, path, redraw,
+            use(static () => new FileReadOptions { BatchMode = true }).Bind(fileOptions => IO.lift(() => mode(fileOptions)) >> Products.Accepted(() => RhinoDoc.ReadFile(path, fileOptions))).Bracket());
 
     // --- [WRITES]
 
@@ -157,18 +157,16 @@ public static class Exchange {
         => IO.lift(() => Writable(doc, path)) >> use(static () => new FileWriteOptions { SuppressAllInput = true, SuppressDialogBoxes = true }).Bind(write).Bracket();
 
     private static IO<Option<DocumentSave>> WriteFile(RhinoDoc doc, string path, FileWriteOptions options)
-        => IO.lift(() => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc
-            ? Documents.RunWrite(doc, path, options).Bind(result => WriteOutcome(path, result.Accepted, Some(result.Facts)))
+        => IO.lift(() => Native.Available
+            ? DocumentSaves.RunWrite(doc, path, options).Bind(result => WriteOutcome(path, result.Accepted, Some(result.Facts)))
             : ObservedWrite(doc, path, () => doc.WriteFile(path, options))).Flatten();
 
     private static IO<Option<DocumentSave>> ObservedWrite(RhinoDoc doc, string path, Func<bool> write)
-        => (from destination in IO.lift(() => Path.GetFullPath(path))
-            from captured in atomIO(Option<DocumentSave>.None)
-            from attached in Documents.Saved.Choose(save => Conversions.Present(
+        => (from captured in atomIO(Option<DocumentSave>.None)
+            from attached in DocumentSaves.Saved.Choose(save => Conversions.Present(
                     save.Document.RuntimeSerialNumber == doc.RuntimeSerialNumber && !save.Automatic
-                    && save.Destination.FilePath.Exists(file => Path.IsPathFullyQualified(file)
-                        && string.Equals(Path.GetFullPath(file), destination, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)), save))
-                .Attach(save => IO.lift(() => captured.Swap(_ => Some(save))).Map(unit))
+                    && save.Destination.FilePath.Exists(file => SameFile(file, path)), save))
+                .Observe(save => captured.Swap(_ => Some(save)))
             from accepted in IO.lift(write)
             from status in WriteOutcome(path, accepted, captured.Value)
             select status).Bracket().OnUiThread();
@@ -179,5 +177,9 @@ public static class Exchange {
             : IO.fail<Option<DocumentSave>>(new WriteRefused(path, facts));
 
     private static Fin<Unit> Writable(RhinoDoc doc, string target)
-        => Fault.Unless(!doc.IsReadOnly || !string.Equals(target, doc.Path, StringComparison.OrdinalIgnoreCase), RhinoReason.Unwritable, target);
+        => Fault.Unless(!doc.IsReadOnly || !Conversions.Present(doc.Path).Exists(held => SameFile(held, target)), RhinoReason.Unwritable, target);
+
+    private static bool SameFile(string left, string right)
+        => Path.IsPathFullyQualified(left) && Path.IsPathFullyQualified(right)
+            && string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 }

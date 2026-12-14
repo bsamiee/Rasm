@@ -25,7 +25,7 @@ public sealed class PlansTests {
             (string[] created, int again, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from first in Plans.Reconcile(doc, plans, None, new RedrawPolicy.Silent())
                 from second in Plans.Plan(doc, plans, None)
-                select (first.Value.Choose(static step => step is RowPlan<InstanceDefinition, PlannedDefinition>.Create create ? Some(create.Spec.Metadata.Name) : None).ToArray(), second.Count, RhinoHost.Audit(doc))));
+                select (first.Value.Created.Map(row => doc.InstanceDefinitions.FindId(row.Id).Name).ToArray(), second.Count, RhinoHost.Audit(doc))));
             Assert.Equal(Enumerable.Range(0, nesting.Count).Select(Named).Order(StringComparer.Ordinal), created.Order(StringComparer.Ordinal));
             FrozenDictionary<string, int> positions = created.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index, StringComparer.Ordinal);
             Assert.All(Enumerable.Range(0, nesting.Count), at =>
@@ -53,7 +53,7 @@ public sealed class PlansTests {
     public async Task ChangedDefinitionIsUpdatedInPlace() {
         using Point first = new(new Point3d(1, 2, 3));
         using Point moved = new(new Point3d(4, 5, 6));
-        (Seq<RowPlan<InstanceDefinition, PlannedDefinition>> steps, Guid before, Guid after, Seq<Point3d> locations) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        (RowChanges changes, Guid before, Guid after, Seq<Point3d> locations) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from added in Plans.Reconcile(doc, [new PlannedDefinition.Embedded(Metadata("D"), Point3d.Origin, [new PlannedMember.Shape(first)])], None, new RedrawPolicy.Silent())
             let original = doc.InstanceDefinitions.Find("D").Id
             from changed in Plans.Reconcile(doc, [new PlannedDefinition.Embedded(Metadata("D"), Point3d.Origin, [new PlannedMember.Shape(moved)])], None, new RedrawPolicy.Silent())
@@ -63,7 +63,7 @@ public sealed class PlansTests {
                 original,
                 definition.Id,
                 toSeq(definition.GetObjects()).Map(static held => ((Point)held.Geometry).Location).Strict())));
-        Assert.IsType<RowPlan<InstanceDefinition, PlannedDefinition>.Change>(Assert.Single(steps));
+        Assert.Equal(new RowChanges { Changed = [new ComponentIdentity(before, ModelComponentType.InstanceDefinition)] }, changes);
         Assert.Equal((before, moved.Location), (after, Assert.Single(locations)));
     }
 
@@ -93,7 +93,7 @@ public sealed class PlansTests {
             let parentId = doc.InstanceDefinitions.Find(parent.Metadata.Name).Id
             from changed in Plans.Reconcile(doc, [parent with { Members = [new PlannedMember.Shape(replacement)] }], purge ? Prune.Purge : Prune.Delete, new RedrawPolicy.Silent())
             let kept = doc.InstanceDefinitions.FindId(childId) is not null
-            from undone in Commits.Step(doc, doc.Undo)
+            from undone in Commits.Undo(doc)
             let restored = Assert.IsType<InstanceReferenceGeometry>(Assert.Single(doc.InstanceDefinitions.FindId(parentId).GetObjects()).Geometry)
             select (kept, childId, restored.ParentIdefId, RhinoHost.Audit(doc))));
 

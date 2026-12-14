@@ -143,23 +143,35 @@ public sealed partial class SnapshotClientField {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Snapshots {
+public sealed class Snapshots : NamedTable {
+
+    // --- [ROWS]
+
+    private Snapshots() : base(StringComparer.OrdinalIgnoreCase) { }
+
+    public static Snapshots Table { get; } = new();
+
     [SupportedOSPlatformGuard("macos27.0")]
     internal static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
 
-    public static NamedTable Table { get; } = new(nameof(Snapshots), StringComparer.OrdinalIgnoreCase) {
-        Batches = static () => NativeAvailable,
-        ImportBatches = false,
-        Entries = Listed,
-        Rename = static (doc, entry, name) => Ran(doc, (SnapshotName.Validated(entry.Name), SnapshotName.Validated(name))
-            .Apply(static SnapshotChange (current, renamed) => new SnapshotChange.Rename(current, renamed)).As()),
-        Delete = static (doc, entry) => Ran(doc, SnapshotName.Validated(entry.Name).Map(static SnapshotChange (held) => new SnapshotChange.Delete(held))),
-        Hold = static (doc, _) => Held(doc),
-        Import = Some(NamedTable.Whole(static (doc, path) => Ran(doc, new SnapshotChange.Import(path)))),
-    };
+    protected internal override bool Batches => NativeAvailable;
 
-    private static IO<Seq<NamedEntry>> Listed(RhinoDoc doc)
+    protected internal override bool ImportBatches => false;
+
+    public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc)
         => IO.lift(() => Conversions.Rows(doc.Snapshots.Names).Map(static name => new NamedEntry(Table, name, None)).Strict());
+
+    protected internal override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
+        => Ran(doc, (SnapshotName.Validated(entry.Name), SnapshotName.Validated(name))
+            .Apply(static SnapshotChange (current, renamed) => new SnapshotChange.Rename(current, renamed)).As());
+
+    protected internal override IO<NamedWrite> Delete(RhinoDoc doc, NamedEntry entry)
+        => Ran(doc, SnapshotName.Validated(entry.Name).Map(static SnapshotChange (held) => new SnapshotChange.Delete(held)));
+
+    protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport) => Held(doc);
+
+    protected internal override Option<Func<RhinoDoc, InputPath, Option<Seq<StateName>>, IO<NamedWrite>>> Import
+        => Some<Func<RhinoDoc, InputPath, Option<Seq<StateName>>, IO<NamedWrite>>>(static (doc, path, names) => Whole(names, Ran(doc, new SnapshotChange.Import(path))));
 
     internal static IO<NamedWrite> Ran(RhinoDoc doc, Fin<SnapshotChange> change)
         => IO.lift(change).Bind(held => held.Run(doc)).Map(static _ => NamedWrite.Undoable);
@@ -204,23 +216,23 @@ public static class Snapshots {
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<SnapshotThumbnail> Thumbnail(RhinoDoc doc, SnapshotName name, int width, int height)
-        => Titled(name, title => DocumentRows.Read<rasm_rhino_snapshot_thumbnail, SnapshotThumbnail>(
+        => Titled(name, title => NativeRows.Read<rasm_rhino_snapshot_thumbnail, SnapshotThumbnail>(
             name,
             static image => new SnapshotThumbnail(image.width, image.height, new ReadOnlySpan<uint>(image.pixels, checked(image.width * image.height)).ToArray()),
             context => NativeMethods.rasm_rhino_document_snapshot_thumbnail_read(doc.RuntimeSerialNumber, (void*)title, width, height, (void*)context, &ReceiveThumbnail))
             .Map(static images => images[0])).OnUiThread();
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveThumbnail(void* context, rasm_rhino_snapshot_thumbnail* image) => DocumentRows.Deliver(context, image, 1);
+    private static unsafe void ReceiveThumbnail(void* context, rasm_rhino_snapshot_thumbnail* image) => NativeRows.Deliver(context, image, 1);
 
     // --- [CLIENTS_AND_TEXT]
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<SnapshotClient>> Clients(RhinoDoc doc, SnapshotName name)
-        => Titled(name, title => DocumentRows.Read<rasm_rhino_snapshot_client, SnapshotClient>(
+        => Titled(name, title => NativeRows.Read<rasm_rhino_snapshot_client, SnapshotClient>(
             name,
-            static row => new SnapshotClient(row.id, DocumentRows.Text(row.name), DocumentRows.Text(row.category), row.enabled is not 0, row.partial is not 0),
-            context => NativeMethods.rasm_rhino_document_snapshot_clients_read(doc.RuntimeSerialNumber, (void*)title, (void*)context, &DocumentRows.Delivered))).OnUiThread();
+            static row => new SnapshotClient(row.id, NativeRows.Text(row.name), NativeRows.Text(row.category), row.enabled is not 0, row.partial is not 0),
+            context => NativeMethods.rasm_rhino_document_snapshot_clients_read(doc.RuntimeSerialNumber, (void*)title, (void*)context, &NativeRows.Delivered))).OnUiThread();
 
     [SupportedOSPlatform("macos")]
     public static IO<Unit> WriteClient(RhinoDoc doc, SnapshotName name, Guid client, SnapshotClientField field, bool value)
@@ -236,8 +248,8 @@ public static class Snapshots {
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<HashMap<string, string>> UserText(RhinoDoc doc, SnapshotName name)
-        => Titled(name, title => DocumentRows.Read<rasm_rhino_snapshot_text, (string Key, string Value)>(
+        => Titled(name, title => NativeRows.Read<rasm_rhino_snapshot_text, (string Key, string Value)>(
             name,
-            static row => (DocumentRows.Text(row.key), DocumentRows.Text(row.value)),
-            context => NativeMethods.rasm_rhino_document_snapshot_text_read(doc.RuntimeSerialNumber, (void*)title, (void*)context, &DocumentRows.Delivered)).Map(static rows => toHashMap(rows))).OnUiThread();
+            static row => (NativeRows.Text(row.key), NativeRows.Text(row.value)),
+            context => NativeMethods.rasm_rhino_document_snapshot_text_read(doc.RuntimeSerialNumber, (void*)title, (void*)context, &NativeRows.Delivered)).Map(static rows => toHashMap(rows))).OnUiThread();
 }

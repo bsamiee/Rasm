@@ -54,7 +54,7 @@ public static class FilePublication {
             .Catch(static error => error.IsExpected || error.HasException<JsonException>(),
                 error => IO.fail<Option<TValue>>(Fault.Of(RhinoReason.Unreadable, path, inner: error)));
 
-    public static IO<Unit> Write<TRecord>(OutputPath path, TRecord value, JsonTypeInfo<TRecord> info, bool overwrite = true)
+    public static IO<Unit> Write<TRecord>(OutputPath path, TRecord value, JsonTypeInfo<TRecord> info, bool overwrite)
         => Write(path, overwrite, stream => IO.liftAsync(async environment => {
             await JsonSerializer.SerializeAsync(stream, value, info, environment.Token).ConfigureAwait(false);
             return unit;

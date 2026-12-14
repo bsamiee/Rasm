@@ -1,6 +1,8 @@
 using System.Drawing;
+using Rasm.RhinoCommon.Document.Tables;
 using Rasm.RhinoCommon.Document.Units;
 using Rasm.RhinoCommon.Persistence;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -87,15 +89,22 @@ public sealed partial class LightColor {
 
 [AdHocUnion<Power, LuminousFlux, LuminousIntensity>]
 public sealed partial class LightPower {
-    internal void Write(Light light)
-        => Switch(
+    internal static void Write(Light light, Option<LightPower> power) {
+        light.PowerWatts = 0d;
+        power.Iter(held => held.Switch(
             light,
-            power: static (target, power) => target.PowerWatts = power.Watts.ToDouble(),
+            power: static (target, stated) => target.PowerWatts = stated.Watts.ToDouble(),
             luminousFlux: static (target, flux) => target.PowerLumens = flux.Lumens.ToDouble(),
-            luminousIntensity: static (target, intensity) => target.PowerCandela = intensity.Candela.ToDouble());
+            luminousIntensity: static (target, intensity) => target.PowerCandela = intensity.Candela.ToDouble()));
+        _ = light.SetUserString(nameof(LightPower), power.Map(static held => held.Map(power: nameof(Light.PowerWatts), luminousFlux: nameof(Light.PowerLumens), luminousIntensity: nameof(Light.PowerCandela))).ValueUnsafe());
+    }
 
     public static Option<LightPower> Of(Light light)
-        => Some(light.PowerWatts).Filter(static watts => watts > 0d).Map<LightPower>(static watts => Power.FromWatts(Quantities.Exact(watts)));
+        => Conversions.Present(light.PowerWatts > 0d, light.GetUserString(nameof(LightPower)) switch {
+            nameof(Light.PowerLumens) => (LightPower)LuminousFlux.FromLumens(Quantities.Exact(light.PowerLumens)),
+            nameof(Light.PowerCandela) => LuminousIntensity.FromCandela(Quantities.Exact(light.PowerCandela)),
+            _ => Power.FromWatts(Quantities.Exact(light.PowerWatts)),
+        });
 }
 
 public sealed record LightSpec(Option<string> Name, bool Enabled, LightShape Shape, LightColor Color, double Intensity, Option<LightPower> Power, double ShadowIntensity, Vector3d AttenuationVector);
@@ -134,14 +143,23 @@ public static class Lights {
     // --- [STAGES]
 
     public static Step<Light> Written(LightSpec spec, float gamma)
-        => Step.Then<Light>(light => {
-            (light.Diffuse, double gain) = spec.Color.Emitted(gamma);
-            (light.LightStyle, light.Name, light.IsEnabled, light.Intensity, light.PowerWatts, light.ShadowIntensity, light.AttenuationVector) =
-                (spec.Shape.Style, Conversions.Unset(spec.Name), spec.Enabled, spec.Intensity * gain, 0d, spec.ShadowIntensity, spec.AttenuationVector);
-            spec.Shape.Write(light);
-            spec.Power.Iter(power => power.Write(light));
-            return light;
-        });
+        => Step.Write<Light>(light => IO.lift(() => Write(light, spec, gamma))) with {
+            Holds = Some<Func<Light, bool>>(light => {
+                using Light staged = Copy(light);
+                Write(staged, spec, gamma);
+                return Edits.Archived<Light>(Copy)(light, staged);
+            }),
+        };
+
+    private static Light Copy(Light light) => (Light)light.Duplicate();
+
+    private static void Write(Light light, LightSpec spec, float gamma) {
+        (light.Diffuse, double gain) = spec.Color.Emitted(gamma);
+        (light.LightStyle, light.Name, light.IsEnabled, light.Intensity, light.ShadowIntensity, light.AttenuationVector) =
+            (spec.Shape.Style, Conversions.Unset(spec.Name), spec.Enabled, spec.Intensity * gain, spec.ShadowIntensity, spec.AttenuationVector);
+        spec.Shape.Write(light);
+        LightPower.Write(light, spec.Power);
+    }
 
     // --- [READS]
 
@@ -163,10 +181,7 @@ public static class Lights {
     public static IO<Guid> Add(RhinoDoc doc, LightSpec spec, Option<ObjectAttributes> attributes) => PreProcessGamma(doc).Bind(gamma => Added(doc, spec, gamma, attributes));
 
     public static IO<Unit> Modify(RhinoDoc doc, Guid id, LightSpec spec)
-        => (from gamma in PreProcessGamma(doc)
-            from live in Found(doc, id)
-            from modified in Modified(doc, live, spec, gamma)
-            select modified).OnUiThread();
+        => PreProcessGamma(doc).Bind(gamma => Modified(doc, id, spec, gamma));
 
     private static IO<Guid> Added(RhinoDoc doc, LightSpec spec, float gamma, Option<ObjectAttributes> attributes)
         => (from staged in use(static () => new Light())
@@ -174,29 +189,37 @@ public static class Lights {
             from index in Products.Accepted(() => doc.Lights.Add(written, attributes.ValueUnsafe()) switch { var added => (added >= 0, added) })
             select doc.Lights[index].Id).Bracket();
 
-    private static IO<Unit> Modified(RhinoDoc doc, LightObject live, LightSpec spec, float gamma)
-        => (from original in IO.lift(() => live.LightGeometry)
-            let stage = RhinoObjects.Replacement<Light>(valid => Products.Accepted(() => doc.Lights.Modify(live.Id, valid)))
-            from modified in Edits.Retained(original, Edits.Apply(stage, original, Seq(Written(spec, gamma))))
-            select unit).Bracket();
+    private static IO<Unit> Modified(RhinoDoc doc, Guid id, LightSpec spec, float gamma) => RhinoObjects.Edit<Light>(doc, id, ObjectModes.Respected, [Written(spec, gamma)]);
 
     public static IO<LightObject> Found(RhinoDoc doc, Guid id)
         => Products.Accepted(() => doc.Lights.Find(id, ignoreDeleted: true) switch { var index => (index >= 0, index) }).Map(index => doc.Lights[index]);
 
     // --- [RECONCILIATION]
 
-    public static IO<Seq<(string Slot, Guid Id, bool Created)>> Reconcile(RhinoDoc doc, KeyName group, Seq<(string Slot, LightSpec Spec)> lights)
-        => (from unique in IO.lift(Conversions.Unique(lights, static light => light.Slot, StringComparer.Ordinal))
-            let key = $"{Session.PlugIn.Id:N}.{group}"
-            from gamma in PreProcessGamma(doc)
-            from held in IO.lift(() => toHashMap(Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
-                .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (slot, row)))))
-            from placed in lights.TraverseM(light => held.Find(light.Slot).Match(
-                Some: live => Modified(doc, live, light.Spec, gamma).Map(_ => (light.Slot, live.Id, Created: false)),
-                None: () => (from attributes in use(doc.CreateDefaultAttributes)
-                             from keyed in Products.Accepted(() => attributes.SetUserString(key, light.Slot))
-                             from id in Added(doc, light.Spec, gamma, Some(attributes))
-                             select (light.Slot, Id: id, Created: true)).Bracket())).As()
-            from removed in toSeq(held.Except(lights.Map(static light => light.Slot)).Values).TraverseM(live => Products.Accepted(() => doc.Lights.Delete(live))).As()
-            select placed).OnUiThread();
+    public static IO<Seq<(string Slot, LightObject Light)>> Slotted(RhinoDoc doc, KeyName owner)
+        => IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
+            .Choose(row => Conversions.Present(row.Attributes.GetUserString(SlotKey(owner))).Map(slot => (Slot: slot, Light: row))).Strict());
+
+    public static IO<RowChanges> Reconcile(RhinoDoc doc, KeyName owner, Seq<(string Slot, LightSpec Spec)> lights)
+        => (from gamma in PreProcessGamma(doc)
+            from held in Slotted(doc, owner)
+            from plan in IO.lift(() => Rows.Plan(held, lights, static row => row.Slot, static light => light.Slot, StringComparer.Ordinal, Some(Prune.Delete)))
+            from changes in plan.MapM(step => step.Switch(
+                create: create =>
+                    (from attributes in use(doc.CreateDefaultAttributes)
+                     from keyed in Products.Accepted(() => attributes.SetUserString(SlotKey(owner), create.Spec.Slot))
+                     from id in Added(doc, create.Spec.Spec, gamma, Some(attributes))
+                     from added in Found(doc, id)
+                     select new RowChanges { Created = [ComponentIdentity.Of(added)] }).Bracket(),
+                change: change => IO.lift(() => Edits.Held(change.Row.Light.LightGeometry, [Written(change.Spec.Spec, gamma)])).Bind(same => same
+                    ? IO.pure(new RowChanges())
+                    : Modified(doc, change.Row.Light.Id, change.Spec.Spec, gamma).Map(_ => new RowChanges { Changed = [ComponentIdentity.Of(change.Row.Light)] })),
+                remove: remove =>
+                    from identity in IO.lift(() => ComponentIdentity.Of(remove.Row.Light))
+                    from removed in Products.Accepted(() => doc.Lights.Delete(remove.Row.Light))
+                    select new RowChanges { Removed = [identity] },
+                order: static _ => IO.pure(new RowChanges())))
+            select RowChanges.All(changes)).OnUiThread();
+
+    private static string SlotKey(KeyName owner) => $"{Session.PlugIn.Id:N}.{owner}";
 }

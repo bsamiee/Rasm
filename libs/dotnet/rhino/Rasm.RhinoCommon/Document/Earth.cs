@@ -41,25 +41,40 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
     // --- [DOCUMENT]
 
     public static IO<Option<EarthAnchor>> Read(RhinoDoc doc)
-        => use(() => doc.EarthAnchorPoint).Bind(static anchor => IO.lift(Conversions.Present(anchor.EarthLocationIsSet() && anchor.ModelLocationIsSet(), anchor).Traverse(Of).As())).Bracket();
+        => use(() => doc.EarthAnchorPoint).Bind(static anchor => IO.lift(anchor.Placed.Traverse(Of).As())).Bracket();
 
     public IO<Unit> Write(RhinoDoc doc)
-        => Read(doc).Bind(held => unless(held == Some(this),
-            IO.lift(() => Assigned(doc.EarthAnchorPoint)).Bind(next => Commits.Undoable(doc, nameof(RhinoDoc.EarthAnchorPoint), IO.lift(() => doc.EarthAnchorPoint), anchor => IO.lift(() => { doc.EarthAnchorPoint = anchor; }), next))).As());
+        => from held in HostAnchor.Read(doc)
+           from stated in Read(doc)
+           let wanted = new HostAnchor(
+               Location.Place.Latitude.Degrees.ToDouble(), Location.Place.Longitude.Degrees.ToDouble(), Location.Elevation.Meters.ToDouble(), Datum,
+               Compass.Origin, Compass.XAxis, Compass.YAxis, Name, Description)
+           from written in unless(stated == Some(this) || held == wanted,
+               Commits.Undoable(doc, nameof(RhinoDoc.EarthAnchorPoint), IO.pure(held), anchor => anchor.Write(doc), wanted)).As()
+           select written;
 
     private static Fin<EarthAnchor> Of(EarthAnchorPoint anchor)
         => GeoCoordinate.From(anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude).Map(place => new EarthAnchor(
             new EarthLocation(place, UnitsNet.Length.FromMeters(Quantities.Exact(anchor.EarthBasepointElevation))), anchor.EarthBasepointElevationCoordinateSystem, anchor.GetModelCompass()) {
             Name = anchor.Name, Description = anchor.Description,
         });
+}
 
-    private EarthAnchorPoint Assigned(EarthAnchorPoint anchor) {
-        (anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude) = (Location.Place.Latitude.Degrees.ToDouble(), Location.Place.Longitude.Degrees.ToDouble());
-        (anchor.EarthBasepointElevation, anchor.EarthBasepointElevationCoordinateSystem) = (Location.Elevation.Meters.ToDouble(), Datum);
-        (anchor.ModelBasePoint, anchor.ModelEast, anchor.ModelNorth) = (Compass.Origin, Compass.XAxis, Compass.YAxis);
-        (anchor.Name, anchor.Description) = (Name, Description);
-        return anchor;
-    }
+internal sealed record HostAnchor(
+    double Latitude, double Longitude, double Elevation, EarthCoordinateSystem Datum, Point3d BasePoint, Vector3d East, Vector3d North, string Name, string Description) {
+    public static IO<HostAnchor> Read(RhinoDoc doc)
+        => use(() => doc.EarthAnchorPoint).Bind(static anchor => IO.lift(() => new HostAnchor(
+            anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude, anchor.EarthBasepointElevation, anchor.EarthBasepointElevationCoordinateSystem,
+            anchor.ModelBasePoint, anchor.ModelEast, anchor.ModelNorth, anchor.Name, anchor.Description))).Bracket();
+
+    public IO<Unit> Write(RhinoDoc doc)
+        => use(() => doc.EarthAnchorPoint).Bind(anchor => IO.lift(() => {
+            (anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude) = (Latitude, Longitude);
+            (anchor.EarthBasepointElevation, anchor.EarthBasepointElevationCoordinateSystem) = (Elevation, Datum);
+            (anchor.ModelBasePoint, anchor.ModelEast, anchor.ModelNorth) = (BasePoint, East, North);
+            (anchor.Name, anchor.Description) = (Name, Description);
+            doc.EarthAnchorPoint = anchor;
+        })).Bracket();
 }
 
 public sealed record Georeference {
@@ -69,14 +84,15 @@ public sealed record Georeference {
 
     public Transform EarthToModel { get; }
 
-    public static IO<Georeference> Read(RhinoDoc doc)
-        => (from scratch in use(() => doc.EarthAnchorPoint)
-            from located in IO.lift(Fault.Unless(scratch.EarthLocationIsSet() && scratch.ModelLocationIsSet(), RhinoReason.Missing, scratch.Name))
-            let elevation = scratch.EarthBasepointElevation
-            from projective in IO.lift(() => { scratch.EarthBasepointElevation = 0d; })
-            from modelToEarth in IO.lift(() => Transform.Translation(0d, 0d, elevation) * scratch.GetModelToEarthTransform(doc.ModelUnits))
-            from earthToModel in Products.Accepted(() => (modelToEarth.TryGetInverse(out Transform inverse), inverse))
-            select new Georeference(modelToEarth, earthToModel)).Bracket();
+    public static IO<Option<Georeference>> Read(RhinoDoc doc)
+        => use(() => doc.EarthAnchorPoint).Bind(anchor => anchor.Placed.Traverse(placed => Of(placed, doc.ModelUnits)).As()).Bracket();
+
+    private static IO<Georeference> Of(EarthAnchorPoint anchor, LengthUnit unit)
+        => from elevation in IO.lift(() => anchor.EarthBasepointElevation)
+           from projective in IO.lift(() => { anchor.EarthBasepointElevation = 0d; })
+           from modelToEarth in IO.lift(() => Transform.Translation(0d, 0d, elevation) * anchor.GetModelToEarthTransform(unit))
+           from earthToModel in Products.Accepted(() => (modelToEarth.TryGetInverse(out Transform inverse), inverse))
+           select new Georeference(modelToEarth, earthToModel);
 
     public Fin<EarthLocation> ToEarth(Point3d point) {
         Point3d earth = ModelToEarth * point;
@@ -85,4 +101,12 @@ public sealed record Georeference {
 
     public Point3d ToModel(EarthLocation location)
         => EarthToModel * new Point3d(location.Place.Longitude.Degrees.ToDouble(), location.Place.Latitude.Degrees.ToDouble(), location.Elevation.Meters.ToDouble());
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class EarthAnchors {
+    extension(EarthAnchorPoint anchor) {
+        public Option<EarthAnchorPoint> Placed => Conversions.Present(anchor.EarthLocationIsSet() && anchor.ModelLocationIsSet(), anchor);
+    }
 }

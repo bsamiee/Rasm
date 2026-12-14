@@ -4,6 +4,7 @@ using Rhino.Runtime;
 using QuikGraph;
 using Rasm.RhinoCommon.Blocks;
 using Rasm.RhinoCommon.Document;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.DocObjects;
@@ -27,8 +28,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
     public IO<Seq<Guid>> Run(RhinoDoc doc, Command command, T inputs, Option<ObjectAttributes> attributes)
         => (from built in Products.Acquired(Build(inputs))
             from supported in IO.lift(Products.Each(built, static (geometry, index) =>
-                Fault.Unless(Recordable(geometry), RhinoReason.Unsupported, geometry.ObjectType, index)
-                    .Bind(_ => Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index))))
+                Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index).Bind(_ => Replacement(geometry, index))))
             from record in use(() => new HistoryRecord(command, Version) { CopyOnReplaceObject = CopyOnReplace })
             from written in Inputs.Write(doc, record, inputs)
             from placed in built.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Joined(doc, command.LocalName, Added(doc, record, attributes.ValueUnsafe(), built)).Uninterruptible()
@@ -37,13 +37,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
     private static IO<Seq<Guid>> Added(RhinoDoc doc, HistoryRecord record, ObjectAttributes? attributes, Seq<GeometryBase> built)
         => built.Map(static (geometry, index) => (Geometry: geometry, Index: index)).FoldM(Seq<Guid>(), (placed, row) =>
             (IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(row.Geometry, attributes, record, reference: false)), row.Index))
-                | @catch(error => Removed(doc, placed, error))).Map(placed.Add)).As();
-
-    private static IO<Guid> Removed(RhinoDoc doc, Seq<Guid> placed, Error cause)
-        => Products.Each(placed.Rev().Map(id => IO.lift(Fin<Unit> () =>
-                Fault.Unless(doc.Objects.FindId(id) is not { } found || doc.Objects.Delete(found, quiet: true, ignoreModes: true), RhinoReason.Declined, id))))
-            .MapFail(failed => Error.Many(Seq(cause, failed)))
-            .Bind(_ => IO.fail<Guid>(cause));
+                | @catch(error => RhinoObjects.Withdrawn<Guid>(doc, placed, error))).As().Map(placed.Add));
 
     // --- [REPLAY]
 
@@ -52,28 +46,29 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             from inputs in Inputs.Read(data)
             from built in Products.Acquired(Build(inputs))
             let held = data.Results
-            from prepared in IO.lift(Products.Each(built, (geometry, index) => Prepared(data, held.ElementAtOrDefault(index), geometry, index)))
+            from prepared in IO.lift(Products.Each(built, (geometry, index) => Prepared(held.ElementAtOrDefault(index), geometry, index)))
             from resized in when(prepared.Count != held.Length, IO.lift(() =>
                 data.UpdateResultArray(Enumerable.Range(0, prepared.Count).Select(index => held.ElementAtOrDefault(index))))).As()
             let targets = data.Results
             from matched in IO.lift(Fault.Unless(targets.Length == prepared.Count, RhinoReason.Mismatched, targets.Length))
-            from updated in prepared.Map((replace, index) => IO.lift(() => replace(targets[index]))).TraverseM(static update => update).As()
+            from updated in prepared.Map((replace, index) => IO.lift(() => replace(targets[index]))).MapM(static update => update)
             select unit).Bracket().OnUiThread();
 
-    private static Fin<Func<ReplayHistoryResult, Fin<Unit>>> Prepared(ReplayHistoryData data, ReplayHistoryResult? result, GeometryBase geometry, int index)
+    private static Fin<Func<ReplayHistoryResult, Fin<Unit>>> Prepared(ReplayHistoryResult? result, GeometryBase geometry, int index)
         => from valid in Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index)
            from kept in Fault.Unless(
                result?.ExistingObject is not { } existing || existing.GetType().Assembly == typeof(RhinoObject).Assembly || existing.ObjectType == geometry.ObjectType,
                RhinoReason.Unsupported, geometry.ObjectType, index)
-           from replace in OperatingSystem.IsMacOSVersionAtLeast(27) && (geometry.ObjectType is ObjectType.MorphControl or ObjectType.Cage || geometry is Centermark or OrdinateDimension)
-               ? NativeReplacement(data, index, geometry)
-               : Optional(Replacement(geometry)).ToFin(Fault.Of(RhinoReason.Unsupported, geometry.ObjectType, index))
-                   .Map<Func<ReplayHistoryResult, Fin<Unit>>>(update => held => Fault.Unless(update(held), RhinoReason.Declined, geometry.ObjectType, index))
+           from replace in Replacement(geometry, index)
            select replace;
 
-    private static bool Recordable(GeometryBase geometry) => geometry is ClippingPlaneSurface or MorphControl or Centermark or OrdinateDimension || Replacement(geometry) is not null;
+    private static Fin<Func<ReplayHistoryResult, Fin<Unit>>> Replacement(GeometryBase geometry, int index)
+        => ((geometry.ObjectType is ObjectType.MorphControl or ObjectType.Cage || geometry is Centermark or OrdinateDimension
+                ? Native.Available ? Some<Func<ReplayHistoryResult, Fin<Unit>>>(result => NativeUpdate(result, geometry)) : None
+                : Optional(HostUpdate(geometry)).Map<Func<ReplayHistoryResult, Fin<Unit>>>(update => result => Fault.Unless(update(result), RhinoReason.Declined, geometry.ObjectType, index)))
+            .ToFin(Fault.Of(RhinoReason.Unsupported, geometry.ObjectType, index)));
 
-    private static Func<ReplayHistoryResult, bool>? Replacement(GeometryBase geometry)
+    private static Func<ReplayHistoryResult, bool>? HostUpdate(GeometryBase geometry)
         => geometry switch {
             Point point => result => result.UpdateToPoint(point.Location, attributes: null),
             PointCloud cloud => result => result.UpdateToPointCloud(cloud, attributes: null),
@@ -89,7 +84,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             Mesh mesh => result => result.UpdateToMesh(mesh, attributes: null),
             Extrusion extrusion => result => result.UpdateToExtrusion(extrusion, attributes: null),
             Brep brep => result => result.UpdateToBrep(brep, attributes: null),
-            ClippingPlaneSurface clip => clip.ViewportIds() is [_, ..] views
+            ClippingPlaneSurface clip => !clip.PlaneDepthEnabled && !clip.ParticipationListsEnabled && clip.ViewportIds() is [_, ..] views
                 ? result => result.UpdateToClippingPlane(
                     clip.Plane with { Origin = clip.PointAt(clip.Domain(0).T0, clip.Domain(1).T0) }, clip.Domain(0).Length, clip.Domain(1).Length, views, attributes: null)
                 : null,
@@ -99,17 +94,23 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
         };
 
     [SupportedOSPlatform("macos")]
-    private static unsafe Func<ReplayHistoryResult, Fin<Unit>> NativeReplacement(ReplayHistoryData data, int index, GeometryBase geometry)
-        => _ => {
-            rasm_rhino_status status = NativeMethods.rasm_rhino_document_history_result_update(
-                (void*)ObjectPairs(data), index, (void*)Interop.NativeGeometryConstPointer(geometry));
-            GC.KeepAlive(geometry);
-            GC.KeepAlive(data);
-            return status.ToFin(geometry.ObjectType, unit, index);
-        };
+    private static unsafe Fin<Unit> NativeUpdate(ReplayHistoryResult result, GeometryBase geometry) {
+        ReplayHistoryData data = Parent(result);
+        rasm_rhino_status status = NativeMethods.rasm_rhino_document_history_result_update(
+            (void*)ObjectPairs(data), Position(result), (void*)Interop.NativeGeometryConstPointer(geometry));
+        GC.KeepAlive(geometry);
+        GC.KeepAlive(data);
+        return status.ToFin(geometry.ObjectType, unit, Position(result));
+    }
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pObjectPairArray")]
     private static extern ref nint ObjectPairs(ReplayHistoryData data);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_parent")]
+    private static extern ref ReplayHistoryData Parent(ReplayHistoryResult result);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_index")]
+    private static extern ref int Position(ReplayHistoryResult result);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

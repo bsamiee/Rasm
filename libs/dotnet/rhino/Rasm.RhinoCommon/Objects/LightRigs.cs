@@ -86,43 +86,50 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
             pointLight: static (state, _) => (new LightShape.PointLight(state.At, state.Side / 2d, CameraRelative: false), state.Gain),
             spotLight: static (state, spot) => (new LightShape.SpotLight(state.At, state.Aim, spot.Angle, spot.HotSpot, state.Side / 2d, CameraRelative: false), state.Gain),
             directionalLight: static (state, _) => (new LightShape.DirectionalLight(state.At, state.Aim, state.Size, CameraRelative: false), 1d),
-            rectangularLight: static (state, _) => (new LightShape.RectangularLight(state.At - (state.Across / 2d) - (state.Rise / 2d), state.Across, state.Rise, state.Aim), state.Gain));
+            rectangularLight: static (state, _) => (new LightShape.RectangularLight(state.At - state.Across / 2d - state.Rise / 2d, state.Across, state.Rise, state.Aim), state.Gain));
         return new(Some(light.Name), Enabled: true, shape, light.Color, Level * double.Exp2(light.Stops) * gain, light.Power, light.ShadowIntensity, light.Falloff);
     }
 
     // --- [RECONCILIATION]
 
-    public IO<Committed<Seq<(string Slot, Guid Id, bool Created)>>> Reconcile(RhinoDoc doc, string undo, RedrawPolicy redraw)
-        => Commits.Commit(doc, undo, redraw,
-            from target in Target.Resolved(doc)
-            from basis in Basis.At(doc, target.Focus)
-            from placed in Objects.Lights.Reconcile(doc, Name, Placed(target, basis, LengthUnit.Scale(doc.ModelUnits, LengthUnit.Meters)))
-            from grouped in unless(placed.ForAll(static row => !row.Created), Grouped(doc, placed.Map(static row => row.Id))).As()
-            select placed);
+    public IO<Committed<RowChanges>> Reconcile(RhinoDoc doc, string undo, RedrawPolicy redraw)
+        => Located(doc).Bind(located => Reconcile(doc, located, undo, redraw));
 
-    private static IO<Unit> Grouped(RhinoDoc doc, Seq<Guid> ids)
+    private IO<(RigTarget.Fixed Target, Plane Basis)> Located(RhinoDoc doc)
+        => from target in Target.Resolved(doc)
+           from basis in Basis.At(doc, target.Focus)
+           select (target, basis);
+
+    private IO<Committed<RowChanges>> Reconcile(RhinoDoc doc, (RigTarget.Fixed Target, Plane Basis) located, string undo, RedrawPolicy redraw)
+        => Commits.Commit(doc, undo, redraw,
+            from changes in Objects.Lights.Reconcile(doc, Name, Placed(located.Target, located.Basis, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters)))
+            from grouped in unless(changes.Created.IsEmpty, Grouped(doc)).As()
+            select changes);
+
+    private IO<Unit> Grouped(RhinoDoc doc)
         => (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
             from lights in use(static () => new LightArray())
-            from found in ids.TraverseM(id => Objects.Lights.Found(doc, id)).As()
-            from appended in IO.lift(() => found.Iter(row => lights.Append(row.LightGeometry)))
+            from found in Objects.Lights.Slotted(doc, Name)
+            from appended in IO.lift(() => found.Iter(row => lights.Append(row.Light.LightGeometry)))
             from joined in IO.lift(() => client.GroupLights(lights))
             select unit).Bracket();
 
     // --- [FOLLOWING]
 
     public IO<Unit> Follow(RhinoDoc doc, string undo, RedrawPolicy redraw)
-        => Target.Switch(
-            (Document: doc, Rig: this, Undo: undo, Redraw: redraw),
-            subjects: static (state, subjects) => state.Rig.Following(state.Document, subjects, state.Undo, state.Redraw),
-            @fixed: static (_, _) => IO.pure(unit));
+        => toHashSet(
+                Target.Switch(subjects: static subjects => toSeq(subjects.Ids), @fixed: static _ => [])
+                + Basis.Switch(world: static _ => Seq<Guid>(), view: static _ => [], frame: static frame => [frame.Object])) is { IsEmpty: false } followed
+            ? Following(doc, followed, undo, redraw)
+            : IO.pure(unit);
 
-    private IO<Unit> Following(RhinoDoc doc, RigTarget.Subjects subjects, string undo, RedrawPolicy redraw)
-        => from initial in subjects.Resolved(doc)
+    private IO<Unit> Following(RhinoDoc doc, HashSet<Guid> followed, string undo, RedrawPolicy redraw)
+        => from initial in Located(doc)
            from previous in IO.lift(() => Ref(initial))
-           from watched in Touched(doc.RuntimeSerialNumber, toHashSet(subjects.Ids)).Coalesced(static _ => unit, static _ => unit).Attach(_ =>
-               from target in subjects.Resolved(doc)
-               from prior in previous.Exchange(_ => target)
-               from reconciled in when(prior != target, Reconcile(doc, undo, redraw).Map(unit)).As()
+           from watched in Touched(doc.RuntimeSerialNumber, followed).Coalesced(static _ => unit, static _ => unit).Attach(_ =>
+               from located in Located(doc)
+               from prior in previous.Exchange(_ => located)
+               from reconciled in when(prior != located, Reconcile(doc, located, undo, redraw).Map(unit)).As()
                select unit)
            select unit;
 

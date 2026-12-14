@@ -186,10 +186,10 @@ public static class Session {
            select unit;
 
     internal static IO<Task<Fin<T>>> Detached<T>(IO<T> effect, CancellationToken token)
-        => Threading.Map(threading => {
+        => Threading.Map(threading => Task.Run(async () => {
             using JoinableTaskContext.RevertRelevance relevance = threading.SuppressRelevance();
-            return Task.Run(() => RunSafe(effect, token), token);
-        });
+            return await RunSafeAsync(effect, token).ConfigureAwait(false);
+        }, token));
 
     private static async ValueTask<T> SwitchedAsync<T>(IO<T> effect, EnvIO environment) {
         JoinableTaskContext threading = await Threading.RunAsync(environment).ConfigureAwait(false);

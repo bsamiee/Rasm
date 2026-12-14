@@ -3,6 +3,7 @@ using QuikGraph.Algorithms;
 using QuikGraph.Algorithms.Condensation;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.Telemetry;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -114,8 +115,8 @@ public static class Graphs {
                new Reach<TVertex, TRead, TEdge>([], [], []).Joined([(root, first)], edges),
                state => state.Frontier.IsEmpty
                    ? IO.pure(Next.Done<Reach<TVertex, TRead, TEdge>, Reach<TVertex, TRead, TEdge>>(state))
-                   : state.Frontier.TraverseM(vertex => (read(vertex).Map(Fin.Succ) | @catch(static error => error.IsExpected && !error.IsCancellation, static error => IO.pure(Fin.Fail<TRead>(error))))
-                       .Map(reading => (vertex, reading))).As().Map(layer => Next.Loop<Reach<TVertex, TRead, TEdge>, Reach<TVertex, TRead, TEdge>>(state.Joined(layer, edges)))).As()
+                   : state.Frontier.MapM(vertex => (read(vertex).Map(Fin.Succ) | @catch(static error => error.IsExpected && !error.IsCancellation, static error => IO.pure(Fin.Fail<TRead>(error))))
+                       .Map(reading => (vertex, reading))).Map(layer => Next.Loop<Reach<TVertex, TRead, TEdge>, Reach<TVertex, TRead, TEdge>>(state.Joined(layer, edges)))).As()
            select (walked.Order.ToBidirectionalGraph(
                    vertex => walked.Visits[vertex].Edges.Filter(edge => walked.Visits[edge.Source].Reading.IsFail || edge.Source.Equals(vertex)),
                    allowParallelEdges: true).ToArrayBidirectionalGraph(),

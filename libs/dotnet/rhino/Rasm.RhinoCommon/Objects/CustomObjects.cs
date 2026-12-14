@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.Document.Units;
 using Rasm.RhinoCommon.Persistence;
 using Rhino;
@@ -30,20 +32,25 @@ public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Toleranc
     // --- [DOCUMENTS]
 
     public IO<Guid> Add(RhinoDoc doc, T state, Option<ObjectAttributes> attributes, Option<HistoryRecord> history)
-        => from shell in Construct(doc, state)
-           from id in use(() => shell).Bind(made =>
-               IO.lift(() => Insert(doc, made, history.ValueUnsafe())).Bind(_ => IO.lift(Conversions.Required(Conversions.Present(made.Id))))).Bracket()
-           from written in attributes.Traverse(held => Products.Accepted(() => doc.Objects.ModifyAttributes(id, held, quiet: true))).As()
-           select id;
+        => Commits.Joined(doc, Codec.Name,
+            from shell in Construct(doc, state)
+            from id in Inserted(doc, shell, history)
+            from written in attributes.Traverse(held => Products.Accepted(() => doc.Objects.ModifyAttributes(id, held, quiet: true))).As()
+                .Catch(error => RhinoObjects.Withdrawn<Option<Unit>>(doc, [id], error))
+            select id);
 
     public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change)
-        => from changed in IO.lift(() => State(owner).Bind(change))
-           from shell in Construct(doc, changed)
-           from replaced in (from made in use(() => shell)
-                             from target in use(() => new ObjRef(doc, owner.Id))
-                             from accepted in Products.Accepted(() => doc.Objects.Replace(target, made))
-                             select accepted).Bracket()
+        => from held in IO.lift(() => State(owner))
+           from changed in IO.lift(() => change(held))
+           from replaced in unless(EqualityComparer<T>.Default.Equals(held, changed),
+               Construct(doc, changed).Bind(shell => Replaced(doc, owner.Id, shell))).As()
            select unit;
+
+    private static IO<Unit> Replaced(RhinoDoc doc, Guid id, RhinoObject shell)
+        => (from made in use(() => shell)
+            from target in use(() => new ObjRef(doc, id))
+            from accepted in Products.Accepted(() => doc.Objects.Replace(target, made))
+            select accepted).Bracket();
 
     public IO<RhinoObject> Construct(RhinoDoc doc, T state)
         => from tolerances in Tolerances.Read(doc, Space.Model)
@@ -51,13 +58,19 @@ public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Toleranc
            from shell in use(() => built).Bind(geometry => IO.lift(Write(geometry, state).Bind(_ => Shell(geometry)))).Bracket()
            select shell;
 
-    private static Fin<Unit> Insert(RhinoDoc doc, RhinoObject shell, HistoryRecord? history)
+    private static IO<Guid> Inserted(RhinoDoc doc, RhinoObject shell, Option<HistoryRecord> history)
+        => (from made in use(() => shell)
+            from inserted in Insert(doc, made, history.ValueUnsafe())
+            from id in IO.lift(() => Conversions.Required(Conversions.Present(made.Id)))
+            select id).Bracket();
+
+    private static IO<Unit> Insert(RhinoDoc doc, RhinoObject shell, HistoryRecord? history)
         => shell switch {
-            CustomCurveObject curve => fun(() => doc.Objects.AddRhinoObject(curve, history))(),
-            CustomMeshObject mesh => fun(() => doc.Objects.AddRhinoObject(mesh, history))(),
-            CustomBrepObject brep => fun(() => doc.Objects.AddRhinoObject(brep, history))(),
-            CustomPointObject point => fun(() => doc.Objects.AddRhinoObject(point, history))(),
-            _ => Fault.Of(RhinoReason.Unsupported, shell.ObjectType),
+            CustomCurveObject curve => IO.lift(() => doc.Objects.AddRhinoObject(curve, history)),
+            CustomMeshObject mesh => IO.lift(() => doc.Objects.AddRhinoObject(mesh, history)),
+            CustomBrepObject brep => IO.lift(() => doc.Objects.AddRhinoObject(brep, history)),
+            CustomPointObject point => IO.lift(() => doc.Objects.AddRhinoObject(point, history)),
+            _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, shell.ObjectType)),
         };
 
     // --- [CALLBACKS]

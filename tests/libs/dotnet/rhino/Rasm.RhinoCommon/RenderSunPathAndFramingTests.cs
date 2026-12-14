@@ -41,7 +41,7 @@ public sealed class RenderSunPathAndFramingTests {
         Assert.NotEmpty(paths.Faces);
         Assert.All(paths.Vertices, point => Assert.True(point.Z >= dome.Center.Z - RhinoMath.ZeroTolerance));
         Assert.Contains(paths.Vertices, point => Math.Abs(point.Z - dome.Center.Z) <= RhinoMath.ZeroTolerance);
-        using Mesh covered = paths.ToMesh();
+        using Mesh covered = await RhinoHost.RunAsync(paths.ToMesh());
         Assert.True(covered.IsValidWithLog(out string log), log);
         Assert.Equal(paths.Faces.Count, covered.Faces.Count);
     }

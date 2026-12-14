@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using Rasm.RhinoCommon.Document;
@@ -16,6 +15,14 @@ public sealed partial class ObjectMorphMode {
     public static readonly ObjectMorphMode Rigid = new(rasm_rhino_object_morph_mode.rigid);
 
     internal rasm_rhino_object_morph_mode Native { get; }
+}
+
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+public sealed partial class MorphPlacement {
+    public static readonly MorphPlacement InPlace = new(replaces: true);
+    public static readonly MorphPlacement Copy = new(replaces: false);
+
+    internal bool Replaces { get; }
 }
 
 // --- [STATE] ---------------------------------------------------------------------------
@@ -86,125 +93,95 @@ internal sealed unsafe class NativeGeometryMorph : SpaceMorph, IDisposable {
     }
 }
 
-internal sealed class PointSpaceMorph(Func<Point3d, Point3d> map, Seq<SpaceMorph> parts = default) : SpaceMorph {
+internal sealed class PointSpaceMorph(Func<Point3d, Point3d> map) : SpaceMorph {
 
     // --- [POINTS]
 
     private readonly Func<Point3d, Point3d> _map = map;
-    private readonly Seq<SpaceMorph> _parts = parts;
-    private volatile Error? _failure;
 
-    public override Point3d MorphPoint(Point3d point) {
-        try {
-            return _failure is null ? _map(point) : point;
-        } catch (Exception thrown) {
-            _failure ??= Error.New(thrown);
-            return point;
-        }
-    }
+    public override Point3d MorphPoint(Point3d point) => _map(point);
 
     internal static PointSpaceMorph Sequence(Seq<SpaceMorph> parts) {
         Seq<Func<Point3d, Point3d>> maps = parts.Map(Mapping).Strict();
-        return new(point => maps.Fold(point, static (at, map) => map(at)), parts);
+        return new(point => maps.Fold(point, static (at, map) => map(at)));
     }
 
-    internal static Seq<Point3d> Mapped(SpaceMorph morph, Seq<Point3d> points) => Held(morph, settings: null, () => points.Map(Mapping(morph)).Strict());
-
-    private static Func<Point3d, Point3d> Mapping(SpaceMorph morph) => morph is PointSpaceMorph managed ? managed._map : morph.MorphPoint;
-
-    // --- [SETTINGS]
-
-    internal static rasm_rhino_morph_settings Settings(SpaceMorph morph) {
-        lock (morph)
-            return new() { tolerance = morph.Tolerance, preserve_structure = morph.PreserveStructure, quick_preview = morph.QuickPreview };
-    }
-
-    internal static Fin<T> WithSettings<T>(SpaceMorph morph, rasm_rhino_morph_settings settings, Func<PointSpaceMorph, Fin<T>> apply)
-        => Held(morph, settings, () => apply(new PointSpaceMorph(Mapping(morph)) {
-            Tolerance = settings.tolerance,
-            PreserveStructure = settings.preserve_structure,
-            QuickPreview = settings.quick_preview,
-        }));
-
-    private static T Held<T>(SpaceMorph morph, rasm_rhino_morph_settings? settings, Func<T> work)
-        => toSeq(Shared(morph).Distinct().OrderBy(RuntimeHelpers.GetHashCode)).Fold(work, (next, part) => () => {
-            lock (part) {
-                rasm_rhino_morph_settings prior = Settings(part);
-                try {
-                    Set(part, settings ?? prior);
-                    return next();
-                } finally {
-                    Set(part, prior);
-                }
-            }
-        })();
-
-    private static Seq<SpaceMorph> Shared(SpaceMorph morph) => morph is PointSpaceMorph managed ? managed._parts.Bind(Shared) : [morph];
-
-    private static void Set(SpaceMorph morph, rasm_rhino_morph_settings settings)
-        => (morph.Tolerance, morph.PreserveStructure, morph.QuickPreview) = (settings.tolerance, settings.preserve_structure, settings.quick_preview);
+    internal static Func<Point3d, Point3d> Mapping(SpaceMorph morph) => morph is PointSpaceMorph managed ? managed._map : morph.MorphPoint;
 
     // --- [APPLICATION]
 
-    internal Fin<Unit> Apply(Func<bool> apply, object subject, Option<int> index = default) {
-        _failure = null;
-        bool accepted = apply();
-        return _failure is { } failure ? failure : Fault.Unless(accepted, RhinoReason.Declined, subject, index);
+    internal static rasm_rhino_morph_settings Settings(SpaceMorph morph)
+        => new() { tolerance = morph.Tolerance, preserve_structure = morph.PreserveStructure, quick_preview = morph.QuickPreview };
+
+    internal static Fin<Unit> Apply(SpaceMorph morph, rasm_rhino_morph_settings settings, Func<SpaceMorph, bool> apply, object subject, Option<int> index = default) {
+        Application configured = new(Mapping(morph)) { Tolerance = settings.tolerance, PreserveStructure = settings.preserve_structure, QuickPreview = settings.quick_preview };
+        bool accepted = apply(configured);
+        return configured.Failure.Match(Some: Fin.Fail<Unit>, None: () => Fault.Unless(accepted, RhinoReason.Declined, subject, index));
+    }
+
+    private sealed class Application(Func<Point3d, Point3d> map) : SpaceMorph {
+        private volatile Error? _failure;
+
+        public Option<Error> Failure => Optional(_failure);
+
+        public override Point3d MorphPoint(Point3d point) {
+            try {
+                return _failure is null ? map(point) : point;
+            } catch (Exception thrown) {
+                _failure ??= Error.New(thrown);
+                return point;
+            }
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ObjectMorphs {
-    public static IO<Guid> Apply(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, bool replace)
-        => Apply(doc, id, morph, mode, replace, settings: null);
+    public static IO<Guid> Apply(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, MorphPlacement placement)
+        => IO.lift(() => PointSpaceMorph.Settings(morph)).Bind(settings => Apply(doc, id, morph, mode, placement, settings));
 
-    internal static IO<Guid> Apply(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, bool replace, rasm_rhino_morph_settings? settings)
-        => (from configured in IO.lift(() => settings ?? PointSpaceMorph.Settings(morph))
-            from edited in Commits.Joined(doc, "Morph object", NativeAvailable && NativeGeometryMorph.CanBorrow(morph)
-                ? ApplyNative(doc, id, morph, mode, replace, configured)
-                : ApplyManaged(doc, id, morph, mode, replace, configured))
+    internal static IO<Guid> Apply(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, MorphPlacement placement, rasm_rhino_morph_settings settings)
+        => (from subject in IO.lift(() => Editable(doc, id))
+            from deformable in IO.lift(() => Fault.Unless(mode == ObjectMorphMode.Rigid || subject is not InstanceObject, RhinoReason.Unsupported, (subject.ObjectType, id)))
+            from edited in Commits.Joined(doc, "Morph object", Native.Available && NativeGeometryMorph.CanBorrow(morph)
+                ? ApplyNative(doc, id, morph, mode, placement, settings)
+                : ApplyManaged(doc, subject, morph, mode, placement, settings))
             select edited).OnUiThread();
 
-    [SupportedOSPlatformGuard("macos")]
-    private static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
-
     [SupportedOSPlatform("macos")]
-    private static unsafe IO<Guid> ApplyNative(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, bool replace, rasm_rhino_morph_settings settings)
+    private static unsafe IO<Guid> ApplyNative(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, MorphPlacement placement, rasm_rhino_morph_settings settings)
         => Native.Call<Guid>(id, (_, result) => {
             using NativeGeometryMorph.Borrowed source = new(morph);
             return source.Address == 0
                 ? rasm_rhino_status.unsupported
                 : NativeMethods.rasm_rhino_objects_morph(new() { document = doc.RuntimeSerialNumber, id = id }, (void*)source.Address, new() {
                     mode = mode.Native,
-                    replace = replace,
+                    replace = placement.Replaces,
                     settings = settings,
                 }, result);
         });
 
-    private static IO<Guid> ApplyManaged(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, bool replace, rasm_rhino_morph_settings settings)
-        => from original in IO.lift(() => Editable(doc, id))
+    private static IO<Guid> ApplyManaged(RhinoDoc doc, RhinoObject original, SpaceMorph morph, ObjectMorphMode mode, MorphPlacement placement, rasm_rhino_morph_settings settings)
+        => from id in IO.pure(original.Id)
            let serial = original.RuntimeSerialNumber
-           from result in mode == ObjectMorphMode.Rigid || original is InstanceObject
+           from result in mode == ObjectMorphMode.Rigid
                ? Rigid(original, morph, settings).Bind(transform => Write(doc, id, serial, current =>
-                   Conversions.Required(Conversions.Present(doc.Objects.Transform(current, transform, replace)), subject: id)))
-               : Deformed(original, morph, settings).Bind(valid => Write(doc, id, serial, current => replace
+                   Conversions.Required(Conversions.Present(doc.Objects.Transform(current, transform, placement.Replaces)), subject: id)))
+               : Deformed(original, morph, settings).Bind(valid => Write(doc, id, serial, current => placement.Replaces
                    ? Fault.Unless(doc.Objects.Replace(id, valid, ignoreModes: false), RhinoReason.Declined, id).Map(_ => id)
                    : Conversions.Required(Conversions.Present(doc.Objects.Add(valid, current.Attributes)), subject: id))).Bracket()
            select result;
 
     private static IO<Transform> Rigid(RhinoObject original, SpaceMorph morph, rasm_rhino_morph_settings settings)
         => IO.lift(() => {
-            Guid id = original.Id;
             Plane frame = original.ObjectFrame(RhinoObject.ObjectFrameFlags.ReturnUnset) is { IsValid: true } existing
                 ? existing
                 : new Plane(original.Geometry.GetBoundingBox(accurate: false).Center, Vector3d.ZAxis);
-            return PointSpaceMorph.WithSettings(morph, settings, configured => {
-                Plane moved = frame;
-                return from morphed in configured.Apply(() => configured.Morph(ref moved), id)
-                       from valid in Fault.Unless(moved.IsValid, RhinoReason.Invalid, id)
-                       select Transform.PlaneToPlane(frame, moved);
-            });
+            Plane moved = frame;
+            return from morphed in PointSpaceMorph.Apply(morph, settings, configured => configured.Morph(ref moved), original.Id)
+                   from valid in Fault.Unless(moved.IsValid, RhinoReason.Invalid, original.Id)
+                   select Transform.PlaneToPlane(frame, moved);
         });
 
     private static IO<GeometryBase> Deformed(RhinoObject original, SpaceMorph morph, rasm_rhino_morph_settings settings)
@@ -215,7 +192,7 @@ public static class ObjectMorphs {
                  select brep
                : IO.pure(copy)
            let options = settings with { preserve_structure = settings.preserve_structure && copy is not Extrusion && staged is not Brep { Faces.Count: > 1 } }
-           from morphed in IO.lift(Fin<Unit> () => PointSpaceMorph.WithSettings(morph, options, configured => configured.Apply(() => configured.Morph(staged), original.Id)))
+           from morphed in IO.lift(() => PointSpaceMorph.Apply(morph, options, configured => configured.Morph(staged), original.Id))
            from valid in Products.Of(() => staged)
            select valid;
 

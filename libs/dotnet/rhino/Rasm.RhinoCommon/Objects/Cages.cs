@@ -12,10 +12,17 @@ namespace Rasm.RhinoCommon.Objects;
 
 public enum CageAxis { R = 0, S = 1, T = 2 }
 
-public sealed record CageDirection(int Order, int PointCount) {
-    public Seq<double> Knots { get; init; } = [];
+[ComplexValueObject(SkipFactoryMethods = true)]
+public sealed partial class CageDirection {
+    public int Order { get; }
+    public int PointCount { get; }
+    public Seq<double> Knots { get; }
 
-    internal bool HasCompleteKnots => Knots.Count == (long)Order + PointCount - 2L;
+    public static Fin<CageDirection> Validated(int order, int pointCount, Seq<double> knots = default)
+        => (Fault.Unless(order >= 2, RhinoReason.OutOfRange, (nameof(Order), order)),
+            Fault.Unless(pointCount >= order, RhinoReason.OutOfRange, (nameof(PointCount), pointCount)),
+            Fault.Unless(knots.IsEmpty || knots.Count == (long)order + pointCount - 2L, RhinoReason.Mismatched, (nameof(Knots), knots.Count)))
+            .Apply((_, _, _) => new CageDirection(order, pointCount, knots)).As();
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -55,8 +62,13 @@ public abstract partial record CageControl {
 
     public sealed record Surfaces(Surface Origin, Surface Target) : CageControl;
 
+    public IO<MorphControl> Create(Seq<CageLocalizer> localizers)
+        => this is Curves curves && localizers.IsEmpty ? Products.Acquired(Products.Of(() => new MorphControl(curves.Origin, curves.Target)))
+            : Native.Available ? Shaped(localizers)
+            : IO.fail<MorphControl>(Fault.Of(RhinoReason.Unsupported, this));
+
     [SupportedOSPlatform("macos")]
-    public unsafe IO<MorphControl> Create(Seq<CageLocalizer> localizers) {
+    private unsafe IO<MorphControl> Shaped(Seq<CageLocalizer> localizers) {
         (rasm_rhino_control_kind kind, Seq<GeometryBase> pair) = Switch<(rasm_rhino_control_kind, Seq<GeometryBase>)>(
             volume: static _ => (rasm_rhino_control_kind.cage, []),
             curves: static curves => (rasm_rhino_control_kind.curves, [curves.Origin, curves.Target]),
@@ -66,13 +78,14 @@ public abstract partial record CageControl {
             Plane[] sides = [.. regions.Flatten()];
             fixed (Plane* planes = sides) {
                 rasm_rhino_localizer[] rows = [.. localizers.Zip(
-                    SuperEnumerable.Scan(regions, (nint)planes, static (start, region) => start + (region.Count * sizeof(Plane))), static (localizer, start) => localizer.Lower(start))];
+                    SuperEnumerable.Scan(regions, (nint)planes, static (start, region) => start + region.Count * sizeof(Plane)), static (localizer, start) => localizer.Lower(start))];
                 fixed (rasm_rhino_localizer* first = rows) {
                     nint held = (nint)first;
                     rasm_rhino_status Created(rasm_rhino_control_geometry geometry) {
                         rasm_rhino_control_definition definition = new() { kind = kind, geometry = geometry };
                         return NativeMethods.rasm_rhino_cages_morph_control_create(&definition, (rasm_rhino_localizer*)held, (nuint)rows.Length, (void**)result);
                     }
+
                     return this is Volume volume
                         ? volume.Definition.Lower(cage => Created(new() { cage = *cage }))
                         : Created(new() { pair = new() { origin = (void*)Interop.NativeGeometryConstPointer(pair[0]), target = (void*)Interop.NativeGeometryConstPointer(pair[1]) } });
@@ -91,8 +104,8 @@ public sealed record CageCapture(Guid Control, Seq<Guid> Captives) {
             select control.Map(found => new CageCapture(found, toSeq(held.ToArray())))).Bracket();
 
     [SupportedOSPlatform("macos")]
-    public static IO<CageCapture> Capture(RhinoDoc doc, Guid control, Seq<Guid> captives)
-        => Commits.Commit(doc, "Capture objects", new RedrawPolicy.Silent(), Captured(doc, control, captives)).Map(static result => result.Value).OnUiThread();
+    public static IO<Committed<CageCapture>> Capture(RhinoDoc doc, Guid control, Seq<Guid> captives)
+        => Commits.Commit(doc, "Capture objects", new RedrawPolicy.Silent(), Captured(doc, control, captives)).OnUiThread();
 
     [SupportedOSPlatform("macos")]
     public static IO<Unit> ReleaseInActiveDocument(RhinoDoc doc, Guid captive)
@@ -107,15 +120,40 @@ public sealed record CageCapture(Guid Control, Seq<Guid> Captives) {
             select new CageCapture(control, toSeq(held.ToArray()))).Bracket();
 }
 
-public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageDirection S, CageDirection T) {
+public sealed record CageDefinition {
+    private const int CornerCount = 8;
 
     // --- [STATE]
 
-    public Seq<ControlPoint> Points { get; init; } = [];
+    private CageDefinition(Seq<Point3d> corners, CageDirection r, CageDirection s, CageDirection t, Seq<ControlPoint> points, bool rational)
+        => (Corners, R, S, T, Points, Rational) = (corners, r, s, t, points, rational);
 
-    public bool Rational { get; init; }
+    public Seq<Point3d> Corners { get; }
+
+    public CageDirection R { get; }
+
+    public CageDirection S { get; }
+
+    public CageDirection T { get; }
+
+    public Seq<ControlPoint> Points { get; }
+
+    public bool Rational { get; }
 
     private Seq<byte> Localizers { get; init; } = [];
+
+    public static Fin<CageDefinition> Validated(Seq<Point3d> corners, CageDirection r, CageDirection s, CageDirection t, Seq<ControlPoint> points = default, bool rational = false)
+        => (Fault.Unless(corners.Count is CornerCount, RhinoReason.Mismatched, (nameof(Corners), corners.Count)),
+            Products.Each(corners, static (corner, index) => Fault.Unless(corner.IsValid, RhinoReason.Invalid, corner, index)),
+            Fault.Unless(points.IsEmpty || points.Count == (long)r.PointCount * s.PointCount * t.PointCount, RhinoReason.Mismatched, (nameof(Points), points.Count)),
+            Knotted(points, Seq(r, s, t)))
+            .Apply((_, _, _, _) => new CageDefinition(corners, r, s, t, points, rational)).As();
+
+    private static Fin<Unit> Knotted(Seq<ControlPoint> points, Seq<CageDirection> directions)
+        => directions.ForAll(static direction => direction.Knots.IsEmpty)
+            ? unit
+            : Products.Each(directions, (direction, index) => Fault.Unless(!points.IsEmpty && !direction.Knots.IsEmpty, RhinoReason.Mismatched, ((CageAxis)index, nameof(CageDirection.Knots))))
+                .Map(static _ => unit);
 
     public CageDefinition WithoutLocalizers() => this with { Localizers = [] };
 
@@ -127,7 +165,7 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
             Lower(definition => NativeMethods.rasm_rhino_cages_cage_set(new() { document = doc.RuntimeSerialNumber, id = Conversions.Unset(replaced) }, definition, placed)));
 
     [SupportedOSPlatform("macos")]
-    public IO<CageCapture> Edit(RhinoDoc doc, Seq<CageLocalizer> localizers, Seq<Guid> captives)
+    public IO<Committed<CageCapture>> Edit(RhinoDoc doc, Seq<CageLocalizer> localizers, Seq<Guid> captives)
         => Commits.Commit(doc, "Edit cage", new RedrawPolicy.Silent(),
             (from active in IO.lift(() => Fault.Unless(RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Unsupported, doc.RuntimeSerialNumber))
              from control in use(ToMorphControl(localizers))
@@ -135,11 +173,10 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
              from captured in CageCapture.Captured(doc, id, captives)
              from owner in IO.lift(Conversions.Required(doc.Objects.FindId(id)))
              from grips in IO.lift(() => { owner.GripsOn = true; })
-             select captured).Bracket()).Map(static edited => edited.Value).OnUiThread();
+             select captured).Bracket()).OnUiThread();
 
     // --- [GEOMETRY]
 
-    [SupportedOSPlatform("macos")]
     public IO<MorphControl> ToMorphControl(Seq<CageLocalizer> localizers) => new CageControl.Volume(this).Create(localizers);
 
     [SupportedOSPlatform("macos")]
@@ -172,22 +209,19 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
             from localizers in use(static () => new SimpleArrayByte())
             from dimensions in Native.WithGeometry(sources, () => Native.Invoke<rasm_rhino_cage>(subject, (_, found) =>
                 read(found, (void*)points.NonConstPointer(), (void*)knots.NonConstPointer(), (void*)localizers.NonConstPointer())))
-            select Raised(dimensions, points.ToArray(), knots.ToArray()) with { Localizers = toSeq(localizers.ToArray()) }).Bracket();
+            from raised in IO.lift(() => Raised(dimensions, points.ToArray(), knots.ToArray()))
+            select raised with { Localizers = toSeq(localizers.ToArray()) }).Bracket();
 
-    private static CageDefinition Raised(rasm_rhino_cage dimensions, double[] points, double[] knots) {
-        CageDirection r = new(dimensions.order[0], dimensions.cv_count[0]);
-        CageDirection s = new(dimensions.order[1], dimensions.cv_count[1]);
-        CageDirection t = new(dimensions.order[2], dimensions.cv_count[2]);
-        int rKnots = r.Order + r.PointCount - 2;
-        int sKnots = s.Order + s.PointCount - 2;
-        return new(
-            toSeq(((ReadOnlySpan<Point3d>)dimensions.box_corners).ToArray()),
-            r with { Knots = toSeq(knots.AsSpan(0, rKnots).ToArray()) },
-            s with { Knots = toSeq(knots.AsSpan(rKnots, sKnots).ToArray()) },
-            t with { Knots = toSeq(knots.AsSpan(rKnots + sKnots).ToArray()) }) {
-            Points = toSeq(MemoryMarshal.Cast<double, ControlPoint>(points).ToArray()),
-            Rational = dimensions.rational,
-        };
+    private static Fin<CageDefinition> Raised(rasm_rhino_cage dimensions, double[] points, double[] knots) {
+        int s = dimensions.order[0] + dimensions.cv_count[0] - 2;
+        int t = s + dimensions.order[1] + dimensions.cv_count[1] - 2;
+        return (CageDirection.Validated(dimensions.order[0], dimensions.cv_count[0], toSeq(knots[..s])),
+                CageDirection.Validated(dimensions.order[1], dimensions.cv_count[1], toSeq(knots[s..t])),
+                CageDirection.Validated(dimensions.order[2], dimensions.cv_count[2], toSeq(knots[t..])))
+            .Apply((first, second, third) => (R: first, S: second, T: third)).As()
+            .Bind(axes => Validated(
+                toSeq(((ReadOnlySpan<Point3d>)dimensions.box_corners).ToArray()), axes.R, axes.S, axes.T,
+                toSeq(MemoryMarshal.Cast<double, ControlPoint>(points).ToArray()), dimensions.rational));
     }
 
     internal unsafe rasm_rhino_status Lower(WithDefinition entry) {
@@ -209,11 +243,8 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
                 localizers = archive,
                 localizer_size = (nuint)Localizers.Count,
             };
-            bool completeKnots = knots.IsEmpty || (!Points.IsEmpty && R.HasCompleteKnots && S.HasCompleteKnots && T.HasCompleteKnots);
-            return !completeKnots ? rasm_rhino_status.mismatched
-                : Corners.Count == ((ReadOnlySpan<Point3d>)dimensions.box_corners).Length && Corners.AsSpan().TryCopyTo(definition.dimensions.box_corners)
-                    ? entry(&definition)
-                    : rasm_rhino_status.invalid;
+            Corners.AsSpan().CopyTo(definition.dimensions.box_corners);
+            return entry(&definition);
         }
     }
 }

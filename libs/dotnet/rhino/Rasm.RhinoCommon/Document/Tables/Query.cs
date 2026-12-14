@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using Rasm.RhinoCommon.Objects;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -18,7 +20,7 @@ public sealed record GeometryPair(GeometryBase Geometry, Option<ObjectAttributes
         => attributes.Match(Some: body, None: () => use(defaults).Bind(body).Bracket());
 
     public static IO<T> WithAttributes<T>(Func<ObjectAttributes> defaults, Seq<GeometryPair> members, Func<Seq<GeometryBase>, Seq<ObjectAttributes>, IO<T>> body)
-        => members.TraverseM(member => member.Attributes.Match(Some: IO.pure, None: () => use(defaults))).As()
+        => members.MapM(member => member.Attributes.Match(Some: IO.pure, None: () => use(defaults)))
             .Bind(rows => body(members.Map(static member => member.Geometry), rows)).Bracket();
 }
 
@@ -61,9 +63,10 @@ public abstract partial record ObjectTarget {
 
     // --- [RESOLUTION]
 
-    internal static Seq<RhinoObject> All(ObjectTable table, ObjectType types) {
+    internal static Seq<RhinoObject> All(ObjectTable table, ObjectType types, Option<int> layer = default) {
         IEnumerable<RhinoObject> Members(bool definition) => table.GetObjectList(new ObjectEnumeratorSettings {
-            ObjectTypeFilter = types, ReferenceObjects = true, IncludeLights = types.HasFlag(ObjectType.Light),
+            ObjectTypeFilter = types, ReferenceObjects = true, IncludeLights = types.HasFlag(ObjectType.Light), IncludeMarkups = !definition,
+            LayerIndexFilter = Conversions.Unset(layer),
             NormalObjects = !definition, LockedObjects = !definition, HiddenObjects = !definition, IdefObjects = definition,
         });
         return Conversions.Rows(Members(definition: false).Concat(Members(definition: true)));
@@ -77,10 +80,10 @@ public abstract partial record ObjectTarget {
             lookup: static (doc, lookup) => IO.lift(() => Conversions.Rows(lookup.Find(doc.Objects))),
             bounded: static (doc, bounded) => IO.lift(() =>
                 Conversions.Rows(doc.Objects.GetObjectList(bounded.Settings)).Filter(found => RhinoObject.GetTightBoundingBox([found], out BoundingBox box) && bounded.Predicate(box)).Strict()),
-            window: static (doc, window) => Selection(doc).Bind(selected =>
-                IO.lift(() => doc.Objects.Select(selected.Map(static held => held.Id), select: false)).Bind(_ => IO.lift(() => Conversions.Rows(window.Crossing
-                     ? doc.Objects.FindByCrossingWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter)
-                     : doc.Objects.FindByWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter)))).Finally(Reselected(doc, selected))),
+            window: static (doc, window) => DocumentSelection.Read(doc).Bind(held => (DocumentSelection.Clear(doc)
+                >> IO.lift(() => Conversions.Rows(window.Crossing
+                    ? doc.Objects.FindByCrossingWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter)
+                    : doc.Objects.FindByWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter)))).Finally(held.Restore(doc))),
             named: static (doc, named) =>
                 from members in IO.lift(() => named.Entry.Table.Supported(named.Entry.Table.Members))
                 from ids in members(doc, named.Entry)
@@ -99,16 +102,6 @@ public abstract partial record ObjectTarget {
 
     public IO<Seq<Guid>> Each(RhinoDoc document, Func<RhinoObject, bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => Objects(document).Bind(found => IO.lift(Products.Each(found, (target, index) => call(target) ? Fin.Succ(target.Id) : Fault.Of(RhinoReason.Declined, (member, line), index))));
-
-    // --- [SELECTION]
-
-    internal static IO<Seq<(Guid Id, bool Persistent)>> Selection(RhinoDoc document)
-        => IO.lift(() => Conversions.Rows(document.Objects.GetSelectedObjects(includeLights: true, includeGrips: false))
-            .Map(static found => (found.Id, Persistent: found.IsSelected(checkSubObjects: false) is 2)).Strict());
-
-    internal static IO<Unit> Reselected(RhinoDoc document, Seq<(Guid Id, bool Persistent)> selected)
-        => IO.lift(() => toSeq(selected.GroupBy(static held => held.Persistent, static held => held.Id)).Iter(held => document.Objects.Select(
-            held, select: true, syncHighlight: true, persistentSelect: held.Key, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)));
 
     private static Fin<Seq<RhinoObject>> Located<TKey>(Seq<TKey> keys, Func<TKey, RhinoObject?> find, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => Products.Each(keys, (key, index) => Conversions.Required(find(key), index, member: member, line: line));

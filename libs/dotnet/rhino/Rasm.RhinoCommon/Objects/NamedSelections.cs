@@ -1,10 +1,11 @@
 using System.Collections;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.Document.Tables;
+using Rasm.Traversals;
 using Rhino;
-using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Objects;
 
@@ -12,66 +13,104 @@ namespace Rasm.RhinoCommon.Objects;
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class SelectionChange {
-    public static readonly SelectionChange Added = new();
-    public static readonly SelectionChange Removed = new();
-    public static readonly SelectionChange Replaced = new();
+    public static readonly SelectionChange Added = new(selects: true, clears: false);
+    public static readonly SelectionChange Removed = new(selects: false, clears: false);
+    public static readonly SelectionChange Replaced = new(selects: true, clears: true);
 
-    public bool Selects => this != Removed;
+    public bool Selects { get; }
 
-    public bool Clears => this == Replaced;
+    public bool Clears { get; }
 }
 
-internal enum SelectionOperation { Save = 0, Select = 1, Delete = 2, Rename = 3 }
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+internal sealed partial class SelectionOperation {
+    public static readonly SelectionOperation Save = new("_Save");
+    public static readonly SelectionOperation Select = new("_Select");
+    public static readonly SelectionOperation Delete = new("_Delete");
+    public static readonly SelectionOperation Rename = new("_Rename");
+
+    public string Verb { get; }
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq<(Guid ObjectId, ComponentIndex Component)> SubObjects) {
+public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq<(Guid ObjectId, ComponentIndex Component)> SubObjects);
 
-    // --- [MARKS]
+public sealed record NamedSelectionState(StateName Name, ObjectTarget Objects) : NamedState(NamedSelections.Table, Name) {
+    public Seq<(Guid ObjectId, ComponentIndex Component)> SubObjects { get; init; }
 
-    private const string Command = "NamedSelections";
-    private const char Quote = '"';
+    internal override IO<NamedWrite> Save(RhinoDoc doc)
+        => from objects in Objects.Objects(doc)
+           from prior in NamedSelections.Named(doc, Name)
+           from saved in NamedSelections.Saved(doc, Name, objects.Map(static found => found.Id).Distinct().Strict(), SubObjects)
+           select new NamedWrite(
+               prior.Head.Match(Some: row => NamedSelections.Saved(doc, Name, row.Objects, row.SubObjects), None: () => NamedSelections.Scripted(doc, SelectionOperation.Delete, Name)));
+}
 
-    private static HostEvent<Option<uint>> Refreshed { get; } = new($"{Documents.Arrived.Label} | {Collection}", static deliver => Documents.Following(doc => Watched(doc, deliver)));
+public sealed record NamedSelectionRestore(StateName Name, SelectionChange Change) : NamedRestore(NamedSelections.Table, Name) {
+    internal override IO<NamedWrite> Restore(RhinoDoc doc)
+        => from found in NamedSelections.Found(doc, Name)
+           from held in DocumentSelection.Read(doc)
+           from restored in (when(Change.Clears, DocumentSelection.Clear(doc)).As() >> (Change.Selects
+               ? NamedSelections.Scripted(doc, SelectionOperation.Select, Name)
+               : new DocumentSelection {
+                   Objects = found.Bind(static row => row.Objects).Map(static id => (id, ObjectSelection.Persistent)),
+                   SubObjects = found.Bind(static row => row.SubObjects),
+               }.Unselect(doc))).Catch(error => held.Restore(doc) >> IO.fail<Unit>(error))
+           select new NamedWrite(held.Restore(doc));
+}
+
+// --- [TABLES] --------------------------------------------------------------------------
+
+public sealed class NamedSelections : NamedTable {
 
     // --- [ROWS]
 
+    private NamedSelections() : base(StringComparer.OrdinalIgnoreCase) { }
+
+    public static NamedSelections Table { get; } = new();
+
+    private static HostEvent<Option<uint>> Refreshed { get; } = new($"{Documents.Arrived.Label} | {Collection}", static (delivery, deliver) => Documents.Following(doc => Watched(doc, delivery, deliver)));
+
     public static IO<Seq<NamedSelection>> Read(RhinoDoc doc) => SelectionModel(doc).Map(static model => Held(model).Map(Raised).Strict());
 
-    public static NamedTable Table { get; } = new(Command, StringComparer.OrdinalIgnoreCase) {
-        Marks = [Refreshed],
-        Entries = static doc => SelectionModel(doc).Map(static model => Held(model).Map(Entry).Strict()),
-        Rename = static (doc, entry, name) =>
-            from found in Found(doc, entry.Name)
-            from renamed in Scripted(doc, SelectionOperation.Rename, entry.Name, name)
-            select new NamedWrite(Scripted(doc, SelectionOperation.Rename, name, entry.Name), IO.pure(unit)),
-        Delete = static (doc, entry) =>
-            from held in Found(doc, entry.Name)
-            from deleted in Scripted(doc, SelectionOperation.Delete, entry.Name)
-            select new NamedWrite(Saved(doc, entry.Name, held.Bind(static row => row.Objects).Distinct().Strict(), held.Bind(static row => row.SubObjects).Distinct().Strict()), IO.pure(unit)),
-        Hold = static (doc, _) => ObjectTarget.Selection(doc).Map(held => new NamedWrite(Reverted(doc, held), IO.pure(unit))),
-        Accepts = Some<Func<StateName, Fin<Unit>>>(static name =>
-            Fault.Unless(!((string)name).Contains("::", StringComparison.Ordinal) && !((string)name).Contains(Quote, StringComparison.Ordinal), RhinoReason.Invalid, (string)name)),
-        Members = Some<Func<RhinoDoc, NamedEntry, IO<Seq<Guid>>>>(static (doc, entry) => Found(doc, entry.Name).Map(static rows => rows.Bind(static row => row.Objects).Distinct().Strict())),
-    };
+    public override Seq<HostEvent<Option<uint>>> Marks => [Refreshed];
+
+    public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc) => SelectionModel(doc).Map(static model => Held(model).Map(Entry).Strict());
+
+    protected internal override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
+        => from found in Found(doc, entry.Name)
+           from renamed in Scripted(doc, SelectionOperation.Rename, entry.Name, name)
+           select new NamedWrite(Scripted(doc, SelectionOperation.Rename, name, entry.Name));
+
+    protected internal override IO<NamedWrite> Delete(RhinoDoc doc, NamedEntry entry)
+        => from held in Found(doc, entry.Name)
+           from deleted in Scripted(doc, SelectionOperation.Delete, entry.Name)
+           select new NamedWrite(Saved(doc, entry.Name, held.Bind(static row => row.Objects).Distinct().Strict(), held.Bind(static row => row.SubObjects).Distinct().Strict()));
+
+    protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport) => DocumentSelection.Read(doc).Map(held => new NamedWrite(held.Restore(doc)));
+
+    protected internal override Fin<Unit> Accepted(StateName entry)
+        => Fault.Unless(!((string)entry).Contains("::", StringComparison.Ordinal), RhinoReason.Invalid, (string)entry).Bind(_ => Scripts.Quoted($"{(string)entry}")).Map(static _ => unit);
+
+    public override Option<Func<RhinoDoc, NamedEntry, IO<Seq<Guid>>>> Members
+        => Some<Func<RhinoDoc, NamedEntry, IO<Seq<Guid>>>>(static (doc, entry) => Found(doc, entry.Name).Map(static rows => rows.Bind(static row => row.Objects).Distinct().Strict()));
 
     private static NamedEntry Entry(object selection) => new(Table, SelectionName(selection), Some(SelectionId(selection)));
 
     // --- [SCRIPTS]
 
     internal static IO<Unit> Scripted(RhinoDoc doc, SelectionOperation option, params Seq<string> names)
-        => Documents.RunScript(doc, $"-_{Command} _{option} {string.Join(' ', names.Map(static name => $"{Quote}{name}{Quote}"))}", echo: false, display: None);
+        => IO.lift(() => names.Traverse(static name => Scripts.Quoted($"{name}")).As())
+            .Bind(quoted => Documents.RunScript(doc, $"-_{nameof(NamedSelections)} {option.Verb} {string.Join(' ', quoted)}", echo: false, display: None));
 
     internal static IO<Unit> Saved(RhinoDoc doc, string name, Seq<Guid> objects, Seq<(Guid ObjectId, ComponentIndex Component)> parts)
-        => ObjectTarget.Selection(doc).Bind(held =>
+        => DocumentSelection.Read(doc).Bind(held =>
             (from picked in IO.lift(() => doc.Objects.SetSelectedObjects(objects, syncHighlight: true, persistentSelect: true, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true))
-             from parted in toSeq(parts.GroupBy(static part => part.ObjectId)).TraverseM(owned =>
-                 IO.lift(() => Conversions.Required(doc.Objects.FindId(owned.Key))).Bind(found => found.SelectSubObjects(toSeq(owned).Map(static part => part.Component), ObjectSelection.Persistent, syncHighlight: true))).As()
+             from parted in toSeq(parts.GroupBy(static part => part.ObjectId)).MapM(owned =>
+                 IO.lift(() => Conversions.Required(doc.Objects.FindId(owned.Key))).Bind(found => found.SelectSubObjects(toSeq(owned).Map(static part => part.Component), ObjectSelection.Persistent, syncHighlight: true)))
              from made in Scripted(doc, SelectionOperation.Save, name)
-             select unit).Finally(Reverted(doc, held)));
-
-    internal static IO<Unit> Reverted(RhinoDoc doc, Seq<(Guid Id, bool Persistent)> held)
-        => IO.lift(doc.Objects.UnselectAll).Bind(_ => ObjectTarget.Reselected(doc, held));
+             select unit).Finally(held.Restore(doc)));
 
     // --- [SELECTION_MODEL]
 
@@ -163,34 +202,12 @@ public sealed record NamedSelection(Guid Id, string Name, Seq<Guid> Objects, Seq
     internal static IO<Seq<NamedSelection>> Named(RhinoDoc doc, string name)
         => SelectionModel(doc).Map(model => Held(model).Filter(held => Table.Comparer.Equals(SelectionName(held), name)).Map(Raised).Strict());
 
-    private static IO<Unit> Watched(RhinoDoc doc, Func<Option<uint>, IO<Unit>> deliver)
+    private static IO<Unit> Watched(RhinoDoc doc, EventDelivery delivery, Action<Option<uint>> deliver)
         => from model in SelectionModel(doc)
            from notifier in IO.lift(Conversions.Cast<INotifyPropertyChanged>(model))
            from observed in Subscriptions.On<PropertyChangedEventHandler, PropertyChangedEventArgs>(
                    handler => notifier.PropertyChanged += handler, handler => notifier.PropertyChanged -= handler, static handler => handler.Invoke)
                .Choose(args => Conversions.Present(string.Equals(args.PropertyName, Collection, StringComparison.Ordinal), Some(doc.RuntimeSerialNumber)))
-               .Attach(deliver)
+               .Raised(delivery, deliver)
            select unit;
-}
-
-public sealed record NamedSelectionState(StateName Name, ObjectTarget Objects) : NamedState(NamedSelection.Table, Name) {
-    internal override IO<NamedWrite> Save(RhinoDoc doc)
-        => from objects in Objects.Objects(doc)
-           from prior in NamedSelection.Named(doc, Name)
-           from saved in NamedSelection.Saved(doc, Name, objects.Map(static found => found.Id).Distinct().Strict(), [])
-           select new NamedWrite(
-               prior.Head.Match(Some: row => NamedSelection.Saved(doc, Name, row.Objects, row.SubObjects), None: () => NamedSelection.Scripted(doc, SelectionOperation.Delete, Name)),
-               IO.pure(unit));
-}
-
-public sealed record NamedSelectionRestore(StateName Name, SelectionChange Change) : NamedRestore(NamedSelection.Table, Name) {
-    internal override IO<NamedWrite> Restore(RhinoDoc doc)
-        => from found in NamedSelection.Found(doc, Name)
-           from held in ObjectTarget.Selection(doc)
-           from restored in (from cleared in when(Change.Clears, IO.lift(doc.Objects.UnselectAll).Map(unit)).As()
-                             from changed in Change.Selects
-                                 ? NamedSelection.Scripted(doc, SelectionOperation.Select, Name)
-                                 : IO.lift(() => doc.Objects.Select(found.Bind(static row => row.Objects), @select: false, syncHighlight: true, persistentSelect: true, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)).Map(unit)
-                             select unit).Catch(error => NamedSelection.Reverted(doc, held) >> IO.fail<Unit>(error))
-           select new NamedWrite(NamedSelection.Reverted(doc, held), IO.pure(unit));
 }

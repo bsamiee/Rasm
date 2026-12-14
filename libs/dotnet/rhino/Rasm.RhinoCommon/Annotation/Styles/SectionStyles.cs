@@ -1,77 +1,61 @@
 using System.Drawing;
 using Rasm.Drafting;
-using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.Document.Tables;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Annotation.Styles;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class SectionStyles {
+public sealed class SectionStyles : Table<SectionStyle> {
 
     // --- [ROWS]
 
-    public static TableKind<SectionStyle> Kind { get; } = new(
-        static doc => doc.SectionStyles,
-        static () => new SectionStyle(),
-        static live => new SectionStyle(live),
-        static (doc, row) => doc.SectionStyles.Add(row),
-        static (doc, row, index) => doc.SectionStyles.Modify(row, index, quiet: true),
-        static doc => doc.SectionStyles.GetUnusedSectionStyleName()) {
-        InUse = static _ => static row => row.InUse,
-        Unchanged = Some<Func<SectionStyle, SectionStyle, bool>>(static (live, staged) => StyleTables.Same(live, staged, static style => (
-            style.SectionFillRule, style.BackgroundFillMode, style.BackgroundFillColor, style.BackgroundFillPrintColor,
-            style.BoundaryVisible, style.BoundaryWidthScale, style.BoundaryPlotWeightMillimeters, style.BoundaryColor, style.BoundaryPrintColor, style.BoundaryLinetypeIndex,
-            style.HatchIndex, style.HatchScale, style.HatchRotationRadians, style.HatchPatternPlotWeightMillimeters, style.HatchPatternColor, style.HatchPatternPrintColor)) && SameLinetype(live, staged)),
-    };
+    private SectionStyles() { }
 
-    public static TableKind<SectionStyle> References { get; } = Kind with { Add = static (doc, row) => doc.SectionStyles.AddReferenceSectionStyle(row) };
+    public static SectionStyles Table { get; } = new();
 
-    internal static Func<RhinoDoc, Func<T, bool>> Uses<T>(Func<RhinoDoc, T, bool> held, Func<SectionStyle, int> reference) where T : ModelComponent
-        => doc => {
-            HashSet<int> referenced = toHashSet(Kind.Live(doc).Map(reference));
-            return row => held(doc, row) || referenced.Contains(row.Index);
-        };
+    protected override RhinoDocCommonTable<SectionStyle> Host(RhinoDoc doc) => doc.SectionStyles;
 
-    internal static TableKind<SectionStyle> Pruning(StylePlan plan) {
-        static HashSet<int> Removed<T>(Seq<RowPlan<T, RowSpec<T>>> steps) where T : ModelComponent
-            => toHashSet(steps.Choose(static step => step is RowPlan<T, RowSpec<T>>.Remove remove ? Some(remove.Row.Index) : None));
+    protected override SectionStyle Fresh() => new();
 
-        HashSet<int> hatches = Removed(plan.HatchPatterns);
-        HashSet<int> lines = Removed(plan.Linetypes);
-        return Kind with {
-            Delete = (doc, row) => {
-                using SectionStyle detached = new(row) {
-                    HatchIndex = hatches.Contains(row.HatchIndex) ? RhinoMath.UnsetIntIndex : row.HatchIndex,
-                    BoundaryLinetypeIndex = lines.Contains(row.BoundaryLinetypeIndex) ? RhinoMath.UnsetIntIndex : row.BoundaryLinetypeIndex,
-                };
-                return ((detached.HatchIndex, detached.BoundaryLinetypeIndex) == (row.HatchIndex, row.BoundaryLinetypeIndex)
-                        || Kind.Modify(doc, detached, row.Index)) && Kind.Delete(doc, row);
-            },
-        };
+    protected override SectionStyle Copy(SectionStyle live) => new(live);
+
+    protected override string FreeName(RhinoDoc doc) => doc.SectionStyles.GetUnusedSectionStyleName();
+
+    protected override int Insert(RhinoDoc doc, SectionStyle row) => doc.SectionStyles.Add(row);
+
+    protected override Option<Func<RhinoDoc, SectionStyle, int>> Reference => Some<Func<RhinoDoc, SectionStyle, int>>(static (doc, row) => doc.SectionStyles.AddReferenceSectionStyle(row));
+
+    protected override bool Write(RhinoDoc doc, SectionStyle row, int index) => doc.SectionStyles.Modify(row, index, quiet: true);
+
+    protected override Func<SectionStyle, bool> InUse(RhinoDoc doc) => static row => row.InUse;
+
+    protected override bool Delete(RhinoDoc doc, SectionStyle row) {
+        using SectionStyle detached = new(row) { HatchIndex = RhinoMath.UnsetIntIndex, BoundaryLinetypeIndex = RhinoMath.UnsetIntIndex };
+        return ((detached.HatchIndex, detached.BoundaryLinetypeIndex) == (row.HatchIndex, row.BoundaryLinetypeIndex) || Write(doc, detached, row.Index)) && base.Delete(doc, row);
     }
 
-    private static bool SameLinetype(SectionStyle live, SectionStyle staged) {
-        using Linetype? held = live.GetBoundaryLinetype();
-        using Linetype? wanted = staged.GetBoundaryLinetype();
-        return ReferenceEquals(held, wanted) || (held is not null && wanted is not null && Linetypes.Unchanged(held, wanted));
+    internal static Func<T, bool> Uses<T>(RhinoDoc doc, Func<SectionStyle, int> reference) where T : ModelComponent {
+        HashSet<int> referenced = toHashSet(Table.Live(doc).Map(reference));
+        return row => referenced.Contains(row.Index);
     }
 
     // --- [EDITS]
 
-    public static RowEdit<SectionStyle> SetHatch(RhinoDoc doc, ComponentRef<HatchPattern> pattern)
-        => Rows.Write<SectionStyle>(style => Rows.Find(doc.HatchPatterns, pattern).Bind(row => IO.lift(() => { style.HatchIndex = row.Index; })));
+    public static Step<SectionStyle> SetHatch(RhinoDoc doc, ComponentRef<HatchPattern> pattern)
+        => Step.Write<SectionStyle>(style => HatchPatterns.Table.Find(doc, pattern).Bind(row => IO.lift(() => { style.HatchIndex = row.Index; })));
 
-    public static RowEdit<SectionStyle> SetBoundary(RhinoDoc doc, LinetypeRef linetype)
-        => Rows.Write<SectionStyle>(style => linetype.Resolve(doc).Bind(index => IO.lift(() => { style.BoundaryLinetypeIndex = index; })));
+    public static Step<SectionStyle> SetBoundary(RhinoDoc doc, LinetypeRef linetype)
+        => Step.Write<SectionStyle>(style => linetype.Resolve(doc).Bind(index => IO.lift(() => { style.BoundaryLinetypeIndex = index; })));
 
-    public static RowEdit<SectionStyle> SetBoundary(Seq<RowEdit<Linetype>> linetype)
-        => Rows.Write<SectionStyle>(style =>
+    public static Step<SectionStyle> SetBoundary(Seq<Step<Linetype>> linetype)
+        => Step.Write<SectionStyle>(style =>
             (from fresh in use(static () => new Linetype())
-             from written in Edits.Apply(Stage.InPlace<Linetype>(), fresh, linetype.Map(static edit => edit.Write))
+             from written in Edits.Apply(Stage.InPlace<Linetype>(), fresh, linetype)
              from held in IO.lift(() => style.SetBoundaryLinetype(written))
              select held).Bracket());
 
@@ -79,7 +63,7 @@ public static class SectionStyles {
 
     public static RowSpec<SectionStyle> Standard(RhinoDoc doc, LineGroup lines)
         => new(StyleTables.Sized("ISO 128 section", lines.Width(LineRole.Cut.Weight)), [
-            Rows.Write<SectionStyle>(style => IO.lift(() => {
+            Step.Write<SectionStyle>(style => IO.lift(() => {
                 (double cut, double hatching) = (PlotWeight.Of(lines.Width(LineRole.Cut.Weight)).ToHost(), PlotWeight.Of(lines.Width(LineRole.Hatching.Weight)).ToHost());
                 style.RemoveBoundaryLinetype();
                 (style.SectionFillRule, style.BackgroundFillMode, style.BackgroundFillColor, style.BackgroundFillPrintColor) =
@@ -105,8 +89,8 @@ public static class SectionStyles {
            let byIndex = toHashMap(boundaries.Map(static row => (row.Index, row)))
            from rows in IO.lift(styles.Traverse(style => Row(doc, style, patterns, byIndex)).As())
            select new StyleSpec {
-               HatchPatterns = patterns.Map(static pattern => StyleTables.Copied(HatchPatterns.Kind, pattern)).Strict(),
-               Linetypes = boundaries.Map(static row => StyleTables.Copied(Linetypes.Kind, row)).Strict(),
+               HatchPatterns = patterns.Map(HatchPatterns.Table.Copied).Strict(),
+               Linetypes = boundaries.Map(Linetypes.Table.Copied).Strict(),
                SectionStyles = rows,
            };
 
@@ -115,8 +99,5 @@ public static class SectionStyles {
             Conversions.Present(style.BoundaryLinetypeIndex).Traverse(index => linetypes.Find(index)
                 .Map(row => SetBoundary(doc, new LinetypeRef.Row(row.Name)))
                 .ToFin(Fault.Of(RhinoReason.Missing, (style.Name, nameof(Linetype), index)))).As())
-            .Apply((hatch, boundary) => new RowSpec<SectionStyle>(style.Name, StyleTables.Copied(Kind, style).Edits + hatch.ToSeq() + boundary.ToSeq())).As();
-
-    public static IO<Committed<RowChanges<ComponentIdentity>>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw)
-        => ReadFile(doc, path).Bind(spec => StyleTables.Reconcile(doc, spec, name, redraw)).Bracket();
+            .Apply((hatch, boundary) => new RowSpec<SectionStyle>(style.Name, Table.Copied(style).Edits + hatch.ToSeq() + boundary.ToSeq())).As();
 }

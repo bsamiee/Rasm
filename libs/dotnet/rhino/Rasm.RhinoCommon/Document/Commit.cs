@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using Rhino;
-using Rhino.Commands;
 using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Document;
@@ -42,24 +42,28 @@ public static class Commits {
     public static IO<Committed<T>> Commit<T>(RhinoDoc doc, string name, RedrawPolicy redraw, IO<T> body)
         => WithinRedraw(doc, redraw, IO.env.Bind(IO<Committed<T>> (EnvIO environment) =>
             (from begun in IO.lift(() =>
-                Fault.Unless(doc.UndoRecordingEnabled && (!Command.InCommand() || doc.UndoRecordingIsActive), RhinoReason.Unavailable, (doc.UndoRecordingEnabled, doc.UndoRecordingIsActive))
+                Fault.Unless(doc.UndoRecordingEnabled, RhinoReason.Unavailable, nameof(RhinoDoc.UndoRecordingEnabled))
                     .Map(_ => Conversions.Present(doc.BeginUndoRecord(name))))
              from value in body.Scoped(environment).Catch(error => Reverted(doc, begun).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
              from record in Ended(doc, begun)
              select new Committed<T>(value, record)).Uninterruptible()));
 
     internal static IO<T> Joined<T>(RhinoDoc doc, string name, IO<T> body)
-        => IO.lift(() => doc.UndoRecordingEnabled && !doc.UndoRecordingIsActive && !Command.InCommand())
+        => IO.lift(() => doc.UndoRecordingEnabled && !doc.UndoRecordingIsActive)
             .Bind(owns => owns ? Commit(doc, name, new RedrawPolicy.Silent(), body).Map(static committed => committed.Value) : body);
 
-    public static IO<Unit> Step(RhinoDoc doc, Func<bool> step, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+    public static IO<Unit> Undo(RhinoDoc doc) => Stepped(doc, doc.Undo);
+
+    public static IO<Unit> Redo(RhinoDoc doc) => Stepped(doc, doc.Redo);
+
+    private static IO<Unit> Stepped(RhinoDoc doc, Func<bool> step, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => (from stepped in Products.Accepted(step, member, line)
             from open in IO.lift(() => Conversions.Present(doc.CurrentUndoRecordSerialNumber))
             from closed in open.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial))).As()
             select unit).Uninterruptible();
 
     private static IO<Unit> Reverted(RhinoDoc doc, Option<uint> begun)
-        => Ended(doc, begun).Bind(kept => when(kept.IsSome, Step(doc, doc.Undo) >> IO.lift(doc.ClearRedoRecords)).As());
+        => Ended(doc, begun).Bind(kept => when(kept.IsSome, Undo(doc) >> IO.lift(doc.ClearRedoRecords)).As());
 
     private static IO<Option<uint>> Ended(RhinoDoc doc, Option<uint> begun)
         => begun.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial))).As()
@@ -77,4 +81,12 @@ public static class Commits {
            from registered in Register(doc, description, write(prior), write(next))
            from written in write(next)
            select written;
+
+    // --- [MEMORY]
+
+    [SupportedOSPlatform("macos")]
+    public static unsafe IO<(int RecordsRemoved, nuint RemainingBytes)> CullUndo(RhinoDoc doc, uint minimum, nuint memoryBudget)
+        => Native.Call<rasm_rhino_undo_cull>(doc.RuntimeSerialNumber, (_, result) =>
+            NativeMethods.rasm_rhino_document_undo_cull(doc.RuntimeSerialNumber, minimum, memoryBudget, result))
+            .Map(static result => (result.records_removed, result.remaining_bytes));
 }

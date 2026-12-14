@@ -49,9 +49,9 @@ public sealed class InstancesTests(Fixtures fixtures) {
              from fields in live.AttributeFields()
              from options in use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false })
              from saved in Products.Accepted(() => doc.Write3dmFile(path, options))
-             from reverted in Commits.Step(doc, doc.Undo)
+             from reverted in Commits.Undo(doc)
              let undone = doc.Objects.FindId(id) is null
-             from restored in Commits.Step(doc, doc.Redo)
+             from restored in Commits.Redo(doc)
              let position = Assert.IsType<InstanceObject>(doc.Objects.FindId(id)).InsertionPoint
              select (id, block.Id, Assert.Single(fields).Value, undone, position, RhinoHost.Audit(doc))).Bracket()));
 

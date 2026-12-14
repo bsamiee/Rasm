@@ -5,6 +5,7 @@ using QuikGraph;
 using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.Persistence;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
@@ -20,6 +21,27 @@ public abstract partial record LinkedModel {
     public sealed record Opened(uint Document) : LinkedModel;
 
     public sealed record Stored(string Path) : LinkedModel;
+}
+
+[SmartEnum]
+public sealed partial class PathStyle {
+    public static readonly PathStyle Absolute = new(static (_, _) => Fin.Succ(Option<string>.None));
+    public static readonly PathStyle Relative = new(static (doc, path) =>
+        Conversions.Present(doc.Path).Bind(static held => Optional(Path.GetDirectoryName(held))).ToFin(Fault.Of(RhinoReason.Unqualified, doc.Name)).Map(folder => Some(Path.GetRelativePath(folder, path))));
+
+    [UseDelegateFromConstructor]
+    internal partial Fin<Option<string>> Beside(RhinoDoc doc, string path);
+
+    internal static PathStyle Of(InstanceDefinitionGeometry definition) => Conversions.Present(definition.SourceArchiveRelativePath).IsSome ? Relative : Absolute;
+}
+
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None, ConversionFromValue = ConversionOperatorsGeneration.None)]
+public abstract partial record LinkRepair {
+    public sealed record Find : LinkRepair;
+
+    public sealed record Store(PathStyle Style) : LinkRepair;
+
+    public sealed record Reload : LinkRepair;
 }
 
 public sealed record DefinitionLink : IEdge<LinkedModel> {
@@ -41,7 +63,7 @@ public sealed record DefinitionLink : IEdge<LinkedModel> {
             Optional(definition as InstanceDefinition).Map(static row => row.ArchiveFileStatus));
 }
 
-public sealed record LinkReading(UnitSystem UnitSystem, Option<string> Log, Seq<DefinitionLink> Links);
+public sealed record LinkReading(LengthUnit Unit, Option<string> Log, Seq<DefinitionLink> Links);
 
 public sealed record LinkClosure(LinkedModel Root, ArrayBidirectionalGraph<LinkedModel, DefinitionLink> Graph, HashMap<LinkedModel, Fin<LinkReading>> Readings) {
     public Seq<(DefinitionLink Link, Error Error)> Broken
@@ -50,11 +72,11 @@ public sealed record LinkClosure(LinkedModel Root, ArrayBidirectionalGraph<Linke
 
     public Seq<DefinitionLink> Stale => toSeq(Graph.Edges).Filter(static edge => edge.Outdated);
 
-    public Seq<(DefinitionLink Link, UnitSystem FileUnits)> Mismatched
+    public Seq<(DefinitionLink Link, LengthUnit FileUnit)> Mismatched
         => from edge in toSeq(Graph.Edges)
            from reading in Readings[edge.Target].ToSeq()
-           where reading.UnitSystem != edge.UnitSystem
-           select (Link: edge, FileUnits: reading.UnitSystem);
+           where !LengthUnit.IsKnownLengthUnit(edge.UnitSystem, out LengthUnit held) || held != reading.Unit
+           select (Link: edge, FileUnit: reading.Unit);
 }
 
 public sealed record LayerLook(Color Color, bool Visible, int LinetypeIndex);
@@ -69,20 +91,20 @@ public static class Links {
 
     [SupportedOSPlatform("macos")]
     public static IO<Seq<LinkedLayer>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default)
-        => IO.lift(() => DocumentRows.Read<rasm_rhino_linked_layer, LinkedLayer>(
+        => IO.lift(() => NativeRows.Read<rasm_rhino_linked_layer, LinkedLayer>(
             definition, static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current)), context => ReadLayers(doc, definition, nested, context))).OnUiThread();
 
     [SupportedOSPlatform("macos")]
     private static unsafe rasm_rhino_status ReadLayers(RhinoDoc doc, Guid definition, Seq<Guid> nested, nint context) {
         fixed (Guid* ids = nested.AsSpan())
-            return NativeMethods.rasm_rhino_document_linked_layers_read(doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, (void*)context, &DocumentRows.Delivered);
+            return NativeMethods.rasm_rhino_document_linked_layers_read(doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, (void*)context, &NativeRows.Delivered);
     }
 
     private static LayerLook Look(rasm_rhino_layer_look row)
         => new(Color.FromArgb(unchecked((int)row.color.argb)), row.visible is not 0, row.linetype_index);
 
     [SupportedOSPlatform("macos")]
-    public static IO<Unit> Reset(RhinoDoc doc, Guid definition, Seq<Guid> nested = default, Option<Seq<Guid>> layers = default)
+    public static IO<Committed<Seq<Guid>>> Reset(RhinoDoc doc, Guid definition, Seq<Guid> nested = default, Option<Seq<Guid>> layers = default)
         => (from owner in use(Products.Of(() => doc.InstanceDefinitions.Find(definition, ignoreDeletedInstanceDefinitions: true)))
             from linked in IO.lift(Fault.Unless(owner.IsLinkedType, RhinoReason.Unsupported, definition))
             from current in Layers(doc, definition, nested)
@@ -90,7 +112,7 @@ public static class Links {
             from selected in IO.lift(layers.Match(
                 Some: ids => ids.Distinct().Traverse(id => byId.Find(id).ToFin(Fault.Of(RhinoReason.Missing, id))).As(),
                 None: () => current))
-            from staged in selected.Filter(static layer => layer.Authored != layer.Current).TraverseM(layer =>
+            from staged in selected.Filter(static layer => layer.Authored != layer.Current).MapM(layer =>
                 from copy in use(Products.Of(() => doc.Layers.FindId(layer.Id)))
                 from canModify in IO.lift(Fault.Unless(layer.Authored.Visible || copy.Index != doc.Layers.CurrentLayerIndex, RhinoReason.Declined, layer.Id))
                 from prepared in IO.lift(() => {
@@ -99,11 +121,12 @@ public static class Links {
                     copy.IsVisible = layer.Authored.Visible;
                     copy.LinetypeIndex = layer.Authored.LinetypeIndex;
                 })
-                select (layer.Id, Layer: copy)).As()
-            from committed in unless(staged.IsEmpty, Commits.Commit(doc, LocalText.Of("Reset Linked Layer Properties").Local,
-                new RedrawPolicy.Suppressed(Deferred: true, RepaintLayers: true),
-                staged.TraverseM(row => Products.Accepted(() => doc.Layers.Modify(row.Layer, row.Id, quiet: true))).As()).Map(unit)).As()
-            select unit).Bracket().OnUiThread();
+                select (layer.Id, Layer: copy))
+            from committed in staged.IsEmpty
+                ? IO.pure(new Committed<Seq<Guid>>([], None))
+                : Commits.Commit(doc, LocalText.Of("Reset Linked Layer Properties").Local, new RedrawPolicy.Suppressed(Deferred: true, RepaintLayers: true),
+                    staged.MapM(row => Products.Accepted(() => doc.Layers.Modify(row.Layer, row.Id, quiet: true)).Map(_ => row.Id)))
+            select committed).Bracket().OnUiThread();
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default)
@@ -120,10 +143,10 @@ public static class Links {
     private static IO<LinkReading> Read(LinkedModel model)
         => model.Switch(
             opened: static opened => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(opened.Document)))
-                .Map(doc => new LinkReading(doc.ModelUnitSystem, None, Linked(opened, Conversions.Present(doc.Path), doc.InstanceDefinitions.GetList(ignoreDeleted: true)))),
+                .Map(doc => new LinkReading(doc.ModelUnits, None, Linked(opened, Conversions.Present(doc.Path), doc.InstanceDefinitions.GetList(ignoreDeleted: true)))),
             stored: static stored => IO.lift(() => InputPath.Of(stored.Path)).Bind(path => Archives.Read(
                 new ArchiveSource.Located(path, File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.Settings, File3dm.ObjectTypeFilter.InstanceReference),
-                read => IO.lift(() => new LinkReading(read.Model.Settings.ModelUnitSystem, read.Log, Linked(stored, Some(stored.Path), read.Model.AllInstanceDefinitions))))));
+                read => IO.lift(() => new LinkReading(read.Model.Settings.ModelUnits, read.Log, Linked(stored, Some(stored.Path), read.Model.AllInstanceDefinitions))))));
 
     private static Seq<DefinitionLink> Linked(LinkedModel source, Option<string> holder, IEnumerable<InstanceDefinitionGeometry> definitions)
         => Conversions.Rows(definitions).Filter(static definition => definition.IsLinkedType && !definition.IsReference)
@@ -138,24 +161,28 @@ public static class Links {
 
     // --- [UPDATES]
 
-    public static IO<Committed<Seq<Guid>>> Update(RhinoDoc doc, bool repair, Option<bool> relative, bool reload, string name, RedrawPolicy redraw)
-        => IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Filter(static definition => definition.IsLinkedType && !definition.IsReference)
-            .Map(definition => (definition.Id, Writes: Pending(doc, definition, repair, relative, reload))).Filter(static row => !row.Writes.IsEmpty).Strict())
-            .Bind(pending => Commits.Commit(doc, name, redraw, pending.TraverseM(static row => row.Writes.TraverseM(static write => write).As().Map(_ => row.Id)).As()));
+    public static IO<Committed<Seq<Guid>>> Update(RhinoDoc doc, Seq<LinkRepair> repairs, string name, RedrawPolicy redraw)
+        => Commits.Commit(doc, name, redraw,
+            from linked in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Filter(static definition => definition.IsLinkedType && !definition.IsReference).Strict())
+            from written in linked.MapM(definition => repairs.MapM(repair => Repaired(doc, definition, repair)).Map(writes => Conversions.Present(writes.Exists(static wrote => wrote), definition.Id)))
+            select written.Somes().Strict());
 
-    internal static IO<Unit> Relink(RhinoDoc doc, InstanceDefinition definition, InputPath path, InstanceDefinitionUpdateType type, InstanceDefinitionLayerStyle style, bool relative)
-        => (from folder in IO.lift(() => relative
-             ? Conversions.Present(doc.Path).Bind(static held => Optional(Path.GetDirectoryName(held))).ToFin(Fault.Of(RhinoReason.Unqualified, doc.Name)).Map(Some)
-             : Option<string>.None)
-            from reference in use(Products.Of(() => FileReference.CreateFromFullAndRelativePaths(path, folder.Map(held => Path.GetRelativePath(held, path)).ValueUnsafe())))
+    private static IO<bool> Repaired(RhinoDoc doc, InstanceDefinition definition, LinkRepair repair)
+        => IO.lift(() => repair.Switch(
+                (Document: doc, Definition: definition, Source: Conversions.Present(definition.SourceArchive).Filter(File.Exists)),
+                find: static (state, _) => from path in state.Source.IsSome ? None : Resolved(Conversions.Present(state.Document.Path), state.Definition)
+                                           from found in InputPath.Of(path).ToOption()
+                                           select Relink(state.Document, state.Definition, found, state.Definition.UpdateType, state.Definition.LayerStyle, PathStyle.Of(state.Definition)),
+                store: static (state, store) => from path in state.Source.Filter(_ => PathStyle.Of(state.Definition) != store.Style)
+                                                from found in InputPath.Of(path).ToOption()
+                                                select Relink(state.Document, state.Definition, found, state.Definition.UpdateType, state.Definition.LayerStyle, store.Style),
+                reload: static (state, _) => Conversions.Present(
+                    state.Definition.ArchiveFileStatus.Outdated, Products.Accepted(() => state.Document.InstanceDefinitions.RefreshLinkedBlock(state.Definition)))))
+            .Bind(static write => write.Match(Some: static held => held.Map(static _ => true), None: static () => IO.pure(value: false)));
+
+    internal static IO<Unit> Relink(RhinoDoc doc, InstanceDefinition definition, InputPath path, InstanceDefinitionUpdateType type, InstanceDefinitionLayerStyle style, PathStyle paths)
+        => (from beside in IO.lift(() => paths.Beside(doc, path))
+            from reference in use(Products.Of(() => FileReference.CreateFromFullAndRelativePaths(path, beside.ValueUnsafe())))
             from modified in Products.Accepted(() => doc.InstanceDefinitions.ModifySourceArchive(definition.Index, reference, type, style, quiet: true))
             select modified).Bracket();
-
-    private static Seq<IO<Unit>> Pending(RhinoDoc doc, InstanceDefinition definition, bool repair, Option<bool> relative, bool reload) {
-        bool held = Conversions.Present(definition.SourceArchiveRelativePath).IsSome;
-        Option<string> source = Conversions.Present(definition.SourceArchive).Filter(File.Exists);
-        Option<string> moved = source.IsSome ? source.Filter(_ => relative.Exists(wanted => wanted != held)) : repair ? Resolved(Conversions.Present(doc.Path), definition) : None;
-        return moved.Bind(static path => InputPath.Of(path).ToOption()).Map(path => Relink(doc, definition, path, definition.UpdateType, definition.LayerStyle, relative.IfNone(held))).ToSeq()
-            + (reload && definition.ArchiveFileStatus.Outdated ? Seq(Products.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(definition))) : []);
-    }
 }

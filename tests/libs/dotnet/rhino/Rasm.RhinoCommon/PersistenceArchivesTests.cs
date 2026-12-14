@@ -18,20 +18,17 @@ public sealed class PersistenceArchivesTests {
             ArchivableDictionary encoded = new();
             return ArchivableDictionaries.Set(encoded, "value", value).Map(_ => encoded);
         },
-        static held => ArchivableDictionaries.Required<int>(held, "value"),
-        Some(new RecordUpgrade<int>(static held => ArchivableDictionaries.Required<int>(held, "old").Map(static value => value * 10), Some("legacy"))));
+        static held => ArchivableDictionaries.Required<int>(held, "value"));
 
     [Fact]
-    public async Task CurrentWriteStampsVersionAndReplacesLegacyKeyWithoutDisturbingSibling() {
+    public async Task CurrentWriteStampsVersionWithoutDisturbingSibling() {
         using Point geometry = new(Point3d.Origin);
         ArchivableDictionary raw = geometry.UserDictionary;
-        Assert.True(raw.Set("legacy", new ArchivableDictionary { Version = 2, Name = "legacy" }));
         Assert.True(raw.Set("sibling", "keep"));
         DictionaryOwner owner = DictionaryOwner.Of(IO.pure(geometry));
 
         await RhinoHost.RunAsync(ArchivableDictionaries.Write(owner, s_codec, 47).OnUiThread());
 
-        Assert.False(raw.ContainsKey("legacy"));
         Assert.True(raw.TryGetString("sibling", out string sibling));
         Assert.Equal("keep", sibling);
         Assert.True(raw.TryGetDictionary("record", out ArchivableDictionary encoded));
@@ -41,19 +38,16 @@ public sealed class PersistenceArchivesTests {
     }
 
     [Theory]
-    [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
-    public void VersionedCodecDistinguishesUnsupportedPastImmediateUpgradeCurrentAndFuture(int version) {
+    public void VersionedCodecDistinguishesPastCurrentAndFuture(int version) {
         ArchivableDictionary held = new() { Version = version, Name = "record" };
-        Assert.True(held.Set("old", 5));
         Assert.True(held.Set("value", 83));
         StoredRecord<int> decoded = s_codec.FromDictionary(held).ThrowIfFail();
 
         Assert.Equal(version switch {
-            1 => new StoredRecord<int>.Absent(),
-            2 => new StoredRecord<int>.Decoded(50),
+            2 => new StoredRecord<int>.Absent(),
             3 => new StoredRecord<int>.Decoded(83),
             4 => new StoredRecord<int>.Newer(held),
             _ => throw new ArgumentOutOfRangeException(nameof(version)),

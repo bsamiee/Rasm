@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Globalization;
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Document;
@@ -19,7 +18,6 @@ public sealed record StyleSpec {
     public Option<LinetypeTableState> LinetypeTable { get; init; }
     public Option<ComponentRef<DimensionStyle>> CurrentDimensionStyle { get; init; }
     public Option<Prune> Prune { get; init; }
-    public IO<Unit> Reassign { get; init; } = IO.pure(unit);
 
     public static StyleSpec From(RhinoDoc doc, SheetSize size, DraftingConvention convention, LineGroup lines, Seq<DrawingScale> scales)
         => new() {
@@ -45,47 +43,38 @@ public static class StyleTables {
 
     internal static string Sized(string stem, LineWidth width) => string.Create(CultureInfo.InvariantCulture, $"{stem} {width.Width.Millimeters.ToDouble():0.00}");
 
-    internal static RowSpec<T> Copied<T>(TableKind<T> kind, T source) where T : ModelComponent
-        => new(source.Name, [new RowEdit<T>(new Step<T>(
-            staged =>
-                from copy in use(() => kind.Copy(source))
-                from named in IO.lift(() => { copy.Name = staged.Name; })
-                select copy,
-            source.Name), None)]);
-
-    internal static bool Same<T, TStated>(T live, T staged, Func<T, TStated> stated) => EqualityComparer<TStated>.Default.Equals(stated(live), stated(staged));
-
     // --- [PROGRAMS]
 
     public static IO<StylePlan> Plan(RhinoDoc doc, StyleSpec spec)
         => from ordered in DimensionStyles.Ordered(doc, spec.DimensionStyles)
-           from hatchPatterns in Rows.Plan(doc, HatchPatterns.Kind, spec.HatchPatterns, spec.Prune)
-           from linetypes in Rows.Plan(doc, Linetypes.Kind, spec.Linetypes, spec.Prune)
-           from sectionStyles in Rows.Plan(doc, SectionStyles.Kind, spec.SectionStyles, spec.Prune)
-           from dimensionStyles in Rows.Plan(doc, DimensionStyles.Kind, ordered, spec.Prune)
+           from hatchPatterns in HatchPatterns.Table.Plan(doc, spec.HatchPatterns, spec.Prune)
+           from linetypes in Linetypes.Table.Plan(doc, spec.Linetypes, spec.Prune)
+           from sectionStyles in SectionStyles.Table.Plan(doc, spec.SectionStyles, spec.Prune)
+           from dimensionStyles in DimensionStyles.Table.Plan(doc, ordered, spec.Prune)
            select new StylePlan(hatchPatterns, linetypes, sectionStyles, dimensionStyles);
 
-    public static IO<Committed<RowChanges<ComponentIdentity>>> Reconcile(RhinoDoc doc, StyleSpec spec, string name, RedrawPolicy redraw)
-        => from plan in Plan(doc, spec)
-           let tables = Seq(
-               Applied(doc, HatchPatterns.Kind, plan.HatchPatterns),
-               Applied(doc, Linetypes.Kind, plan.Linetypes),
-               Applied(doc, SectionStyles.Pruning(plan), plan.SectionStyles),
-               Applied(doc, DimensionStyles.Kind, plan.DimensionStyles))
-           from committed in Commits.Commit(doc, name, redraw,
-               from written in tables.TraverseM(static table => table.Written).As()
-               from hatchPattern in spec.CurrentHatchPattern.Traverse(address => HatchPatterns.SetCurrent(doc, address)).As()
-               from linetype in spec.LinetypeTable.Traverse(state => Linetypes.WriteTable(doc, state)).As()
-               from dimensionStyle in spec.CurrentDimensionStyle.Traverse(address => DimensionStyles.SetCurrent(doc, address)).As()
-               from reassigned in spec.Reassign
-               from removed in tables.Rev().TraverseM(static table => table.Removed).As()
-               select new RowChanges<ComponentIdentity>(written.Flatten().Strict(), removed.Flatten().Strict()))
-           select committed;
+    public static IO<Committed<RowChanges>> Reconcile(RhinoDoc doc, StyleSpec spec, string name, RedrawPolicy redraw, Option<IO<Unit>> reassign = default)
+        => Rows.Commit(doc, name, redraw, Plan(doc, spec).Map(plan => {
+            (Seq<IO<RowChanges>> hatchesRemoved, Seq<IO<RowChanges>> hatches) = Steps(doc, HatchPatterns.Table, plan.HatchPatterns);
+            (Seq<IO<RowChanges>> linesRemoved, Seq<IO<RowChanges>> lines) = Steps(doc, Linetypes.Table, plan.Linetypes);
+            (Seq<IO<RowChanges>> sectionsRemoved, Seq<IO<RowChanges>> sections) = Steps(doc, SectionStyles.Table, plan.SectionStyles);
+            (Seq<IO<RowChanges>> dimensionsRemoved, Seq<IO<RowChanges>> dimensions) = Steps(doc, DimensionStyles.Table, plan.DimensionStyles);
+            return hatches + lines + sections + dimensions
+                + Seq(
+                    spec.CurrentHatchPattern.Map(address => HatchPatterns.Table.SetCurrent(doc, address)),
+                    spec.LinetypeTable.Map(state => Linetypes.WriteTable(doc, state)),
+                    spec.CurrentDimensionStyle.Map(address => DimensionStyles.Table.SetCurrent(doc, address)),
+                    reassign).Somes().Map(static written => written.Map(static _ => new RowChanges()))
+                + dimensionsRemoved + sectionsRemoved + linesRemoved + hatchesRemoved;
+        }));
 
-    private static (IO<Seq<ComponentIdentity>> Written, IO<Seq<ComponentIdentity>> Removed) Applied<T>(RhinoDoc doc, TableKind<T> kind, Seq<RowPlan<T, RowSpec<T>>> plan) where T : ModelComponent
-        => plan.Partition(static step => step is RowPlan<T, RowSpec<T>>.Remove) switch {
-            var (removals, writes) => (
-                Rows.Apply(doc, kind, writes).Map(static changes => changes.Written.Map(static row => ComponentIdentity.Of(row)).Strict()),
-                Rows.Apply(doc, kind, removals).Map(static changes => changes.Removed)),
-        };
+    private static (Seq<IO<RowChanges>> Removals, Seq<IO<RowChanges>> Writes) Steps<T>(RhinoDoc doc, Table<T> table, Seq<RowPlan<T, RowSpec<T>>> plan) where T : ModelComponent {
+        (Seq<RowPlan<T, RowSpec<T>>> removals, Seq<RowPlan<T, RowSpec<T>>> writes) = plan.Partition(static step => step is RowPlan<T, RowSpec<T>>.Remove);
+        return (table.Steps(doc, removals), table.Steps(doc, writes));
+    }
+
+    // --- [FILES]
+
+    public static IO<Committed<RowChanges>> Import(RhinoDoc doc, IO<StyleSpec> file, string name, RedrawPolicy redraw)
+        => file.Bind(spec => Reconcile(doc, spec, name, redraw)).Bracket();
 }

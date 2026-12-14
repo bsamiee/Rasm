@@ -86,6 +86,14 @@ public static class FieldFormulas {
         => Products.Accepted(() => (TextFields.TryFormat(text, doc, obj.ValueUnsafe(), topParent.ValueUnsafe(), immediateParent.ValueUnsafe(), out string result), result));
 
     public static IO<Seq<Option<string>>> Parse(RhinoDoc doc, Seq<FieldRun> runs)
-        => Products.Accepted(() => (TextFields.TryParse(Text(runs.Filter(static run => run is FieldRun.Evaluator)), doc, out List<string> values), values))
-            .Map(static values => toSeq(values).Map(static value => Optional(value).Filter(static text => text is not "####")).Strict());
+        => from evaluators in IO.pure(runs.Filter(static run => run is FieldRun.Evaluator).Strict())
+           from values in evaluators.IsEmpty
+               ? IO.pure(Seq<Option<string>>())
+               : Products.Accepted(() => (TextFields.TryParse(Text(evaluators), doc, out List<string> parsed), parsed))
+                   .Map(static parsed => toSeq(parsed).Map(static value => Optional(value).Filter(static text => text is not "####")).Strict())
+           from aligned in IO.lift(Fault.Unless(values.Count == evaluators.Count, RhinoReason.Mismatched, (Fields: evaluators.Count, Values: values.Count)))
+           select runs.Zip(runs.Scan(0, static (count, run) => count + (run is FieldRun.Evaluator ? 1 : 0)), (run, at) => run.Switch(
+               (Values: values, At: at),
+               literal: static (_, literal) => Some(literal.Text),
+               evaluator: static (state, _) => state.Values[state.At])).Strict();
 }

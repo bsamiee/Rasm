@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
+using Rasm.RhinoCommon.Annotation.Styles;
 using Rasm.RhinoCommon.Document.Units;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
@@ -11,13 +14,28 @@ namespace Rasm.RhinoCommon.Objects;
 
 [SmartEnum<int>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class ObjectSelection {
-    public static readonly ObjectSelection Unselected = new(0);
-    public static readonly ObjectSelection Selected = new(1);
-    public static readonly ObjectSelection Persistent = new(2);
+    public static readonly ObjectSelection Unselected = new(0, on: false, persistentSelect: false);
+    public static readonly ObjectSelection Selected = new(1, on: true, persistentSelect: false);
+    public static readonly ObjectSelection Persistent = new(2, on: true, persistentSelect: true);
 
-    public bool On => this != Unselected;
+    public bool On { get; }
 
-    public bool PersistentSelect => this == Persistent;
+    public bool PersistentSelect { get; }
+}
+
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+public sealed partial class ObjectModes {
+    public static readonly ObjectModes Respected = new(ignores: false);
+    public static readonly ObjectModes Ignored = new(ignores: true);
+
+    internal bool Ignores { get; }
+}
+
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+public abstract partial record PlaneCut {
+    public sealed record Curves : PlaneCut;
+
+    public sealed record Slab(double Thickness) : PlaneCut;
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -38,16 +56,14 @@ public static class RhinoObjects {
 
     // --- [EVENTS]
 
-    public static readonly DocumentEvent<TransformedObjects> Transformed = new(
+    public static DocumentEvent<TransformedObjects> Transformed { get; } = new(
         "RhinoDoc.BeforeTransformObjects | RhinoDoc.AfterTransformObjects",
-        static deliver =>
-            from pending in IO.lift(static () => Ref(HashMap<uint, TransformedObjects>()))
-            from before in Subscriptions.On<RhinoTransformObjectsEventArgs>(static h => RhinoDoc.BeforeTransformObjects += h, static h => RhinoDoc.BeforeTransformObjects -= h).Attach(args =>
-                atomicIO(() => pending.Swap(held => held.AddOrUpdate(args.TransformEventId, TransformedObjects.Of(args)))).Map(unit))
-            from after in Subscriptions.On<RhinoAfterTransformObjectsEventArgs>(static h => RhinoDoc.AfterTransformObjects += h, static h => RhinoDoc.AfterTransformObjects -= h).Attach(args =>
-                from prior in pending.Exchange(held => held.Remove(args.TransformEventId))
-                from delivered in prior.Find(args.TransformEventId).Traverse(deliver).As()
-                select unit)
+        static (delivery, deliver) =>
+            from pending in IO.lift(static () => new ConcurrentDictionary<uint, TransformedObjects>())
+            from before in Subscriptions.On<RhinoTransformObjectsEventArgs>(static h => RhinoDoc.BeforeTransformObjects += h, static h => RhinoDoc.BeforeTransformObjects -= h)
+                .Observe(args => pending[args.TransformEventId] = TransformedObjects.Of(args))
+            from after in Subscriptions.On<RhinoAfterTransformObjectsEventArgs>(static h => RhinoDoc.AfterTransformObjects += h, static h => RhinoDoc.AfterTransformObjects -= h)
+                .Choose(args => pending.TryRemove(args.TransformEventId, out TransformedObjects? prior) ? Some(prior) : None).Raised(delivery, deliver)
             select unit,
         static args => args.Document);
 
@@ -87,10 +103,10 @@ public static class RhinoObjects {
 
         // --- [CUTS]
 
-        public IO<Seq<(GeometryBase Geometry, ObjectAttributes Attributes)>> Sections(Tolerances tolerances, Plane plane, string name, Option<double> thickness)
-            => from cut in Products.Of(() => thickness.Match(
-                Some: value => (o.CreateSlices(plane, name, value, tolerances.Absolute, out ObjectAttributes[] rows), rows),
-                None: () => (o.CreateSections(plane, name, tolerances.Absolute, out ObjectAttributes[] rows), rows)))
+        public IO<Seq<(GeometryBase Geometry, ObjectAttributes Attributes)>> Sections(Tolerances tolerances, Plane plane, string name, PlaneCut kind)
+            => from cut in Products.Of(() => kind.Switch(
+                curves: _ => (o.CreateSections(plane, name, tolerances.Absolute, out ObjectAttributes[] rows), rows),
+                slab: slab => (o.CreateSlices(plane, name, slab.Thickness, tolerances.Absolute, out ObjectAttributes[] rows), rows)))
                from geometry in Products.Acquired(IO.pure(toSeq(cut.Value)))
                from attributes in Products.Acquired(IO.pure(toSeq(cut.Out)))
                select geometry.Zip(attributes, static (shape, style) => (Geometry: shape, Attributes: style)).Strict();
@@ -101,26 +117,43 @@ public static class RhinoObjects {
     public static IO<Seq<MeshInterference>> Interferences(Seq<RhinoObject> setA, Seq<RhinoObject> setB, double distance, MeshType meshType, MeshingParameters parameters)
         => IO.lift(() => toSeq(MeshClash.Search(setA, setB, distance, meshType, parameters)).Filter(static found => Conversions.Present(found.IndexA).IsSome).Strict());
 
-    // --- [REPLACEMENT]
+    // --- [EDITS]
 
-    public static Stage<T> Replacement<T>(Func<T, IO<Unit>> commit) where T : GeometryBase {
+    public static IO<Seq<Guid>> Edit<TObject, T>(RhinoDoc doc, Seq<TObject> objects, ObjectModes modes, Func<TObject, Seq<Step<T>>> steps) where TObject : RhinoObject where T : GeometryBase
+        => Each(objects, steps, (target, edits) => Edited(doc, target.Id, modes, edits));
+
+    public static IO<Unit> Edit<T>(RhinoDoc doc, Guid id, ObjectModes modes, Seq<Step<T>> steps) where T : GeometryBase
+        => Edited(doc, id, modes, steps).Bracket().Map(unit).OnUiThread();
+
+    public static IO<TResult> Edit<T, TResult>(RhinoDoc doc, Guid id, ObjectModes modes, Func<T, IO<TResult>> edit) where T : GeometryBase
+        => Live<T>(doc, id).Bind(live => Edits.Apply(Replacing<T>(doc, id, modes), live, edit)).Bracket().Map(static edited => edited.Result).OnUiThread();
+
+    internal static IO<T> Withdrawn<T>(RhinoDoc doc, Seq<Guid> placed, Error cause)
+        => Products.Each(placed.Rev().Map(id => IO.lift(Fin<Unit> () =>
+                Fault.Unless(doc.Objects.FindId(id) is not { } found || doc.Objects.Delete(found, quiet: true, ignoreModes: true), RhinoReason.Declined, id))))
+            .MapFail(failed => Error.Many(Seq(cause, failed)))
+            .Bind(_ => IO.fail<T>(cause));
+
+    internal static IO<Seq<Guid>> Each<TObject, T>(Seq<TObject> objects, Func<TObject, Seq<Step<T>>> steps, Func<TObject, Seq<Step<T>>, IO<T>> edit) where TObject : RhinoObject where T : class
+        => objects.Map(target => (Target: target, Steps: steps(target))).Filter(static row => !row.Steps.IsEmpty)
+            .Map((row, index) => edit(row.Target, row.Steps).Bracket().Map(_ => row.Target.Id).MapFail(error => Fault.Of(RhinoReason.Declined, row.Target.Id, index, error)))
+            .MapM(static edit => edit).OnUiThread();
+
+    private static IO<T> Edited<T>(RhinoDoc doc, Guid id, ObjectModes modes, Seq<Step<T>> steps) where T : GeometryBase
+        => Live<T>(doc, id).Bind(live => Edits.Changed(Replacing<T>(doc, id, modes), live, steps));
+
+    private static IO<T> Live<T>(RhinoDoc doc, Guid id) where T : GeometryBase
+        => IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id).Bind(static found => Conversions.Cast<T>(found.Geometry)));
+
+    private static Stage<T> Replacing<T>(RhinoDoc doc, Guid id, ObjectModes modes) where T : GeometryBase {
         Stage<T> geometry = Stage.Geometry<T>();
-        return geometry with {
-            Commit = (live, staged) =>
-                from valid in geometry.Commit(live, staged)
-                from committed in commit(valid).OnUiThread()
-                select valid,
-        };
+        return new(
+            Copy: live => live is AnnotationBase annotation
+                ? DimensionStyles.Parent(doc, annotation).Bind(parent => Products.Copied(live, staged => _ = staged is AnnotationBase copy ? copy.ParentDimensionStyle = parent : null))
+                : geometry.Copy(live),
+            Unchanged: static (live, staged) => GeometryBase.GeometryEquals(live, staged) && Edits.Archived<GeometryBase>(static held => held.Duplicate())(live, staged),
+            Commit: (live, staged) =>
+                (staged is AnnotationBase text ? when(text.TextIsWrapped, IO.lift(text.WrapText)).As() : geometry.Commit(live, staged).Map(unit))
+                >> Products.Accepted(() => staged is Light light ? doc.Lights.Modify(id, light) : doc.Objects.Replace(id, staged, modes.Ignores)).Map(_ => live));
     }
-
-    public static IO<TResult> ReplaceGeometry<T, TResult>(RhinoDoc doc, Guid id, Func<T, IO<(T Geometry, TResult Result)>> edit) where T : GeometryBase
-        => (from live in IO.lift(() => Conversions.Required(doc.Objects.FindId(id)).Bind(static found => Conversions.Cast<T>(found.Geometry)))
-            let stage = Replacement<T>(valid => Products.Accepted(() => doc.Objects.Replace(id, valid, ignoreModes: false)))
-            from staged in Edits.Retained(live, stage.Copy(live))
-            from edited in IO.env.Bind(environment =>
-                (from revision in IO.pure(staged).Bind(edit).Scoped(environment)
-                 from retained in Edits.Retained(live, IO.pure(revision.Geometry))
-                 select revision).Uninterruptible())
-            from committed in stage.Commit(live, edited.Geometry).OnUiThread()
-            select edited.Result).Bracket().OnUiThread();
 }

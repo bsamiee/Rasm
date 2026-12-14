@@ -57,7 +57,7 @@ public sealed class PlugInBody {
 
     public static void OnShutdown() => Session.Run(Session.Close);
 
-    public static void ResetMessageBoxes() => Session.Run(HostDialogs.ResetMessageBoxes(ViewCatalog.Current));
+    public static void ResetMessageBoxes() => Session.Run(Showing.ResetMessageBoxes(ViewCatalog.Current));
 
     public static void OptionsDialogPages(ICollection<OptionsDialogPage> pages) => Session.Run(ViewRegistration.Pages(PageDialog.Options, None, pages));
 
@@ -298,7 +298,7 @@ internal static class FileFormat {
                      && format.Extensions.Any(candidate => candidate == wanted))
                  .Bind(static format => format.Options)
                  .ToFin(Fault.Of(RhinoReason.Missing, (description, extension)))))
-             from shown in Documents.With(new DocumentSource.Active(), document => Showing.ShowSemiModal(dialog, document))
+             from shown in Documents.With(new DocumentSource.Active(), document => Showing.Show(dialog, document))
              select unit)
                 | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit)));
 }

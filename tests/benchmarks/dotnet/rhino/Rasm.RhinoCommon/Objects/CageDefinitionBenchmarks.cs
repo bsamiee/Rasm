@@ -27,8 +27,7 @@ public class CageDefinitionBenchmarks {
         _ = Grasshopper2BenchPlugIn.EnsureLoaded();
         _scope = EnvIO.New(token: CancellationToken.None);
         _ = RhinoBenchHost.Run(Grasshopper2BenchPlugIn.BindNativeSession().OnUiThread().Scoped(_scope));
-        CageDirection direction = new(Order: 4, PointCount: PointsPerAxis);
-        _cage = new CageDefinition(s_corners, direction, direction, direction);
+        _cage = CageDirection.Validated(order: 4, pointCount: PointsPerAxis).Bind(static direction => CageDefinition.Validated(s_corners, direction, direction, direction)).ThrowIfFail();
         _ = Checked();
     }
 

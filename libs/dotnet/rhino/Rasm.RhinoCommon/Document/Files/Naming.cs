@@ -77,8 +77,26 @@ public abstract partial record OutputVersioning {
 
 public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, Seq<NamePart> Parts, Option<SequenceNumber> Number, FileExtension Extension);
 
-public sealed record OutputConvention(char Separator, string VersionMark, int VersionDigits, int SequenceDigits) {
+[ComplexValueObject(SkipFactoryMethods = true, DefaultStringComparison = StringComparison.Ordinal)]
+public sealed partial class OutputConvention {
+    private const int MostDigits = 10;
+
     public static OutputConvention Default { get; } = new('_', "v", 3, 4);
+
+    public char Separator { get; }
+
+    public string VersionMark { get; }
+
+    public int VersionDigits { get; }
+
+    public int SequenceDigits { get; }
+
+    public static Fin<OutputConvention> Validated(char separator, string versionMark, int versionDigits, int sequenceDigits)
+        => (Fault.Unless(separator is not FileExtension.Mark && !char.IsAsciiDigit(separator) && !NamePart.s_reserved.Contains(separator), RhinoReason.Unqualified, separator),
+                Fault.Unless(!versionMark.AsSpan().ContainsAny(NamePart.s_reserved) && versionMark is not [.., >= '0' and <= '9'], RhinoReason.Unqualified, versionMark),
+                Fault.Unless(versionDigits is >= 1 and <= MostDigits, RhinoReason.OutOfRange, versionDigits),
+                Fault.Unless(sequenceDigits is >= 1 and <= MostDigits, RhinoReason.OutOfRange, sequenceDigits))
+            .Apply((_, _, _, _) => new OutputConvention(separator, versionMark, versionDigits, sequenceDigits)).As();
 
     public string Compose(NamePart stem, OutputName name, Option<OutputVersion> version)
         => string.Concat([
@@ -118,7 +136,10 @@ public abstract partial record OutputFolder : IConvertible<string> {
                 .Map(static segments => (OutputFolder)new BesideDocument(segments))
             : new Absolute(value);
 
-    public static Fault<RhinoReason>? Validate(string? value, IFormatProvider? provider, out OutputFolder? item) => Fault.Validate(value, Validated, RhinoReason.Invalid, out item);
+    public static Fault<RhinoReason>? Validate(string? value, IFormatProvider? provider, out OutputFolder? item) {
+        (Fault<RhinoReason>? rejection, item) = Fault.Validate(value, Validated, RhinoReason.Invalid);
+        return rejection;
+    }
 
     public string ToValue() => Switch(
         absolute: static absolute => absolute.Folder,
@@ -143,7 +164,10 @@ public abstract partial record Stem : IConvertible<string> {
             Some: static named => NamePart.Validated(named).Map(static part => (Stem)new Literal(part)),
             None: static () => new DocumentName());
 
-    public static Fault<RhinoReason>? Validate(string? value, IFormatProvider? provider, out Stem? item) => Fault.Validate(value, Validated, RhinoReason.Invalid, out item);
+    public static Fault<RhinoReason>? Validate(string? value, IFormatProvider? provider, out Stem? item) {
+        (Fault<RhinoReason>? rejection, item) = Fault.Validate(value, Validated, RhinoReason.Invalid);
+        return rejection;
+    }
 
     public string ToValue() => Switch(
         documentName: static _ => "",

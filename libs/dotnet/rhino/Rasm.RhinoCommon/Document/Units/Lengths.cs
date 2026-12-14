@@ -31,6 +31,8 @@ public sealed partial class Tolerances {
 
 [ValueObject<UnitsNet.Length>(SkipFactoryMethods = true, KeyMemberName = nameof(UnitsNet.Length), KeyMemberAccessModifier = AccessModifier.Public, KeyMemberKind = MemberKind.Property)]
 public sealed partial class Resolution {
+    internal const int FinestPrecision = 8;
+
     public static Fin<Resolution> Validated(UnitsNet.Length length)
         => Fault.Unless(QuantityValue.IsFinite(length.Value) && QuantityValue.IsPositive(length.Value), RhinoReason.OutOfRange, length).Map(_ => new Resolution(length));
 
@@ -44,7 +46,7 @@ public sealed partial class Resolution {
         => Precision(display is LengthDisplay.InchesFractional or LengthDisplay.FeetAndInches ? DistanceDisplayMode.Fractional : DistanceDisplayMode.Decimal, spaceUnit);
 
     public int Precision(DistanceDisplayMode display, LengthUnit spaceUnit)
-        => Enumerable.InfiniteSequence(0, 1).TakeWhile(digits => Of(display, digits, spaceUnit).Length > Length).Count();
+        => Enumerable.Range(0, FinestPrecision).TakeWhile(digits => Of(display, digits, spaceUnit).Length > Length).Count();
 }
 
 [ComplexValueObject(SkipFactoryMethods = true, SkipToString = true)]
@@ -59,11 +61,12 @@ public sealed partial class UnitsAndTolerances {
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{LengthUnit.Symbol} {Tolerances} {Display} {Precision}");
 
     public static Fin<UnitsAndTolerances> Validated(LengthUnit lengthUnit, Tolerances tolerances, DistanceDisplayMode display, int precision)
-        => Fault.Unless(Enum.IsDefined(display) && precision is >= 0 and <= 8, RhinoReason.OutOfRange, (display, precision))
+        => Fault.Unless(Enum.IsDefined(display) && precision is >= 0 and <= Resolution.FinestPrecision, RhinoReason.OutOfRange, (display, precision))
             .Map(_ => new UnitsAndTolerances(lengthUnit, tolerances, display, precision));
 
     public IO<Unit> Write(RhinoDoc doc, Space space)
-        => Commits.Undoable(doc, $"{space.Name} {nameof(UnitsAndTolerances)}", IO.lift(() => space.Read(doc)), value => Assigned(doc, space, value), this);
+        => IO.lift(() => space.Read(doc)).Bind(held => unless(held == this,
+            Commits.Undoable(doc, $"{space.Name} {nameof(UnitsAndTolerances)}", IO.pure(held), value => Assigned(doc, space, value), this)).As());
 
     public static IO<Unit> Adjust(RhinoDoc doc, Space space, LengthUnit units, bool scale)
         => Products.Accepted(() => doc.AdjustLengthUnits(space == Space.Model, units, scale));

@@ -476,9 +476,9 @@ public static partial class Getters {
 
     public static IO<T> Await<T>(RhinoDoc doc, string prompt, Option<string> progress, Func<IProgress<double>, IO<T>> work)
         => (from getter in use(() => new GetCancel { ProgressReporting = progress.IsSome, ProgressMessage = Conversions.Unset(progress) })
+            from prompted in IO.lift(() => getter.SetCommandPrompt(LocalText.Of(prompt).Local))
+            from running in Session.Detached(work(getter.Progress), getter.Token)
             from answer in IO.liftAsync(async () => {
-                getter.SetCommandPrompt(LocalText.Of(prompt).Local);
-                Task<Fin<T>> running = Task.Run(() => Session.RunSafe(work(getter.Progress), getter.Token), getter.Token);
                 Fin<Unit> waited = Results.Ended(getter.Wait(running, doc));
                 return waited is Fin<Unit>.Fail(var error) ? error : await running.ConfigureAwait(false);
             })

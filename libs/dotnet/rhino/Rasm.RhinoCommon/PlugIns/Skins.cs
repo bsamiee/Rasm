@@ -163,9 +163,9 @@ public sealed partial class SkinBody {
     public void ShowChooseTemplate()
         => Session.Run(
             Chosen(
-                from paths in HostDialogs.ShowOpenFileDialog(() => new() {
+                from paths in Showing.ShowOpenFileDialog(() => new() {
                     Title = LocalText.Of("New from Template").Local,
-                    Filter = HostDialogs.Filter(Seq((LocalText.Of("Rhino Templates").Local, Seq(".3dm")))),
+                    Filter = Showing.Filter(Seq((LocalText.Of("Rhino Templates").Local, Seq(".3dm")))),
                     InitialDirectory = _definition.Value.TemplateFolder.IfNone(static () => FileSettings.TemplateFolder),
                 })
                 from opened in paths.MapM(path => IO.lift(() => Conversions.Required(_openNewDocument(path))))
@@ -181,7 +181,7 @@ public sealed partial class SkinBody {
     private static IO<Unit> Chosen(IO<Unit> choice) => choice | @catch(Errors.Cancelled, IO.pure(unit));
 
     private static IO<Unit> Reopened(IterableNE<ChoiceItem<string>> items)
-        => from path in HostDialogs.ShowListBox(LocalText.Of("Open Recent"), LocalText.Of("Choose a file to open"), items, None)
+        => from path in Showing.ShowListBox(LocalText.Of("Open Recent"), LocalText.Of("Choose a file to open"), items, None)
            from existing in IO.lift(InputPath.Of(path))
            from document in Documents.With(new DocumentSource.Opened(existing), static _ => IO.pure(unit))
            select document;

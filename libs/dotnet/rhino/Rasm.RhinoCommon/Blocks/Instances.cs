@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Runtime;
@@ -50,7 +51,7 @@ public static class Instances {
                 select result).Bracket();
 
         public IO<Seq<Guid>> AddExplodedPieces(RhinoDoc doc, bool explodeNested, PieceVisibility visibility, bool deleteInstance)
-            => from ids in instance.Explode(doc, explodeNested, visibility, pieces => pieces.Map((piece, index) => Added(doc, piece, index)).TraverseM(static added => added).As())
+            => from ids in instance.Explode(doc, explodeNested, visibility, pieces => pieces.Map((piece, index) => Added(doc, piece, index)).MapM(static added => added))
                from deleted in when(deleteInstance, Products.Accepted(() => doc.Objects.Delete(instance, quiet: true))).As()
                select ids;
     }

@@ -2,6 +2,7 @@ using Rasm.Drafting;
 using Rhino;
 using Rhino.Input;
 using UnitsNet;
+using static UnitsNet.Units.AngleUnit;
 
 namespace Rasm.RhinoCommon.Document.Units;
 
@@ -45,10 +46,24 @@ public static class UnitText {
     // --- [ANGLES]
 
     public static IO<Angle> ParseAngle(string text, StringParserSettings settings)
-        => IO.lift(Fin<Angle> () => {
-            StringParserSettings? results = null;
-            AngleUnitSystem parsed = AngleUnitSystem.None;
-            int count = StringParser.ParseAngleExpession(text, 0, -1, settings, AngleUnitSystem.Radians, out double radians, ref results, ref parsed);
-            return count is not 0 && count == text.Length ? Angle.FromRadians(Quantities.Exact(radians)) : Fault.Of(RhinoReason.Unreadable, text);
-        });
+        => IO.lift(() =>
+            from stated in Turned(text, settings, AngleUnitSystem.Radians)
+            let written = stated.Written is AngleUnitSystem.None ? settings.DefaultAngleUnitSystem : stated.Written
+            let unit = written switch {
+                AngleUnitSystem.Turns => Revolution,
+                AngleUnitSystem.Degrees => Degree,
+                AngleUnitSystem.Minutes => Arcminute,
+                AngleUnitSystem.Seconds => Arcsecond,
+                AngleUnitSystem.Gradians => Gradian,
+                AngleUnitSystem.None or AngleUnitSystem.Radians or AngleUnitSystem.Unset => Radian,
+            }
+            from read in unit is Radian ? Fin.Succ(stated) : Turned(text, settings, written)
+            select Angle.From(Quantities.Exact(read.Value), unit));
+
+    private static Fin<(double Value, AngleUnitSystem Written)> Turned(string text, StringParserSettings settings, AngleUnitSystem wanted) {
+        StringParserSettings? results = null;
+        AngleUnitSystem written = AngleUnitSystem.None;
+        int count = StringParser.ParseAngleExpession(text, 0, -1, settings, wanted, out double value, ref results, ref written);
+        return count is not 0 && count == text.Length ? (value, written) : Fault.Of(RhinoReason.Unreadable, text);
+    }
 }

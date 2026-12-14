@@ -1,23 +1,16 @@
 using System.Collections.Generic;
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Document.Units;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.DocObjects.Tables;
 using SuperLinq;
 using UnitsNet;
 
 namespace Rasm.RhinoCommon.Document.Tables;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-[RegularUnion]
-public abstract partial record LayerRef {
-    public sealed record Row(ComponentRef<Layer> Address) : LayerRef;
-
-    public sealed record Path(string FullPath) : LayerRef;
-
-    public sealed record Current() : LayerRef;
-}
 
 public sealed record PlotWeight {
     private readonly double _millimeters;
@@ -59,32 +52,60 @@ public abstract partial record LinetypeRef {
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-public static class Layers {
+public sealed class Layers : CurrentTable<Layer> {
 
     // --- [ROWS]
 
-    public static TableKind<Layer> Kind { get; } = new(
-        static doc => doc.Layers,
-        Layer.GetDefaultLayerProperties,
-        static live => {
-            Layer staged = new();
-            staged.CopyAttributesFrom(live);
-            return staged;
-        },
-        static (doc, row) => doc.Layers.Add(row),
-        static (doc, row, index) => doc.Layers.Modify(row, index, quiet: true),
-        static doc => doc.Layers.GetUnusedLayerName()) {
-        Live = static doc => toSeq(doc.Layers.GetSorted()).Map(index => doc.Layers[index]).Filter(static row => !row.IsDeleted).Strict(),
-        Key = static row => row.FullPath,
-        Names = StringComparer.OrdinalIgnoreCase,
-        Parent = static row => Conversions.Present(row.ParentLayerId),
-        Arrange = Preorder,
-        Place = Placed,
-        Purge = Some<Func<RhinoDoc, Layer, bool>>(static (doc, row) => doc.Layers.Purge(row.Index, quiet: true)),
-        Sort = Some<Action<RhinoDoc, Seq<int>>>(static (doc, indices) => doc.Layers.Sort(indices)),
-    };
+    private Layers() { }
 
-    private static Fin<Seq<string>> Preorder(Seq<string> keys)
+    public static Layers Table { get; } = new();
+
+    public override IEqualityComparer<string> Names => StringComparer.OrdinalIgnoreCase;
+
+    protected override RhinoDocCommonTable<Layer> Host(RhinoDoc doc) => doc.Layers;
+
+    protected internal override Seq<Layer> Live(RhinoDoc doc) => toSeq(doc.Layers.GetSorted()).Map(index => doc.Layers[index]).Filter(static row => !row.IsDeleted).Strict();
+
+    protected override string Key(Layer row) => row.FullPath;
+
+    protected override Option<Guid> Parent(Layer row) => Conversions.Present(row.ParentLayerId);
+
+    public override IO<Layer> Find(RhinoDoc doc, ComponentRef<Layer> address)
+        => address is ComponentRef<Layer>.ByName path ? IO.lift(() => Found(doc, path.Name)) : base.Find(doc, address);
+
+    private static Fin<Layer> Found(RhinoDoc doc, string path)
+        => Conversions.Present(doc.Layers.FindByFullPath(path, RhinoMath.UnsetIntIndex)).Bind(index => Optional(doc.Layers.FindIndex(index))).ToFin(Fault.Of(RhinoReason.Missing, path));
+
+    public static IO<Option<Seq<Guid>>> Selected(RhinoDoc doc)
+        => IO.lift(() => Conversions.Present(doc.Layers.GetSelected(out List<int> indices), indices).Map(held => toSeq(held).Map(index => doc.Layers[index].Id).Strict()));
+
+    protected override int Current(RhinoDoc doc) => doc.Layers.CurrentLayerIndex;
+
+    protected override bool MakeCurrent(RhinoDoc doc, int index) => doc.Layers.SetCurrentLayerIndex(index, quiet: true);
+
+    // --- [WRITES]
+
+    protected override Layer Fresh() => Layer.GetDefaultLayerProperties();
+
+    protected override Layer Copy(Layer live) {
+        Layer staged = new();
+        staged.CopyAttributesFrom(live);
+        return staged;
+    }
+
+    protected override string FreeName(RhinoDoc doc) => doc.Layers.GetUnusedLayerName();
+
+    protected override int Insert(RhinoDoc doc, Layer row) => doc.Layers.Add(row);
+
+    protected override Option<Func<RhinoDoc, Layer, int>> Reference => Some<Func<RhinoDoc, Layer, int>>(static (doc, row) => doc.Layers.AddReferenceLayer(row));
+
+    protected override bool Write(RhinoDoc doc, Layer row, int index) => doc.Layers.Modify(row, index, quiet: true);
+
+    protected override Option<Func<RhinoDoc, Layer, bool>> Purge => Some<Func<RhinoDoc, Layer, bool>>(static (doc, row) => doc.Layers.Purge(row.Index, quiet: true));
+
+    protected override Option<Action<RhinoDoc, Seq<int>>> Sort => Some<Action<RhinoDoc, Seq<int>>>(static (doc, indices) => doc.Layers.Sort(indices));
+
+    protected override Fin<Seq<string>> Arranged(Seq<string> keys)
         => Products.Each(toSeq((keys.Bind(Lineage) + keys).Distinct(StringComparer.OrdinalIgnoreCase)), static (key, index) =>
                 Fault.Unless(ModelComponent.IsValidComponentName(Layer.GetLeafName(key)), RhinoReason.Unqualified, key, index).Map(_ => key))
             .Map(static names => names.Choose(Conversions.Present).ToLookup(Layer.GetParentName, StringComparer.OrdinalIgnoreCase))
@@ -94,51 +115,33 @@ public static class Layers {
         => LanguageExt.List.unfold(key, static path => path.Length is 0 ? None : Some((path, Layer.GetParentName(path))))
             .Aggregate(Seq<string>(), static (parents, path) => path.Cons(parents));
 
-    private static Fin<Seq<RowEdit<Layer>>> Placed(RhinoDoc doc, Option<Layer> live, string key) {
+    protected override Fin<Seq<Step<Layer>>> Placed(RhinoDoc doc, Option<Layer> live, string key) {
         string leaf = Layer.GetLeafName(key);
         return from named in Fault.Unless(ModelComponent.IsValidComponentName(leaf), RhinoReason.Unqualified, leaf)
                from above in Conversions.Present(Layer.GetParentName(key)).Traverse(path => Found(doc, path)).As()
                from acyclic in Fault.Unless(!above.Exists(held => live.Exists(row => Holds(row, held))), RhinoReason.Invalid, key)
                select Seq(
-                   Rows.Set<Layer, string>(static row => row.Name, static (row, name) => row.Name = name, leaf),
+                   Step.Set<Layer, string>(static row => row.Name, static (row, name) => row.Name = name, leaf),
                    Under(Conversions.Unset(above.Map(static held => held.Id))));
     }
 
-    private static RowEdit<Layer> Under(Guid parent) => Rows.Set<Layer, Guid>(static row => row.ParentLayerId, static (row, id) => row.ParentLayerId = id, parent);
+    private static Step<Layer> Under(Guid parent) => Step.Set<Layer, Guid>(static row => row.ParentLayerId, static (row, id) => row.ParentLayerId = id, parent);
 
     private static bool Holds(Layer layer, Layer candidate) => layer.Id == candidate.Id || layer.IsParentOf(candidate);
 
-    // --- [RESOLUTION]
-
-    public static IO<Layer> Resolve(RhinoDoc doc, LayerRef address)
-        => address.Switch(
-            doc,
-            row: static (document, row) => Rows.Find(document.Layers, row.Address),
-            path: static (document, path) => IO.lift(() => Found(document, path.FullPath)),
-            current: static (document, _) => IO.lift(() => document.Layers.CurrentLayer));
-
-    private static Fin<Layer> Found(RhinoDoc doc, string path)
-        => Conversions.Present(doc.Layers.FindByFullPath(path, RhinoMath.UnsetIntIndex)).Bind(index => Optional(doc.Layers.FindIndex(index))).ToFin(Fault.Of(RhinoReason.Missing, path));
-
-    public static IO<Option<Seq<Guid>>> Selected(RhinoDoc doc)
-        => IO.lift(() => Conversions.Present(doc.Layers.GetSelected(out List<int> indices), indices).Map(held => toSeq(held).Map(index => doc.Layers[index].Id).Strict()));
-
     // --- [MERGE]
 
-    public static IO<Committed<Unit>> Merge(RhinoDoc doc, LayerRef source, LayerRef target, string name, RedrawPolicy redraw)
+    public static IO<Committed<Unit>> Merge(RhinoDoc doc, ComponentRef<Layer> source, ComponentRef<Layer> target, string name, RedrawPolicy redraw)
         => Commits.Commit(doc, name, redraw,
-        from merged in Resolve(doc, source)
-        from kept in Resolve(doc, target)
-        from acyclic in IO.lift(Fault.Unless(!Holds(merged, kept), RhinoReason.Invalid, (merged.FullPath, kept.FullPath)))
-        from moved in new ObjectTarget.Lookup(table => table.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, IncludeLights = true, LayerIndexFilter = merged.Index }))
-            .Each(doc, found => {
+            from merged in Table.Find(doc, source)
+            from kept in Table.Find(doc, target)
+            from acyclic in IO.lift(Fault.Unless(!Holds(merged, kept), RhinoReason.Invalid, (merged.FullPath, kept.FullPath)))
+            from moved in new ObjectTarget.Lookup(table => ObjectTarget.All(table, ObjectType.AnyObject, Some(merged.Index))).Each(doc, found => {
                 using ObjectAttributes staged = found.Attributes.Duplicate();
                 staged.LayerIndex = kept.Index;
                 return doc.Objects.ModifyAttributes(found, staged, quiet: true);
             })
-        from adopted in Conversions.Rows(merged.GetChildren(allChildren: false))
-            .TraverseM(child => Rows.Edit(doc, Kind, new ComponentRef<Layer>.ById(child.Id), [Under(kept.Id)]))
-            .As()
-        from removed in Rows.Remove(doc, Kind, merged, Prune.Delete)
-        select unit);
+            from adopted in Conversions.Rows(merged.GetChildren(allChildren: false)).MapM(child => Table.Edit(doc, new ComponentRef<Layer>.ById(child.Id), [Under(kept.Id)]))
+            from removed in Table.Remove(doc, merged, Prune.Delete)
+            select unit);
 }

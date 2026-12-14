@@ -18,15 +18,15 @@ public sealed class AnnotationAndStylesTests {
     public async Task StaleSectionStyleIsRemovedBeforeItsHatchAndBoundaryLinetype() {
         (Seq<ComponentIdentity> removed, Guid hatchId, Guid lineId, Guid sectionId, bool remains, (bool Valid, string Log) audit) =
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-                from hatch in Rows.Add(doc, HatchPatterns.Kind, Some("Obsolete fill"), [
-                    Rows.Set<HatchPattern, HatchPatternFillType>(static row => row.FillType, static (row, fill) => row.FillType = fill, HatchPatternFillType.Solid),
+                from hatch in HatchPatterns.Table.Add(doc, Some("Obsolete fill"), [
+                    Step.Set<HatchPattern, HatchPatternFillType>(static row => row.FillType, static (row, fill) => row.FillType = fill, HatchPatternFillType.Solid),
                 ])
-                from line in Rows.Add(doc, Linetypes.Kind, Some("Obsolete boundary"), [
-                    Rows.Write<Linetype>(static row => Products.Accepted(() => row.SetSegments([3d, -1d]))),
+                from line in Linetypes.Table.Add(doc, Some("Obsolete boundary"), [
+                    Step.Write<Linetype>(static row => Products.Accepted(() => row.SetSegments([3d, -1d]))),
                 ])
-                from section in Rows.Add(doc, SectionStyles.Kind, Some("Obsolete section"), [
+                from section in SectionStyles.Table.Add(doc, Some("Obsolete section"), [
                     SectionStyles.SetHatch(doc, new ComponentRef<HatchPattern>.ById(hatch.Id)),
-                    SectionStyles.SetBoundary(doc, new LinetypeRef.Row(line.Name)),
+                    SectionStyles.SetBoundary(doc, new LinetypeRef.Row(new ComponentRef<Linetype>.ById(line.Id))),
                 ])
                 let hatchId = hatch.Id
                 let lineId = line.Id
@@ -52,9 +52,9 @@ public sealed class AnnotationAndStylesTests {
     public async Task ExplicitStyleAndOverridesApplyToAnnotationWithoutChangingParent() {
         (Guid requested, Guid used, double height, double gap, double parentHeight, double parentGap, bool overrides) =
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-                from parent in Rows.Add(doc, DimensionStyles.Kind, Some("Label style"), [
-                    Rows.Set<DimensionStyle, double>(static row => row.TextHeight, static (row, height) => row.TextHeight = height, 3d),
-                    Rows.Set<DimensionStyle, double>(static row => row.TextGap, static (row, gap) => row.TextGap = gap, 1.25d),
+                from parent in DimensionStyles.Table.Add(doc, Some("Label style"), [
+                    Step.Set<DimensionStyle, double>(static row => row.TextHeight, static (row, height) => row.TextHeight = height, 3d),
+                    Step.Set<DimensionStyle, double>(static row => row.TextGap, static (row, gap) => row.TextGap = gap, 1.25d),
                 ])
                 from text in use(Annotations.Create(doc, Some<ComponentRef<DimensionStyle>>(new ComponentRef<DimensionStyle>.ById(parent.Id)), [
                     Step.Of<DimensionStyle>(static row => { row.TextHeight = 7.5d; return true; }),
@@ -73,12 +73,12 @@ public sealed class AnnotationAndStylesTests {
         Point2d waist = new(0.5d, 0.75d);
         Point2d end = new(1d, 0.25d);
         (double[] stored, Seq<double> decoded, Point2d[] tapered, Point2d[] simplified) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from row in Rows.Add(doc, Linetypes.Kind, Some("Asymmetric dash"), [
+            from row in Linetypes.Table.Add(doc, Some("Asymmetric dash"), [
                 Linetypes.SetPattern(toSeq(pattern).Map(static value => UnitsNet.Length.FromMillimeters(Quantities.Exact(value)))),
                 Linetypes.SetTaper(start.Y, waist, end.Y),
             ])
             let before = row.GetTaperPoints()
-            from edited in Rows.Edit(doc, Linetypes.Kind, new ComponentRef<Linetype>.ById(row.Id), [Linetypes.SetTaper(start.Y, None, end.Y)])
+            from edited in Linetypes.Table.Edit(doc, new ComponentRef<Linetype>.ById(row.Id), [Linetypes.SetTaper(start.Y, None, end.Y)])
             select (Enumerable.Range(0, edited.SegmentCount).Select(index => {
                 edited.GetSegment(index, out double length, out bool solid);
                 return solid ? length : -length;

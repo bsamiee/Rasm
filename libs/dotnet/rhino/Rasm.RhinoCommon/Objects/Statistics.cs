@@ -8,17 +8,26 @@ namespace Rasm.RhinoCommon.Objects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record DocumentStatistics(
-    HashMap<ObjectType, int> Kinds,
-    HashMap<ActiveSpace, int> Spaces,
-    HashMap<ObjectMode, int> Modes,
-    HashMap<Guid, int> LayerUsage,
-    HashMap<Option<Guid>, int> MaterialUsage,
-    HashMap<ObjectMaterialSource, int> MaterialSources,
-    ulong MemoryEstimate,
-    HashMap<Guid, int> LayerDepths,
-    DefinitionGraph DefinitionGraph,
-    Option<long> FileLength) {
+public sealed record DocumentStatistics {
+    public required HashMap<ObjectType, int> Kinds { get; init; }
+
+    public required HashMap<ActiveSpace, int> Spaces { get; init; }
+
+    public required HashMap<ObjectMode, int> Modes { get; init; }
+
+    public required HashMap<Guid, int> LayerUsage { get; init; }
+
+    public required HashMap<Option<Guid>, int> MaterialUsage { get; init; }
+
+    public required HashMap<ObjectMaterialSource, int> MaterialSources { get; init; }
+
+    public required ulong MemoryEstimate { get; init; }
+
+    public required HashMap<Guid, int> LayerDepths { get; init; }
+
+    public required DefinitionGraph DefinitionGraph { get; init; }
+
+    public Option<long> FileLength { get; init; }
 
     // --- [MEASURES]
 
@@ -43,17 +52,18 @@ public sealed record DocumentStatistics(
                .Map(static layer => (layer.Id, Depth: layer.FullPath.AsSpan().Count(ModelComponent.NamePathSeparator)))))
            from graph in DefinitionGraph.Read(doc)
            from length in IO.lift(() => Conversions.Present(doc.Path).Map(static path => new FileInfo(path)).Filter(static file => file.Exists).Map(static file => file.Length))
-           select new DocumentStatistics(
-               Counted(groups, static row => row.Kind),
-               Counted(groups, static row => row.Space),
-               Counted(groups, static row => row.Mode),
-               usage,
-               Counted(groups, static row => row.Material),
-               Counted(groups, static row => row.MaterialSource),
-               groups.Fold(0UL, static (total, held) => total + held.Value.Memory),
-               depths,
-               graph,
-               length);
+           select new DocumentStatistics {
+               Kinds = Counted(groups, static row => row.Kind),
+               Spaces = Counted(groups, static row => row.Space),
+               Modes = Counted(groups, static row => row.Mode),
+               LayerUsage = usage,
+               MaterialUsage = Counted(groups, static row => row.Material),
+               MaterialSources = Counted(groups, static row => row.MaterialSource),
+               MemoryEstimate = groups.Fold(0UL, static (total, held) => total + held.Value.Memory),
+               LayerDepths = depths,
+               DefinitionGraph = graph,
+               FileLength = length,
+           };
 
     private static HashMap<TKey, int> Counted<TRow, TKey>(Seq<KeyValuePair<TRow, (int Count, ulong Memory)>> groups, Func<TRow, TKey> key) where TKey : notnull
         => LanguageExt.HashMap.createRange(groups.AggregateBy(held => key(held.Key), 0, static (total, held) => total + held.Value.Count));

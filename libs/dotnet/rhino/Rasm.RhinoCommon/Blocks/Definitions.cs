@@ -32,11 +32,11 @@ public static class Definitions {
 
         public bool ClippingDrawing => Conversions.Present(definition.GetUserString("SectionTools")).IsSome;
 
-        public IO<UInt128> Key()
-            => from members in IO.lift(() => Conversions.Rows(definition.GetObjects()).Map(static member => member.Geometry).Strict())
+        public IO<UInt128> Key(RhinoDoc doc)
+            => from members in IO.lift(() => Conversions.Rows(definition.GetObjects()).Map(member => Member(doc, member)).Strict())
                from archive in IO.lift(() => definition.IsLinkedType ? ContentHash.CreateFromFile(definition.SourceArchive).Sha1ContentHash : [])
                let metadata = DefinitionMetadata.Of(definition)
-               select ContentKeys.Of<InstanceDefinition>(stream => stream
+               select ContentKeys.Of("instance-definition", stream => stream
                    .Text(metadata.Name)
                    .Rows(metadata.Description.ToSeq(), static (row, text) => row.Text(text))
                    .Rows(metadata.Url.ToSeq(), static (row, text) => row.Text(text))
@@ -45,7 +45,7 @@ public static class Definitions {
                    .Integer((int)definition.LayerStyle)
                    .Integer(Convert.ToInt32(definition.SkipNestedLinkedDefinitions))
                    .Integer((int)definition.UnitSystem)
-                   .Integer(members.Fold(0u, static (remainder, member) => member.DataCRC(remainder)))
+                   .Rows(members, static (row, member) => row.Integer(member.Shape).Text(member.Dress).Rows(member.References, static (held, text) => held.Text(text)))
                    .Bytes(archive));
 
         // --- [PREVIEW]
@@ -55,5 +55,17 @@ public static class Definitions {
                 from local in use(IO.lift(() => Conversions.Required(doc.InstanceDefinitions.FindId(id), subject: id)))
                 from image in Products.Of(() => local.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling: true))
                 select image).Bracket().OnUiThread();
+    }
+
+    private static (uint Shape, string Dress, Seq<string> References) Member(RhinoDoc doc, RhinoObject member) {
+        using ObjectAttributes dress = member.Attributes.Duplicate();
+        Seq<string> references = [
+            Conversions.Unset(Optional(doc.Layers.FindIndex(dress.LayerIndex)).Map(static row => row.FullPath)),
+            Conversions.Unset(Optional(doc.Linetypes.FindIndex(dress.LinetypeIndex)).Map(static row => row.Name)),
+            Conversions.Unset(Optional(doc.Materials.FindIndex(dress.MaterialIndex)).Map(static row => $"{row.Id}")),
+        ];
+        (dress.ObjectId, dress.LayerIndex, dress.LinetypeIndex, dress.MaterialIndex) = (Guid.Empty, 0, -1, -1);
+        dress.RemoveFromAllGroups();
+        return (member.Geometry.DataCRC(0u), dress.ToJSON(new SerializationOptions()), references);
     }
 }
