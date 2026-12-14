@@ -55,7 +55,12 @@ internal sealed class ControlFlow {
 
     internal static IEnumerable<T> Trace<TNode, T>(
         IEnumerable<TNode> seeds, Func<TNode, (IEnumerable<TNode> Next, IEnumerable<T> Found)> step, bool depthFirst, CancellationToken token)
-        => Chain(new Walk<TNode, T>([], [], (seeds, [])), walk => walk.Advance(step, depthFirst, token)).SelectMany(static walk => walk.Step.Found);
+        => from seen in Enumerable.Repeat(0, 1).Select(static _ => new HashSet<TNode>())
+           from walk in depthFirst
+               ? Chain(new Walk<TNode, T>([], seeds, []), walk => walk.Deeper(node => seen.Add(node) ? step(node) : ([], []), token))
+               : Chain(new Walk<TNode, T>([], seeds, []), walk => walk.Wider(nodes => [.. nodes.Where(seen.Add).Select(step)], token))
+           from found in walk.Found
+           select found;
 
     internal ImmutableArray<Optional<Value>> Sources(Value value, CancellationToken token)
         => value.Operation switch {
@@ -141,13 +146,19 @@ internal sealed class ControlFlow {
         _ => null,
     };
 
-    private sealed record Walk<TNode, T>(ImmutableList<TNode> Frontier, ImmutableHashSet<TNode> Seen, (IEnumerable<TNode> Next, IEnumerable<T> Found) Step) {
-        internal Walk<TNode, T>? Advance(Func<TNode, (IEnumerable<TNode> Next, IEnumerable<T> Found)> step, bool depthFirst, CancellationToken token)
-            => (depthFirst ? Frontier.InsertRange(0, Step.Next.Reverse()) : Frontier.AddRange(Step.Next), token.IsCancellationRequested) switch {
+    private sealed record Walk<TNode, T>(ImmutableStack<TNode> Held, IEnumerable<TNode> Next, IEnumerable<T> Found) {
+        internal Walk<TNode, T>? Deeper(Func<TNode, (IEnumerable<TNode> Next, IEnumerable<T> Found)> step, CancellationToken token)
+            => (Next.Aggregate(Held, static (held, node) => held.Push(node)), token.IsCancellationRequested) switch {
+                (_, true) => throw new OperationCanceledException(token),
+                ({ IsEmpty: true }, _) => null,
+                (var held, _) => step(held.Peek()) switch { var (next, found) => new(held.Pop(), next, found) },
+            };
+
+        internal Walk<TNode, T>? Wider(Func<IEnumerable<TNode>, ImmutableArray<(IEnumerable<TNode> Next, IEnumerable<T> Found)>> level, CancellationToken token)
+            => (level(Next), token.IsCancellationRequested) switch {
                 (_, true) => throw new OperationCanceledException(token),
                 ([], _) => null,
-                ([var current, ..] frontier, _) when Seen.Contains(current) => new(frontier.RemoveAt(0), Seen, ([], [])),
-                ([var current, ..] frontier, _) => new(frontier.RemoveAt(0), Seen.Add(current), step(current)),
+                (var steps, _) => new(Held, steps.SelectMany(static step => step.Next), steps.SelectMany(static step => step.Found)),
             };
     }
 

@@ -181,8 +181,3 @@ class ErrorRacingTest(Rule):
             cls.at(site, f"Existence test on `{file.line(path)}` races the operation it guards, delete the test and run the operation as `catch(<callee>, exception=OSError)(<arguments>)`")
             for site, path in dict.fromkeys((site, path) for site, path, scopes in guarded if _operated(scopes, path))
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorRacingTest",)

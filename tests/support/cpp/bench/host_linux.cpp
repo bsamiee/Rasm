@@ -50,14 +50,13 @@ struct Group_counts {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto open_event(perf_hw_id event, int leader) noexcept -> int {
-    perf_event_attr attributes{
-        .type = PERF_TYPE_HARDWARE,
-        .size = sizeof(perf_event_attr),
-        .config = event,
-        .read_format = PERF_FORMAT_GROUP | PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING,
-        .exclude_kernel = 1,
-        .exclude_hv = 1,
-    };
+    perf_event_attr attributes{};
+    attributes.type = PERF_TYPE_HARDWARE;
+    attributes.size = sizeof(attributes);
+    attributes.config = event;
+    attributes.read_format = PERF_FORMAT_GROUP | PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING;
+    attributes.exclude_kernel = 1;
+    attributes.exclude_hv = 1;
     return static_cast<int>(syscall(SYS_perf_event_open, &attributes, 0, -1, leader, PERF_FLAG_FD_CLOEXEC));
 }
 

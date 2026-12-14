@@ -1,13 +1,14 @@
 use core::iter;
 
 use clippy_utils::res::MaybeDef as _;
-use clippy_utils::{fn_def_id, sym};
 use clippy_utils::ty::implements_trait;
+use clippy_utils::{fn_def_id, sym};
 use rustc_attr_ir::lang_items::LangItem;
-use rustc_hir::def_id::DefId;
 use rustc_hir::Expr;
+use rustc_hir::def_id::DefId;
 use rustc_lint::LateContext;
-use rustc_middle::ty::{self, AdtDef, GenericArgs, CallerBoundsIterator as _, FnSig, PolyTraitClause, Ty, TyCtxt, TypingEnv, Unnormalized};
+use rustc_middle::ty::{self, AdtDef, CallerBoundsIterator as _, FnSig, GenericArgs, PolyTraitClause, Ty, TyCtxt, TypingEnv, Unnormalized};
+
 use crate::associated_trait;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -46,7 +47,9 @@ pub(crate) fn awaited_output(tcx: TyCtxt<'_>, item: DefId) -> Ty<'_> {
     tcx.get_impl_future_output_ty(output).map_or(output, |future| tcx.normalize_erasing_regions(TypingEnv::non_body_analysis(tcx, item), Unnormalized::new(future)))
 }
 
-pub(crate) fn bounds_of<'tcx>(tcx: TyCtxt<'tcx>, item: DefId, param: Ty<'tcx>) -> impl Iterator<Item = PolyTraitClause<'tcx>> { tcx.param_env(item).caller_bounds().trait_clauses(tcx).with_self_ty(param).iter() }
+pub(crate) fn bounds_of<'tcx>(tcx: TyCtxt<'tcx>, item: DefId, param: Ty<'tcx>) -> impl Iterator<Item = PolyTraitClause<'tcx>> {
+    tcx.param_env(item).caller_bounds().trait_clauses(tcx).with_self_ty(param).iter()
+}
 
 pub(crate) fn iterator_method(cx: &LateContext<'_>, call: &Expr<'_>) -> bool {
     matches!(fn_def_id(cx, call).and_then(|method| associated_trait(cx.tcx, method)).opt_diag_name(cx), Some(sym::Iterator | sym::DoubleEndedIterator))

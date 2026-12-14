@@ -1,15 +1,72 @@
 #include <SwiftUI/SwiftUI_Metal.h>
 
-#include <metal_stdlib>
-
-#include "graphics/effects/pair.h"
 #include "graphics/effects/transitions.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 #include "surface.h"
+#include "transitions/paired.h"
+
+#pragma METAL fp math_mode(relaxed)
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Cleared_image {
+    auto get_width() const -> uint { return 0U; }
+
+    auto get_height() const -> uint { return 0U; }
+
+    auto sample(const metal::sampler, const float2) const -> half4 { return half4(0.0H); }
+};
+
+template <typename Image>
+struct Layer_sources {
+    SwiftUI::Layer layer;
+    float4 bounds;
+    Image destination;
+    const device float* samples;
+    uint count;
+    uint2 grid;
+    Pair_pixel_format format;
+
+    auto from(const float2 uv) const -> float4 { return format.decode(float4(layer.sample(bounds.xy + metal::saturate(uv) * bounds.zw))); }
+
+    auto arriving(const float2 uv) const -> float4 {
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        return float4(destination.sample(linear, uv));
+    }
+
+    auto to(const float2 uv) const -> float4 { return format.decode(arriving(uv)); }
+
+    auto field(const float2 uv) const -> float4 {
+        const uint2 extent = metal::max(grid, 1U);
+        const float2 point = metal::saturate(uv) * float2(extent - 1U);
+        const uint2 first = uint2(point);
+        const uint2 second = metal::min(first + 1U, extent - 1U);
+        const float2 blend = metal::fract(point);
+        const auto sample = [&](const uint2 at) {
+            const uint index = (at.y * extent.x + at.x) * 2U;
+            return index + 1U < count ? float2(samples[index], samples[index + 1U]) : float2(0.0F);
+        };
+        return float4(
+            metal::mix(metal::mix(sample(first), sample(uint2(second.x, first.y)), blend.x), metal::mix(sample(uint2(first.x, second.y)), sample(second), blend.x), blend.y), 0.0F, 1.0F);
+    }
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <auto& Step, bool Bounded, typename Image>
+static inline auto paired_layer(
+    const float2 position, const shader_paired_transition_uniforms uniforms, const Layer_sources<Image> sources, const device half4* const palette, const bool themed) -> half4 {
+    const float4 bounds = sources.bounds;
+    const Pair_location location{swiftui_normalized_uv(position, bounds), metal::max(bounds.zw, 1e-4F), bounds.zw, float2(sources.destination.get_width(), sources.destination.get_height())};
+    const auto applied = [&]() {
+        const auto color = [&](const uint index, const float4 stored) { return themed ? unpremultiply(sources.format.decode(float4(palette[index]))) : paired_linear(stored); };
+        return sources.format.encode(Step(location, paired_colors(uniforms, color(2U, uniforms.tint), color(3U, uniforms.ground)), sources));
+    };
+    const auto endpoint = [&](const bool incoming) { return incoming ? sources.arriving(location.uv) : float4(sources.layer.sample(position)); };
+    return metal::all(location.uv == metal::saturate(location.uv)) ? half4(Bounded ? pair_transition(uniforms.progress, endpoint, applied) : applied()) : half4(0.0H);
+}
 
 static inline auto transition_mask(const float progress, const float moving) -> float { return metal::select(moving, 1.0F - progress, metal::fract(progress) == 0.0F); }
 
@@ -32,7 +89,7 @@ static inline auto transition_mask(const float progress, const float moving) -> 
         const float mask = feather > 0.0F ? metal::smoothstep(-feather, feather, distance) : metal::step(0.0F, distance);
         const float fade = metal::saturate(metal::min(progress, 1.0F - progress) / metal::max(margin, FLT_EPSILON));
         const float normalized_distance = distance / metal::max(band, FLT_EPSILON);
-        const float offset = reach * fade * metal::exp(-normalized_distance * normalized_distance);
+        const float offset = reach * fade * metal::fast::exp(-normalized_distance * normalized_distance);
         const half4 original = base();
         const half4 sampled = offset == 0.0F ? original : swiftui_sample_clamped(layer, position + flow * offset, bounds);
         const half alpha_scale = sampled.a > original.a ? original.a / sampled.a : 1.0H;
@@ -71,7 +128,7 @@ static inline auto transition_mask(const float progress, const float moving) -> 
     const float p = metal::saturate(uniforms.progress);
     const float2 uv = swiftui_normalized_uv(position, bounds) - 0.5F;
     const float radius = metal::max(uniforms.params.x, 0.1F);
-    const float dist = metal::length(uv);
+    const float dist = metal::fast::length(uv);
     const float factor = metal::max(radius - dist, 0.0F) / radius;
     const float theta = factor * factor * 8.0F * p;
     const float2 rotated = rotation(theta) * uv + 0.5F;
@@ -137,91 +194,56 @@ static inline auto transition_mask(const float progress, const float moving) -> 
     return sampled * half(transition_mask(p, dissolve));
 }
 
-// --- [PAIR_SAMPLING]
+// --- [PAIRS]
 
-static inline auto transition_field(const device float* const samples, const int count, const uint2 size, const float2 uv) -> float4 {
-    const uint2 extent = metal::max(size, 1U);
-    const float2 point = metal::saturate(uv) * float2(extent - 1U);
-    const uint2 first = uint2(metal::floor(point));
-    const uint2 second = metal::min(first + 1U, extent - 1U);
-    const float2 blend = metal::fract(point);
-    const auto sample = [&](const uint2 at) {
-        const uint index = (at.y * extent.x + at.x) * 2U;
-        return index + 1U < uint(metal::max(count, 0)) ? float2(samples[index], samples[index + 1U]) : float2(0.0F);
-    };
-    return float4(metal::mix(metal::mix(sample(first), sample(uint2(second.x, first.y)), blend.x), metal::mix(sample(uint2(first.x, second.y)), sample(second), blend.x), blend.y), 0.0F, 1.0F);
-}
-
-template <typename To, typename Step>
-static inline auto transition_layer(const float2 position,
+template <auto& Step, bool Bounded = true>
+[[stitchable]] half4 transition_to_clear(const float2 position,
     const SwiftUI::Layer layer,
     const float4 bounds,
-    const float2 to_extent,
-    const To to,
-    const Step step,
-    const bool bounded,
-    const device void* const uniforms_ptr,
-    const int uniforms_size,
-    const device float* const samples,
-    const int sample_count,
+    const device void* const ptr,
+    const int size,
+    const device float* const values,
+    const int count,
     const device half4* const palette,
-    const int palette_count) -> half4 {
-    const Pair_location location{swiftui_normalized_uv(position, bounds), metal::max(bounds.zw, 1e-4F), bounds.zw, to_extent};
-    const Pair_pixel_format format(palette_count >= 4 ? swiftui_display_encoding(palette[0], palette[1]) : 3U);
-    const shader_paired_transition_uniforms stored = load_uniforms<shader_paired_transition_uniforms>(uniforms_ptr, uniforms_size);
-    const auto apply = [&] {
-        shader_paired_transition_uniforms result = stored;
-        result.tint = palette_count >= 4 ? unpremultiply(format.decode(float4(palette[2]))) : float4(display_decoded(stored.tint.rgb, 1U), stored.tint.a);
-        result.ground = palette_count >= 4 ? unpremultiply(format.decode(float4(palette[3]))) : float4(display_decoded(stored.ground.rgb, 1U), stored.ground.a);
-        const auto from = [&](const float2 uv) { return format.decode(float4(layer.sample(bounds.xy + metal::saturate(uv) * bounds.zw))); };
-        const auto incoming = [&](const float2 uv) { return format.decode(to(uv)); };
-        const auto field = [&](const float2 uv) { return transition_field(samples, sample_count, stored.field_size, uv); };
-        const Pair_sources inputs{from, incoming, field};
-        return format.encode(step(location, result, inputs));
-    };
-    const auto endpoint = [&](const bool incoming) { return incoming ? to(location.uv) : float4(layer.sample(position)); };
-    return metal::all(location.uv == metal::saturate(location.uv)) ? half4(bounded ? pair_transition(stored.progress, endpoint, apply) : apply()) : half4(0.0H);
+    const int colors) {
+    const shader_paired_transition_uniforms uniforms = load_uniforms<shader_paired_transition_uniforms>(ptr, size);
+    const Pair_pixel_format format(colors >= 4 ? swiftui_display_encoding(palette[0], palette[1]) : 3U);
+    const Layer_sources<Cleared_image> sources{layer, bounds, {}, values, uint(count), uniforms.field_size, format};
+    return paired_layer<Step, Bounded>(position, uniforms, sources, palette, colors >= 4);
 }
 
-#define PAIRED_TRANSITION_ENTRY(Name, Bounded) \
-    [[stitchable]] half4 transition_##Name##_clear(const float2 position, \
-        const SwiftUI::Layer layer, \
-        const float4 bounds, \
-        const device void* const uniforms, \
-        const int size, \
-        const device float* const values, \
-        const int count, \
-        const device half4* const palette, \
-        const int colors) { \
-        const auto clear = [](const float2) { return float4(0.0F); }; \
-        const auto apply = [](const Pair_location point, const shader_paired_transition_uniforms state, const auto input) { return pair_##Name(point, state, input); }; \
-        return transition_layer(position, layer, bounds, float2(0.0F), clear, apply, Bounded, uniforms, size, values, count, palette, colors); \
-    } \
-    [[stitchable]] half4 transition_##Name##_image(const float2 position, \
-        const SwiftUI::Layer layer, \
-        const float4 bounds, \
-        const device void* const uniforms, \
-        const int size, \
-        const device float* const values, \
-        const int count, \
-        const device half4* const palette, \
-        const int colors, \
-        const metal::texture2d<half> destination) { \
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear); \
-        const auto to = [&](const float2 uv) { return float4(destination.sample(linear, uv)); }; \
-        const auto apply = [](const Pair_location point, const shader_paired_transition_uniforms state, const auto input) { return pair_##Name(point, state, input); }; \
-        const float2 extent = float2(destination.get_width(), destination.get_height()); \
-        return transition_layer(position, layer, bounds, extent, to, apply, Bounded, uniforms, size, values, count, palette, colors); \
-    }
+template <auto& Step, bool Bounded = true>
+[[stitchable]] half4 transition_to_image(const float2 position,
+    const SwiftUI::Layer layer,
+    const float4 bounds,
+    const device void* const ptr,
+    const int size,
+    const device float* const values,
+    const int count,
+    const device half4* const palette,
+    const int colors,
+    const metal::texture2d<half> destination) {
+    const shader_paired_transition_uniforms uniforms = load_uniforms<shader_paired_transition_uniforms>(ptr, size);
+    const Pair_pixel_format format(colors >= 4 ? swiftui_display_encoding(palette[0], palette[1]) : 3U);
+    const Layer_sources<metal::texture2d<half>> sources{layer, bounds, destination, values, uint(count), uniforms.field_size, format};
+    return paired_layer<Step, Bounded>(position, uniforms, sources, palette, colors >= 4);
+}
 
-PAIRED_TRANSITION_ENTRY(linear_crossfade, true)
-PAIRED_TRANSITION_ENTRY(map_wipe, true)
-PAIRED_TRANSITION_ENTRY(container_morph, false)
-PAIRED_TRANSITION_ENTRY(displace_crossfade, true)
-PAIRED_TRANSITION_ENTRY(cross_zoom, true)
-PAIRED_TRANSITION_ENTRY(whip_pan, true)
-PAIRED_TRANSITION_ENTRY(page_curl, true)
-PAIRED_TRANSITION_ENTRY(tile_flip, true)
-PAIRED_TRANSITION_ENTRY(panel_fold, true)
-
-#undef PAIRED_TRANSITION_ENTRY
+template [[host_name("transition_linear_crossfade_clear")]] [[stitchable]] decltype(transition_to_clear<pair_linear_crossfade<Layer_sources<Cleared_image>>>) transition_to_clear<pair_linear_crossfade<Layer_sources<Cleared_image>>>;
+template [[host_name("transition_map_wipe_clear")]] [[stitchable]] decltype(transition_to_clear<pair_map_wipe<Layer_sources<Cleared_image>>>) transition_to_clear<pair_map_wipe<Layer_sources<Cleared_image>>>;
+template [[host_name("transition_container_morph_clear")]] [[stitchable]] decltype(transition_to_clear<pair_container_morph<Layer_sources<Cleared_image>>, false>) transition_to_clear<pair_container_morph<Layer_sources<Cleared_image>>, false>;
+template [[host_name("transition_displace_crossfade_clear")]] [[stitchable]] decltype(transition_to_clear<pair_displace_crossfade<Layer_sources<Cleared_image>>>) transition_to_clear<pair_displace_crossfade<Layer_sources<Cleared_image>>>;
+template [[host_name("transition_cross_zoom_clear")]] [[stitchable]] decltype(transition_to_clear<pair_cross_zoom<Layer_sources<Cleared_image>>>) transition_to_clear<pair_cross_zoom<Layer_sources<Cleared_image>>>;
+template [[host_name("transition_whip_pan_clear")]] [[stitchable]] decltype(transition_to_clear<pair_whip_pan<Layer_sources<Cleared_image>>>) transition_to_clear<pair_whip_pan<Layer_sources<Cleared_image>>>;
+template [[host_name("transition_page_curl_clear")]] [[stitchable]] decltype(transition_to_clear<pair_page_curl<Layer_sources<Cleared_image>>>) transition_to_clear<pair_page_curl<Layer_sources<Cleared_image>>>;
+template [[host_name("transition_tile_flip_clear")]] [[stitchable]] decltype(transition_to_clear<pair_tile_flip<Layer_sources<Cleared_image>>>) transition_to_clear<pair_tile_flip<Layer_sources<Cleared_image>>>;
+template [[host_name("transition_panel_fold_clear")]] [[stitchable]] decltype(transition_to_clear<pair_panel_fold<Layer_sources<Cleared_image>>>) transition_to_clear<pair_panel_fold<Layer_sources<Cleared_image>>>;
+template [[host_name("transition_linear_crossfade_image")]] [[stitchable]] decltype(transition_to_image<pair_linear_crossfade<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_linear_crossfade<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_map_wipe_image")]] [[stitchable]] decltype(transition_to_image<pair_map_wipe<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_map_wipe<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_container_morph_image")]] [[stitchable]] decltype(transition_to_image<pair_container_morph<Layer_sources<metal::texture2d<half>>>, false>) transition_to_image<pair_container_morph<Layer_sources<metal::texture2d<half>>>, false>;
+template [[host_name("transition_displace_crossfade_image")]] [[stitchable]] decltype(transition_to_image<pair_displace_crossfade<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_displace_crossfade<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_cross_zoom_image")]] [[stitchable]] decltype(transition_to_image<pair_cross_zoom<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_cross_zoom<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_whip_pan_image")]] [[stitchable]] decltype(transition_to_image<pair_whip_pan<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_whip_pan<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_page_curl_image")]] [[stitchable]] decltype(transition_to_image<pair_page_curl<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_page_curl<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_tile_flip_image")]] [[stitchable]] decltype(transition_to_image<pair_tile_flip<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_tile_flip<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_panel_fold_image")]] [[stitchable]] decltype(transition_to_image<pair_panel_fold<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_panel_fold<Layer_sources<metal::texture2d<half>>>>;

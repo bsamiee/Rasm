@@ -44,7 +44,7 @@ public sealed class RedundantMemberMappingRule() : RuleSource(Descriptors.s_redu
                     && !input.StartsWith(member.Name, StringComparison.Ordinal)));
 
         return mappers.Property is null ? [] : [new SyntaxRule([SyntaxKind.Attribute], (node, analysis) =>
-            node.Parent?.Parent is MethodDeclarationSyntax method
+            node is AttributeSyntax { Parent.Parent: MethodDeclarationSyntax method } written && Spelled(written, [mappers.Property])
             && analysis.SemanticModel.GetOperation(node, analysis.CancellationToken) is IAttributeOperation {
                 Operation: IObjectCreationOperation {
                     Constructor.ContainingType: var attribute, Initializer: null,
@@ -80,7 +80,7 @@ public sealed class RedundantMemberMappingRule() : RuleSource(Descriptors.s_redu
             && MemberOf(target, toName, StringComparer.Ordinal, written: true) is { } output
             && string.Equals(input.Name, fromName, StringComparison.Ordinal)
             && Names(left, input) && Names(right, output)
-                ? [Diagnostic.Create(Descriptors.s_redundantMemberMapping, node.GetLocation(), fromName, toName)]
+                ? [Edit.Report(Descriptors.s_redundantMemberMapping, node.GetLocation(), [Edit.Removed(written)], fromName, toName)]
                 : [])];
     }
 }

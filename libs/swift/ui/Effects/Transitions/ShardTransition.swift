@@ -28,7 +28,7 @@ public struct ShardTransition: Equatable, Sendable {
     }
 
     public struct Prepared: Sendable {
-        fileprivate static let workingFormat = MTLPixelFormat.rgba32Float
+        fileprivate static let workingFormat = MTLPixelFormat.rgba16Float
         fileprivate let settings: ShardTransition
         fileprivate let pipeline: any MTLRenderPipelineState
         fileprivate let resolvePipeline: any MTLRenderPipelineState

@@ -35,7 +35,7 @@ const computeDigest = Effect.fnUntraced(function* (projectDir: string) {
         .toSorted()
         .map((file) => join(projectDir, file));
     const inherited = NxWorkspace.ancestorsOrSelf(projectDir).flatMap((folder) => ANCESTOR_CONFIGS.map((name) => join(folder, name)));
-    const { stdout } = yield* run(['dotnet', '--version'], { cwd: projectDir });
+    const { stdout } = yield* run(['dotnet', '--version'], { cwd: projectDir, env: { DOTNET_EnableDiagnostics: '0' } });
     return hashArray([String.trim(stdout), ...Array.dedupe([...own, ...inherited]).map((file) => hashFile(file) ?? '')]);
 });
 
@@ -56,7 +56,7 @@ const buildEditable = Effect.fnUntraced(function* (cwd: string) {
     return yield* Option.match(hit, {
         onSome: Effect.succeed,
         onNone: () =>
-            run(['dotnet', 'build', PROJECT, '--configuration', 'Release', '-target:Build', '-getProperty:TargetPath'], { cwd }).pipe(
+            run(['dotnet', 'build', PROJECT, '--configuration', 'Release', '-target:Build', '-getProperty:TargetPath'], { cwd, env: { DOTNET_EnableDiagnostics: '0' } }).pipe(
                 Effect.map(({ stdout }) => String.trim(stdout)),
                 Effect.tap((targetPath) =>
                     Effect.scoped(

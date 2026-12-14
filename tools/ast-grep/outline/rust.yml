@@ -34,7 +34,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
 transform:
     PATH: { rewrite: { source: $ARGUMENT, rewriters: [annotation] } }
@@ -105,7 +105,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: declaration_list, inside: { kind: mod_item, field: body } }, fix: ' ' }
     - id: lineage
@@ -164,7 +164,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { any: [{ kind: block, inside: { kind: 'function_item', field: body } }] }, fix: ' ' }
     - id: lineage
@@ -222,7 +222,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { any: [{ kind: block, inside: { kind: 'function_item', field: body } }] }, fix: ' ' }
     - id: lineage
@@ -282,7 +282,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { any: [{ kind: block, inside: { kind: 'function_item', field: body } }] }, fix: ' ' }
     - id: lineage
@@ -342,7 +342,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { any: [{ kind: block, inside: { kind: 'function_item', field: body } }] }, fix: ' ' }
     - id: lineage
@@ -401,7 +401,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: field_declaration_list, inside: { kind: 'struct_item, union_item', field: body } }, fix: ' ' }
     - id: lineage
@@ -456,7 +456,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: enum_variant_list, inside: { kind: enum_item, field: body } }, fix: ' ' }
     - id: lineage
@@ -514,7 +514,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: declaration_list, inside: { kind: trait_item, field: body } }, fix: ' ' }
     - id: lineage
@@ -569,7 +569,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: declaration_list, inside: { kind: impl_item, field: body } }, fix: ' ' }
     - id: lineage
@@ -627,7 +627,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: declaration_list, inside: { kind: impl_item, field: body } }, fix: ' ' }
     - id: lineage
@@ -690,7 +690,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - id: lineage
       rule:
@@ -753,7 +753,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - id: lineage
       rule:
@@ -814,7 +814,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - id: lineage
       rule:
@@ -872,7 +872,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - id: lineage
       rule:
@@ -922,7 +922,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: declaration_list, inside: { kind: foreign_mod_item, field: body } }, fix: ' ' }
     - id: lineage
@@ -1001,7 +1001,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { any: [{ kind: block, inside: { kind: 'function_item', field: body } }] }, fix: ' ' }
     - id: lineage
@@ -1064,7 +1064,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { any: [{ kind: block, inside: { kind: 'function_item', field: body } }] }, fix: ' ' }
     - id: lineage
@@ -1127,7 +1127,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { any: [{ kind: block, inside: { kind: 'function_item', field: body } }] }, fix: ' ' }
     - id: lineage
@@ -1191,7 +1191,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { any: [{ kind: block, inside: { kind: 'function_item', field: body } }] }, fix: ' ' }
     - id: lineage
@@ -1256,7 +1256,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: field_declaration_list, inside: { kind: 'struct_item, union_item', field: body } }, fix: ' ' }
     - id: lineage
@@ -1317,7 +1317,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - id: lineage
       rule:
@@ -1386,7 +1386,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - id: lineage
       rule:
@@ -1452,7 +1452,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - id: lineage
       rule:
@@ -1516,7 +1516,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: enum_variant_list, inside: { kind: enum_item, field: body } }, fix: ' ' }
     - id: lineage
@@ -1577,7 +1577,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - id: lineage
       rule:
@@ -1642,7 +1642,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - id: lineage
       rule:
@@ -1724,7 +1724,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: declaration_list, inside: { kind: foreign_mod_item, field: body } }, fix: ' ' }
     - id: lineage
@@ -1802,7 +1802,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - id: lineage
       rule:
@@ -1883,7 +1883,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - id: lineage
       rule:
@@ -1949,7 +1949,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: declaration_list, inside: { kind: trait_item, field: body } }, fix: ' ' }
     - id: lineage
@@ -2012,7 +2012,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: declaration_list, inside: { kind: trait_item, field: body } }, fix: ' ' }
     - id: lineage
@@ -2086,7 +2086,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: declaration_list, inside: { kind: impl_item, field: body } }, fix: ' ' }
     - id: lineage
@@ -2172,7 +2172,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - { id: body, rule: { kind: declaration_list, inside: { kind: impl_item, field: body } }, fix: ' ' }
     - id: lineage
@@ -2232,7 +2232,7 @@ rewriters:
       rule: { kind: attribute_item, all: [{ any: [{ follows: { stopBy: { not: { kind: 'line_comment, block_comment' } }, kind: attribute_item, pattern: $EARLIER } }, { pattern: $_ }] }, { any: [{ matches: tool }, { pattern: $KEPT }] }] }
       transform:
           ABOVE: { rewrite: { source: $EARLIER, rewriters: [attributes] } }
-          OWN: { replace: { source: $KEPT, replace: '(\S)$', by: '$1 ' } }
+          OWN: { replace: { source: $KEPT, replace: $, by: ' ' } }
       fix: $ABOVE$OWN
     - id: lineage
       rule:

@@ -1,7 +1,7 @@
 import { calc, mathFunctionNames } from '@csstools/css-calc';
 import { type ColorData, color, SyntaxFlag } from '@csstools/css-color-parser';
 import { type ComponentValue, type FunctionNode, gatherNodeAncestry, isFunctionNode, isSimpleBlockNode, isTokenNode, isWhiteSpaceOrCommentNode, isWhitespaceNode, parseListOfComponentValues, sourceIndices, stringify } from '@csstools/css-parser-algorithms';
-import { isTokenColon, isTokenComma, isTokenDelim, isTokenDimension, isTokenIdent, isTokenSemicolon, isTokenWhitespace, tokenize, TokenType } from '@csstools/css-tokenizer';
+import { isTokenColon, isTokenComma, isTokenDelim, isTokenDimension, isTokenIdent, isTokenSemicolon, tokenize, TokenType } from '@csstools/css-tokenizer';
 import { type CustomMedia, isCustomMedia, isMediaFeature, isMediaQueryInvalid, type MediaFeature, type MediaQuery, parseFromTokens } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
 import { Array, Option, Predicate, pipe, Record, Result } from 'effect';
@@ -15,6 +15,7 @@ type Read = { readonly name: string; readonly span: ReturnType<typeof Value.span
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const BLANK = /^\s+$/u;
 const RANGE_DELIMS = new Set(['<', '>']);
 const DELIMITERS = { comma: isTokenComma, semicolon: isTokenSemicolon } as const;
 const COLOR_KINDS = {
@@ -90,7 +91,12 @@ class Value extends Source<AtRule | Declaration> {
     }
 
     static branches(fn: FunctionNode): readonly { readonly condition: readonly ComponentValue[]; readonly value: readonly ComponentValue[] }[] {
-        return Value.split(fn.value, 'semicolon').flatMap((branch) => Array.fromOption(Option.map(Array.findFirstIndex(branch, isColon), (index) => ({ condition: branch.slice(0, index), value: branch.slice(index + 1) }))));
+        return Value.split(fn.value, 'semicolon').flatMap((branch) =>
+            Array.findFirstIndex(branch, isColon).pipe(
+                Option.map((index) => ({ condition: branch.slice(0, index), value: branch.slice(index + 1) })),
+                Array.fromOption,
+            ),
+        );
     }
 
     static text(nodes: readonly ComponentValue[]): string {
@@ -101,7 +107,7 @@ class Value extends Source<AtRule | Declaration> {
     }
 
     static #spelling(token: ReturnType<ComponentValue['tokens']>[number]): string {
-        return isTokenIdent(token) ? token[4].value : isTokenWhitespace(token) ? ' ' : token[1];
+        return isTokenIdent(token) ? token[4].value : token[1].replace(BLANK, ' ');
     }
 
     // --- [TOKENS]
@@ -145,25 +151,27 @@ class Value extends Source<AtRule | Declaration> {
     }
 
     static reads<A>(nodes: readonly ComponentValue[], { kind, guarded = false, property, call = Array.empty }: { readonly kind: 'var' | 'style'; readonly guarded?: boolean; readonly property: (read: Read) => readonly A[]; readonly call?: (node: FunctionNode) => readonly A[] }): readonly A[] {
-        const symbol = (node: ComponentValue): readonly A[] => Array.fromOption(Value.dashed(node)).flatMap(property);
-        const reference = (fn: FunctionNode): readonly A[] => {
-            const { name, target, fallback } = Value.variable(fn);
-            return [...values(name), ...(guarded || fallback === undefined ? Array.fromOption(target).flatMap(property) : []), ...values(fallback ?? [])];
-        };
         const handlers = new Map<string | undefined, (fn: FunctionNode) => Visit<A>>([
             ['url', () => ({ recurse: false })],
-            ['var', (fn) => ({ emit: reference(fn), recurse: false })],
+            [
+                'var',
+                (fn) => {
+                    const { name, target, fallback } = Value.variable(fn);
+                    return { emit: [...values(name), ...(guarded || fallback === undefined ? Array.fromOption(target).flatMap(property) : []), ...values(fallback ?? [])], recurse: false };
+                },
+            ],
             ['style', (fn) => ({ emit: style(fn.value), recurse: false })],
         ]);
         const visit = (node: ComponentValue): Visit<A> => (isFunctionNode(node) ? (handlers.get(Value.callee(node))?.(node) ?? { emit: call(node) }) : {});
         const values = (parts: readonly ComponentValue[]): readonly A[] => Value.collect(parts, visit);
-        const operands = (parts: readonly ComponentValue[]): readonly A[] => Value.collect(parts, (node) => (isFunctionNode(node) ? visit(node) : { emit: symbol(node) }));
-        const ranged = (parts: readonly ComponentValue[]): boolean => parts.some((node) => isTokenNode(node) && isTokenDelim(node.value) && RANGE_DELIMS.has(node.value[4].value));
-        const style = (parts: readonly ComponentValue[]): readonly A[] =>
-            Option.match(Array.findFirstIndex(parts, isColon), {
-                onSome: (index) => [...operands(parts.slice(0, index)), ...values(parts.slice(index + 1))],
-                onNone: () => (ranged(parts) ? operands(parts) : parts.flatMap((node) => (isSimpleBlockNode(node) ? style(node.value) : operands([node])))),
-            });
+        const style = (parts: readonly ComponentValue[]): readonly A[] => {
+            const colon = parts.findIndex(isColon);
+            const ranged = colon === -1 && parts.some((node) => isTokenNode(node) && isTokenDelim(node.value) && RANGE_DELIMS.has(node.value[4].value));
+            return [
+                ...parts.slice(0, colon === -1 ? parts.length : colon).flatMap((node) => (colon === -1 && !ranged && isSimpleBlockNode(node) ? style(node.value) : Value.collect([node], (item) => (isFunctionNode(item) ? visit(item) : { emit: Array.fromOption(Value.dashed(item)).flatMap(property) })))),
+                ...values(colon === -1 ? [] : parts.slice(colon + 1)),
+            ];
+        };
         return kind === 'var' ? values(nodes) : Value.collect(nodes, (node) => (Value.isCall('var')(node) ? { emit: call(node) } : visit(node)));
     }
 

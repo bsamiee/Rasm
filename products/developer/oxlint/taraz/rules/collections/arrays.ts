@@ -1,4 +1,5 @@
 import type { ESTree, SourceCode } from '@oxlint/plugins';
+import { Edits } from '#/ast/edits';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
@@ -42,7 +43,7 @@ const consumesKey = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
         !exported &&
         vocabulary.elements.every((item) => typeof Scopes.value(sourceCode, item)?.value === 'string') &&
         source?.references.every(({ identifier, init }) => init || (identifier.parent.type === 'MemberExpression' && identifier.parent.object === identifier && Nodes.key(identifier.parent) === 'has' && Nodes.call(identifier.parent) !== undefined)) === true;
-    const annotation = native === undefined ? undefined : Scopes.definition(Scopes.resolve(sourceCode, native))?.name.typeAnnotation?.typeAnnotation;
+    const annotation = Scopes.annotation(sourceCode, native);
     const entries = parent?.type === 'ArrayExpression' ? parent : undefined;
     const owner = entries?.parent;
     return (
@@ -51,12 +52,7 @@ const consumesKey = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
         (annotation?.type === 'TSTypeReference' && annotation.typeName.type === 'Identifier' && /^(?:Readonly)?(?:Map|Set)$/u.test(annotation.typeName.name) && !Scopes.binds(sourceCode.getScope(annotation), annotation.typeName.name)) ||
         (owner?.type === 'NewExpression' && owner.arguments[0] === entries && Scopes.isGlobal(sourceCode, owner.callee, 'Set')) ||
         (entries?.elements[0] === node && owner?.type === 'ArrayExpression' && owner.parent.type === 'NewExpression' && owner.parent.arguments[0] === owner && Scopes.isGlobal(sourceCode, owner.parent.callee, 'Map')) ||
-        (parent?.type === 'VariableDeclarator' &&
-            parent.id.type === 'Identifier' &&
-            parent.init === node &&
-            parent.parent.type === 'VariableDeclaration' &&
-            parent.parent.kind === 'const' &&
-            Scopes.reads(sourceCode.getDeclaredVariables(parent)[0]).some((use) => use.range[0] >= parent.range[1] && consumesKey(sourceCode, use))) ||
+        Scopes.reads(Scopes.bound(sourceCode, node)).some((use) => use.range[0] >= node.range[1] && consumesKey(sourceCode, use)) ||
         (parent !== null && Nodes.unwrap(parent) === Nodes.unwrap(node) && consumesKey(sourceCode, parent))
     );
 };
@@ -68,7 +64,7 @@ const arrays = Rule.family(import.meta.url, {
         type: 'problem',
         description: 'Report deduplication by searching the list for each element',
         messages: {
-            scan: '`filter` searches the same array for each element. Index stable keys once, preserving equality and which occurrence survives',
+            scan: { suggest: '`filter` searches the same array for each element. Index stable keys once, preserving equality and which occurrence survives' },
         },
         check: {
             CallExpression: ({ callee, arguments: [callback], optional }, { sourceCode }) => {
@@ -99,7 +95,9 @@ const arrays = Rule.family(import.meta.url, {
                             ((readsCandidate.includes(candidate) && readsItem.includes(held)) ||
                                 (candidate.type === 'MemberExpression' && held.type === 'MemberExpression' && !candidate.optional && !held.optional && Nodes.key(candidate) !== undefined && Nodes.key(candidate) === Nodes.key(held) && readsCandidate.includes(candidate.object) && readsItem.includes(held.object))),
                     );
-                return (IDENTITY.has(member) && argument !== undefined && readsItem.includes(argument)) || equivalent ? [{ node: callee, messageId: 'scan' }] : [];
+                return (IDENTITY.has(member) && argument !== undefined && readsItem.includes(argument)) || equivalent
+                    ? [{ node: callee, messageId: 'scan', to: member === 'indexOf' && filter !== undefined ? Edits.to(sourceCode, filter.parent, '[...new globalThis.Set($items)]', { $items: filter.object }) : undefined }]
+                    : [];
             },
         },
     },
@@ -123,36 +121,31 @@ const arrays = Rule.family(import.meta.url, {
         type: 'problem',
         description: 'Report deriving a possibly empty interval with the non-empty `Array.range`',
         messages: {
-            range: '`Array.range` includes its first element even when the last index precedes it. Iterate the source array keys or construct an array from the interval length',
+            range: { suggest: '`Array.range` includes its first element even when the last index precedes it. Iterate the source array keys or construct an array from the interval length' },
         },
-        members: [
-            [
-                { Array: ['range'] },
-                (member, { sourceCode }) => {
-                    const call = Nodes.call(member);
-                    const [first, last, extra] = call?.arguments ?? [];
-                    const end = last === undefined ? undefined : Nodes.unwrap(last);
-                    const start = Scopes.value(sourceCode, first)?.value;
-                    const interval = call !== undefined && !call.optional && extra === undefined && typeof start === 'number' && Number.isSafeInteger(start) && end?.type === 'BinaryExpression' && end.operator === '-' && Scopes.value(sourceCode, end.right)?.value === 1;
-                    const exclusive = interval ? Scopes.value(sourceCode, end.left)?.value : undefined;
-                    const object = interval && end.left.type === 'MemberExpression' && Nodes.key(end.left) === 'length' ? end.left.object : undefined;
-                    const array = Scopes.origin(sourceCode, object, 'unescaped');
-                    const target = object?.type === 'Identifier' ? Scopes.resolve(sourceCode, object) : undefined;
-                    const written = Scopes.definition(target)?.name.typeAnnotation?.typeAnnotation;
-                    const tuple = written?.type === 'TSTypeOperator' && written.operator === 'readonly' ? written.typeAnnotation : written;
-                    const fixed = array?.type === 'ArrayExpression' ? array.elements.filter((item) => item?.type !== 'SpreadElement').length : undefined;
-                    const required = tuple?.type === 'TSTupleType' ? tuple.elementTypes.filter((part) => part.type !== 'TSRestType' && part.type !== 'TSOptionalType' && (part.type !== 'TSNamedTupleMember' || !part.optional)).length : undefined;
-                    const branch = call?.parent.type === 'ConditionalExpression' ? call.parent : undefined;
-                    const condition = branch?.consequent === call && branch?.test.type === 'BinaryExpression' ? branch.test : undefined;
-                    const comparison = condition?.left;
-                    const checked = object !== undefined && comparison?.type === 'MemberExpression' && Nodes.key(comparison) === 'length' && target !== undefined && Scopes.resolve(sourceCode, comparison.object) === target && Scopes.array(sourceCode, object);
-                    const threshold = checked ? Scopes.value(sourceCode, condition?.right)?.value : undefined;
-                    const guarded = typeof start === 'number' && typeof threshold === 'number' && ((condition?.operator === '>' && threshold >= start) || (condition?.operator === '>=' && threshold > start));
-                    const nonEmpty = interval && (guarded || [exclusive, fixed, required].some((bound) => typeof bound === 'number' && bound > start));
-                    return interval && !nonEmpty ? [{ node: call, messageId: 'range' }] : [];
-                },
-            ],
-        ],
+        uses: { Array: ['range'] },
+        member: (member, { sourceCode }) => {
+            const call = Nodes.call(member);
+            const [first, last, extra] = call?.arguments ?? [];
+            const end = last === undefined ? undefined : Nodes.unwrap(last);
+            const start = Scopes.value(sourceCode, first)?.value;
+            const interval = call !== undefined && !call.optional && extra === undefined && typeof start === 'number' && Number.isSafeInteger(start) && end?.type === 'BinaryExpression' && end.operator === '-' && Scopes.value(sourceCode, end.right)?.value === 1;
+            const exclusive = interval ? Scopes.value(sourceCode, end.left)?.value : undefined;
+            const object = interval && end.left.type === 'MemberExpression' && Nodes.key(end.left) === 'length' ? end.left.object : undefined;
+            const array = Scopes.origin(sourceCode, object, 'unescaped');
+            const target = object?.type === 'Identifier' ? Scopes.resolve(sourceCode, object) : undefined;
+            const tuple = Nodes.mutable(Scopes.annotation(sourceCode, object));
+            const fixed = array?.type === 'ArrayExpression' ? array.elements.filter((item) => item?.type !== 'SpreadElement').length : undefined;
+            const required = tuple?.type === 'TSTupleType' ? tuple.elementTypes.filter((part) => part.type !== 'TSRestType' && part.type !== 'TSOptionalType' && (part.type !== 'TSNamedTupleMember' || !part.optional)).length : undefined;
+            const branch = call?.parent.type === 'ConditionalExpression' ? call.parent : undefined;
+            const condition = branch?.consequent === call && branch?.test.type === 'BinaryExpression' ? branch.test : undefined;
+            const comparison = condition?.left;
+            const checked = object !== undefined && comparison?.type === 'MemberExpression' && Nodes.key(comparison) === 'length' && target !== undefined && Scopes.resolve(sourceCode, comparison.object) === target && Scopes.array(sourceCode, object);
+            const threshold = checked ? Scopes.value(sourceCode, condition?.right)?.value : undefined;
+            const guarded = typeof start === 'number' && typeof threshold === 'number' && ((condition?.operator === '>' && threshold >= start) || (condition?.operator === '>=' && threshold > start));
+            const nonEmpty = interval && (guarded || [exclusive, fixed, required].some((bound) => typeof bound === 'number' && bound > start));
+            return interval && !nonEmpty ? [{ node: call, messageId: 'range', ...(start === 0 && object !== undefined && Scopes.array(sourceCode, object) && { captures: { $items: object }, to: '[...$items.keys()]' }) }] : [];
+        },
     },
 });
 

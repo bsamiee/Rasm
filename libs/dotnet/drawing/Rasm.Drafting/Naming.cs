@@ -255,7 +255,7 @@ public sealed partial class StandardName : IComparable<StandardName> {
 
     private static Fin<Seq<T>> Every<T>(Seq<Fin<T>> results)
         => results.Partition() switch {
-            ({ IsEmpty: true }, var values) => values,
+            ( { IsEmpty: true }, var values) => values,
             var (faults, _) => Error.Many(faults),
         };
 

@@ -1,9 +1,9 @@
 import { isFunctionNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
 import { isTokenCloseParen, TokenType } from '@csstools/css-tokenizer';
-import type { CustomFunction } from '@csstools/custom-function-parser';
 import { Array, Equal, Hash, Option, Predicate } from 'effect';
 import type { AtRule, Container, Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
+import type { FixObject } from 'stylelint';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -70,52 +70,6 @@ const selectorFeatures = (rule: Rule) =>
 
 const declarationKeys = (body: readonly Declaration[]) => body.map((decl) => [decl.raws.before?.trim() ?? '', Sheet.property(decl), decl.important === true, valueKey(Value.of(decl).nodes)] as const);
 
-const rollsBack = (decl: Declaration): boolean => Value.collect(Value.of(decl).nodes, (part) => ({ emit: Option.contains(Value.ident(part), 'revert-rule') || Value.callee(part)?.startsWith('--') === true ? [part] : [] })).length > 0;
-
-const shares = (prior: Rule, node: Rule): boolean => {
-    const prefix = declarationKeys(flat(prior));
-    const current = flat(node);
-    return (
-        prefix.length > 0 &&
-        Equal.equals(prefix, declarationKeys(current.slice(0, prefix.length))) &&
-        !current.slice(prefix.length).some(rollsBack) &&
-        Sheet.guards(node).every(({ name }) => STYLE_GROUPS.has(name.toLowerCase())) &&
-        Selector.of(prior).canonical !== Selector.of(node).canonical &&
-        Option.exists(Option.all([selectorFeatures(prior), selectorFeatures(node)]), ([left, right]) => left.size === right.size && left.isSubsetOf(right))
-    );
-};
-
-const share = (prior: Rule, node: Rule) => () => {
-    const repeated = flat(node).slice(0, flat(prior).length);
-    const remaining = flat(node).length - repeated.length;
-    prior.selectors = Array.dedupe([...prior.selectors, ...node.selectors]);
-    prior.append((node.nodes ?? []).filter((child) => remaining === 0 && child.type === 'comment'));
-    (remaining === 0 ? [node] : repeated).forEach((repeat) => repeat.remove());
-};
-
-const functionKey = (node: AtRule, signature: CustomFunction) =>
-    functionBody(node).pipe(
-        Option.flatMap((body) => {
-            const names = signature.parameters.map((parameter) => parameter.getName());
-            const slots = (from: readonly string[]): ReadonlyMap<string, number> => new Map(Array.dedupe(from).map((name, slot) => [name, slot]));
-            const scope = slots([...names, ...body.flatMap(({ decl }) => (Sheet.isCustom(decl) ? [Sheet.property(decl)] : []))]);
-            return Option.all([
-                Option.all(signature.parameters.map((parameter) => Option.all([Option.some(parameter.getParameterType()), Option.fromNullishOr(parameter.getDefaultValue()).pipe(Option.match({ onNone: () => Option.some(null), onSome: (value) => scopedValue(Value.parse(value), slots(names)) }))]))),
-                Option.all(
-                    body.map(({ decl, conditions }) =>
-                        Option.all([
-                            Option.liftPredicate(scope.get(Sheet.property(decl)) ?? Sheet.property(decl), (subject) => (subject === 'result' || typeof subject === 'number') && decl.important !== true && (decl.raws.before?.trim() ?? '') === ''),
-                            Option.some(conditions.map((group) => [group.name.toLowerCase(), valueKey(Value.of(group).nodes)])),
-                            scopedValue(Value.of(decl).nodes, scope),
-                        ]),
-                    ),
-                ),
-            ]);
-        }),
-        Option.filter(([, body]) => body.some(([subject]) => subject === 'result')),
-        Option.map((key) => [signature.getReturnType(), ...key] as const),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
@@ -131,19 +85,58 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
             sheet.at('function').flatMap((node) => Array.fromOption(Sheet.signature(Value.of(node))).map((signature) => ({ name: signature.getName(), signature, node }))),
             ({ name }) => name,
         );
-        const bodies = [...functions.values()].flatMap(([row, ...overloads]) => (row === undefined || overloads.length > 0 ? [] : Array.fromOption(functionKey(row.node, row.signature)).map((key) => ({ ...row, key }))));
+        const bodies = [...functions.values()]
+            .flatMap((rows) => (rows.length === 1 ? rows : []))
+            .flatMap(({ name, node, signature }) =>
+                functionBody(node).pipe(
+                    Option.flatMap((body) => {
+                        const names = signature.parameters.map((parameter) => parameter.getName());
+                        const slots = (from: readonly string[]): ReadonlyMap<string, number> => new Map(Array.dedupe(from).map((parameter, slot) => [parameter, slot]));
+                        const scope = slots([...names, ...body.flatMap(({ decl }) => (Sheet.isCustom(decl) ? [Sheet.property(decl)] : []))]);
+                        return Option.all([
+                            Option.all(signature.parameters.map((parameter) => Option.all([Option.some(parameter.getParameterType()), Option.fromNullishOr(parameter.getDefaultValue()).pipe(Option.match({ onNone: () => Option.some(null), onSome: (value) => scopedValue(Value.parse(value), slots(names)) }))]))),
+                            Option.all(
+                                body.map(({ decl, conditions }) =>
+                                    Option.all([
+                                        Option.liftPredicate(scope.get(Sheet.property(decl)) ?? Sheet.property(decl), (subject) => (subject === 'result' || typeof subject === 'number') && decl.important !== true && (decl.raws.before?.trim() ?? '') === ''),
+                                        Option.some(conditions.map((group) => [group.name.toLowerCase(), valueKey(Value.of(group).nodes)])),
+                                        scopedValue(Value.of(decl).nodes, scope),
+                                    ]),
+                                ),
+                            ),
+                        ]);
+                    }),
+                    Option.filter(([, body]) => body.some(([subject]) => subject === 'result')),
+                    Option.map((key) => ({ name, node, key: [signature.getReturnType(), ...key] as const })),
+                    Array.fromOption,
+                ),
+            );
         return [
             ...sheet.rules.toReversed().flatMap((node) => {
-                const prior = node.prev();
-                return prior?.type === 'rule' && prior.source?.input === node.source?.input && shares(prior, node)
-                    ? [
-                          found(
-                              flat(prior).length === flat(node).length ? 'repeated' : 'repeatedPrefix',
-                              { ...Selector.of(node).at({ start: 0, end: Selector.of(node).source.length }), ...(prior.raws.selector === undefined && node.raws.selector === undefined && { fix: { node: node.parent ?? node, apply: share(prior, node) } }) },
-                              prior.selector,
-                          ),
-                      ]
-                    : [];
+                const previous = node.prev();
+                const prior = previous?.type === 'rule' && previous.source?.input === node.source?.input ? previous : undefined;
+                const prefix = prior === undefined ? [] : flat(prior);
+                const current = prefix.length === 0 ? [] : flat(node);
+                const remaining = current.slice(prefix.length);
+                const shares =
+                    prior !== undefined &&
+                    prefix.length > 0 &&
+                    Equal.equals(declarationKeys(prefix), declarationKeys(current.slice(0, prefix.length))) &&
+                    !remaining.some((decl) => Value.collect(Value.of(decl).nodes, (part) => ({ emit: Option.contains(Value.ident(part), 'revert-rule') || Value.callee(part)?.startsWith('--') === true ? [part] : [] })).length > 0) &&
+                    Sheet.guards(node).every(({ name }) => STYLE_GROUPS.has(name.toLowerCase())) &&
+                    Selector.of(prior).canonical !== Selector.of(node).canonical &&
+                    Option.exists(Option.all([selectorFeatures(prior), selectorFeatures(node)]), ([left, right]) => left.size === right.size && left.isSubsetOf(right));
+                const fix: FixObject = {
+                    node: node.parent ?? node,
+                    apply: () => {
+                        prior?.assign({ selectors: Array.dedupe([...prior.selectors, ...node.selectors]) });
+                        prior?.append(node.nodes.filter((child) => remaining.length === 0 && child.type === 'comment'));
+                        (remaining.length === 0 ? [node] : current.slice(0, prefix.length)).forEach((repeat) => {
+                            repeat.remove();
+                        });
+                    },
+                };
+                return shares ? [found(remaining.length === 0 ? 'repeated' : 'repeatedPrefix', { ...Selector.of(node).at({ start: 0, end: Selector.of(node).source.length }), ...(prior.raws.selector === undefined && node.raws.selector === undefined && { fix }) }, prior.selector)] : [];
             }),
             ...[...Map.groupBy(bodies, ({ node }) => node.parent).values()]
                 .flatMap((scope) => [...Map.groupBy(scope, ({ key }) => Hash.hash(key)).values()])

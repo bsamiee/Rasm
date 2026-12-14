@@ -15,7 +15,7 @@ Alias declaration, use the original name or type shape.
 
 ## [02]-[REFUSES]
 
-Use the declared name or the original type shape. Resolve collisions in source declarations, namespace imports, or assembly references. The rule reports each authored `using` or `extern` alias once at its declaration, including aliases that keep the original spelling.
+Use the declared name or the original type shape. Resolve collisions in source declarations, namespace imports, or assembly references. The rule reports each authored `using` alias once at its declaration, including aliases that keep the original spelling. `extern alias` is accepted, as it names an assembly the build already gave an alias.
 
 ## [03]-[MESSAGE]
 

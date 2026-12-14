@@ -96,8 +96,3 @@ class ErrorDiscardedIteration(Rule):
             for found, value in discarded
             if _dropped(value)
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorDiscardedIteration",)

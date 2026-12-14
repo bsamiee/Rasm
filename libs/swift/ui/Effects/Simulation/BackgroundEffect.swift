@@ -129,7 +129,7 @@ public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
             let payload = visible.enumerated().flatMap { index, point in
                 let phase = context.time * Double(speed) + Double(index)
                 let place = point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase)))
-                return [SIMD4(place, .zero), context.resolveLinearSRGB(point.color)]
+                return [SIMD4(lowHalf: place, highHalf: .zero), context.resolveLinearSRGB(point.color)]
             }
             return build(0, SIMD4(Float(visible.count), min(max(falloff, 0), 64), 0, min(max(grain, 0), 1)), .zero, [], seed, payload)
         case .girih(let tiling, let size, let angle, let width, let gap, let weave, let height, let ground, let upper, let lower):

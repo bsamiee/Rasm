@@ -64,7 +64,9 @@ abstract class Source<N extends AtRule | Declaration | Rule> extends Data.Class<
             const shift = this.#applied.values().reduce((total, held) => (held.end <= start ? total + held.text.length - held.end + held.start : total), 0);
             return `${text.slice(0, start + shift)}${insert}${text.slice(end + shift)}`;
         }, this.text);
-        free.forEach((edit) => this.#applied.add(edit));
+        free.forEach((edit) => {
+            this.#applied.add(edit);
+        });
     }
 }
 

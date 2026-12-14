@@ -3,7 +3,6 @@
 #include <benchmark/state.h>
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -18,14 +17,6 @@
 #include "data/handles/pool.hpp"
 
 namespace rasm::bench::handles {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Order : std::uint8_t {
-    sequential,
-    shuffled,
-    zipf,
-};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -63,7 +54,8 @@ inline auto pool_of(std::size_t count) -> Pooled {
     return Pooled{.pool = std::move(pool), .handles = std::move(handles)};
 }
 
-inline auto zipf_indices(std::size_t count, Deterministic_lcg& lcg) -> std::vector<std::size_t> {
+inline auto zipf(std::size_t count) -> std::vector<std::size_t> {
+    auto lcg = lcg_of(count);
     const auto ranked = shuffled_indices(count, lcg);
     auto cumulative = std::views::indices(count) | std::views::transform([](std::size_t rank) { return 1.0 / static_cast<double>(rank + 1U); }) | std::ranges::to<std::vector>();
     std::inclusive_scan(cumulative.begin(), cumulative.end(), cumulative.begin());
@@ -73,17 +65,12 @@ inline auto zipf_indices(std::size_t count, Deterministic_lcg& lcg) -> std::vect
     }) | std::ranges::to<std::vector>();
 }
 
-inline constexpr std::array<std::vector<std::size_t> (*)(std::size_t), 3> access_orders{
-    [](std::size_t count) { return std::views::indices(count) | std::ranges::to<std::vector>(); },
-    [](std::size_t count) {
-        auto lcg = lcg_of(count);
-        return shuffled_indices(count, lcg);
-    },
-    [](std::size_t count) {
-        auto lcg = lcg_of(count);
-        return zipf_indices(count, lcg);
-    },
-};
+inline auto sequential(std::size_t count) -> std::vector<std::size_t> { return std::views::indices(count) | std::ranges::to<std::vector>(); }
+
+inline auto shuffled(std::size_t count) -> std::vector<std::size_t> {
+    auto lcg = lcg_of(count);
+    return shuffled_indices(count, lcg);
+}
 
 inline auto handles_at(std::span<const data::handles::Handle> issued, std::span<const std::size_t> order) -> std::vector<data::handles::Handle> {
     return order | std::views::transform([issued](std::size_t index) { return issued[index]; }) | std::ranges::to<std::vector>();
@@ -95,15 +82,17 @@ inline auto sum_found(const data::handles::Pool<std::uint64_t>& pool, std::span<
     });
 }
 
-auto find(benchmark::State& state, Order order_kind) -> void;
+auto find(benchmark::State& state, std::span<const std::size_t> order) -> void;
 
 auto find_stale(benchmark::State& state) -> void;
 
 auto find_cold(benchmark::State& state) -> void;
 
-auto add_remove(benchmark::State& state, Order order_kind) -> void;
+auto add_remove(benchmark::State& state, std::span<const std::size_t> order) -> void;
 
-auto register_batch(benchmark::State& state, bool rollback) -> void;
+auto register_growth(benchmark::State& state) -> void;
+
+auto register_rollback(benchmark::State& state) -> void;
 
 auto foreign(benchmark::State& state) -> void;
 

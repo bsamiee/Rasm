@@ -159,7 +159,7 @@ public abstract partial record ImageFile {
 
     private static Fin<Action<Span<Vector4>>> Conversion(ImageMetadata metadata, string path)
         => (metadata.CicpProfile, metadata.IccProfile) switch {
-            ({ } cicp, _) => ColorEncoding.Of(cicp).Bind(encoding => encoding switch {
+            ( { } cicp, _) => ColorEncoding.Of(cicp).Bind(encoding => encoding switch {
                 { Transfer: Transfer.Pq { Range: var range } } => Displayed(encoding.Gamut, range.WhiteLuminance, 0f, s_perceptual.Value),
                 { Transfer: Transfer.Hlg { Range: var range } } => Displayed(
                     encoding.Gamut, range.MaxLuminance, 0.2f + (0.42f * float.Log10((float)(range.MaxLuminance / Wacton.Unicolour.DynamicRange.High.MaxLuminance))), s_hybrid.Value),
@@ -211,7 +211,7 @@ public abstract partial record ImageFile {
             return new(Coded(Vector3.Transform(scene * float.Pow(Vector3.Dot(scene, luminance), systemExponent), display)), source.W);
         }
 
-        private float Linear(float code) => codes[(int)float.Round(float.Clamp(code, 0f, 1f) * ushort.MaxValue)];
+        private float Linear(float code) => codes[(int)float.Round(float.Clamp(code, 0f, 1f) * ushort.MaxValue, MidpointRounding.ToEven)];
 
         private static Vector3 Coded(Vector3 linear) {
             Vector3 magnitude = Vector3.Abs(linear);
@@ -233,5 +233,5 @@ public abstract partial record ImageFile {
                .As()
            select canvas;
 
-    public static void Unassociated(Span<Vector4> pixels) => ((ReadOnlySpan<Vector4>)pixels).Into(pixels, default(Unassociated));
+    public static void Unassociated(Span<Vector4> pixels) => pixels.Into(pixels, default(Unassociated));
 }

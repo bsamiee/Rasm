@@ -10,10 +10,9 @@ use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{ClosureKind, Expr, ExprKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::TyCtxt;
 use rustc_span::sym;
 
-use crate::{Shared, emit, expanded_externally, paths};
+use crate::{emit, expanded_externally, paths};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -5,6 +5,8 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/perceptual.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto compare_vector(const float4 pixel, const bool encoded) -> float4 { return float4(rgb_to_oklab(display_decoded(unpremultiply(pixel).rgb, encoded ? 3U : 0U)) * pixel.a, pixel.a); }
@@ -14,17 +16,16 @@ static inline auto compare_magnitude(const Reference a, const Candidate b, const
     const float4 lab_a = compare_vector(a(float2(0.0F)), encoded);
     const float4 lab_b = compare_vector(b(float2(0.0F)), encoded);
     const float4 residual = lab_a - lab_b;
-    const int diameter = 2 * radius + 1;
-    const auto test = [&](const auto& self, const int index, const float2 distances) -> float2 {
-        const int2 cell = int2(index % diameter, index / diameter) - radius;
-        const auto nearest = [&]() {
-            const float4 nearby_b = compare_vector(b(float2(cell)), encoded);
-            const float4 nearby_a = compare_vector(a(float2(cell)), encoded);
-            return metal::min(distances, float2(metal::length_squared(lab_a - nearby_b), metal::length_squared(lab_b - nearby_a)));
-        };
-        return index < diameter * diameter ? self(self, index + 1, (cell.x * cell.x + cell.y * cell.y) > radius * radius ? distances : nearest()) : distances;
+    const auto reach = [=](const int row) { return int(metal::fast::sqrt(float(radius * radius - row * row) + 0.5F)); };
+    const auto nearest = [&](const int2 cell, const float2 held) {
+        const float4 nearby_b = compare_vector(b(float2(cell)), encoded);
+        const float4 nearby_a = compare_vector(a(float2(cell)), encoded);
+        return metal::min(held, float2(metal::length_squared(lab_a - nearby_b), metal::length_squared(lab_b - nearby_a)));
     };
-    const float2 exact = float2(metal::length_squared(residual));
-    const float2 best = radius == 0 ? exact : test(test, 0, exact);
+    const auto search = [&](const auto& self, const int2 cell, const int limit, const float2 held) -> float2 {
+        const int2 step = cell.x < limit ? int2(cell.x + 1, cell.y) : int2(cell.y < radius ? -reach(cell.y + 1) : 0, cell.y + 1);
+        return cell.y <= radius ? self(self, step, cell.x < limit ? limit : -step.x, metal::any(cell != 0) ? nearest(cell, held) : held) : held;
+    };
+    const float2 best = search(search, int2(0, -radius), 0, float2(metal::length_squared(residual)));
     return float2(metal::fast::sqrt(metal::max(best.x, best.y)), residual.x);
 }

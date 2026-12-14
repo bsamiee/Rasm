@@ -132,7 +132,7 @@ public abstract partial record ImageFile {
         private Dictionary<DocumentLayer, Seq<(short Id, ReadOnlyMemory<byte> Data)>> Channels(CancellationToken token) {
             (DocumentLayer Layer, PixelFrame Frame, short Id, int Component)[] sources = [
                 .. Rasters(_layers).AsEnumerable().Distinct<DocumentLayer.Raster>(ReferenceEqualityComparer.Instance).SelectMany(static raster =>
-                    s_colorChannels.Map(channel => (Frame: raster.Frame, channel.Id, channel.Component)).Concat(raster.Mask.Map(static mask => (Frame: mask, Id: (short)-2, Component: 3)).ToSeq())
+                    s_colorChannels.Map(channel => (raster.Frame, channel.Id, channel.Component)).Concat(raster.Mask.Map(static mask => (Frame: mask, Id: (short)-2, Component: 3)).ToSeq())
                         .Map(plane => ((DocumentLayer)raster, plane.Frame, plane.Id, plane.Component))),
             ];
             byte[][] planes = new byte[sources.Length][];

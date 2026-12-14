@@ -133,8 +133,3 @@ class ErrorLostLogField(Rule):
             ),
             *chain.from_iterable(lost(call, method) for call in file.nodes(CallExpr) if (method := _method(call.callee, _EVENTS)) is not None),
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorLostLogField",)

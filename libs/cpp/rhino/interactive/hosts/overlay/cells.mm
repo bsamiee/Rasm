@@ -356,7 +356,7 @@ public:
                                | std::views::transform([&held](rasm_rhino_range text) -> const ON_wString& { return scene::text_of(*held.rows, text); });
             const auto current = std::views::indices(ItemCount()) | std::views::transform([this](int index) { return Item(index); });
             const auto [added, stale] = std::ranges::mismatch(items, current);
-            std::ranges::for_each(std::ranges::subrange{stale, current.end()}, [this](const ON_wString&) { RemoveItem(ItemCount() - 1); });
+            std::ranges::for_each(std::views::iota(static_cast<int>(stale - current.begin()), ItemCount()) | std::views::reverse, [this](int index) { RemoveItem(index); });
             std::ranges::for_each(std::ranges::subrange{added, items.end()}, [this](const ON_wString& item) { AddItem(item.Array()); });
             show_placeholder(held);
         });

@@ -23,9 +23,9 @@ public abstract partial record GumballDirections {
 
     public static Option<GumballDirections> Of(GripObject grip)
         => grip.GetGripDirections(out Vector3d u, out Vector3d v, out Vector3d normal)
-            ? grip.Owner.Geometry is SubD subd && Optional(subd.Vertices.Find(grip.SubDComponentId)).Case is SubDVertex vertex
-                ? Some(Around(vertex, normal))
-                : Some<GumballDirections>(new Compass(Toward(grip, 1, 0, u), Toward(grip, -1, 0, -u), Toward(grip, 0, 1, v), Toward(grip, 0, -1, -v), normal))
+            ? Some((grip.Owner.Geometry is SubD subd ? Optional(subd.Vertices.Find(grip.SubDComponentId)) : None)
+                .Map(vertex => Around(vertex, normal))
+                .IfNone(() => new Compass(Toward(grip, 1, 0, u), Toward(grip, -1, 0, -u), Toward(grip, 0, 1, v), Toward(grip, 0, -1, -v), normal)))
             : None;
 
     internal Seq<Option<Vector3d>> Axes
@@ -84,23 +84,6 @@ public sealed record GumballAppearance {
 
     // --- [LOWERING]
 
-    private static readonly Seq<(Func<GumballAppearanceSettings, bool> Holds, rasm_rhino_gumball_control_flags Flag)> s_controls = [
-        (static held => held.RelocateEnabled, rasm_rhino_gumball_control_flags.relocate),
-        (static held => held.MenuEnabled, rasm_rhino_gumball_control_flags.menu),
-        (static held => held.TranslateXEnabled, rasm_rhino_gumball_control_flags.translate_x),
-        (static held => held.TranslateYEnabled, rasm_rhino_gumball_control_flags.translate_y),
-        (static held => held.TranslateZEnabled, rasm_rhino_gumball_control_flags.translate_z),
-        (static held => held.TranslateXYEnabled, rasm_rhino_gumball_control_flags.translate_xy),
-        (static held => held.TranslateYZEnabled, rasm_rhino_gumball_control_flags.translate_yz),
-        (static held => held.TranslateZXEnabled, rasm_rhino_gumball_control_flags.translate_zx),
-        (static held => held.RotateXEnabled, rasm_rhino_gumball_control_flags.rotate_x),
-        (static held => held.RotateYEnabled, rasm_rhino_gumball_control_flags.rotate_y),
-        (static held => held.RotateZEnabled, rasm_rhino_gumball_control_flags.rotate_z),
-        (static held => held.ScaleXEnabled, rasm_rhino_gumball_control_flags.scale_x),
-        (static held => held.ScaleYEnabled, rasm_rhino_gumball_control_flags.scale_y),
-        (static held => held.ScaleZEnabled, rasm_rhino_gumball_control_flags.scale_z),
-    ];
-
     internal rasm_rhino_gumball_appearance Lowered
         => new() {
             sizes = new() {
@@ -121,13 +104,27 @@ public sealed record GumballAppearance {
             y_axis_color = Argb(Settings.ColorY),
             z_axis_color = Argb(Settings.ColorZ),
             menu_ball_color = Argb(Settings.ColorMenuButton),
-            controls = s_controls.Fold(
-                (rasm_rhino_gumball_control_flags)(Masked(Extrude) * (uint)rasm_rhino_gumball_control_flags.extrude_x),
-                (flags, row) => row.Holds(Settings) ? flags | row.Flag : flags),
+            controls = (rasm_rhino_gumball_control_flags)(Masked(Extrude) * (uint)rasm_rhino_gumball_control_flags.extrude_x)
+                | Held(Settings.RelocateEnabled, rasm_rhino_gumball_control_flags.relocate)
+                | Held(Settings.MenuEnabled, rasm_rhino_gumball_control_flags.menu)
+                | Held(Settings.TranslateXEnabled, rasm_rhino_gumball_control_flags.translate_x)
+                | Held(Settings.TranslateYEnabled, rasm_rhino_gumball_control_flags.translate_y)
+                | Held(Settings.TranslateZEnabled, rasm_rhino_gumball_control_flags.translate_z)
+                | Held(Settings.TranslateXYEnabled, rasm_rhino_gumball_control_flags.translate_xy)
+                | Held(Settings.TranslateYZEnabled, rasm_rhino_gumball_control_flags.translate_yz)
+                | Held(Settings.TranslateZXEnabled, rasm_rhino_gumball_control_flags.translate_zx)
+                | Held(Settings.RotateXEnabled, rasm_rhino_gumball_control_flags.rotate_x)
+                | Held(Settings.RotateYEnabled, rasm_rhino_gumball_control_flags.rotate_y)
+                | Held(Settings.RotateZEnabled, rasm_rhino_gumball_control_flags.rotate_z)
+                | Held(Settings.ScaleXEnabled, rasm_rhino_gumball_control_flags.scale_x)
+                | Held(Settings.ScaleYEnabled, rasm_rhino_gumball_control_flags.scale_y)
+                | Held(Settings.ScaleZEnabled, rasm_rhino_gumball_control_flags.scale_z),
             free_translate = Settings.FreeTranslate,
             cut_axes = Masked(Cut),
             extend_axes = Masked(Extend),
         };
+
+    private static rasm_rhino_gumball_control_flags Held(bool enabled, rasm_rhino_gumball_control_flags flag) => enabled ? flag : default;
 
     private static uint Masked(Option<Axes> axes) => axes.Map(static held => held.Mask).IfNone(0u);
 
@@ -146,42 +143,40 @@ public static class Gizmos {
         + Handles.Ring(new Drag(new Motion.Along(low, rail)) { Limits = [(rail.From, high)] })
         + Handles.Ring(new Drag(new Motion.Along(high, rail)) { Limits = [(low, rail.To)] });
 
-    public static Widget Stops<T>(Property<T> choice, Curve curve)
-        => choice.Measure.Components[0].Format is ValueFormat.Item { Labels: var labels } format
-            ? new Rail(curve, 0d, labels.Count - 1d) switch {
-                var rail => new Part(new Primitive.Ruler(rail, [new Graduation(1d, 1, format)])) { Role = WidgetRole.Tick } + Handles.Ring(new Motion.Along(choice, rail)),
-            }
+    public static Widget Stops<T>(Property<T> choice, Curve curve) {
+        ValueFormat format = choice.Measure.Components[0].Format;
+        return format is ValueFormat.Item { Labels: { Count: > 1 } labels } && new Rail(curve, 0d, labels.Count - 1d) is var rail
+            ? new Part(new Primitive.Ruler(rail, [new Graduation(1d, 1, format)])) { Role = WidgetRole.Tick } + Handles.Ring(new Motion.Along(choice, rail))
             : Widget.Empty;
+    }
 
     // --- [DIALS]
 
-    public static Widget Polar(Property<double> angle, Property<double> radius, Plane plane, UnitsAndTolerances units)
-        => (Most: radius.Measure.Components[0].Range.High,
-         Grip: Handles.Grip(new Drag(new Motion.Rotate(angle, plane), new Motion.Translate(radius, plane, Axes.X))) with { Readout = Some<Readout>($"{radius}<{angle}") }) switch {
-             var (most, grip) =>
-                 new Part(new Primitive.Ruler(new Rail(new ArcCurve(new Circle(plane, most)), 0d, Math.Tau), Graduation.Angular(DisplayOf(angle)))) { Role = WidgetRole.Tick }
-                 + new Part(new Primitive.Ruler(new Rail(new Primitive.Path(plane.Origin, Place.Polar(plane, most, angle)), 0d, most), Graduation.Linear(units, most))) {
-                     Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(Handles.Engaged(grip)),
-                 }
-                 + new Part(new Primitive.Sector(plane, 0d, radius, 0d, angle)) { Role = WidgetRole.Sweep }
-                 + Handles.Ring(grip),
-         };
+    public static Widget Polar(Property<double> angle, Property<double> radius, Plane plane, UnitsAndTolerances units) {
+        double most = radius.Measure.Components[0].Range.High;
+        Part grip = Handles.Grip(new Drag(new Motion.Rotate(angle, plane), new Motion.Translate(radius, plane, Axes.X))) with { Readout = Some<Readout>($"{radius}<{angle}") };
+        return new Part(new Primitive.Ruler(Turn(plane, most), Graduation.Angular(DisplayOf(angle)))) { Role = WidgetRole.Tick }
+            + new Part(new Primitive.Ruler(new Rail(new Primitive.Path(plane.Origin, Place.Polar(plane, most, angle)), 0d, most), Graduation.Linear(units, most))) {
+                Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(Handles.Engaged(grip)),
+            }
+            + new Part(new Primitive.Sector(plane, 0d, radius, 0d, angle)) { Role = WidgetRole.Sweep }
+            + Handles.Ring(grip);
+    }
 
-    public static Widget Sun(Property<double> azimuth, Property<double> altitude, Plane ground, double radius)
-        => (Ring: new Rail(new ArcCurve(new Circle(ground, radius)), 0d, Math.Tau),
-         Arc: new Rail(new ArcCurve(new Arc(new Plane(ground.Origin, ground.XAxis, ground.ZAxis), radius, Math.PI / 2d)), 0d, Math.PI / 2d),
-         Facing: new Motion.Rotate(azimuth, ground)) switch {
-             var (ring, arc, facing) => new Motion.Along(altitude, arc) switch {
-                 var rising => Handles.Grip(rising) with { Motions = [facing, rising] } switch {
-                     var sun =>
-                         new Part(new Primitive.Ruler(ring, Graduation.Compass(DisplayOf(azimuth)))) { Role = WidgetRole.Tick }
-                         + Handles.Ring(new Motion.Along(azimuth, ring))
-                         + new Part(new Primitive.Ruler(arc, Graduation.Angular(DisplayOf(altitude)))) { Role = WidgetRole.Tick, Motions = [facing], Group = Some(sun) }
-                         + Handles.Ring(sun)
-                         + new Part(new Primitive.Path(ground.Origin, Place.Of(sun)) { End = DimensionStyle.ArrowType.SolidTriangle }) { Role = WidgetRole.Guide },
-                 },
-             },
-         };
+    public static Widget Sun(Property<double> azimuth, Property<double> altitude, Plane ground, double radius) {
+        Rail ring = Turn(ground, radius);
+        Rail arc = new(new ArcCurve(new Arc(new Plane(ground.Origin, ground.XAxis, ground.ZAxis), radius, Math.PI / 2d)), 0d, Math.PI / 2d);
+        Motion facing = new Motion.Rotate(azimuth, ground);
+        Motion rising = new Motion.Along(altitude, arc);
+        Part sun = Handles.Grip(rising) with { Motions = [facing, rising] };
+        return new Part(new Primitive.Ruler(ring, Graduation.Compass(DisplayOf(azimuth)))) { Role = WidgetRole.Tick }
+            + Handles.Ring(new Motion.Along(azimuth, ring))
+            + new Part(new Primitive.Ruler(arc, Graduation.Angular(DisplayOf(altitude)))) { Role = WidgetRole.Tick, Motions = [facing], Group = Some(sun) }
+            + Handles.Ring(sun)
+            + new Part(new Primitive.Path(ground.Origin, Place.Of(sun)) { End = DimensionStyle.ArrowType.SolidTriangle }) { Role = WidgetRole.Guide };
+    }
+
+    private static Rail Turn(Plane plane, double radius) => new(new ArcCurve(new Circle(plane, radius)), 0d, Math.Tau);
 
     private static DimensionStyle.AngleDisplayFormat DisplayOf(Property<double> angle)
         => angle.Measure.Components[0].Format is ValueFormat.Angle { Display: var display } ? display : DimensionStyle.AngleDisplayFormat.DecimalDegrees;
@@ -189,47 +184,43 @@ public static class Gizmos {
     // --- [FIELDS_OF_INFLUENCE]
 
     public static Widget Falloff(Property<double> inner, Property<double> outer, Plane plane)
-        => new ColorBinding.Inherit(new ThemeKey.Setting(typeof(SoftTransformSettings), nameof(SoftTransformSettings.FalloffColor)), []) switch {
-            var falloff =>
-                new Part(new Primitive.Sector(plane, 0d, outer, 0d, Math.Tau) {
-                    Fill = new Gradient(plane.Origin, Place.Polar(plane, outer, 0d), GradientType.Radial, [
-                        new GradientStop(inner / outer, falloff),
-                        new GradientStop(1d, falloff.With(new ColorModifier.Adjust(ColorChannel.Alpha, 0d))),
-                    ]),
-                }) { Role = WidgetRole.Falloff }
-                + Handles.Ring(new Drag(new Motion.Translate(inner, plane, Axes.X)) { Limits = [(0d, outer)] })
-                + Handles.Ring(new Drag(new Motion.Translate(outer, plane, Axes.X)) { Limits = [(inner, double.MaxValue)] }),
-        };
+        => new Part(new Primitive.Sector(plane, 0d, outer, 0d, Math.Tau) {
+            Fill = new Gradient(plane.Origin, Place.Polar(plane, outer, 0d), GradientType.Radial, [
+                new GradientStop(inner / outer, WidgetStyleSheet.Falloff),
+                new GradientStop(1d, WidgetStyleSheet.Falloff.With(new ColorModifier.Adjust(ColorChannel.Alpha, 0d))),
+            ]),
+        }) { Role = WidgetRole.Falloff }
+        + Handles.Ring(new Drag(new Motion.Translate(inner, plane, Axes.X)) { Limits = [(0d, outer)] })
+        + Handles.Ring(new Drag(new Motion.Translate(outer, plane, Axes.X)) { Limits = [(inner, double.MaxValue)] });
 
     // --- [BOUNDS]
 
-    public static Widget Bounds(Property<Interval> x, Property<Interval> y, Plane plane, Seq<Graduation> graduations)
-        => (Place.On(plane, x[0], y[0]), Place.On(plane, x[1], y[0]), Place.On(plane, x[1], y[1]), Place.On(plane, x[0], y[1])) switch {
-            var (a, b, c, d) =>
-                new Part(new Primitive.Path(a, b, c, d) { Closed = true }) { Role = WidgetRole.Line }
-                + new Part(new Primitive.Ruler(new Rail(new Primitive.Path(a, b), x[0], x[1]), graduations)) { Role = WidgetRole.Tick }
-                + new Part(new Primitive.Ruler(new Rail(new Primitive.Path(a, d), y[0], y[1]), graduations) { Side = RulerSide.Right }) { Role = WidgetRole.Tick }
-                + Corner(x.Slice(0, 1), y.Slice(0, 1), plane, (double.MinValue, x[1]), (double.MinValue, y[1]))
-                + Corner(x.Slice(1, 1), y.Slice(0, 1), plane, (x[0], double.MaxValue), (double.MinValue, y[1]))
-                + Corner(x.Slice(1, 1), y.Slice(1, 1), plane, (x[0], double.MaxValue), (y[0], double.MaxValue))
-                + Corner(x.Slice(0, 1), y.Slice(1, 1), plane, (double.MinValue, x[1]), (y[0], double.MaxValue)),
-        };
+    public static Widget Bounds(Property<Interval> x, Property<Interval> y, Plane plane, Seq<Graduation> graduations) {
+        (Place a, Place b, Place c, Place d) = (Place.On(plane, x[0], y[0]), Place.On(plane, x[1], y[0]), Place.On(plane, x[1], y[1]), Place.On(plane, x[0], y[1]));
+        (Property left, Property right, Property bottom, Property top) = (x.Slice(0, 1), x.Slice(1, 1), y.Slice(0, 1), y.Slice(1, 1));
+        return new Part(new Primitive.Path(a, b, c, d) { Closed = true }) { Role = WidgetRole.Line }
+            + new Part(new Primitive.Ruler(new Rail(new Primitive.Path(a, b), x[0], x[1]), graduations)) { Role = WidgetRole.Tick }
+            + new Part(new Primitive.Ruler(new Rail(new Primitive.Path(a, d), y[0], y[1]), graduations) { Side = RulerSide.Right }) { Role = WidgetRole.Tick }
+            + Corner(left, bottom, plane, (double.MinValue, x[1]), (double.MinValue, y[1]))
+            + Corner(right, bottom, plane, (x[0], double.MaxValue), (double.MinValue, y[1]))
+            + Corner(right, top, plane, (x[0], double.MaxValue), (y[0], double.MaxValue))
+            + Corner(left, top, plane, (double.MinValue, x[1]), (y[0], double.MaxValue));
+    }
 
-    public static Widget Section(Property<double> depth, Plane plane, Interval extent, double half, UnitsAndTolerances units)
-        => new Motion.Translate(depth, plane, Axes.Z) switch {
-            var push =>
-                new Part(new Primitive.Path(Place.On(plane, -half, -half), Place.On(plane, half, -half), Place.On(plane, half, half), Place.On(plane, -half, half)) { Closed = true }) {
-                    Role = WidgetRole.Sweep, Motions = [push],
-                }
-                + new Part(new Primitive.Ruler(new Rail(new LineCurve(plane.PointAt(half, half, extent.T0), plane.PointAt(half, half, extent.T1)), extent.T0, extent.T1), Graduation.Linear(units, extent.Length)) {
-                    Drawn = Some<(Scalar, Scalar)>((extent.T0, depth)),
-                }) { Role = WidgetRole.Tick }
-                + Handles.Ring(Handles.Grip(new Drag(push) { Limits = [(extent.T0, extent.T1)] }) with {
-                    Primitives = [new Primitive.Path(new Place(0d, 0d, 0d), new Place(0d, 0d, 40d)) { End = DimensionStyle.ArrowType.SolidTriangle }],
-                    Role = WidgetRole.Axis,
-                    Frame = new PartFrame.Sized(plane),
-                }),
-        };
+    public static Widget Section(Property<double> depth, Plane plane, Interval extent, double half, UnitsAndTolerances units) {
+        Motion push = new Motion.Translate(depth, plane, Axes.Z);
+        return new Part(new Primitive.Path(Place.On(plane, -half, -half), Place.On(plane, half, -half), Place.On(plane, half, half), Place.On(plane, -half, half)) { Closed = true }) {
+            Role = WidgetRole.Sweep, Motions = [push],
+        }
+            + new Part(new Primitive.Ruler(new Rail(new LineCurve(plane.PointAt(half, half, extent.T0), plane.PointAt(half, half, extent.T1)), extent.T0, extent.T1), Graduation.Linear(units, extent.Length)) {
+                Drawn = Some<(Scalar, Scalar)>((extent.T0, depth)),
+            }) { Role = WidgetRole.Tick }
+            + Handles.Ring(Handles.Grip(new Drag(push) { Limits = [(extent.T0, extent.T1)] }) with {
+                Primitives = [new Primitive.Path(Place.Origin, new Place(0d, 0d, 40d)) { End = DimensionStyle.ArrowType.SolidTriangle }],
+                Role = WidgetRole.Axis,
+                Frame = new PartFrame.Sized(plane),
+            });
+    }
 
     private static Widget Corner(Property x, Property y, Plane plane, (Scalar Low, Scalar High) alongX, (Scalar Low, Scalar High) alongY)
         => Handles.Ring(Handles.Grip(new Drag(new Motion.Translate(x, plane, Axes.X), new Motion.Translate(y, plane, Axes.Y)) { Limits = [alongX, alongY] }) with {
@@ -239,94 +230,79 @@ public static class Gizmos {
 
     // --- [MEASURES]
 
-    public static Widget Tape(Property<Point3d> from, Property<Point3d> to, Seq<Graduation> graduations)
-        => ((Place)from, (Place)to) switch {
-            var (start, end) =>
-                new Part(new Primitive.Ruler(new Rail(new Primitive.Path(start, end), 0d, start.Distance(end)), graduations)) {
-                    Role = WidgetRole.Tick, Readout = Some<Readout>($"{start.Distance(end)}"),
-                }
-                + Handles.Free(from)
-                + Handles.Free(to),
-        };
+    public static Widget Tape(Property<Point3d> from, Property<Point3d> to, Seq<Graduation> graduations) {
+        (Place start, Place end) = (from, to);
+        Scalar length = start.Distance(end);
+        return new Part(new Primitive.Ruler(new Rail(new Primitive.Path(start, end), 0d, length), graduations)) { Role = WidgetRole.Tick, Readout = Some<Readout>($"{length}") }
+            + Handles.Free(from)
+            + Handles.Free(to);
+    }
+
+    public static Widget Radius(Property<double> radius, Plane plane) => Measured(radius, plane, DimensionStyle.ArrowType.Dot);
+
+    public static Widget Distance(Property<double> length, Plane along) => Measured(length, along, DimensionStyle.ArrowType.SolidTriangle);
+
+    private static Widget Measured(Property<double> value, Plane along, DimensionStyle.ArrowType start)
+        => new Part(new Primitive.Path(along.Origin, Place.On(along, value, 0d)) { Start = start, End = DimensionStyle.ArrowType.SolidTriangle }) {
+            Role = WidgetRole.Line, Readout = Some<Readout>(value),
+        }
+        + Handles.Slide(value, along);
 
     // --- [COUNTS]
 
-    public static Widget Array(Property<int> count, Property<double> spacing, Guid source, Plane plane)
-        => new Motion.Translate(spacing, plane, Axes.X) switch {
-            var step =>
-                Handles.Ring(Handles.Grip(step) with { Step = Some<Property>(count), Readout = Some<Readout>($"{count} × {spacing}") })
-                + new Part(new Primitive.Object(source)) {
-                    Role = WidgetRole.Preview,
-                    Repeat = Some<(Scalar Count, Place Offset, Scalar Rotation)>((count - 1d, Place.On(new Plane(Point3d.Origin, plane.XAxis, plane.YAxis), spacing, 0d), 0d)),
-                    Motions = [step],
-                },
-        };
+    public static Widget Array(Property<int> count, Property<double> spacing, Guid source, Plane plane) {
+        Motion step = new Motion.Translate(spacing, plane, Axes.X);
+        return Handles.Ring(Handles.Grip(step) with { Step = Some<Property>(count), Readout = Some<Readout>($"{count} × {spacing}") })
+            + new Part(new Primitive.Object(source)) {
+                Role = WidgetRole.Preview,
+                Repeat = Some<(Scalar Count, Place Offset, Scalar Rotation)>((count - 1d, Place.On(new Plane(Point3d.Origin, plane.XAxis, plane.YAxis), spacing, 0d), 0d)),
+                Motions = [step],
+            };
+    }
 
     // --- [TIME]
 
-    public static Widget Timeline(Property<double> playhead, Seq<(Property<double> Key, Property<bool> Chosen)> keys, Curve path, double duration)
-        => new Rail(path, 0d, duration) switch {
-            var rail => keys.Map(key => keys.Filter(other => !ReferenceEquals(other.Key, key.Key)) switch {
-                var others => Handles.Grip(new Drag(new Motion.Along(key.Key, rail)) {
-                    Joins = others.Map(static other => ((Scalar)other.Chosen, (Property)other.Key)),
-                    Snaps = others.Map(static other => (Scalar)other.Key),
-                }) with { Style = Handles.Diamond },
-            }) switch {
-                var marks =>
-                    new Part(new Primitive.Ruler(rail, Graduation.Time)) {
-                        Role = WidgetRole.Tick, Input = new PartInput.Enclose([.. marks.Zip(keys).Map(static pair => (Place.Of(pair.First), (Property)pair.Second.Chosen))]),
-                    }
-                    + new Part(new Primitive.Ruler(rail, []) { Drawn = Some<(Scalar, Scalar)>((0d, playhead)), Labeled = false }) { Role = WidgetRole.Span }
-                    + Handles.Ring(Handles.Grip(new Motion.Along(playhead, rail)) with { Role = WidgetRole.Axis })
-                    + marks.Fold(Widget.Empty, static (held, next) => held + Handles.Ring(next)),
+    public static Widget Timeline(Property<double> playhead, Seq<(Property<double> Key, Property<bool> Chosen)> keys, Curve path, double duration) {
+        Rail rail = new(path, 0d, duration);
+        Seq<(Scalar When, Property Of)> joins = keys.Map(static key => ((Scalar)key.Chosen, (Property)key.Key)).Strict();
+        Seq<Scalar> snaps = keys.Map(static key => (Scalar)key.Key).Strict();
+        Seq<Part> marks = keys.Map((key, index) =>
+            Handles.Grip(new Drag(new Motion.Along(key.Key, rail)) { Joins = joins, Snaps = snaps.Take(index) + snaps.Skip(index + 1) }) with { Style = Handles.Diamond }).Strict();
+        return new([
+            new Part(new Primitive.Ruler(rail, Graduation.Time)) {
+                Role = WidgetRole.Tick, Input = new PartInput.Enclose(marks.Zip(keys, static (mark, key) => (Place.Of(mark), (Property)key.Chosen)).Strict()),
             },
-        };
+            new Part(new Primitive.Ruler(rail, []) { Drawn = Some<(Scalar, Scalar)>((0d, playhead)), Labeled = false }) { Role = WidgetRole.Span },
+            .. Handles.Ring(Handles.Grip(new Motion.Along(playhead, rail)) with { Role = WidgetRole.Axis }).Parts,
+            .. marks.Bind(static mark => Handles.Ring(mark).Parts),
+        ]);
+    }
 
     // --- [GRAPHS]
 
     public static Widget Graph(Seq<Property<Point3d>> nodes, Seq<(Property<Point3d> From, Property<Point3d> To)> joins)
-        => joins.Fold(Widget.Empty, static (held, join) => held + new Part(new Primitive.Path(join.From, join.To)) { Role = WidgetRole.Line })
-        + nodes.Fold(Widget.Empty, static (held, node) => held + Handles.Free(node));
-
-    // --- [DIMENSIONS]
-
-    public static Widget Radius(Property<double> radius, Plane plane)
-        => new Part(new Primitive.Path(plane.Origin, Place.On(plane, radius, 0d)) { Start = DimensionStyle.ArrowType.Dot, End = DimensionStyle.ArrowType.SolidTriangle }) {
-            Role = WidgetRole.Line, Readout = Some<Readout>(radius),
-        }
-        + Handles.Slide(radius, plane);
-
-    public static Widget Distance(Property<double> length, Plane along)
-        => new Part(new Primitive.Path(along.Origin, Place.On(along, length, 0d)) { Start = DimensionStyle.ArrowType.SolidTriangle, End = DimensionStyle.ArrowType.SolidTriangle }) {
-            Role = WidgetRole.Line, Readout = Some<Readout>(length),
-        }
-        + Handles.Slide(length, along);
+        => new(joins.Map(static join => new Part(new Primitive.Path(join.From, join.To)) { Role = WidgetRole.Line }) + nodes.Bind(static node => Handles.Free(node).Parts));
 
     // --- [RULERS]
 
     public static Widget Along(Property<double> value, Rail rail, Seq<Graduation> graduations) => Ruled(Handles.Grip(new Motion.Along(value, rail)), rail, graduations);
 
-    public static Widget Dial(Property<double> angle, Plane plane, double radius, DimensionStyle.AngleDisplayFormat display)
-        => new Rail(new ArcCurve(new Circle(plane, radius)), 0d, Math.Tau) switch {
-            var rail => Handles.Grip(new Motion.Along(angle, rail)) switch {
-                var grip =>
-                    Ruled(grip, rail, Graduation.Angular(display))
-                    + new Part(new Primitive.Sector(plane, 0d, 0.35d * radius, 0d, angle)) { Role = WidgetRole.Sweep, Group = Some(grip) }
-                    + new Part(new Primitive.Path(plane.Origin, plane.PointAt(radius, 0d)), new Primitive.Path(plane.Origin, Place.Polar(plane, radius, angle))) {
-                        Role = WidgetRole.Guide, Group = Some(grip),
-                    },
-            },
-        };
+    public static Widget Dial(Property<double> angle, Plane plane, double radius, DimensionStyle.AngleDisplayFormat display) {
+        Rail rail = Turn(plane, radius);
+        Part grip = Handles.Grip(new Motion.Along(angle, rail));
+        return Ruled(grip, rail, Graduation.Angular(display))
+            + new Part(new Primitive.Sector(plane, 0d, 0.35d * radius, 0d, angle)) { Role = WidgetRole.Sweep, Group = Some(grip) }
+            + new Part(new Primitive.Path(plane.Origin, plane.PointAt(radius, 0d)), new Primitive.Path(plane.Origin, Place.Polar(plane, radius, angle))) { Role = WidgetRole.Guide, Group = Some(grip) };
+    }
 
-    private static Widget Ruled(Part grip, Rail rail, Seq<Graduation> graduations)
-        => Handles.Engaged(grip) switch {
-            var engaged =>
-                new Part(new Primitive.Ruler(rail, graduations) { Labeled = false }) {
-                    Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(1d - engaged), Style = new WidgetStyle { Opacity = Some<Scalar>(0.3d) },
-                }
-                + new Part(new Primitive.Ruler(rail, graduations)) { Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(engaged) }
-                + Handles.Ring(grip),
-        };
+    private static readonly WidgetStyle s_resting = new() { Opacity = Some<Scalar>(0.3d) };
+
+    private static Widget Ruled(Part grip, Rail rail, Seq<Graduation> graduations) {
+        Scalar engaged = Handles.Engaged(grip);
+        return new Part(new Primitive.Ruler(rail, graduations) { Labeled = false }) { Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(1d - engaged), Style = s_resting }
+            + new Part(new Primitive.Ruler(rail, graduations)) { Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(engaged) }
+            + Handles.Ring(grip);
+    }
 
     // --- [GUMBALLS]
 
@@ -336,44 +312,52 @@ public static class Gizmos {
         (Axes.Z, Axes.XY, new Plane(Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis)),
     ];
 
-    private static readonly Interval s_lined = new(0.02d, 0.10d);
+    private static readonly WidgetStyle s_lined = new() { Fade = new Interval(0.02d, 0.10d) };
 
-    private static readonly Interval s_planar = new(0.25d, 0.40d);
+    private static readonly WidgetStyle s_planar = new() { Fade = new Interval(0.25d, 0.40d) };
 
-    public static Widget Triad(Property<Plane> frame)
-        => (Radius: (double)GumballSettings.GumballRadius, Corner: (double)GumballSettings.PlaneLocation, Side: (double)GumballSettings.PlaneSize) switch {
-            var (radius, corner, side) => (Math.Clamp(GumballSettings.TipLength / (2d * radius), 1d / 32d, 1d / 4d) * radius) switch {
-                var gap => s_arms.Map(static (arm, index) => (Arm: arm, Series: (uint)index)).Fold(
-                    (Widget)(Handles.Grip(new Drag(new Motion.Translate(frame, Plane.WorldXY, Axes.XYZ))) with { Readout = Some(new Readout(new ReadoutRun.Displacement())) }),
-                    (held, next) => held
-                        + Reach(frame, new Primitive.Path(next.Arm.Normal.Origin + (next.Arm.Normal.Normal * gap), next.Arm.Normal.Origin + (next.Arm.Normal.Normal * radius)) {
-                            End = DimensionStyle.ArrowType.SolidTriangle,
-                        }, new Motion.Translate(frame, Plane.WorldXY, next.Arm.Axis), next.Series, s_lined)
-                        + Reach(frame, new Primitive.Sector(next.Arm.Normal, radius, radius, Math.PI, 1.5d * Math.PI), new Motion.Rotate(frame, Plane.WorldXY) { Axes = next.Arm.Axis }, next.Series, s_lined)
-                        + Reach(frame, new Primitive.Path(
-                            next.Arm.Normal.PointAt(corner, corner),
-                            next.Arm.Normal.PointAt(corner + side, corner),
-                            next.Arm.Normal.PointAt(corner + side, corner + side),
-                            next.Arm.Normal.PointAt(corner, corner + side)) { Closed = true }, new Motion.Translate(frame, Plane.WorldXY, next.Arm.Across), next.Series, s_planar)),
-            },
-        };
+    private static readonly PartFrame s_sized = new PartFrame.Sized(Plane.WorldXY);
+
+    public static Widget Triad(Property<Plane> frame) {
+        (double radius, double corner, double side) = (GumballSettings.GumballRadius, GumballSettings.PlaneLocation, GumballSettings.PlaneSize);
+        double gap = Math.Clamp(GumballSettings.TipLength / (2d * radius), 1d / 32d, 1d / 4d) * radius;
+        Drag free = new(new Motion.Translate(frame, Plane.WorldXY, Axes.XYZ));
+        Option<Readout> moved = Some(new Readout(new ReadoutRun.Displacement()));
+        return new([
+            Handles.Grip(free) with { Readout = moved },
+            .. s_arms.Map((arm, index) => {
+                Plane normal = arm.Normal;
+                return Seq(
+                    Reach(new Primitive.Path(normal.Origin + (normal.Normal * gap), normal.Origin + (normal.Normal * radius)) { End = DimensionStyle.ArrowType.SolidTriangle },
+                        new Motion.Translate(frame, Plane.WorldXY, arm.Axis), s_lined),
+                    Reach(new Primitive.Sector(normal, radius, Math.PI, 1.5d * Math.PI), new Motion.Rotate(frame, Plane.WorldXY) { Axes = arm.Axis }, s_lined),
+                    Reach(new Primitive.Path(
+                        normal.PointAt(corner, corner), normal.PointAt(corner + side, corner), normal.PointAt(corner + side, corner + side), normal.PointAt(corner, corner + side)) { Closed = true },
+                        new Motion.Translate(frame, Plane.WorldXY, arm.Across), s_planar));
+
+                Part Reach(Primitive shape, Motion by, WidgetStyle style)
+                    => new(shape) { Role = WidgetRole.Axis, Series = (uint)index, Style = style, Frame = s_sized, Motions = free.Motions, Input = new PartInput.Hold(by), Readout = moved };
+            }).Flatten(),
+        ]);
+    }
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<GumballMove> Gumball(RhinoDoc doc, GumballDrag drag)
         => from units in IO.lift(() => Space.Model.Read(doc))
            let along = drag.Directions.Map(static held => held.Axes).IfNone([])
+           let directions = along.Map(Conversions.Unset).Strict()
            let move = drag.Snap.Step.Map(step => Quantities.As(step, units.LengthUnit))
            let turn = drag.Snap.Turn.Map(static step => step.Radians.ToDouble())
            from result in move.Exists(static step => step <= 0d) || turn.Exists(static step => step <= 0d)
                ? IO.fail<rasm_rhino_gumball_drag>(Fault.Of(RhinoReason.OutOfRange, drag.Snap))
                : Native.Call<rasm_rhino_gumball_drag>((doc.RuntimeSerialNumber, drag.Objects), (_, output) => {
                    fixed (Guid* ids = drag.Objects.AsSpan())
-                   fixed (Vector3d* vectors = along.Map(Conversions.Unset).AsSpan()) {
+                   fixed (Vector3d* vectors = directions.AsSpan()) {
                        rasm_rhino_gumball spec = new() {
                            frame = new() { plane = drag.Frame.Plane, scale_grip_distance = drag.Frame.ScaleGripDistance, scale_mode = drag.Frame.ScaleMode },
                            appearance = drag.Appearance.Lowered,
                            objects = ids, object_count = (nuint)drag.Objects.Count,
-                           directions = vectors, direction_count = (nuint)along.Count,
+                           directions = vectors, direction_count = (nuint)directions.Count,
                            move_step = move.IfNone(0d), turn_step = turn.IfNone(0d),
                            document = doc.RuntimeSerialNumber,
                            menu = (rasm_rhino_gumball_menu)drag.Menu,
@@ -390,17 +374,6 @@ public static class Gizmos {
             fixed (Guid* ids = objects.AsSpan())
                 return NativeMethods.rasm_rhino_gumball_frame_read(doc.RuntimeSerialNumber, ids, (nuint)objects.Count, plane.IsSome ? &stated : null, framed);
         }).Map(static framed => Raised(framed));
-
-    private static Part Reach(Property<Plane> frame, Primitive shape, Motion moved, uint series, Interval fade)
-        => new(shape) {
-            Role = WidgetRole.Axis,
-            Series = Some(series),
-            Style = new WidgetStyle { Fade = fade },
-            Frame = new PartFrame.Sized(Plane.WorldXY),
-            Motions = [new Motion.Translate(frame, Plane.WorldXY, Axes.XYZ)],
-            Input = new PartInput.Hold(new Drag(moved)),
-            Readout = Some(new Readout(new ReadoutRun.Displacement())),
-        };
 
     private static GumballFrame Raised(rasm_rhino_gumball_frame frame) => new() { Plane = frame.plane, ScaleGripDistance = frame.scale_grip_distance, ScaleMode = frame.scale_mode };
 }

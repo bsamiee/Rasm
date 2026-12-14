@@ -40,9 +40,7 @@ public struct FlowTrails: Sendable {
         let spawn = Pass(
             "flow_trails_seed", ["particles": .buffer(particles), "seed": .value(seed), "lifetime": .value(SIMD2(lifetime.lowerBound, lifetime.upperBound))], library: .bundle(EffectLibrary.bundle),
             grid: .threads(VisualizationStorage.grid(count)))
-        let clear = Pass(
-            "flow_trails_fade", ["output": .texture(first), "previous": .texture(second), "retention": .value(Float(0))], library: .bundle(EffectLibrary.bundle),
-            grid: .threads(VisualizationStorage.grid(first)))
+        let clear = Pass.render(descriptor: Self.attachment(first, load: .clear), label: "FlowTrails.Clear", [])
         return (Self(texture: first, writing: second, particles: particles, updating: updating, count: count, seed: seed, lifetime: lifetime, frame: 0), [spawn, clear])
     }
 
@@ -62,18 +60,27 @@ public struct FlowTrails: Sendable {
                 "random": .value(SIMD2(seed, tick)), "vectors": .texture(velocity)
             ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(count)))
         let retention = deltaTime == 0 ? 1 : persistence > 0 ? exp2(-deltaTime / persistence) : 0
-        let fade = Pass(
-            "flow_trails_fade", ["output": .texture(writing), "previous": .texture(texture), "retention": .value(retention)], library: .bundle(EffectLibrary.bundle),
-            grid: .threads(VisualizationStorage.grid(writing)))
         let extent = VisualizationStorage.extent(writing)
-        let paint = Pass(
-            vertex: "flow_trails_vertex", fragment: "flow_trails_fragment", into: writing, vertexCount: 4, primitive: .triangleStrip, instances: count, blend: .premultipliedAlpha, load: .load,
-            library: .bundle(EffectLibrary.bundle),
-            [
-                "previous": .buffer(particles), "current": .buffer(updating), "viewport": .value(SIMD4(extent.x, extent.y, radius, colorReferenceStep)),
+        let viewport = Pass.Argument.value(SIMD4(extent.x, extent.y, radius, colorReferenceStep))
+        let fade = Pass.RenderCommand.draw(
+            .functions(vertex: "flow_trails_screen", fragment: "flow_trails_fade", library: .bundle(EffectLibrary.bundle)), .primitives(.triangleStrip, vertexCount: 4),
+            fragmentArguments: ["history": .texture(texture), "retention": .value(retention)])
+        let trails = Pass.RenderCommand.draw(
+            .functions(vertex: "flow_trails_vertex", fragment: "flow_trails_fragment", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
+            .primitives(.triangleStrip, vertexCount: 4, instances: count),
+            vertexArguments: [
+                "previous": .buffer(particles), "current": .buffer(updating), "viewport": viewport,
                 "colors": .buffer(try VisualizationStorage.shared(ramp.stops, on: writing.device, label: "FlowTrailRamp")), "count": .value(ramp.count)
-            ])
+            ], fragmentArguments: ["viewport": viewport])
+        let paint = Pass.render(descriptor: Self.attachment(writing, load: .dontCare), label: "FlowTrails", [fade, trails])
         let next = Self(texture: writing, writing: texture, particles: updating, updating: particles, count: count, seed: seed, lifetime: lifetime, frame: tick)
-        return deltaTime == 0 ? (self, []) : (next, [step, fade, paint])
+        return deltaTime == 0 ? (self, []) : (next, [step, paint])
+    }
+    private static func attachment(_ target: any MTLTexture, load: MTLLoadAction) -> sending MTL4RenderPassDescriptor {
+        let descriptor = MTL4RenderPassDescriptor()
+        descriptor.colorAttachments[0].texture = target
+        descriptor.colorAttachments[0].loadAction = load
+        descriptor.colorAttachments[0].storeAction = .store
+        return descriptor
     }
 }

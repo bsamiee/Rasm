@@ -5,9 +5,10 @@ from functools import reduce
 from sys import getrecursionlimit
 from textwrap import dedent
 
-from mypy.nodes import ARG_POS, Block, CallExpr, ClassDef, Expression, NameExpr, OpExpr, SymbolTable, TupleExpr, TypeInfo
+from mypy.nodes import ARG_POS, Block, CallExpr, ClassDef, Expression, ExpressionStmt, MypyFile, NameExpr, OpExpr, SymbolTable, TupleExpr, TypeInfo
 import pytest
-from refurb_taraz.bpy_collections import check, ErrorCollectionTypeTest
+from refurb.settings import Settings
+from refurb_taraz.bpy_collections import ErrorCollectionTypeTest
 lazy from refurb.error import Error
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -67,5 +68,5 @@ def test_collection_references_past_the_recursion_limit_each_report(combined: Ca
     callee = NameExpr("isinstance")
     callee.fullname = "builtins.isinstance"
     errors: list[Error] = []
-    check(CallExpr(callee, [NameExpr("item"), tested], [ARG_POS, ARG_POS], []), errors)
+    ErrorCollectionTypeTest.check(MypyFile([ExpressionStmt(CallExpr(callee, [NameExpr("item"), tested], [ARG_POS, ARG_POS], []))], []), errors, Settings())
     assert len(errors) == depth + 1

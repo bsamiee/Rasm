@@ -14,10 +14,6 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Display;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public delegate void VertexMeasure(RhinoObject obj, int meshIndex, Mesh mesh, Span<double> values);
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
@@ -93,7 +89,7 @@ public abstract partial record AnalysisDefinition {
 
     // --- [STYLES]
 
-    public sealed record FalseColor(LocalizeStringPair Name, VertexMeasure Measure, Func<FalseColorScale> Scale) : AnalysisDefinition(Name);
+    public sealed record FalseColor(LocalizeStringPair Name, Action<RhinoObject, int, Mesh, Span<double>> Measure, Func<FalseColorScale> Scale) : AnalysisDefinition(Name);
 
     public sealed record Texture(LocalizeStringPair Name, Func<RhinoObject, Action<DisplayPipelineAttributes>> SetUp) : AnalysisDefinition(Name);
 
@@ -240,7 +236,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
     protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes)
         => Optional(_definition as AnalysisDefinition.FalseColor).Bind(Colored).Iter(painted => Painted(painted.Color, painted.Measure, obj, meshes));
 
-    private Option<(VertexMeasure Measure, Func<double, Color> Color)> Colored(AnalysisDefinition.FalseColor falseColor) {
+    private Option<(Action<RhinoObject, int, Mesh, Span<double>> Measure, Func<double, Color> Color)> Colored(AnalysisDefinition.FalseColor falseColor) {
         FalseColorScale scale = falseColor.Scale();
         return _table.Value.Filter(held => held.Scale == scale).Match(
                 Some: static held => Some(held.Color),
@@ -248,7 +244,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
             .Map(color => (falseColor.Measure, color));
     }
 
-    private static void Painted(Func<double, Color> color, VertexMeasure measure, RhinoObject obj, Mesh[] meshes)
+    private static void Painted(Func<double, Color> color, Action<RhinoObject, int, Mesh, Span<double>> measure, RhinoObject obj, Mesh[] meshes)
         => meshes.ForEach((held, index) => Optional(held).Iter(mesh => {
             double[] values = new double[mesh.Vertices.Count];
             measure(obj, index, mesh, values);

@@ -77,8 +77,3 @@ class ErrorMutableStruct(Rule):
             )
 
         return (cls.at(site, message) for definition in file.nodes(ClassDef) if definition.info.has_base(_STRUCT) and definition.info.fullname != _STRUCT for site, message in faults(definition))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorMutableStruct",)

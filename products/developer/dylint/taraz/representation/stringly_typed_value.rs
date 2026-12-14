@@ -32,7 +32,7 @@ pub(crate) struct Pass {
 lint! {
     Pass;
     STRINGLY_TYPED_VALUE:
-        "text fields, statics, parameters, and locals branched on by string literal, text-keyed maps and sets addressed by string literal keys, and interned names compared by their text",
+        "text fields, statics, parameters, and locals branched on by string literal, text-keyed maps and sets addressed by literal keys, and interned XML namespaces and prefixes compared by text",
 }
 
 impl Pass {

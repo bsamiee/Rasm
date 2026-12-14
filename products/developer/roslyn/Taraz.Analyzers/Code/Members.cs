@@ -60,7 +60,7 @@ public sealed class TrySiblingRule() : RuleSource(Descriptors.s_trySibling) {
             => Stable(receiver) && (Stripped(key).ConstantValue.HasValue || Stable(key))
             && flow.Guarded(read, (condition, holds) => holds && Stripped(condition.Operation) is IInvocationOperation { Instance: { } checkedMap } call
                 && Same(call.TargetMethod.ContainingType, read.Property.ContainingType) && call.TargetMethod.Name is "ContainsKey" or "TryGetValue"
-                && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0) is { Value: var checkedKey }
+                && Argument(call, 0) is { } checkedKey
                 && SameOperand(receiver, checkedMap) && SameOperand(key, checkedKey), token);
         bool SelectedKey(IPropertyReferenceOperation read, IOperation receiver, IOperation key)
             => Variable(Stripped(key)) is IParameterSymbol { Ordinal: 0, ContainingSymbol: var owner }
@@ -80,7 +80,7 @@ public sealed class TrySiblingRule() : RuleSource(Descriptors.s_trySibling) {
         };
         static bool Stable(IOperation value) => Variable(value) is { } variable
             && variable is not (ILocalSymbol { RefKind: not RefKind.None } or IParameterSymbol { RefKind: not RefKind.None })
-            && !Root(value).Descendants().Any(candidate => Same(Variable(candidate), variable) && Written(candidate));
+            && !References(value, variable).Any(Written);
         static bool AtLeast(IOperation length, IOperation threshold, IOperation supplied, BinaryOperatorKind test, bool holds, int width)
             => length is IPropertyReferenceOperation { Instance: { } measured, Property.Name: nameof(ReadOnlySpan<>.Length) }
             && threshold.ConstantValue is { HasValue: true, Value: int limit }
@@ -217,8 +217,8 @@ public sealed class EncodedHandoffRule() : RuleSource(Descriptors.s_encodedHando
                 }
                 where Png(encoded)
                 select encoded).FirstOrDefault();
-        return encoders.IsEmpty || decoders.IsEmpty ? [] : [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.ObjectCreation], (operation, analysis) =>
-            Target(operation) is IMethodSymbol decoder && Among(decoder, decoders) && Encoder(operation, analysis.CancellationToken) is { } encoder
+        return encoders.IsEmpty || decoders.IsEmpty ? [] : [new Rule.Members<IOperation>([.. decoders], (operation, analysis) =>
+            operation is not IMethodReferenceOperation && Target(operation) is IMethodSymbol decoder && Encoder(operation, analysis.CancellationToken) is { } encoder
                 ? [Diagnostic.Create(Descriptors.s_encodedHandoff, operation.Syntax.GetLocation(), Label(decoder), Label(encoder.TargetMethod))]
                 : [])];
     }
@@ -233,10 +233,10 @@ public sealed class CoalescedStreamRule() : RuleSource(Descriptors.s_coalescedSt
         ImmutableArray<IMethodSymbol> spans = Members(types.GetOrCreateTypeByMetadataName("System.MemoryExtensions"), nameof(MemoryExtensions.AsSpan));
         ImmutableArray<IMethodSymbol> hashes = [.. types.Present("System.IO.Hashing.XxHash64", "System.IO.Hashing.XxHash3", "System.IO.Hashing.XxHash128", "System.IO.Hashing.Crc32", "System.IO.Hashing.Crc64")
             .SelectMany(static type => Members(type, "HashToUInt32", "HashToUInt64", "HashToUInt128"))];
+        IMethodSymbol? copied = Members(types.GetOrCreateTypeByMetadataName("System.Buffers.BuffersExtensions"), nameof(Enumerable.ToArray)).FirstOrDefault();
         return buffers.IsEmpty || Members(pooled, "GetReadOnlySequence").IsEmpty ? [] : [
-            new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (buffer, _) =>
-                Among(buffer.TargetMethod, buffers)
-                && buffer.Instance is { } instance
+            new Rule.Members<IInvocationOperation>([.. buffers], (buffer, _) =>
+                buffer.Instance is { } instance
                 && StableStream(instance) is { } stream
                 && (buffer.Parent switch {
                     IImplicitIndexerReferenceOperation { Argument: IRangeOperation { LeftOperand: null, RightOperand: { } end } }
@@ -245,8 +245,8 @@ public sealed class CoalescedStreamRule() : RuleSource(Descriptors.s_coalescedSt
                         when LengthOf(end, stream, pooled, index) => "copy into the final array once",
                     _ => Ancestor<IInvocationOperation>(buffer, call => Among(call.TargetMethod, spans)) is { } span
                         && span.Arguments.Length is 3 && Receiver(span) is { } array && Stripped(array) == buffer
-                        && span.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1)?.Value.ConstantValue.Value is 0
-                        && span.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 2) is { Value: var length }
+                        && Argument(span, 1)?.ConstantValue.Value is 0
+                        && Argument(span, 2) is { } length
                         && LengthOf(length, stream, pooled, index)
                         && Ancestor<IArgumentOperation>(span, static _ => true) is { Parent: IInvocationOperation hash } input
                         && Among(hash.TargetMethod, hashes) && input.Parameter?.Ordinal is 0
@@ -255,7 +255,8 @@ public sealed class CoalescedStreamRule() : RuleSource(Descriptors.s_coalescedSt
                             ? "hash each segment"
                             : null,
                 }) is { } replacement
-                    ? [Diagnostic.Create(Descriptors.s_coalescedStream, buffer.Syntax.GetLocation(), replacement)]
+                    ? [Edit.Report(Descriptors.s_coalescedStream, buffer.Syntax.GetLocation(), buffer.Parent is IImplicitIndexerReferenceOperation or IArrayElementReferenceOperation && copied is not null
+                        ? Edit.Bound(buffer.Parent, $"{copied.ContainingType}.{copied.Name}({instance}.GetReadOnlySequence())") : [], replacement)]
                     : []),
         ];
     }

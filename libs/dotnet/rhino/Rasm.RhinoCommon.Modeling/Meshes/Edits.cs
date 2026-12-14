@@ -28,20 +28,22 @@ public abstract partial record FacePatch {
 
     public sealed record ThreeVertices(ComponentIndex A, ComponentIndex B, ComponentIndex C) : FacePatch;
 
-    public Step<Mesh> Patch
+    private (Seq<ComponentIndex> Corners, Seq<int> Edges) Sides
         => Switch(
             vertexEdge: static patch => (Corners: Seq(patch.Vertex), Edges: Seq(patch.Edge)),
             twoEdges: static patch => (Corners: Seq<ComponentIndex>(), Edges: Seq(patch.EdgeA, patch.EdgeB)),
-            threeVertices: static patch => (Corners: Seq(patch.A, patch.B, patch.C), Edges: Seq<int>())) switch {
-                var (vertices, edges) => Step.Derived<Mesh>(mesh =>
-                    from held in IO.lift(() =>
-                        Products.Each(vertices, static (vertex, at) => vertex.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
-                            ? Fin.Succ(vertex)
-                            : Fault.Of(RhinoReason.Mismatched, vertex.ComponentIndexType, at))
-                            .Bind(corners => mesh.Within(corners + edges.Map(static edge => new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge)))))
-                    from patched in Products.Accepted(() => mesh.PatchSingleFace(held))
-                    select mesh),
-            };
+            threeVertices: static patch => (Corners: Seq(patch.A, patch.B, patch.C), Edges: Seq<int>()));
+
+    public Step<Mesh> Patch
+        => Step.Derived<Mesh>(mesh =>
+            from held in IO.lift(() =>
+                from corners in Products.Each(Sides.Corners, static (vertex, at) => vertex.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
+                    ? Fin.Succ(vertex)
+                    : Fault.Of(RhinoReason.Mismatched, vertex.ComponentIndexType, at))
+                from found in mesh.Within(corners + Sides.Edges.Map(static edge => new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge)))
+                select found)
+            from patched in Products.Accepted(() => mesh.PatchSingleFace(held))
+            select mesh);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -67,13 +69,19 @@ public static class MeshEdits {
             mesh.UnweldEdge(toSeq(vertices.Bind(vertex => toSeq(mesh.TopologyVertices.ConnectedEdges(vertex))).Distinct()), modifyNormals));
 
     public static Step<Mesh> Align(double distance, bool average, Seq<int> vertices)
-        => Step.At<Mesh>(ComponentIndexType.MeshVertex, vertices, (mesh, held) => mesh.Vertices.Align(distance, average, toSeq(Range(0, mesh.Vertices.Count)).Map(toHashSet(held).Contains)) >= 0);
+        => Step.At<Mesh>(ComponentIndexType.MeshVertex, vertices, (mesh, held) => mesh.Vertices.Align(distance, average, Mask(mesh.Vertices.Count, held)) >= 0);
 
     public static Step<Mesh> Subdivide(Seq<int> faces)
         => Step.At<Mesh>(ComponentIndexType.MeshFace, faces, static (mesh, held) => mesh.Subdivide(held));
 
     public static Step<Mesh> DeleteFaces(Seq<int> faces, bool compactVertices)
-        => Step.At<Mesh>(ComponentIndexType.MeshFace, faces, (mesh, held) => mesh.Faces.DeleteFaces(held, compactVertices) == held.Count);
+        => Step.At<Mesh>(ComponentIndexType.MeshFace, toSeq(faces.Distinct()), (mesh, held) => mesh.Faces.DeleteFaces(held, compactVertices) == held.Count);
+
+    internal static bool[] Mask(int count, Seq<int> held) {
+        bool[] mask = new bool[count];
+        held.Iter(index => mask[index] = true);
+        return mask;
+    }
 
     [SupportedOSPlatform("macos")]
     public static unsafe Step<Mesh> CollapseVertex(int topologyVertex, Option<int> into)

@@ -1,6 +1,6 @@
 # [STRINGLY_TYPED_VALUE]
 
-Reports text fields, statics, parameters, and locals branched on by string literal, text-keyed maps and sets addressed by string literal keys, and interned XML namespaces and prefixes compared by their text.
+Reports text fields, statics, parameters, and locals branched on by string literal, text-keyed maps and sets addressed by literal keys, and interned XML namespaces and prefixes compared by text.
 
 ## [01]-[REASON]
 

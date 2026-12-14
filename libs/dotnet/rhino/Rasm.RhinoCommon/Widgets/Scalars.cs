@@ -82,19 +82,21 @@ public abstract partial record Scalar {
     // --- [OPERATORS]
 
     private static Scalar Folded(rasm_rhino_operation_kind operation, Scalar left, Scalar right)
-        => (operation, left, right) switch {
-            (rasm_rhino_operation_kind.add, Constant(var first), Constant(var second)) => first + second,
-            (rasm_rhino_operation_kind.subtract, Constant(var first), Constant(var second)) => first - second,
-            (rasm_rhino_operation_kind.multiply, Constant(var first), Constant(var second)) => first * second,
-            (rasm_rhino_operation_kind.divide, Constant(var first), Constant(var second)) => first / second,
-            (rasm_rhino_operation_kind.minimum, Constant(var first), Constant(var second)) => double.MinNumber(first, second),
-            (rasm_rhino_operation_kind.maximum, Constant(var first), Constant(var second)) => double.MaxNumber(first, second),
-            (rasm_rhino_operation_kind.add, Constant(0d), _) or (rasm_rhino_operation_kind.multiply, Constant(1d), _) => right,
-            (rasm_rhino_operation_kind.add or rasm_rhino_operation_kind.subtract, _, Constant(0d)) => left,
-            (rasm_rhino_operation_kind.multiply or rasm_rhino_operation_kind.divide or rasm_rhino_operation_kind.power, _, Constant(1d)) => left,
-            (rasm_rhino_operation_kind.multiply, Constant(0d), _) or (rasm_rhino_operation_kind.multiply, _, Constant(0d)) => s_zero,
+        => (operation, Stated(left), Stated(right)) switch {
+            (rasm_rhino_operation_kind.add, { } first, { } second) => first + second,
+            (rasm_rhino_operation_kind.subtract, { } first, { } second) => first - second,
+            (rasm_rhino_operation_kind.multiply, { } first, { } second) => first * second,
+            (rasm_rhino_operation_kind.divide, { } first, { } second) => first / second,
+            (rasm_rhino_operation_kind.minimum, { } first, { } second) => double.MinNumber(first, second),
+            (rasm_rhino_operation_kind.maximum, { } first, { } second) => double.MaxNumber(first, second),
+            (rasm_rhino_operation_kind.add, 0d, _) or (rasm_rhino_operation_kind.multiply, 1d, _) => right,
+            (rasm_rhino_operation_kind.add or rasm_rhino_operation_kind.subtract, _, 0d) => left,
+            (rasm_rhino_operation_kind.multiply or rasm_rhino_operation_kind.divide or rasm_rhino_operation_kind.power, _, 1d) => left,
+            (rasm_rhino_operation_kind.multiply, 0d, _) or (rasm_rhino_operation_kind.multiply, _, 0d) => s_zero,
             _ => new Applied(operation, left, right),
         };
+
+    private static double? Stated(Scalar scalar) => scalar is Constant(var value) ? value : null;
 
     public static Scalar operator +(Scalar left, Scalar right) => Folded(rasm_rhino_operation_kind.add, left, right);
 

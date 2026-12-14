@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import type { Context, CreateOnceRule, DiagnosticData, ESTree, FixFn, RuleMeta, SourceCode } from '@oxlint/plugins';
-import { Edits } from '#/ast/edits';
+import { Edits, type Pieces } from '#/ast/edits';
 import { Members, type Selector } from '#/ast/members';
 import { Pipes } from '#/ast/pipes';
 import { type Captures, Templates } from '#/ast/templates';
@@ -8,7 +8,7 @@ import { manifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Finding<M extends string> = { readonly node: ESTree.Node; readonly messageId: M; readonly data?: DiagnosticData; readonly captures?: Captures; readonly to?: string | FixFn | undefined };
+type Finding<M extends string> = { readonly node: ESTree.Node; readonly messageId: M; readonly data?: DiagnosticData; readonly captures?: Pieces; readonly to?: string | FixFn | undefined };
 type Handler<N, M extends string> = { check(node: N, context: Context): readonly (Finding<M> | readonly Finding<M>[])[] }['check'];
 type Message = string | { readonly fix: string } | { readonly suggest: string };
 type Definition<M extends string> = Pick<RuleMeta, 'defaultOptions' | 'schema'> &
@@ -16,7 +16,8 @@ type Definition<M extends string> = Pick<RuleMeta, 'defaultOptions' | 'schema'> 
         readonly description: string;
         readonly messages: Readonly<Record<M, Message>>;
         readonly templates?: readonly { readonly messageId: NoInfer<M>; readonly from: string; readonly to?: string; readonly when?: (captures: Captures, sourceCode: SourceCode) => boolean }[];
-        readonly members?: readonly (readonly [Selector, Handler<ESTree.Node, NoInfer<M>>])[];
+        readonly uses?: Selector;
+        readonly member?: Handler<ESTree.Node, NoInfer<M>>;
         readonly check?: { readonly [K in ESTree.Node['type']]?: Handler<ESTree.Node & { readonly type: K }, NoInfer<M>> } & Readonly<Record<string, Handler<ESTree.Node, NoInfer<M>> | undefined>>;
     };
 
@@ -32,13 +33,13 @@ const report = (context: Context, messages: Readonly<Record<string, Message>>, {
     const { sourceCode } = context;
     const message = messages[messageId];
     const edit = typeof to === 'string' ? Edits.to(sourceCode, node, to, captures) : to;
-    const values = { ...Object.fromEntries(Object.entries(captures).map(([label, held]) => [label.slice(1), sourceCode.getText(held)])), ...data };
+    const values = { ...Object.fromEntries(Object.entries(captures).map(([label, held]) => [label.slice(1), 'text' in held ? held.text : sourceCode.getText(held)])), ...data };
     const fix = edit !== undefined && typeof message === 'object' && 'fix' in message ? edit : undefined;
     const suggestion = edit !== undefined && typeof message === 'object' && 'suggest' in message ? edit : undefined;
     context.report({ node, messageId, data: values, ...(fix !== undefined && { fix }), ...(suggestion !== undefined && { suggest: [{ messageId, data: values, fix: suggestion }] }) });
 };
 
-const visitors = <M extends string>(context: Context, { check = {}, members = [], messages, templates = [] }: Definition<M>) => {
+const visitors = <M extends string>(context: Context, { check = {}, member, messages, templates = [], uses = {} }: Definition<M>) => {
     const run =
         <N extends ESTree.Node>(handler: Handler<N, M>) =>
         (node: N): void =>
@@ -57,7 +58,7 @@ const visitors = <M extends string>(context: Context, { check = {}, members = []
         );
     const visits = [
         ...Object.entries<Handler<ESTree.Node, M> | undefined>(check).flatMap(([key, handler]) => (handler === undefined ? [] : [[key, run(handler)] as const])),
-        ...members.map(([selector, handler]) => ['Program', () => Members.uses(context.sourceCode, selector).forEach(run(handler))] as const),
+        ...(member === undefined ? [] : [['Program', () => Members.uses(context.sourceCode, uses).forEach(run(member))] as const]),
         ...rows.keys().map((root) => {
             const [module = '', name] = root.split('.');
             return name === undefined ? ([root, rewrite(root)] as const) : (['Program', () => Pipes.calls(context.sourceCode, { [module]: [name] }).forEach(rewrite(root))] as const);

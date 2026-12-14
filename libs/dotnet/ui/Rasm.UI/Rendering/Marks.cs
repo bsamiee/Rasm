@@ -125,7 +125,7 @@ internal static class Marks {
                 [.. placed.Map(sprite => (SKColor)(from at in sprite.Value
                                                    where at is >= 0f and <= 1f
                                                    from stops in ramp
-                                                   from mapped in stops[(int)MathF.Round(at * (Steps - 1))]
+                                                   from mapped in stops[(int)MathF.Round(at * (Steps - 1), MidpointRounding.ToEven)]
                                                    select mapped).IfNone(color).WithAlpha(color.Alpha * sprite.Opacity))],
                 SKBlendMode.Modulate, new SKSamplingOptions(SKFilterMode.Linear), paint: null);
             return recorder.EndRecording();

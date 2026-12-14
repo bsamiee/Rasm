@@ -1,4 +1,4 @@
-import type { ESTree, SourceCode } from '@oxlint/plugins';
+import type { ESTree, Fixer, SourceCode } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
@@ -86,50 +86,57 @@ const promises = Rule.family(import.meta.url, {
         type: 'problem',
         description: 'Require supported Promise APIs to observe the signal from the owning Effect',
         messages: {
-            dropped: 'Pass the Effect callback’s `AbortSignal` to this `{{name}}` call so interruption cancels its work.',
+            dropped: { suggest: 'Pass the Effect callback’s `AbortSignal` to this `{{name}}` call so interruption cancels its work.' },
             defaulted: 'Declare an ordinary first parameter without a default so Effect supplies a signal to `{{name}}`.',
-            timeout: 'A timeout or winning peer can stop waiting for `{{name}}` while its work continues. Pass the Effect callback’s `AbortSignal` to cancel the operation.',
+            timeout: { suggest: 'A timeout or winning peer can stop waiting for `{{name}}` while its work continues. Pass the Effect callback’s `AbortSignal` to cancel the operation.' },
         },
-        members: [
-            [
-                { Effect: ['promise', 'tryPromise'] },
-                (member, { sourceCode }) => {
-                    const bridge = Nodes.call(member);
-                    const slot = bridge?.arguments[0];
-                    const evaluate = Scopes.origin(sourceCode, slot);
-                    const callback = Nodes.isCallable(evaluate) || evaluate?.type === 'Identifier' ? evaluate : Scopes.origin(sourceCode, Scopes.property(sourceCode, slot, 'try'));
-                    const body = callback?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, callback))?.node : callback;
-                    const cancellable = bridge !== undefined && Pipes.canCancel(sourceCode, bridge);
-                    const parameter = Nodes.isCallable(body) ? body.params.find((held) => held.type !== 'Identifier' || held.name !== 'this') : undefined;
-                    const given = parameter?.type === 'RestElement' ? parameter.argument : parameter;
-                    const binding = given?.type === 'AssignmentPattern' ? given.left : given;
-                    const reads = Scopes.declared(sourceCode, binding)?.references.filter((held) => held.isRead()) ?? [];
-                    return bridge === undefined || !Nodes.isCallable(body) || body.body === null
-                        ? []
-                        : Nodes.all(sourceCode, body.body, { matches: Nodes.is('CallExpression'), enters: (node) => !Nodes.isCallable(node) && !Nodes.isClass(node) })
-                              .filter(Nodes.is('CallExpression'))
-                              .flatMap((node) => {
-                                  const callee = Scopes.origin(sourceCode, node.callee);
-                                  const isFetch = callee !== undefined && Scopes.isGlobal(sourceCode, callee, 'fetch');
-                                  const operation = isFetch ? undefined : Scopes.builtin(sourceCode, callee);
-                                  const parameterIndex = operation === undefined ? undefined : OPTIONS.get(operation.source)?.get(operation.name);
-                                  const index = isFetch ? 1 : parameterIndex;
-                                  const name = isFetch ? 'fetch' : operation?.name;
-                                  const options = index === undefined ? undefined : signalField(sourceCode, node.arguments[index]);
-                                  const signal = options === null && isFetch ? requestSignal(sourceCode, node.arguments[0]) : options;
-                                  const supplied = effectiveSignal(sourceCode, signal);
-                                  const forwarded = supplied !== undefined && reads.some(({ identifier }) => Nodes.contains(supplied, identifier));
-                                  const factory = supplied?.type === 'CallExpression' && supplied.callee.type === 'MemberExpression' ? supplied.callee : undefined;
-                                  const standalone = factory !== undefined && Nodes.key(factory) === 'timeout' && Scopes.isGlobal(sourceCode, factory.object, 'AbortSignal');
-                                  const missing = signal === null || Scopes.value(sourceCode, supplied)?.value === null;
-                                  const uncancelled = missing || (signal !== undefined && (!forwarded || standalone));
-                                  const timeout = cancellable ? 'timeout' : 'dropped';
-                                  const messageId = (parameter?.type === 'AssignmentPattern' || parameter?.type === 'RestElement') && forwarded ? 'defaulted' : timeout;
-                                  return name !== undefined && (missing || (cancellable && uncancelled) || messageId === 'defaulted') && !node.arguments.some(Nodes.is('SpreadElement')) ? [{ node, messageId, data: { name } }] : [];
-                              });
-                },
-            ],
-        ],
+        uses: { Effect: ['promise', 'tryPromise'] },
+        member: (member, { sourceCode }) => {
+            const bridge = Nodes.call(member);
+            const slot = bridge?.arguments[0];
+            const evaluate = Scopes.origin(sourceCode, slot);
+            const callback = Nodes.isCallable(evaluate) || evaluate?.type === 'Identifier' ? evaluate : Scopes.origin(sourceCode, Scopes.property(sourceCode, slot, 'try'));
+            const body = callback?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, callback))?.node : callback;
+            const cancellable = bridge !== undefined && Pipes.canCancel(sourceCode, bridge);
+            const parameter = Nodes.isCallable(body) ? body.params.find((held) => held.type !== 'Identifier' || held.name !== 'this') : undefined;
+            const given = parameter?.type === 'RestElement' ? parameter.argument : parameter;
+            const binding = given?.type === 'AssignmentPattern' ? given.left : given;
+            const reads = Scopes.declared(sourceCode, binding)?.references.filter((held) => held.isRead()) ?? [];
+            return bridge === undefined || !Nodes.isCallable(body) || body.body === null
+                ? []
+                : Nodes.all(sourceCode, body.body, { matches: Nodes.is('CallExpression'), enters: (node) => !Nodes.isCallable(node) && !Nodes.isClass(node) })
+                      .filter(Nodes.is('CallExpression'))
+                      .flatMap((node) => {
+                          const callee = Scopes.origin(sourceCode, node.callee);
+                          const isFetch = callee !== undefined && Scopes.isGlobal(sourceCode, callee, 'fetch');
+                          const operation = isFetch ? undefined : Scopes.builtin(sourceCode, callee);
+                          const parameterIndex = operation === undefined ? undefined : OPTIONS.get(operation.source)?.get(operation.name);
+                          const index = isFetch ? 1 : parameterIndex;
+                          const name = isFetch ? 'fetch' : operation?.name;
+                          const options = index === undefined ? undefined : signalField(sourceCode, node.arguments[index]);
+                          const signal = options === null && isFetch ? requestSignal(sourceCode, node.arguments[0]) : options;
+                          const supplied = effectiveSignal(sourceCode, signal);
+                          const forwarded = supplied !== undefined && reads.some(({ identifier }) => Nodes.contains(supplied, identifier));
+                          const factory = supplied?.type === 'CallExpression' && supplied.callee.type === 'MemberExpression' ? supplied.callee : undefined;
+                          const standalone = factory !== undefined && Nodes.key(factory) === 'timeout' && Scopes.isGlobal(sourceCode, factory.object, 'AbortSignal');
+                          const missing = signal === null || Scopes.value(sourceCode, supplied)?.value === null;
+                          const uncancelled = missing || (signal !== undefined && (!forwarded || standalone));
+                          const label = given?.type === 'Identifier' ? given.name : 'signal';
+                          const held = index === undefined ? undefined : node.arguments[index];
+                          const last = node.arguments.at(-1);
+                          const field = label === 'signal' ? label : `signal: ${label}`;
+                          const final = held?.type === 'ObjectExpression' && !held.properties.some((property) => Nodes.key(property) === 'signal') ? held.properties.at(-1) : undefined;
+                          const canDeclare = parameter === undefined ? Nodes.contains(bridge, body) && !Scopes.binds(sourceCode.getScope(node), 'signal') : given === parameter;
+                          const canPass = signal === null && missing && canDeclare && (final !== undefined || (held === undefined && last !== undefined && node.arguments.length === index));
+                          const forward = (fixer: Fixer) => {
+                              const close = parameter === undefined ? sourceCode.getFirstToken(body, { filter: ({ value }) => value === ')' }) : null;
+                              return [...(close === null ? [] : [fixer.insertTextBefore(close, label)]), ...(final === undefined ? [] : [fixer.insertTextAfter(final, `, ${field}`)]), ...(final === undefined && last !== undefined ? [fixer.insertTextAfter(last, `, { ${field} }`)] : [])];
+                          };
+                          const timeout = cancellable ? 'timeout' : 'dropped';
+                          const messageId = (parameter?.type === 'AssignmentPattern' || parameter?.type === 'RestElement') && forwarded ? 'defaulted' : timeout;
+                          return name !== undefined && (missing || (cancellable && uncancelled) || messageId === 'defaulted') && !node.arguments.some(Nodes.is('SpreadElement')) ? [{ node, messageId, data: { name }, to: canPass ? forward : undefined }] : [];
+                      });
+        },
     },
 });
 

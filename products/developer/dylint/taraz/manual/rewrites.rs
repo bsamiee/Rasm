@@ -1,16 +1,19 @@
 use core::iter;
+use core::ops::ControlFlow;
 
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::ty::{get_iterator_item_ty, implements_trait};
 use clippy_utils::usage::local_used_after_expr;
-use clippy_utils::{fn_def_id, peel_blocks, sym};
+use clippy_utils::visitors::for_each_expr_without_closures;
+use clippy_utils::{fn_def_id, sym};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::FxHashSet;
+use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, HirId, PatKind};
 use rustc_hir_typeck::expr_use_visitor::{Delegate, ExprUseVisitor, PlaceBase, PlaceWithHirId};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::mir::FakeReadCause;
-use rustc_middle::ty::{self, TyCtxt};
+use rustc_middle::ty;
 
 use crate::template::{Rewrite, Templates};
 use crate::{collects_vec, signature, uses_global_allocator};
@@ -65,10 +68,14 @@ rewrites! {
         ] => ::std::collections::VecDeque::retain_back(&mut deque, kept);
     }
     MANUAL_SERIALIZATION: "compact and pretty JSON serialized to a `String` only to take its bytes" {
-        "JSON serialization builds a string only to take its bytes" (value) [alloc::string::String::into_bytes(serde_json::to_string(value)?)] => serde_json::to_vec(value)?;
-        "JSON serialization builds a string only to take its bytes" (value) [core::result::Result::map(serde_json::to_string(value), alloc::string::String::into_bytes)] => serde_json::to_vec(value);
-        "JSON serialization builds a string only to take its bytes" (value) [alloc::string::String::into_bytes(serde_json::to_string_pretty(value)?)] => serde_json::to_vec_pretty(value)?;
-        "JSON serialization builds a string only to take its bytes" (value) [core::result::Result::map(serde_json::to_string_pretty(value), alloc::string::String::into_bytes)] => serde_json::to_vec_pretty(value);
+        "JSON serialization builds a string only to take its bytes" (value)
+            [alloc::string::String::into_bytes(serde_json::to_string(value)?)] => serde_json::to_vec(value)?;
+        "JSON serialization builds a string only to take its bytes" (value)
+            [core::result::Result::map(serde_json::to_string(value), alloc::string::String::into_bytes)] => serde_json::to_vec(value);
+        "JSON serialization builds a string only to take its bytes" (value)
+            [alloc::string::String::into_bytes(serde_json::to_string_pretty(value)?)] => serde_json::to_vec_pretty(value)?;
+        "JSON serialization builds a string only to take its bytes" (value)
+            [core::result::Result::map(serde_json::to_string_pretty(value), alloc::string::String::into_bytes)] => serde_json::to_vec_pretty(value);
     }
     MANUAL_SET_OPERATOR: "`intersection`, `union`, `difference`, and `symmetric_difference` chains collected into the set their operator returns" {
         "`intersection` collects a set by hand" (set: alloc::collections::BTreeSet | std::collections::HashSet, other: alloc::collections::BTreeSet | std::collections::HashSet)
@@ -108,7 +115,7 @@ impl<'tcx> Delegate<'tcx> for Borrows {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn receiver<'tcx>(call: &'tcx Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {
+const fn receiver<'tcx>(call: &'tcx Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {
     match call.kind {
         ExprKind::MethodCall(_, receiver, ..) | ExprKind::Call(_, [receiver, ..]) => Some(receiver),
         _ => None,
@@ -137,10 +144,17 @@ fn last_read<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tc
     }
 }
 
-fn typed<'tcx>(cx: &LateContext<'tcx>, _: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
-    !matches!(holes, [_, Expr { kind: ExprKind::Closure(closure), .. }] if let body = cx.tcx.hir_body(closure.body)
-        && let last = peel_blocks(body.value)
-        && cx.tcx.typeck_body(body.id()).type_dependent_def_id(last.hir_id).is_some_and(|called| matches!(signature(cx.tcx, called).output().kind(), ty::Param(_))))
+fn typed<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
+    let typeck = cx.typeck_results();
+    let inferred = |called: DefId| matches!(signature(cx.tcx, called).output().kind(), ty::Param(_));
+    match holes {
+        [_, Expr { kind: ExprKind::Closure(closure), .. }] => for_each_expr_without_closures(cx.tcx.hir_body(closure.body).value, |part| {
+            if typeck.expr_ty(part) == typeck.expr_ty(expr) && fn_def_id(cx, part).is_some_and(inferred) { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+        })
+        .is_none(),
+        [_, map] => !matches!(typeck.expr_ty(map).kind(), &ty::FnDef(called, _) if inferred(called)),
+        _ => true,
+    }
 }
 
 fn same_set<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
@@ -155,9 +169,7 @@ fn same_set<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx
 
 fn indexed<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
     !matches!(holes, [_, Expr { kind: ExprKind::Closure(closure), .. }] if matches!(cx.tcx.hir_body(closure.body).params, [parameter] if matches!(parameter.pat.kind, PatKind::Wild)))
-        && receiver(expr)
-            .and_then(|mapped| get_iterator_item_ty(cx, cx.typeck_results().expr_ty(mapped)))
-            .is_some_and(|item| collects_vec(cx, item, cx.typeck_results().expr_ty(expr)))
+        && receiver(expr).and_then(|mapped| get_iterator_item_ty(cx, cx.typeck_results().expr_ty(mapped))).is_some_and(|item| collects_vec(cx, item, cx.typeck_results().expr_ty(expr)))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

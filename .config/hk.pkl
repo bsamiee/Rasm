@@ -545,7 +545,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
             rg --files-with-matches --null '^# /// script$' -- {{files}} || [ "$?" -eq 1 ]
             printf '%s\0' {{files}} | rg --null-data --only-matching --replace '$1' '^(.+\.py)\.lock$' || [ "$?" -eq 1 ]
           } | sort -zu)
-          (( ${#scripts[@]} == 0 )) && exit 0
+          [ -n "${scripts[*]}" ] || exit 0
           printf '%s\0' "${scripts[@]}" | xargs -0 -r -P 4 -n 1 uv lock --quiet --check --script
           exec ty check --error-on-warning "${scripts[@]}"
           """#
@@ -576,6 +576,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       #"{ rg --files-with-matches --null '^#!.*\bdotnet\b|^#:' -- {{files}} || [ "$?" -eq 1 ]; } | xargs -0 -r -P 4 -n 1"#
     ["dotnet-file-apps"] = new Step {
       glob = "plugins/**/scripts/**/*.cs"
+      env { ["DOTNET_EnableDiagnostics"] = "0" }
       shell = "bash -o errexit -o pipefail -c"
       check = new CommandSpec {
         command = "\(fileApps) dotnet build --tl:off"
@@ -585,6 +586,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     ["dotnet-file-app-style"] = new Dependent {
       glob = "plugins/**/scripts/**/*.cs"
       recheck_on = List(".editorconfig", ".config/dotnet/.globalconfig")
+      env { ["DOTNET_EnableDiagnostics"] = "0" }
       depends = "dotnet-file-apps"
       shell = "bash -o errexit -o pipefail -c"
       check = new CommandSpec {
@@ -601,6 +603,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       glob = "**/*.cs"
       cache = true
       recheck_on = List(".editorconfig")
+      env { ["DOTNET_EnableDiagnostics"] = "0" }
       check = new CommandSpec {
         command = new Command {
           argv = whitespace + List("--verify-no-changes", "--include", "{{files}}")

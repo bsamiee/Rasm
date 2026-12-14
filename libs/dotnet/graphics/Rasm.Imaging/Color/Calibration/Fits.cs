@@ -23,7 +23,7 @@ public sealed record ChartFit {
            from enough in Fault.Unless(source.Patches.Count >= 3, ImagingReason.Degenerate, source.Patches.Count)
            let factored = Rows(source).QR(QRMethod.Thin)
            let singular = factored.R.Svd(computeVectors: false).S
-           let rank = singular.Count(value => value > source.Patches.Count * Precision.EpsilonOf(singular.Maximum()))
+           let rank = singular.Count(value => value > source.Patches.Count * singular.Maximum().EpsilonOf())
            from determined in Fault.Unless(rank is 3, ImagingReason.Degenerate, rank)
            let solved = factored.Solve(Rows(target))
            let decomposed = solved.Svd(computeVectors: false)

@@ -3,50 +3,12 @@ import { arch, platform } from 'node:process';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Formatter, Function, Number, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Formatter, Number, Option, Record, Result, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TIME_UNIT_NS = { ns: 1, us: 1e3, ms: 1e6, s: 1e9 } as const;
-const RUN_FIELDS = new Set(['family_index', 'per_family_instance_index', 'repetitions', 'repetition_index', 'threads', 'iterations', 'memory_pass']);
-const METRICS: Record.ReadonlyRecord<string, Partial<Omit<Suite['benchmarks'][number]['metrics'][string], 'samples' | 'rounds'>>> = {
-    ns: { unit: 'ns' },
-    bytes: { budget: 'ceiling', unit: 'bytes' },
-    invocations: { budget: 'ceiling' },
-    residency_allocations: { budget: 'ceiling' },
-    fragments_passed: { sampling: 'context' },
-    ...Struct.Record(['simd_width', 'max_threads_per_threadgroup', 'occupancy_ratio'] as const, { polarity: 'higher', sampling: 'context' } as const),
-    ...Struct.Record(['gpu_execute_ms', 'kernel_submit_ms'] as const, { unit: 'ms' }),
-    ...Struct.Record(['total_allocated_bytes', 'net_heap_growth'] as const, { sampling: 'context', unit: 'bytes' } as const),
-    cycles: {},
-    ...Struct.Record(['branch_misses', 'cache_misses', 'lock_contention', 'objc_retain', 'objc_release', 'objc_autorelease', 'objc_msg_send'] as const, { budget: 'ceiling' } as const),
-    alloc_count: { budget: 'zero-tolerance' },
-    live_bytes: { budget: 'zero-tolerance', unit: 'bytes' },
-    instructions: { budget: 'instructions' },
-    energy_nj: { unit: 'nJ' },
-    items_per_second: { unit: 'items/s', sampling: 'context' },
-    bytes_per_second: { unit: 'bytes/s', sampling: 'context' },
-    mpix_per_sec: { unit: 'MPix/s' },
-    ...Struct.Record(['ipc', 'p_ipc', 'pcore_ratio', 'p_core_ratio'] as const, { polarity: 'higher', sampling: 'context' } as const),
-    denoised_mse: { sampling: 'context' },
-};
-const CANONICAL: Record.ReadonlyRecord<string, string> = {
-    'branch-misses': 'branch_misses',
-    'cache-misses': 'cache_misses',
-    cpu_time: 'cpu_ns',
-    real_time: 'wall_ns',
-    allocs_per_iter: 'alloc_count',
-    max_bytes_used: 'peak_bytes',
-    instructions_per_iter: 'instructions',
-    energy_nj_per_iter: 'energy_nj',
-};
-const MEMORY_METRICS: Record.ReadonlyRecord<string, string> = { total_allocated_bytes: 'alloc_bytes', net_heap_growth: 'live_bytes' };
-const SCALES: Record.ReadonlyRecord<string, (value: number, row: { readonly unit: keyof typeof TIME_UNIT_NS; readonly memoryIterations: number }) => number> = {
-    cpu_time: (value, { unit }) => value * TIME_UNIT_NS[unit],
-    real_time: (value, { unit }) => value * TIME_UNIT_NS[unit],
-    total_allocated_bytes: (value, { memoryIterations }) => value / memoryIterations,
-    net_heap_growth: (value, { memoryIterations }) => value / memoryIterations,
-};
+const RUN_FIELDS = new Set(['family_index', 'per_family_instance_index', 'repetitions', 'repetition_index', 'threads', 'iterations', 'memory_iterations']);
 const CONDITIONS: Record.ReadonlyRecord<'thermal_state' | 'power_source' | 'low_power_mode', (value: string) => boolean> = {
     thermal_state: (value) => value !== 'nominal',
     power_source: (value) => value === 'battery',
@@ -57,136 +19,162 @@ const CONDITIONS: Record.ReadonlyRecord<'thermal_state' | 'power_source' | 'low_
 
 const metadata = ['compiler', 'perf_event_paranoid', 'user_interactive_qos'] as const;
 const positive = Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)));
-const quantity = (metric: string) => METRICS[metric] ?? METRICS[metric.slice(metric.lastIndexOf('_') + 1)];
 const finite = Schema.is(Schema.Finite);
+
+const Classification = Schema.Struct({
+    unit: Schema.optionalKey(Schema.NonEmptyString),
+    budget: Schema.optionalKey(Schema.Literals(['latency', 'zero-tolerance', 'ceiling', 'instructions'])),
+    polarity: Schema.optionalKey(Schema.Literals(['lower', 'higher'])),
+    sampling: Schema.optionalKey(Schema.Literals(['exact', 'sampled', 'context'])),
+});
+
+const BenchmarkRow = Schema.Struct({
+    name: Schema.NonEmptyString,
+    run_name: Schema.optionalKey(Schema.NonEmptyString),
+    run_type: Schema.optionalKey(Schema.Literals(['iteration', 'aggregate'])),
+    label: Schema.optionalKey(Schema.String),
+    time_unit: Schema.optionalKey(Schema.Literals(Struct.keys(TIME_UNIT_NS))),
+    memory_iterations: positive,
+    repetitions: positive,
+    repetition_index: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+    invalid: Schema.optionalKey(Schema.Finite),
+    p_core_ratio: Schema.optionalKey(Schema.Finite),
+    error_occurred: Schema.optionalKey(Schema.Boolean),
+    error_message: Schema.optionalKey(Schema.String),
+    skipped: Schema.optionalKey(Schema.Boolean),
+    skip_message: Schema.optionalKey(Schema.String),
+});
 
 const GoogleBenchmarkJson = Schema.fromJsonString(
     Schema.Struct({
         context: Schema.optionalKey(
-            Schema.Struct({
-                ...Struct.Record(metadata, Schema.optionalKey(Schema.String)),
-                date: Schema.optionalKey(Schema.String),
-                num_cpus: positive,
-                library_version: Schema.optionalKey(Schema.NonEmptyString),
-                library_build_type: Schema.optionalKey(Schema.NonEmptyString),
-                dry_run: Schema.optionalKey(Schema.String),
-                gpu: Schema.optionalKey(Schema.NonEmptyString),
-                ...Struct.Record(Struct.keys(CONDITIONS), Schema.optionalKey(Schema.String)),
-            }),
-        ),
-        benchmarks: Schema.Array(
             Schema.StructWithRest(
                 Schema.Struct({
-                    name: Schema.NonEmptyString,
-                    run_name: Schema.optionalKey(Schema.NonEmptyString),
-                    run_type: Schema.optionalKey(Schema.Literals(['iteration', 'aggregate'])),
-                    time_unit: Schema.optionalKey(Schema.Literals(Struct.keys(TIME_UNIT_NS))),
-                    memory_iterations: positive,
-                    measured_iterations: positive,
-                    repetitions: positive,
-                    repetition_index: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-                    p_core_ratio: Schema.optionalKey(Schema.Finite),
-                    error_occurred: Schema.optionalKey(Schema.Boolean),
-                    error_message: Schema.optionalKey(Schema.String),
-                    skipped: Schema.optionalKey(Schema.Boolean),
-                    skip_message: Schema.optionalKey(Schema.String),
-                    threads: positive,
+                    ...Struct.Record([...metadata, ...Struct.keys(CONDITIONS), 'date'] as const, Schema.optionalKey(Schema.String)),
+                    ...Struct.Record(['library_version', 'library_build_type', 'gpu'] as const, Schema.optionalKey(Schema.NonEmptyString)),
+                    num_cpus: positive,
+                    counting_environment: Schema.Record(Schema.String, Schema.String).pipe(Schema.fromJsonString, Schema.optionalKey),
                 }),
-                [Schema.Record(Schema.String, Schema.Unknown)],
+                [Schema.Record(Schema.TemplateLiteral(['metrics/', Schema.String]), Schema.fromJsonString(Schema.Record(Schema.String, Classification)))],
             ),
         ),
+        benchmarks: Schema.Array(Schema.StructWithRest(BenchmarkRow, [Schema.Record(Schema.String, Schema.Unknown)])),
     }),
 );
 
+// --- [TABLES] --------------------------------------------------------------------------
+
+// Counters a suite leaves undeclared, by whole name or by the unit ending it
+const COUNTERS: Record.ReadonlyRecord<string, typeof Classification.Type> = {
+    ns: { unit: 'ns' },
+    ms: { unit: 'ms' },
+    cycles: {},
+    instructions: { budget: 'instructions' },
+    bytes: { budget: 'ceiling', unit: 'bytes' },
+    invocations: { budget: 'ceiling' },
+    residency_allocations: { budget: 'ceiling' },
+    items_per_second: { unit: 'items/s', sampling: 'context' },
+    bytes_per_second: { unit: 'bytes/s', sampling: 'context' },
+    mpix_per_sec: { unit: 'MPix/s' },
+    ...Struct.Record(['fragments_passed', 'denoised_mse'] as const, { sampling: 'context' } as const),
+    ...Struct.Record(['simd_width', 'max_threads_per_threadgroup', 'occupancy_ratio'] as const, { polarity: 'higher', sampling: 'context' } as const),
+};
+
+// Fields Google Benchmark writes itself, its allocator totals covering one operation only after division by the iterations it counted
+const nativeFields = ({ name, time_unit: unit = 'ns', memory_iterations: counted }: typeof BenchmarkRow.Type): Record.ReadonlyRecord<string, typeof Classification.Type & { readonly metric: string; readonly scale?: number }> => ({
+    cpu_time: { metric: 'cpu_ns', scale: TIME_UNIT_NS[unit], unit: 'ns' },
+    real_time: { metric: name.split('/').includes('manual_time') ? 'gpu_ns' : 'wall_ns', scale: TIME_UNIT_NS[unit], unit: 'ns' },
+    'branch-misses': { metric: 'branch_misses', budget: 'ceiling' },
+    'cache-misses': { metric: 'cache_misses', budget: 'ceiling' },
+    allocs_per_iter: { metric: 'alloc_count', budget: 'zero-tolerance' },
+    max_bytes_used: { metric: 'peak_bytes', budget: 'ceiling', unit: 'bytes' },
+    ...(counted === undefined
+        ? {
+              total_allocated_bytes: { metric: 'total_allocated_bytes', sampling: 'context', unit: 'bytes' },
+              net_heap_growth: { metric: 'net_heap_growth', sampling: 'context', unit: 'bytes' },
+          }
+        : {
+              total_allocated_bytes: { metric: 'alloc_bytes', scale: 1 / counted, budget: 'ceiling', unit: 'bytes' },
+              net_heap_growth: { metric: 'live_bytes', scale: 1 / counted, budget: 'zero-tolerance', unit: 'bytes' },
+          }),
+});
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string, workload = '', expected?: number): Effect.Effect<Suite, NxError> =>
+// Returns the environment a second run of the executable takes to count beside the suite its timing run reported
+const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string, { workload = '', repetitions: expected, diagnostic = false }: { readonly workload?: string; readonly repetitions?: number; readonly diagnostic?: boolean } = {}) =>
     NxWorkspace.decode(
         GoogleBenchmarkJson,
         subject,
     )(text).pipe(
-        Effect.flatMap((decoded) => {
-            const { context } = decoded;
-            const refusals =
-                context?.dry_run === 'true'
+        Effect.tap(({ context }) =>
+            Array.match(
+                diagnostic
                     ? []
-                    : Record.toEntries(CONDITIONS).flatMap(([key, refuses]) => {
-                          const value = context?.[key];
-                          return value !== undefined && refuses(value) ? [`${key}=${value}`] : [];
-                      });
-            return Array.match(refusals, {
-                onEmpty: () => Effect.succeed(decoded),
-                onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'a measured run needs nominal thermal state, external power, and Low Power Mode off', findings }, subject)),
-            });
-        }),
-        Effect.map(({ benchmarks, context }) => {
-            const placements = benchmarks.flatMap((row) => (row.run_type === 'aggregate' ? [] : Array.fromNullishOr(row.p_core_ratio)));
-            const runtimeFlags = metadata.flatMap((key) => Array.fromNullishOr(context?.[key]).map((value) => `${key}=${value}`));
-            const grouped = Array.groupBy(
-                benchmarks.filter((entry) => entry.error_occurred === true || entry.skipped === true || entry.run_type !== 'aggregate'),
-                (entry) => entry.run_name ?? entry.name,
-            );
-            const entries = Record.collect(grouped, (name, rows) => ({
-                name,
-                digest: hash('sha256', Formatter.formatJson([suiteName, name, workload])),
-                ...Option.match(
-                    Array.findFirst(rows, (entry) => entry.error_occurred === true || entry.skipped === true),
-                    {
-                        onSome: (fault) => ({ metrics: {}, ...(fault.error_occurred === true && { error: fault.error_message ?? 'benchmark reported error' }), ...(fault.skipped === true && { skipped: true, skipReason: fault.skip_message ?? 'benchmark reported skip' }) }),
-                        onNone: () => {
-                            const perOperation = rows.every((row) => (row.memory_iterations ?? row.measured_iterations) !== undefined);
-                            const repetitions = expected ?? rows[0].repetitions;
-                            const indices = rows.flatMap(({ repetition_index: index }) => Array.fromNullishOr(index));
-                            const valid = (repetitions === undefined || rows.length === repetitions) && (indices.length === 0 || (new Set(indices).size === rows.length && indices.every((index) => index < rows.length)));
-                            const reported = Array.groupBy(
-                                rows.flatMap(({ time_unit: unit = 'ns', measured_iterations: measured, memory_iterations: memoryIterations = measured ?? 1, ...row }) =>
-                                    Record.toEntries(
-                                        Record.filterMap(row, (value, key) => {
-                                            const scale = Record.has(MEMORY_METRICS, key) && !perOperation ? Function.identity : (SCALES[key] ?? Function.identity);
-                                            return finite(value) && !RUN_FIELDS.has(key) && !key.startsWith('alloc_count@') && !key.startsWith('alloc_bytes@') ? Result.succeed(scale(value, { unit, memoryIterations })) : Result.failVoid;
-                                        }),
-                                    ),
-                                ),
-                                ([metric]) => metric,
-                            );
-                            const picked = Record.toEntries(reported).map(([raw, series]) => {
-                                const canonical = raw === 'real_time' && name.split('/').includes('manual_time') ? 'gpu_ns' : (CANONICAL[raw] ?? raw);
-                                const metric = perOperation ? (MEMORY_METRICS[canonical] ?? canonical) : canonical;
-                                return [
-                                    metric,
-                                    {
-                                        polarity: Suite.inferPolarity(metric),
-                                        budget: 'latency' as const,
-                                        sampling: 'sampled' as const,
-                                        ...quantity(metric),
-                                        samples: Array.map(series, ([, value]) => value),
-                                    },
-                                ] as const;
+                    : Record.toEntries(CONDITIONS).flatMap(([key, refuses]) =>
+                          Array.fromNullishOr(context?.[key])
+                              .filter(refuses)
+                              .map((value) => `${key}=${value}`),
+                      ),
+                {
+                    onEmpty: () => Effect.void,
+                    onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'a measured run needs nominal thermal state, external power, and Low Power Mode off', findings }, subject)),
+                },
+            ),
+        ),
+        Effect.flatMap(({ benchmarks, context = {} }) => {
+            const { counting_environment: counting = {}, ...report } = context;
+            const rows = benchmarks.filter((row) => row.error_occurred === true || row.skipped === true || row.run_type !== 'aggregate');
+            const holds = ({ invalid = 0 }: (typeof rows)[number]) => diagnostic || invalid === 0;
+            const placements = rows.filter(holds).flatMap((row) => Array.fromNullishOr(row.p_core_ratio));
+            const runtimeFlags = metadata.flatMap((key) => Array.fromNullishOr(report[key]).map((value) => `${key}=${value}`));
+            const declared = Record.fromEntries(Object.values(report).flatMap((held) => (typeof held === 'object' ? Record.toEntries(held) : [])));
+            const classOf = (metric: string) => declared[metric] ?? COUNTERS[metric] ?? COUNTERS[metric.slice(metric.lastIndexOf('_') + 1)];
+            const entries = Record.collect(
+                Array.groupBy(rows, (row) => row.run_name ?? row.name),
+                (name, repeats) => {
+                    const fault = repeats.find((row) => row.error_occurred === true || row.skipped === true);
+                    const kept = repeats.filter(holds);
+                    const indices = repeats.flatMap(({ repetition_index: index }) => Array.fromNullishOr(index));
+                    const complete = [expected, ...repeats.map((row) => row.repetitions)].every((count) => count === undefined || count === repeats.length) && (indices.length === 0 || (new Set(indices).size === repeats.length && indices.every((index) => index < repeats.length)));
+                    const series = Array.groupBy(
+                        repeats.map((row) => (holds(row) ? row : Struct.pick(row, ['name', 'invalid']))).flatMap((row) => {
+                            const native = nativeFields(row);
+                            return Object.entries(row).flatMap(([field, value]) => {
+                                const { metric = field, scale = 1, ...own } = native[field] ?? {};
+                                return finite(value) && !RUN_FIELDS.has(field) ? [{ field, metric, value: value * scale, own: native[field] === undefined ? classOf(metric) : own }] : [];
                             });
-                            const metrics = Record.fromEntries(picked);
-                            const repeated = Record.keys(
-                                Record.filter(
-                                    Array.groupBy(picked, ([metric]) => metric),
-                                    ({ length }) => length > 1,
-                                ),
-                            );
-                            const incomplete = picked.flatMap(([metric, { samples }]) => (samples.length === rows.length ? [] : [metric]));
-                            const errors = [
-                                ...(!valid || rows.some((row) => row.repetitions !== undefined && row.repetitions !== rows.length) ? ['incomplete or duplicate repetition indices'] : []),
-                                ...(rows.some((row) => row.measured_iterations !== undefined && row.memory_iterations !== undefined && row.measured_iterations !== row.memory_iterations) ? ['inconsistent memory iteration counts'] : []),
-                                ...Record.keys(metrics)
-                                    .filter((metric) => quantity(metric) === undefined)
-                                    .map((metric) => `unclassified counter ${metric}`),
-                                ...(repeated.length === 0 ? [] : [`repeated metrics ${repeated.join(', ')}`]),
-                                ...(incomplete.length === 0 ? [] : [`incomplete repetitions for ${incomplete.join(', ')}`]),
-                                ...(context?.dry_run !== 'true' && rows.some((row) => row.threads === 1 && [row.p_core_ratio, row['pcore_ratio']].some((ratio) => finite(ratio) && !Number.between(ratio, { minimum: 0.98, maximum: 1 }))) ? ['P-core residency outside the measurement range'] : []),
-                            ];
-                            return { metrics, ...(Array.isReadonlyArrayNonEmpty(errors) && { error: errors.join(', ') }) };
-                        },
-                    },
-                ),
-            }));
-            return {
+                        }),
+                        Struct.get('metric'),
+                    );
+                    const metrics = Record.map(series, (readings, metric) => ({
+                        polarity: Suite.inferPolarity(metric),
+                        budget: 'latency' as const,
+                        sampling: 'sampled' as const,
+                        ...Array.headNonEmpty(readings).own,
+                        samples: Array.map(readings, Struct.get('value')),
+                    }));
+                    const failures = (kind: string, fails: (readings: Array.NonEmptyArray<(typeof series)[string][number]>, metric: string) => boolean) => Array.match(Record.keys(Record.filter(series, fails)), { onEmpty: () => [], onNonEmpty: (found) => [`${kind} ${found.join(', ')}`] });
+                    const errors = [
+                        ...(complete ? [] : ['incomplete or duplicate repetition indices']),
+                        ...(kept.length * 2 > repeats.length ? [] : [`${repeats.length - kept.length} of ${repeats.length} repetitions invalid: ${Array.dedupe(repeats.flatMap(({ label }) => Array.fromNullishOr(label))).join(', ')}`]),
+                        ...failures('unclassified counter', ([{ own }]) => own === undefined),
+                        ...failures('repeated metrics', (readings) => new Set(readings.map(Struct.get('field'))).size > 1),
+                        ...failures('incomplete repetitions for', (readings, metric) => metric !== 'invalid' && readings.length < kept.length),
+                    ];
+                    return {
+                        name,
+                        digest: hash('sha256', Formatter.formatJson([suiteName, name, workload])),
+                        ...(fault === undefined
+                            ? { metrics, ...(Array.isReadonlyArrayNonEmpty(errors) && { error: errors.join(', ') }) }
+                            : { metrics: {}, ...(fault.error_occurred === true && { error: fault.error_message ?? 'benchmark reported error' }), ...(fault.skipped === true && { skipped: true, skipReason: fault.skip_message ?? 'benchmark reported skip' }) }),
+                    };
+                },
+            );
+            return NxWorkspace.decode(
+                Suite,
+                subject,
+            )({
                 ecosystem: 'cpp',
                 suite: suiteName,
                 host: {
@@ -194,15 +182,14 @@ const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string,
                     arch,
                     ...(Array.isReadonlyArrayNonEmpty(placements) && { pCoreRatio: Array.min(placements, Number.Order) }),
                     ...(Array.isReadonlyArrayNonEmpty(runtimeFlags) && { runtimeFlags }),
-                    ...(context?.date !== undefined && { capturedAt: context.date }),
-                    ...(context?.num_cpus !== undefined && { cpuCores: context.num_cpus }),
-                    ...(context?.gpu !== undefined && { gpu: context.gpu }),
-                    ...(context?.library_version !== undefined && { toolchain: [context.library_version, ...Array.fromNullishOr(context.library_build_type)].join('-') }),
+                    ...(report.date !== undefined && { capturedAt: report.date }),
+                    ...(report.num_cpus !== undefined && { cpuCores: report.num_cpus }),
+                    ...(report.gpu !== undefined && { gpu: report.gpu }),
+                    ...(report.library_version !== undefined && { toolchain: [report.library_version, ...Array.fromNullishOr(report.library_build_type)].join('-') }),
                 },
                 benchmarks: entries,
-            };
+            }).pipe(Effect.map((suite) => ({ suite, counting })));
         }),
-        Effect.flatMap(NxWorkspace.decode(Suite, subject)),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

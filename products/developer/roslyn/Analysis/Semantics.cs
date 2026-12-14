@@ -13,6 +13,7 @@ namespace Taraz.Analyzers;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Semantics {
+    private static readonly ConditionalWeakTable<IOperation, ILookup<ISymbol, IOperation>> s_references = new();
 
     // --- [REPORTS]
 
@@ -56,6 +57,13 @@ internal static class Semantics {
     internal static bool Derives(ITypeSymbol? type, INamedTypeSymbol root) => Bases(type).Any(held => Same(held, root));
 
     internal static AttributeData? Marked(ISymbol symbol, INamedTypeSymbol? attribute) => symbol.GetAttributes().FirstOrDefault(data => attribute is not null && Same(data.AttributeClass, attribute));
+
+    /// <summary>Names an attribute as source spells it before any binding.</summary>
+    internal static bool Spelled(AttributeSyntax attribute, ImmutableArray<INamedTypeSymbol> types)
+        => attribute.Name.GetLastToken().ValueText is var name && types.Any(type => type.Name.StartsWith(name, StringComparison.Ordinal) && type.Name.Length - name.Length is 0 or 9);
+
+    internal static bool Shipped(ISymbol? symbol, string assembly)
+        => symbol is not null && !Sourced(symbol) && string.Equals(symbol.ContainingAssembly.Identity.Name, assembly, StringComparison.Ordinal);
 
     internal static bool Sourced(ISymbol symbol) => symbol.Locations.Any(static location => location.IsInSource);
 
@@ -146,6 +154,13 @@ internal static class Semantics {
             ILocalReferenceOperation local => local.Local,
             _ => null,
         };
+
+    /// <summary>Reads every reference to a local or parameter in the body holding an operation, the body walked once for all its callers.</summary>
+    internal static IEnumerable<IOperation> References(IOperation operation, ISymbol variable)
+        => s_references.GetValue(Root(operation), static root => root.DescendantsAndSelf().Where(static held => Variable(held) is not null)
+            .ToLookup(static held => Variable(held)!, SymbolEqualityComparer.Default))[variable];
+
+    internal static IOperation? Argument(IInvocationOperation call, int ordinal) => call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
 
     internal static IOperation? Sole(IBlockOperation body)
         => body.Operations.Where(static step => step is not IReturnOperation { ReturnedValue: null, IsImplicit: true }).ToImmutableArray() is { Length: 1 } steps

@@ -62,7 +62,7 @@ public abstract partial record View {
 
     internal static View Divider(PhysicalAxis container) => new Box { Role = StyleRole.Divider, Accessible = new Accessible { Role = AccessRole.Separator } }.Stretched(container.Cross);
 
-    internal bool Paints => MapPartially(@default: false, mark: true, image: true, text: true, glyph: true, slot: true);
+    internal bool Paints => MapPartially(@default: false, mark: true, text: true, glyph: true, image: true, slot: true);
 
     internal bool AcceptsBackground => MapPartially(@default: true, mark: false, image: false);
 

@@ -1,4 +1,5 @@
 import type { ESTree, SourceCode } from '@oxlint/plugins';
+import { Edits } from '#/ast/edits';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
@@ -82,7 +83,7 @@ const dispatch = (node: ESTree.Node, { sourceCode }: { readonly sourceCode: Sour
     const parameter = handler?.params[0];
     const binding = input === undefined ? undefined : Scopes.definition(Scopes.resolve(sourceCode, input))?.name;
     const unpacked = parameter?.type === 'ObjectPattern' && parameter.properties.some((field) => field.type === 'Property' && Nodes.key(field) === 'reason' && field.value === binding);
-    return handler !== undefined && (selected || (control && !conditional && argument === handler)) && binding !== undefined && (parameter === binding || unpacked) ? [{ node, messageId: nested || unpacked ? ('reason' as const) : ('tag' as const) }] : [];
+    return handler !== undefined && (selected || (control && !conditional && argument === handler)) && binding !== undefined && (parameter === binding || unpacked) ? [{ node, messageId: nested || unpacked ? ('reason' as const) : ('tag' as const), to: Edits.rewrite(sourceCode, operation, { 'Effect.catch($effect, ($error) => $error._tag === $tag ? $handled : Effect.fail($error))': 'Effect.catchTag($effect, $tag, ($error) => $handled)' }) }] : [];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -92,18 +93,14 @@ const failures = Rule.family(import.meta.url, {
         type: 'problem',
         description: 'Report native errors hidden behind a local binding in an Effect failure',
         messages: { error: 'Use a tagged domain error for a recoverable failure or retain the underlying error as the cause of an existing error type' },
-        members: [
-            [
-                { Effect: ['fail'] },
-                (member, { sourceCode }) => {
-                    const value = Nodes.call(member)?.arguments[0];
-                    const creation = Scopes.origin(sourceCode, value);
-                    const callee = creation?.type === 'NewExpression' || creation?.type === 'CallExpression' ? creation.callee : undefined;
-                    const constructor = Scopes.origin(sourceCode, callee);
-                    return value !== undefined && constructor !== undefined && (creation !== value || constructor !== callee) && Scopes.isGlobal(sourceCode, constructor, 'Error') && Members.isCore(sourceCode, member, { Effect: ['fail'] }) ? [{ node: value, messageId: 'error' }] : [];
-                },
-            ],
-        ],
+        uses: { Effect: ['fail'] },
+        member: (member, { sourceCode }) => {
+            const value = Nodes.call(member)?.arguments[0];
+            const creation = Scopes.origin(sourceCode, value);
+            const callee = creation?.type === 'NewExpression' || creation?.type === 'CallExpression' ? creation.callee : undefined;
+            const constructor = Scopes.origin(sourceCode, callee);
+            return value !== undefined && constructor !== undefined && (creation !== value || constructor !== callee) && Scopes.isGlobal(sourceCode, constructor, 'Error') && Members.isCore(sourceCode, member, { Effect: ['fail'] }) ? [{ node: value, messageId: 'error' }] : [];
+        },
     },
     'no-ineffective-retry-limit': {
         type: 'problem',
@@ -112,29 +109,25 @@ const failures = Rule.family(import.meta.url, {
             ineffective: 'This retry limit still allows unlimited attempts. Cap the attempt count or elapsed time, or use an explicitly indefinite schedule',
             unreachable: 'This schedule never exhausts, so this fallback is unreachable. Bound the schedule to reach the fallback, or use `Effect.retry` for an indefinite retry',
         },
-        members: [
-            [
-                RETRY,
-                (named, { sourceCode }) => {
-                    const call = Nodes.call(named);
-                    const hasFallback = Members.is(sourceCode, named, { Effect: ['retryOrElse'] });
-                    const policy = call?.arguments[call.arguments.length > (hasFallback ? 2 : 1) ? 1 : 0];
-                    const options = Scopes.origin(sourceCode, policy, 'unescaped');
-                    const configured = Scopes.property(sourceCode, options, 'schedule');
-                    const hasPredicate = Scopes.property(sourceCode, options, 'while') !== null || Scopes.property(sourceCode, options, 'until') !== null;
-                    const cap = options?.type === 'ObjectExpression' ? select(FIRST, [configured === null ? 'open' : schedule(sourceCode, configured), bound(sourceCode, Scopes.property(sourceCode, options, 'times'), 'count'), hasPredicate ? 'unknown' : 'open']) : schedule(sourceCode, policy);
-                    const unreachable = hasFallback && (cap === 'open' || cap === 'ineffective');
-                    const messageId = unreachable ? 'unreachable' : 'ineffective';
-                    return policy !== undefined && (unreachable || cap === 'ineffective') ? [{ node: policy, messageId }] : [];
-                },
-            ],
-        ],
+        uses: RETRY,
+        member: (named, { sourceCode }) => {
+            const call = Nodes.call(named);
+            const hasFallback = Members.is(sourceCode, named, { Effect: ['retryOrElse'] });
+            const policy = call?.arguments[call.arguments.length > (hasFallback ? 2 : 1) ? 1 : 0];
+            const options = Scopes.origin(sourceCode, policy, 'unescaped');
+            const configured = Scopes.property(sourceCode, options, 'schedule');
+            const hasPredicate = Scopes.property(sourceCode, options, 'while') !== null || Scopes.property(sourceCode, options, 'until') !== null;
+            const cap = options?.type === 'ObjectExpression' ? select(FIRST, [configured === null ? 'open' : schedule(sourceCode, configured), bound(sourceCode, Scopes.property(sourceCode, options, 'times'), 'count'), hasPredicate ? 'unknown' : 'open']) : schedule(sourceCode, policy);
+            const unreachable = hasFallback && (cap === 'open' || cap === 'ineffective');
+            const messageId = unreachable ? 'unreachable' : 'ineffective';
+            return policy !== undefined && (unreachable || cap === 'ineffective') ? [{ node: policy, messageId }] : [];
+        },
     },
     'prefer-tagged-handler': {
         type: 'suggestion',
         description: 'Select tagged failures through Effect error handlers',
         messages: {
-            tag: 'Select the error with Effect.catchTag or Effect.catchTags and preserve the fallback for other failures',
+            tag: { fix: 'Select the error with `Effect.catchTag` or `Effect.catchTags` and preserve the fallback for other failures' },
             reason: 'Select the nested error with Effect.catchReason or Effect.catchReasons and preserve unmatched reasons',
         },
         check: { BinaryExpression: dispatch, LogicalExpression: dispatch, SwitchStatement: dispatch },

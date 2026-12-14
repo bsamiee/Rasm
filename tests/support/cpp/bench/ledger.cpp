@@ -22,9 +22,9 @@
 #include <array>
 #include <atomic>
 #include <bit>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <ranges>
 
 #ifdef __APPLE__
@@ -190,7 +190,7 @@ extern "C" auto rasm_bench_ledger_read() noexcept -> rasm_bench_reading {
         .live_bytes = total(Ledger::process.live),
         .peak_bytes = static_cast<double>(Ledger::process.peak - Ledger::process.base),
 #ifdef _WIN32
-        .lock_contention = NAN,
+        .lock_contention = std::numeric_limits<double>::quiet_NaN(),
 #else
         .lock_contention = total(Ledger::process.contention),
 #endif
@@ -200,10 +200,10 @@ extern "C" auto rasm_bench_ledger_read() noexcept -> rasm_bench_reading {
         .objc_autorelease = total(rasm::bench::Traffic::autorelease),
         .objc_msg_send = total(rasm::bench::Traffic::msg_send),
 #else
-        .objc_retain = NAN,
-        .objc_release = NAN,
-        .objc_autorelease = NAN,
-        .objc_msg_send = NAN,
+        .objc_retain = std::numeric_limits<double>::quiet_NaN(),
+        .objc_release = std::numeric_limits<double>::quiet_NaN(),
+        .objc_autorelease = std::numeric_limits<double>::quiet_NaN(),
+        .objc_msg_send = std::numeric_limits<double>::quiet_NaN(),
 #endif
     };
 }

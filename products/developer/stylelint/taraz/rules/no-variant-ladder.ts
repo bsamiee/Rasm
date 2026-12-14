@@ -1,16 +1,12 @@
 import { isTokenNode } from '@csstools/css-parser-algorithms';
-import { isTokenDimension, isTokenNumber, isTokenNumeric, isTokenPercentage, NumberType } from '@csstools/css-tokenizer';
+import { isTokenDimension, isTokenNumber, isTokenNumeric, NumberType, TokenType } from '@csstools/css-tokenizer';
 import { Array, BigDecimal, Effect, Hash, Match, Option, Schema } from 'effect';
 import selectorParser from 'postcss-selector-parser';
+import type { FixObject } from 'stylelint';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Member = ReturnType<typeof Selector.prototype.families<string | number>>[number];
-type Sample = { readonly index: BigDecimal.BigDecimal; readonly value: BigDecimal.BigDecimal; readonly unit: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -24,7 +20,10 @@ const POSITION = new Map([
     [':nth-last-child', { counter: 'calc(sibling-count() - sibling-index() + 1)', operand: '(sibling-count() - sibling-index() + 1)' }],
 ]);
 const TYPE_POSITION = new Set([':nth-of-type', ':nth-last-of-type']);
-const ZERO = BigDecimal.fromBigInt(0n);
+const SUFFIX = new Map<string, string>([
+    [TokenType.Number, ''],
+    [TokenType.Percentage, '%'],
+]);
 const ONE = BigDecimal.fromBigInt(1n);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -48,51 +47,6 @@ const selectVariant = Match.fn((node: selectorParser.Node, _includeNthOfType: bo
     Match.orElse(() => Option.none<never>()),
 );
 
-const variantGroups = (members: readonly Member[]): readonly (readonly Member[])[] => {
-    const styled = members.flatMap((member) => {
-        const declarations = Sheet.declarations(member.rule).filter((decl) => !Sheet.isCustom(decl));
-        const display = Sheet.winner(declarations.filter((decl) => Sheet.property(decl) === 'display'));
-        const shape = [declarations.map((decl) => [Sheet.property(decl), decl.important === true]), display === undefined ? '' : Value.text(Value.of(display).nodes).toLowerCase()];
-        return declarations.length < 2 || Selector.nodes(member.ast).some((node) => Selector.isPseudo(node, INTERACTIVE_PSEUDOS)) ? [] : [{ member, shape: Hash.hash(shape) }];
-    });
-    return [...Map.groupBy(styled, ({ shape }) => shape).values()].map((group) => group.map(({ member }) => member));
-};
-
-const positionOf = ({ node, ast }: Member) => {
-    const compound = Selector.compound(node);
-    const last = ast.first?.last;
-    return selectorParser.isPseudo(node) && last !== undefined && compound.includes(last) && compound.every((part) => !selectorParser.isPseudoElement(part) || Selector.isPseudo(part, ORIGIN_PSEUDO_ELEMENTS)) ? POSITION.get(Selector.pseudoName(node)) : undefined;
-};
-
-const assignments = (members: readonly Member[]) =>
-    members.flatMap((member) =>
-        Sheet.declarations(member.rule).flatMap((decl) => {
-            const nodes = Value.significant(Value.of(decl).nodes);
-            const simplified = nodes.length === 1 && isTokenNode(nodes[0]) && isTokenDimension(nodes[0].value) ? Value.simplify(Value.parse(`calc(${nodes[0].toString()})`), { toCanonicalUnits: true }) : Value.simplify(nodes, { toCanonicalUnits: true });
-            const token = simplified.length === 1 && isTokenNode(simplified[0]) && isTokenNumeric(simplified[0].value) ? simplified[0].value : undefined;
-            const unit = token !== undefined && isTokenDimension(token) ? token[4].unit.toLowerCase() : token !== undefined && isTokenPercentage(token) ? '%' : '';
-            const sample = Option.all({ index: BigDecimal.fromNumber(Number(member.variant)), value: Option.flatMap(Option.fromUndefinedOr(token), (numeric) => BigDecimal.fromNumber(numeric[4].value)), unit: Option.some(unit) });
-            const numeric = Value.collect(nodes, (node) => ({ emit: isTokenNode(node) && isTokenNumeric(node.value) ? [node] : [], recurse: Value.isMath(node) })).length > 0;
-            return Option.isSome(sample) || numeric ? [{ ...member, decl, sample, position: positionOf(member), text: Value.text(nodes) }] : [];
-        }),
-    );
-
-const progression = (samples: readonly Sample[]): Option.Option<{ readonly slope: BigDecimal.BigDecimal; readonly origin: BigDecimal.BigDecimal; readonly unit: string }> => {
-    const [start, next] = samples;
-    return start === undefined || next === undefined
-        ? Option.none()
-        : BigDecimal.divide(BigDecimal.subtract(next.value, start.value), BigDecimal.subtract(next.index, start.index)).pipe(
-              Option.map((slope) => ({ slope, origin: BigDecimal.subtract(start.value, BigDecimal.multiply(slope, start.index)), unit: start.unit })),
-              Option.filter(({ slope, origin, unit }) => samples.every((sample) => sample.unit === unit && BigDecimal.equals(sample.value, BigDecimal.sum(origin, BigDecimal.multiply(slope, sample.index))))),
-          );
-};
-
-const expression = ({ slope, origin, unit }: Option.Option.Value<ReturnType<typeof progression>>, operand: string): string => {
-    const term = unit === '' && BigDecimal.equals(slope, ONE) ? operand : `${BigDecimal.format(slope)}${unit} * ${operand}`;
-    const offset = `${BigDecimal.isNegative(origin) ? '-' : '+'} ${BigDecimal.format(BigDecimal.abs(origin))}${unit}`;
-    return term === 'sibling-index()' && BigDecimal.equals(origin, ZERO) ? term : `calc(${term}${BigDecimal.equals(origin, ZERO) ? '' : ` ${offset}`})`;
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noVariantLadder = LintRule.make(import.meta.url, {
@@ -109,40 +63,88 @@ const noVariantLadder = LintRule.make(import.meta.url, {
     },
     check: ({ sheet, options, found }) => {
         const layers = new Set(options.tokenLayers.map((layer) => layer.toLowerCase()));
-        const variants = (family: string, members: readonly Member[]) =>
-            variantGroups(members).flatMap((group) => {
-                const count = new Set(group.map(({ variant }) => variant)).size;
-                return count < 2 ? [] : group.slice(0, 1).map(({ rule }) => found('attribute', rule, count, family));
+        return [...Map.groupBy(sheet.rules, ({ parent }) => parent).values()].flatMap((rules) => {
+            const families = Map.groupBy(
+                rules.filter((rule) => !Sheet.isWithinLayer(rule, layers)).flatMap((rule) => Selector.of(rule).families((node) => selectVariant(node, options.includeNthOfType))),
+                ({ family }) => family,
+            );
+            return [...families].flatMap(([family, members]) => {
+                const shapes = Map.groupBy(
+                    members.filter(({ variant, ast }) => typeof variant === 'string' && !Selector.nodes(ast).some((node) => Selector.isPseudo(node, INTERACTIVE_PSEUDOS))),
+                    ({ rule }) => {
+                        const declarations = Sheet.declarations(rule).filter((decl) => !Sheet.isCustom(decl));
+                        const display = Sheet.winner(declarations.filter((decl) => Sheet.property(decl) === 'display'));
+                        return declarations.length < 2 ? undefined : Hash.hash([declarations.map((decl) => [Sheet.property(decl), decl.important === true]), display === undefined ? '' : Value.text(Value.of(display).nodes).toLowerCase()]);
+                    },
+                );
+                const assignments = members.flatMap(({ variant, rule, node, ast }) => {
+                    const compound = Selector.compound(node);
+                    const isOrigin = ast.nodes.flatMap(({ nodes }) => nodes.slice(-1)).some((last) => compound.includes(last)) && compound.every((part) => !selectorParser.isPseudoElement(part) || Selector.isPseudo(part, ORIGIN_PSEUDO_ELEMENTS));
+                    return (typeof variant === 'number' ? Sheet.declarations(rule) : []).flatMap((decl) => {
+                        const nodes = Value.significant(Value.of(decl).nodes);
+                        const [only] = nodes.length === 1 ? nodes : [];
+                        const canonical = isTokenNode(only) && isTokenDimension(only.value) ? Value.parse(`calc(${only.toString()})`) : nodes;
+                        const [part, ...rest] = Value.simplify(canonical, { toCanonicalUnits: true });
+                        const token = rest.length === 0 && isTokenNode(part) && isTokenNumeric(part.value) ? part.value : undefined;
+                        const sample = Option.all({
+                            index: BigDecimal.fromNumber(Number(variant)),
+                            value: Option.fromUndefinedOr(token).pipe(Option.flatMap((numeric) => BigDecimal.fromNumber(numeric[4].value))),
+                            unit: Option.fromUndefinedOr(token).pipe(Option.map((numeric) => (isTokenDimension(numeric) ? numeric[4].unit.toLowerCase() : numeric[0]))),
+                        });
+                        const numeric = Value.collect(nodes, (item) => ({ emit: isTokenNode(item) && isTokenNumeric(item.value) ? [item] : [], recurse: Value.isMath(item) })).length > 0;
+                        return Option.isSome(sample) || numeric ? [{ variant, rule, decl, sample, position: isOrigin && selectorParser.isPseudo(node) ? POSITION.get(Selector.pseudoName(node)) : undefined, text: Value.text(nodes) }] : [];
+                    });
+                });
+                return [
+                    ...[...shapes].flatMap(([shape, group]) => {
+                        const count = shape === undefined ? 0 : new Set(group.map(({ variant }) => variant)).size;
+                        return count < 2 ? [] : group.slice(0, 1).map(({ rule }) => found('attribute', rule, count, family));
+                    }),
+                    ...[...Map.groupBy(assignments, ({ decl }) => Hash.hash([Sheet.property(decl), decl.important === true])).values()].flatMap((uses) => {
+                        const count = new Set(uses.map(({ variant }) => variant)).size;
+                        const values = new Set(uses.map(({ sample, text }) => Option.match(sample, { onNone: () => text, onSome: ({ value, unit }) => `${BigDecimal.format(value)}${unit}` })));
+                        const isRun = uses.every(({ rule }, index) => rule.nodes.length === 1 && (index === 0 || rule.prev() === uses[index - 1]?.rule));
+                        return (count < options.minRun || values.size < 2 ? [] : uses.slice(0, 1)).flatMap(({ rule, decl, position }) => {
+                            const property = Sheet.property(decl);
+                            const points = position !== undefined && count === uses.length && uses.every((use) => use.position === position) ? Array.getSomes(uses.map(({ sample }) => sample)) : [];
+                            const [start, next] = points.length === uses.length ? points : [];
+                            const line = Option.all([Option.fromUndefinedOr(start), Option.fromUndefinedOr(next)]).pipe(
+                                Option.map(([from, to]) => ({ from, run: to.index.pipe(BigDecimal.subtract(from.index)), rise: to.value.pipe(BigDecimal.subtract(from.value)) })),
+                                Option.filter(({ from, run, rise }) => points.every(({ unit, value, index }) => unit === from.unit && BigDecimal.equals(value.pipe(BigDecimal.subtract(from.value), BigDecimal.multiply(run)), index.pipe(BigDecimal.subtract(from.index), BigDecimal.multiply(rise))))),
+                            );
+                            const fix = line.pipe(
+                                Option.filter(() => isRun && !Sheet.isCustom(decl)),
+                                Option.flatMap(({ from, run, rise }) =>
+                                    BigDecimal.divide(rise, run).pipe(
+                                        Option.filter((slope) => BigDecimal.equals(slope.pipe(BigDecimal.multiply(run)), rise)),
+                                        Option.map((slope) => ({ slope, unit: SUFFIX.get(from.unit) ?? from.unit, origin: from.value.pipe(BigDecimal.subtract(slope.pipe(BigDecimal.multiply(from.index)))) })),
+                                    ),
+                                ),
+                                Option.map(({ slope, unit, origin }): FixObject => {
+                                    const operand = position?.operand ?? '';
+                                    const term = unit === '' && BigDecimal.equals(slope, ONE) ? operand : `${BigDecimal.format(slope)}${unit} * ${operand}`;
+                                    const offset = BigDecimal.isZero(origin) ? '' : ` ${BigDecimal.isNegative(origin) ? '-' : '+'} ${origin.pipe(BigDecimal.abs, BigDecimal.format)}${unit}`;
+                                    const value = `${term}${offset}`;
+                                    return {
+                                        node: rule.parent ?? rule,
+                                        apply: () => {
+                                            rule.assign({ selectors: uses.map((use) => use.rule.selector) });
+                                            decl.assign({ value: value === operand && !operand.startsWith('(') ? value : `calc(${value})` });
+                                            uses.slice(1).forEach((use) => {
+                                                use.rule.remove();
+                                            });
+                                        },
+                                    };
+                                }),
+                                Option.getOrUndefined,
+                            );
+                            const hooks = Sheet.isCustom(decl) ? [] : [found('indexedHooks', rule, count, property, family)];
+                            return Option.isNone(line) || position === undefined ? hooks : [found('siblingIndex', { node: rule, ...(fix && { fix }) }, count, property, family, position.counter)];
+                        });
+                    }),
+                ];
             });
-        const indexed = (family: string, members: readonly Member[]) =>
-            [...Map.groupBy(assignments(members), ({ decl }) => `${decl.important === true}${Sheet.property(decl)}`).values()].flatMap((uses) => {
-                const [first, ...rest] = uses;
-                const count = new Set(uses.map(({ variant }) => variant)).size;
-                const values = new Set(uses.map(({ sample, text }) => Option.match(sample, { onNone: () => text, onSome: ({ value, unit }) => `${BigDecimal.format(value)}${unit}` })));
-                const position = first?.position;
-                const linear = position !== undefined && count === uses.length && uses.every((use) => use.position === position) ? Option.getOrUndefined(Option.flatMap(Option.all(uses.map(({ sample }) => sample)), progression)) : undefined;
-                const isRun = uses.every(({ rule, decl }, index) => rule.nodes?.length === 1 && !Sheet.isCustom(decl) && (index === 0 || rule.prev() === uses[index - 1]?.rule));
-                const apply = (): void => {
-                    first?.rule.assign({ selectors: uses.map(({ rule }) => rule.selector) });
-                    first?.decl.assign({ value: linear === undefined || position === undefined ? first.decl.value : expression(linear, position.operand) });
-                    rest.forEach(({ rule }) => rule.remove());
-                };
-                return first === undefined || count < options.minRun || values.size < 2 || (linear === undefined && Sheet.isCustom(first.decl))
-                    ? []
-                    : [
-                          linear === undefined || position === undefined
-                              ? found('indexedHooks', first.rule, count, Sheet.property(first.decl), family)
-                              : found('siblingIndex', { node: first.rule, ...(isRun && { fix: { node: first.rule.parent ?? first.rule, apply } }) }, count, Sheet.property(first.decl), family, position.counter),
-                      ];
-            });
-        return [...Map.groupBy(sheet.rules, ({ parent }) => parent).values()].flatMap((rules) =>
-            [
-                ...Map.groupBy(
-                    rules.filter((rule) => !Sheet.isWithinLayer(rule, layers)).flatMap((rule) => Selector.of(rule).families((node) => selectVariant(node, options.includeNthOfType))),
-                    ({ family }) => family,
-                ),
-            ].flatMap(([family, members]) => (typeof members[0]?.variant === 'number' ? indexed : variants)(family, members)),
-        );
+        });
     },
 });
 

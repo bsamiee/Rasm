@@ -58,7 +58,7 @@ public static class Layouts {
            select copy;
 
     private static Option<RhinoPageView> Find(RhinoDoc doc, LayoutName name)
-        => Viewports.Pages(doc.Views.GetPageViews()).Find(page => name == page.PageName);
+        => Viewports.Pages(doc.Views.GetPageViews().Where(page => name == page.PageName)).Head;
 
     private static Unit Update<T>(T held, T wanted, Action<T> write)
         => EqualityComparer<T>.Default.Equals(held, wanted) ? unit : fun(write)(wanted);
@@ -90,7 +90,7 @@ public static class Layouts {
     // --- [ZONES]
 
     public static IO<Option<string>> Zone(RhinoDoc doc, RhinoObject placed, Seq<SheetSize> sizes)
-        => IO.lift(() => toSeq(doc.Views.GetPageViews()).Find(page => placed.Attributes.Space is ActiveSpace.PageSpace && page.MainViewport.Id == placed.Attributes.ViewportId))
+        => IO.lift(() => Optional(doc.Views.Find(placed.Attributes.ViewportId) as RhinoPageView).Filter(_ => placed.Attributes.Space is ActiveSpace.PageSpace))
             .Bind(found => found.Match(
                 Some: page => SheetOf(doc, page, sizes).Map(sheet =>
                     from held in sheet
@@ -102,8 +102,9 @@ public static class Layouts {
     // --- [GROUPS]
 
     public static IO<PageViewGroup> Ensure(RhinoDoc doc, LayoutGroup grouping)
-        => from members in IO.lift(() => (Conversions.Unique(grouping.Members, identity),
-                grouping.Members.Traverse(name => Find(doc, name).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
+        => from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()).ToLookup(static page => page.PageName, StringComparer.OrdinalIgnoreCase))
+           from members in IO.lift(() => (Conversions.Unique(grouping.Members, identity),
+                grouping.Members.Traverse(name => Optional(pages[name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
             .Apply(static (_, pages) => pages).As())
            from found in IO.lift(() => Optional(doc.PageViewGroups.FindName(grouping.Name)).Filter(static row => !row.IsDeleted))
            from row in found.Match(Some: IO.pure, None: () => Add(doc, grouping.Name))
@@ -121,14 +122,18 @@ public static class Layouts {
     // --- [ORDER]
 
     public static IO<Seq<(RhinoPageView Page, StandardName Number)>> Sheets(RhinoDoc doc, NamingStandard grammar)
-        => IO.lift(() => toSeq(Viewports.Pages(doc.Views.GetPageViews()).Choose(page => StandardName.From(grammar, page.PageName).ToOption().Map(number => (Page: page, Number: number))).OrderBy(static sheet => sheet.Number)).Strict());
+        => IO.lift(() => Numbered(Viewports.Pages(doc.Views.GetPageViews()), grammar));
+
+    private static Seq<(RhinoPageView Page, StandardName Number)> Numbered(Seq<RhinoPageView> pages, NamingStandard grammar)
+        => toSeq(pages.Choose(page => StandardName.From(grammar, page.PageName).ToOption().Map(number => (Page: page, Number: number))).OrderBy(static sheet => sheet.Number)).Strict();
 
     public static IO<Unit> Arrange(Seq<RhinoPageView> pages)
         => IO.lift(() => pages.Fold(int.MaxValue, static (least, page) => int.Min(least, page.PageNumber))).Bind(start => IO.lift(() => pages.ForEach((page, offset) => Update(page.PageNumber, start + offset, position => page.PageNumber = position))));
 
     public static IO<Unit> Renumber(RhinoDoc doc, NamingStandard grammar, HashMap<TitleField, TitleSource> sources, Seq<RhinoPageView> ordered)
         => from numbered in IO.lift(() => ordered.Traverse(page => StandardName.From(grammar, page.PageName).Map(number => (Sheet: page, Number: number))).As())
-           from others in Sheets(doc, grammar).Map(sheets => sheets.Filter(sheet => !ordered.Exists(sheet.Page.Equals)).Map(static sheet => sheet.Number))
+           let moved = toHashSet(ordered.Map(static page => page.RuntimeSerialNumber))
+           from others in Sheets(doc, grammar).Map(sheets => sheets.Filter(sheet => !moved.Contains(sheet.Page.RuntimeSerialNumber)).Map(static sheet => sheet.Number))
            from renumbered in IO.lift(StandardName.Renumber(numbered, others))
            from named in IO.lift(() => renumbered.Iter(static sheet => Update(sheet.Sheet.PageName, sheet.Number.Text, name => sheet.Sheet.PageName = name)))
            from arranged in Arrange(renumbered.Map(static sheet => sheet.Sheet))
@@ -136,9 +141,9 @@ public static class Layouts {
            select counted;
 
     public static IO<Unit> Number(RhinoDoc doc, NamingStandard grammar, HashMap<TitleField, TitleSource> sources)
-        => from sheets in Sheets(doc, grammar)
-           let positions = toHashMap(StandardName.Positions(sheets).Map(static sheet => (sheet.Sheet.RuntimeSerialNumber, (sheet.Ordinal, sheet.Count))))
-           from written in Viewports.Pages(doc.Views.GetPageViews()).TraverseM(page => Numbered(doc, page, positions.Find(page.RuntimeSerialNumber), sources)).As()
+        => from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()))
+           let positions = toHashMap(StandardName.Positions(Numbered(pages, grammar)).Map(static sheet => (sheet.Sheet.RuntimeSerialNumber, (sheet.Ordinal, sheet.Count))))
+           from written in pages.TraverseM(page => Placed(doc, page, positions.Find(page.RuntimeSerialNumber), sources)).As()
            select unit;
 
     public static IO<Unit> NumberFollowsPages(NamingStandard grammar, HashMap<TitleField, TitleSource> sources)
@@ -154,7 +159,7 @@ public static class Layouts {
             .Attach(serials => Products.Each(toSeq(serials.Keys).Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Map(doc => Number(doc, grammar, sources))).Map(unit))
            select unit;
 
-    private static IO<Unit> Numbered(RhinoDoc doc, RhinoPageView page, Option<(int Ordinal, int Count)> position, HashMap<TitleField, TitleSource> sources)
+    private static IO<Unit> Placed(RhinoDoc doc, RhinoPageView page, Option<(int Ordinal, int Count)> position, HashMap<TitleField, TitleSource> sources)
         => Seq(
                 (Field: TitleField.Iso7200.SegmentNumber, Text: position.Map(static at => at.Ordinal.ToString(CultureInfo.InvariantCulture))),
                 (Field: TitleField.Iso7200.SegmentCount, Text: position.Map(static at => at.Count.ToString(CultureInfo.InvariantCulture))))

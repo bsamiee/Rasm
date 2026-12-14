@@ -12,10 +12,10 @@ use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, Mutability, Node, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
-use rustc_middle::ty::{Ty, TyCtxt, TyKind, TypeVisitableExt as _};
+use rustc_middle::ty::{Ty, TyKind, TypeVisitableExt as _};
 use rustc_span::Symbol;
 
-use crate::{Shared, emit, expanded_externally, is_text, paths, result_parts};
+use crate::{emit, expanded_externally, is_text, paths, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

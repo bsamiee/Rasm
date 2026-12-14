@@ -2,7 +2,7 @@
 
 import ast
 from collections.abc import Iterable, Mapping
-from functools import reduce
+from functools import cached_property, reduce
 from io import StringIO
 from itertools import accumulate, chain, pairwise
 import re
@@ -28,7 +28,7 @@ class Edit(msgspec.Struct, frozen=True):
         return cls((node.line, node.column), (node.end_line or node.line, node.end_column or node.column), text)
 
 
-class Source(msgspec.Struct, frozen=True):
+class Source(msgspec.Struct, frozen=True, dict=True):
     """File text addressed by mypy's lines and columns."""
 
     text: str
@@ -39,14 +39,28 @@ class Source(msgspec.Struct, frozen=True):
         """Splits a text at the line ends Python reads."""
         return cls(text, tuple(accumulate(map(len, StringIO(text, newline="")), initial=0)))
 
+    @cached_property
+    def tree(self) -> ast.Module:
+        """Syntax tree of the text."""
+        return ast.parse(self.text)
+
+    @cached_property
+    def _spans(self) -> tuple[tuple[int, int], ...]:
+        return tuple(self.span(node) for node in ast.walk(self.tree) if isinstance(node, ast.expr | ast.stmt | ast.pattern))
+
+    def covered(self, edit: Edit, /) -> tuple[int, int]:
+        """Offsets of the smallest syntax node around an edit, as a typed node's span leaves out the parentheses of its first and last operands."""
+        start, end = self.offset(*edit.start), self.offset(*edit.end)
+        return min(((first, last) for first, last in self._spans if first <= start and end <= last), key=lambda span: span[1] - span[0], default=(start, end))
+
     def offset(self, line: int, column: int, /) -> int:
         """Offset of a line and column."""
         return self.starts[line - 1] + column
 
-    def span(self, node: ast.AST, /) -> tuple[int, int]:
+    def span(self, node: ast.expr | ast.stmt | ast.pattern | ast.keyword | ast.alias, /) -> tuple[int, int]:
         """Offsets a parsed node covers, from its first decorator."""
         first = min((node, *getattr(node, "decorator_list", ())), key=lambda part: part.lineno)
-        return self.offset(first.lineno, first.col_offset) - (first is not node), self.offset(node.end_lineno, node.end_col_offset)
+        return self.offset(first.lineno, first.col_offset) - (first is not node), self.offset(node.end_lineno or node.lineno, node.end_col_offset or 0)
 
 
 class _Part(msgspec.Struct, frozen=True, order=True):
@@ -80,10 +94,10 @@ def rendered(template: str, values: Mapping[str, str], /) -> str:
     return _spliced(template, (_fitted(template, *name.span(), values[name[0]]) for name in names.finditer(template)))
 
 
-def _removed(source: Source, tree: ast.Module, start: int, end: int, /) -> _Part:
+def _removed(source: Source, start: int, end: int, /) -> _Part:
     """The innermost statement, argument, item, or imported name holding a span, with its separator or the lines and leading comment it owns."""
 
-    def groups(node: ast.AST) -> Iterable[tuple[ast.AST, ...]]:
+    def groups(node: ast.AST) -> Iterable[tuple[ast.expr | ast.stmt | ast.keyword | ast.alias, ...]]:
         match node:
             case ast.Call(args=args, keywords=keywords):
                 return (tuple(sorted((*args, *keywords), key=source.span)),)
@@ -94,7 +108,13 @@ def _removed(source: Source, tree: ast.Module, start: int, end: int, /) -> _Part
 
     text = source.text
     _, node, items, index = min(
-        ((last - first, node, items, index) for node in ast.walk(tree) for items in groups(node) for index, (first, last) in enumerate(map(source.span, items)) if first <= start and end <= last),
+        (
+            (last - first, node, items, index)
+            for node in ast.walk(source.tree)
+            for items in groups(node)
+            for index, (first, last) in enumerate(map(source.span, items))
+            if first <= start and end <= last
+        ),
         key=lambda found: found[0],
     )
     first, last = source.span(items[index])
@@ -115,7 +135,7 @@ def _removed(source: Source, tree: ast.Module, start: int, end: int, /) -> _Part
         case _, [_, following, *_]:
             return _Part(first, source.span(following)[0])
         case _:
-            return _Part(first, re.compile(r"\s*,?").match(text, last).end())
+            return _Part(first, len(text) - len(text[last:].lstrip().removeprefix(",")))
 
 
 def _merged(text: str, changes: Iterable[Iterable[_Part]], /) -> tuple[_Part, ...]:
@@ -131,24 +151,23 @@ def _merged(text: str, changes: Iterable[Iterable[_Part]], /) -> tuple[_Part, ..
 
 def applied(text: str, changes: Iterable[tuple[Edit, ...]], /) -> str:
     """Source after each change whose edits all fit, less the imports only replaced code read, and less changes reaching a line of non-ASCII text, whose columns mypy's native parser counts short."""
-    source, tree = Source.of(text), ast.parse(text)
+    source = Source.of(text)
     lines = tuple(StringIO(text, newline=""))
 
     def part(edit: Edit) -> _Part:
-        start, end = source.offset(*edit.start), source.offset(*edit.end)
-        return _fitted(text, start, end, edit.text) if edit.text else _removed(source, tree, start, end)
+        start, end = source.covered(edit)
+        return _fitted(text, start, end, edit.text) if edit.text else _removed(source, start, end)
 
     parts = _merged(text, (map(part, change) for change in changes if all(lines[line - 1].isascii() for edit in change for line, _ in (edit.start, edit.end))))
     edited = Source.of(_spliced(text, parts))
-    after = ast.parse(edited.text)
-    names = tuple((node.id, *source.span(node)) for node in ast.walk(tree) if isinstance(node, ast.Name))
+    names = tuple((node.id, *source.span(node)) for node in ast.walk(source.tree) if isinstance(node, ast.Name))
     dropped = {name for name, start, end in names for part in parts if part.start <= start and end <= part.end}
-    read = {node.id for node in ast.walk(after) if isinstance(node, ast.Name)} | set(
-        chain.from_iterable(re.findall(r"\w+", node.value) for node in ast.walk(after) if isinstance(node, ast.Constant) and isinstance(node.value, str))
+    read = {node.id for node in ast.walk(edited.tree) if isinstance(node, ast.Name)} | set(
+        chain.from_iterable(re.findall(r"\w+", node.value) for node in ast.walk(edited.tree) if isinstance(node, ast.Constant) and isinstance(node.value, str))
     )
     unread = (
-        (_removed(edited, after, *edited.span(alias)),)
-        for node in ast.walk(after)
+        (_removed(edited, *edited.span(alias)),)
+        for node in ast.walk(edited.tree)
         if isinstance(node, ast.Import | ast.ImportFrom)
         for alias in node.names
         if (alias.asname or alias.name).partition(".")[0] in dropped - read

@@ -16,7 +16,7 @@ use rustc_infer::infer::TyCtxtInferExt as _;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::traits::EvaluationResult;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
-use rustc_middle::ty::{self, Ty, TyCtxt, TypeVisitableExt as _, Upcast as _};
+use rustc_middle::ty::{self, Ty, TypeVisitableExt as _, Upcast as _};
 use rustc_parse::lexer::StripTokens;
 use rustc_parse::new_parser_from_source_str;
 use rustc_parse::parser::{AllowConstBlockItems, ForceCollect};
@@ -25,7 +25,7 @@ use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt as _
 use rustc_trait_selection::traits::{Obligation, ObligationCause};
 use rustc_type_ir::elaborate::elaborate;
 
-use crate::{Shared, accessed_field, emit, expanded_externally, parameter, path};
+use crate::{accessed_field, emit, expanded_externally, parameter, path};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

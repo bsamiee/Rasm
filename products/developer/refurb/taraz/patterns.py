@@ -2,6 +2,7 @@
 
 import builtins
 from collections.abc import Iterator, Mapping
+from functools import cache
 from itertools import chain
 import sys
 
@@ -16,6 +17,7 @@ from .traversal import fields, same
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+@cache
 def pattern(form: str, /) -> Expression:
     """Parses a form with mypy's own parser."""
     options = Options()
@@ -60,9 +62,14 @@ def matched(form: Expression, found: Expression, /) -> Mapping[str, Expression] 
     """Captures and declarations of a pattern over an expression, a name it repeats meeting one operation over the same bindings."""
     pairs = tuple(_aligned(form, found))
     captures = dict(filter(None, pairs))
-    return captures if None not in pairs and all(same(part, captures[name]) for name, part in pairs) else None
+    return captures if all(pair is not None and same(pair[1], captures[pair[0]]) for pair in pairs) else None
+
+
+def captured(expression: Expression, /, *forms: str) -> Expression | None:
+    """The expression the one capture of the first matching form meets."""
+    return next((part for form in forms for name, part in (matched(pattern(form), expression) or {}).items() if "." not in name), None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("matched", "pattern", "symbol")
+__all__ = ("captured", "matched", "pattern", "symbol")

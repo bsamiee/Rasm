@@ -12,10 +12,10 @@ use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
 use rustc_hir::{ConstArgKind, Expr, ExprKind, HirId, LetStmt, Node, Pat, PatExpr, PatExprKind, PatKind, TyKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{AdtDef, Ty, TyCtxt};
+use rustc_middle::ty::{AdtDef, Ty};
 use rustc_span::{Span, Symbol};
 
-use crate::{Gate, Shared, emit, expanded_externally, generated, impl_owner, path, paths, signature, suggest};
+use crate::{Gate, emit, expanded_externally, generated, impl_owner, path, paths, signature, suggest};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -34,7 +34,11 @@ lint!(|tcx, shared| {
     attributes: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["opentelemetry::Key::new", "opentelemetry::Key::from_static_str", "opentelemetry::KeyValue::new"]),
     key_view: Option<DefId> = path(tcx, PathNS::Value, "opentelemetry::Key::as_str"),
     meter: Option<DefId> = path(tcx, PathNS::Type, "opentelemetry::metrics::Meter"),
-    instruments: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["opentelemetry::metrics::InstrumentBuilder", "opentelemetry::metrics::AsyncInstrumentBuilder", "opentelemetry::metrics::HistogramBuilder"]),
+    instruments: FxHashSet<DefId> = paths(
+        tcx,
+        PathNS::Type,
+        &["opentelemetry::metrics::InstrumentBuilder", "opentelemetry::metrics::AsyncInstrumentBuilder", "opentelemetry::metrics::HistogramBuilder"],
+    ),
     attribute_names: Option<DefId> = visible("opentelemetry_semantic_conventions::attribute"),
     metric_names: Option<DefId> = visible("opentelemetry_semantic_conventions::metric"),
     inferred_length: Gate = Gate::language(tcx, shared.msrv, sym::generic_arg_infer),

@@ -100,22 +100,22 @@ fn other_collections(input: Vec<u32>) -> (Vec<()>, Vec<u64>, Vec<u32>) {
 }
 
 fn borrowed(values: &[u32], weights: &[u32]) -> u32 { values.iter().zip(weights).map(|(value, weight)| value.strict_mul(*weight)).sum() }
-//~^ explicit_iter_chain_zip suggest ["values.iter().zip(weights)", "iter::zip(values, weights)"]
+//~^ explicit_iter_chain_zip fix ["values.iter().zip(weights)", "::core::iter::zip(values, weights)"]
 
 fn bound(weights: &[u32]) -> u32 {
     let values = vec![1_u32, 2];
-    //~v explicit_iter_chain_zip suggest ["values.iter().zip(weights)", "iter::zip(&values, weights)"]
+    //~v explicit_iter_chain_zip fix ["values.iter().zip(weights)", "::core::iter::zip(&values, weights)"]
     values.iter().zip(weights).map(|(value, weight)| value.strict_add(*weight)).sum()
 }
 
 fn scaled(weights: &[u32]) -> Vec<u32> {
     let mut values = vec![1_u32, 2];
-    //~v explicit_iter_chain_zip suggest ["values.iter_mut().zip(weights)", "iter::zip(&mut values, weights)"]
+    //~v explicit_iter_chain_zip fix ["values.iter_mut().zip(weights)", "::core::iter::zip(&mut values, weights)"]
     values.iter_mut().zip(weights).for_each(|(value, weight)| *value = value.strict_mul(*weight));
     values
 }
 
-//~v explicit_iter_chain_zip suggest ["map.iter().chain(extra.iter().map(|(key, value)| (key, value)))", "iter::chain(map, extra.iter().map(|(key, value)| (key, value)))"]
+//~v explicit_iter_chain_zip fix ["map.iter().chain(extra.iter().map(|(key, value)| (key, value)))", "::core::iter::chain(map, extra.iter().map(|(key, value)| (key, value)))"]
 fn keyed(map: &BTreeMap<u32, u32>, extra: &[(u32, u32)]) -> usize { map.iter().chain(extra.iter().map(|(key, value)| (key, value))).count() }
 
 fn ring(ring: &Ring, other: &[u32]) -> usize { ring.iter().zip(other).count() }

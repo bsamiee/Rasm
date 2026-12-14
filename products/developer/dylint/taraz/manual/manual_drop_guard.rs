@@ -6,10 +6,10 @@ use rustc_hir::def_id::LocalDefId;
 use rustc_hir::intravisit::FnKind;
 use rustc_hir::{Body, Expr, ExprKind, FnDecl, Pat, PatKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, TyCtxt};
+use rustc_middle::ty;
 use rustc_span::Span;
 
-use crate::{Gate, Shared, emit, expanded_externally, exported, impl_owner, parameter};
+use crate::{Gate, emit, expanded_externally, exported, impl_owner, parameter};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -11,9 +11,10 @@
 #define NORMAL(Format, Bits, Unsigned, Signed, Channels) \
     WHOLE(Format, Bits, Unsigned, Signed, Channels), [MTLPixelFormat##Format##Bits##Unorm] = TEXEL(Unsigned, uint##Bits##_t, Channels), \
                                                      [MTLPixelFormat##Format##Bits##Snorm] = TEXEL(Signed, int##Bits##_t, Channels)
+#define REAL(Format, Bits, Component, Scalar, Channels) [MTLPixelFormat##Format##Bits##Float] = TEXEL(Component, Scalar, Channels)
 #define BYTE(Format, Channels) NORMAL(Format, 8, UChar, Char, Channels)
-#define SHORT(Format, Channels) NORMAL(Format, 16, UShort, Short, Channels), [MTLPixelFormat##Format##16FLOAT] = TEXEL(Half, _Float16, Channels)
-#define WORD(Format, Channels) WHOLE(Format, 32, UInt, Int, Channels), [MTLPixelFormat##Format##32FLOAT] = TEXEL(Float, float, Channels)
+#define SHORT(Format, Channels) NORMAL(Format, 16, UShort, Short, Channels), REAL(Format, 16, Half, _Float16, Channels)
+#define WORD(Format, Channels) WHOLE(Format, 32, UInt, Int, Channels), REAL(Format, 32, Float, float, Channels)
 #define ENCODED(Format, Bytes) [MTLPixelFormat##Format] = BLOCK(Bytes, 4, 4), [MTLPixelFormat##Format##_sRGB] = BLOCK(Bytes, 4, 4)
 #define SIGNED(Format, Bytes) [MTLPixelFormat##Format##Unorm] = BLOCK(Bytes, 4, 4), [MTLPixelFormat##Format##Snorm] = BLOCK(Bytes, 4, 4)
 #define ASTC(Width, Height) \
@@ -92,6 +93,7 @@ static const pixel_layout layouts[] = {
 #undef WORD
 #undef SHORT
 #undef BYTE
+#undef REAL
 #undef NORMAL
 #undef WHOLE
 #undef BLOCK

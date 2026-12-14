@@ -96,9 +96,8 @@ public static class SurfaceConstruction {
 
     public static IO<(NurbsSurface A, NurbsSurface B)> MakeCompatible(Surface a, Surface b)
         => from answered in Products.Accepted(() => (NurbsSurface.MakeCompatible(a, b, out NurbsSurface first, out NurbsSurface second), (First: first, Second: second)), nameof(NurbsSurface.MakeCompatible))
-           from first in Products.Of(() => answered.First, nameof(NurbsSurface.MakeCompatible))
-           from second in Products.Of(() => answered.Second, nameof(NurbsSurface.MakeCompatible))
-           select (first, second);
+           from pair in Products.Each(Seq(Products.Of(() => answered.First, nameof(NurbsSurface.MakeCompatible)), Products.Of(() => answered.Second, nameof(NurbsSurface.MakeCompatible))))
+           select (pair[0], pair[1]);
 
     // --- [REVOLUTION]
 

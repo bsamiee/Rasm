@@ -99,8 +99,8 @@ struct Pointer_position {
 // --- [GESTURES]
 
 struct Dragging {
-    rasm_rhino_handle list;
     std::uint64_t defined;
+    rasm_rhino_handle list;
     std::uint32_t part;
 };
 
@@ -110,8 +110,8 @@ struct Committing {
 };
 
 struct Raised {
-    rasm_rhino_handle list;
     std::uint64_t defined;
+    rasm_rhino_handle list;
     std::uint32_t edit;
     ON_wString text{};
 };

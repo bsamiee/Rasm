@@ -1,6 +1,4 @@
 using System.Collections.Immutable;
-using System.Linq.Expressions;
-using System.Runtime.CompilerServices;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -15,13 +13,9 @@ public sealed class DerivativeElementRule() : RuleSource(Descriptors.s_derivativ
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? jet = types.GetOrCreateTypeByMetadataName("HyperJet.DDScalar");
-        INamedTypeSymbol? expression = types.Resolved(typeof(Expression<>));
-        INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));
         ImmutableDictionary<ISymbol, (int Size, string Direct)> extracts = (
             from type in jet?.ContainingNamespace.GetTypeMembers() ?? []
-            where Same(type.ContainingAssembly, jet?.ContainingAssembly)
-                && string.Equals(type.ContainingAssembly.Identity.Name, "HyperJet", StringComparison.Ordinal)
-                && !Sourced(type) && type.IsValueType && type.TypeParameters.Length is 1
+            where Shipped(type, "HyperJet") && type.IsValueType && type.TypeParameters.Length is 1
             from size in type.GetMembers("Size").OfType<IFieldSymbol>().Where(static field => field.IsConst).Select(static field => field.ConstantValue).OfType<int>()
             where size > 0
             let scalar = type.TypeParameters[0]
@@ -42,8 +36,8 @@ public sealed class DerivativeElementRule() : RuleSource(Descriptors.s_derivativ
             && !Written(indexed)
             && Chain(indexed.Syntax.Parent, static parent => parent is ParenthesizedExpressionSyntax ? parent.Parent : null).LastOrDefault() is not RefExpressionSyntax
             && Consumer(indexed) is not (IAddressOfOperation or IArgumentOperation { Parameter.RefKind: not RefKind.None })
-            && !CapturesText(indexed, caller) && Ancestor<IConversionOperation>(indexed, cast => Same(cast.Type, expression)) is null
-            ? [Diagnostic.Create(Descriptors.s_derivativeElement, indexed.Syntax.GetLocation(), extract.Direct)]
+            && !Quoted(indexed) && call.Instance is { } held
+            ? [Edit.Report(Descriptors.s_derivativeElement, indexed.Syntax.GetLocation(), indexed.Syntax.GetLocation(), Edit.Call(held, extract.Direct, indexed.Indices), extract.Direct)]
             : [])];
     }
 }

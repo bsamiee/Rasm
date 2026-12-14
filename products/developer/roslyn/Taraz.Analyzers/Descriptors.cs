@@ -32,7 +32,8 @@ internal static class Descriptors {
         "TRZ1003", Categories.LanguageExt,
         "Type test on `Error`, call `IsType` or `Filter`",
         "`{0}` misses errors inside `ManyErrors`, call `{1}.IsType<{2}>()` or bind fields through `{1}.Filter<{2}>().Head is {2} <name>`",
-        "Classify `Error` values able to hold `ManyErrors` with `IsType` or `Filter` over casts, type tests, switch arms, or `GetType()`, one call per case type `E` where `GetType()` reads no type.");
+        "Classify `Error` values able to hold `ManyErrors` with `IsType` or `Filter` over casts, type tests, switch arms, or `GetType()`, one call per case type `E` where `GetType()` reads no type.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_validationRoundTrip = Rule(
         "TRZ1004", Categories.LanguageExt,
@@ -59,13 +60,15 @@ internal static class Descriptors {
         "TRZ1008", Categories.LanguageExt,
         "`Match` passing one case through, call the one-handler member",
         "`{0}` returns `{1}` value unchanged, write `{2}`",
-        "Call a member taking the non-identity handler alone with `Match` result type over `Match` with an identity handler.");
+        "Call a member taking the non-identity handler alone with `Match` result type over `Match` with an identity handler.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_optionHandlerNullable = Rule(
         "TRZ1009", Categories.LanguageExt,
         "`Option` to nullable outside its conversion member, call `ValueUnsafe` or `ToNullable` by element kind",
         "`Option` value `{0}` reaches a nullable outside its conversion member, write `{1}`",
-        "An identity `Match`, `Case` cast, or presence test can restate `ValueUnsafe` for a reference element or `ToNullable` for a value element.");
+        "An identity `Match`, `Case` cast, or presence test can restate `ValueUnsafe` for a reference element or `ToNullable` for a value element.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_liftedContinuation = Rule(
         "TRZ1011", Categories.LanguageExt,
@@ -78,7 +81,8 @@ internal static class Descriptors {
         "TRZ1012", Categories.LanguageExt,
         "`Map` then `Flatten`, call `Bind`",
         "`{0}` spells `Bind` as `Map` then `Flatten`, call `Bind` with a lambda return type over untyped parameters (`Fin<T> (x) => …`)",
-        "LanguageExt `Map` over a one-parameter function followed by `Flatten` restates `Bind`, a lambda return type over untyped parameters binds the continuation once against the `Bind` overloads.");
+        "LanguageExt `Map` over a one-parameter function followed by `Flatten` restates `Bind`, a lambda return type over untyped parameters binds the continuation once against the `Bind` overloads.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_catchPredicate = Rule(
         "TRZ1013", Categories.LanguageExt,
@@ -169,13 +173,15 @@ internal static class Descriptors {
         "TRZ1108", Categories.Thinktecture,
         "Smart enum items scanned for a key, call the generated lookup",
         "`{0}` searches `{1}.Items` by its key, call `{1}.TryGet(<key>, out var <item>)` or `{1}.Get(<key>)` for a required key",
-        "A search of `Items` repeats generated lookup when it checks an unchanged key with the smart enum's equality comparer.");
+        "A search of `Items` repeats generated lookup when it checks an unchanged key with the smart enum's equality comparer.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_spanKeyLookup = Rule(
         "TRZ1109", Categories.Thinktecture,
         "Smart enum key copied to a string",
         "Pass the character span directly to `{0}`",
-        "A generated smart enum can search its frozen lookup directly using a character span with the default or a built-in equality comparer.");
+        "A generated smart enum can search its frozen lookup directly using a character span with the default or a built-in equality comparer.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_memberPathMapping = Rule(
         "TRZ1301", Categories.Mapperly,
@@ -193,7 +199,8 @@ internal static class Descriptors {
         "TRZ1303", Categories.Mapperly,
         "Explicit property mapping repeats Mapperly’s naming convention",
         "Mapperly already maps `{0}` to `{1}` by name, remove the explicit mapping",
-        "A direct `MapProperty` assignment without conversion options is redundant when the mapper already resolves the same members under its naming strategy.");
+        "A direct `MapProperty` assignment without conversion options is redundant when the mapper already resolves the same members under its naming strategy.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_singleReader = Rule(
         "TRZ3001", Categories.CSharp,
@@ -231,7 +238,8 @@ internal static class Descriptors {
         "TRZ3010", Categories.CSharp,
         "Qualified name with no clash, import and write the simple name",
         "`{0}` clashes with nothing in scope, import `{1}` and write `{2}`",
-        "Import package namespaces and write simple names when no namespace type clashes with project declarations or file simple names.");
+        "Import package namespaces and write simple names when no namespace type clashes with project declarations or file simple names.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_forwardingProperty = Rule(
         "TRZ3012", Categories.CSharp,
@@ -293,31 +301,36 @@ internal static class Descriptors {
         "TRZ3022", Categories.CSharp,
         "Global namespace qualifier, import the name",
         "`{0}` uses the global namespace qualifier, resolve namespace and type conflicts at their owning declarations and import the required type or namespace with `using`",
-        "Import the intended namespace where it resolves directly. Resolve any conflicting source declarations or dependencies at their origin.");
+        "Import the intended namespace where it resolves directly. Resolve any conflicting source declarations or dependencies at their origin.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_quantityProjection = Rule(
         "TRZ3033", Categories.CSharp,
         "Quantity materialized for its scalar value alone",
         "Read the converted value directly with `{0}`",
-        "The typed UnitsNet scalar conversion uses the same converter without constructing another quantity whose unit is discarded.");
+        "The typed UnitsNet scalar conversion uses the same converter without constructing another quantity whose unit is discarded.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_uuidNamespace = Rule(
         "TRZ3034", Categories.CSharp,
         "Standard UUID namespace restated as a Guid literal",
         "Use `{0}.{1}.{2}` for this UUID namespace",
-        "UUIDNext exposes the standard IANA namespaces as Guid fields. Passing the matching field preserves the name-based UUID.");
+        "UUIDNext exposes the standard IANA namespaces as Guid fields. Passing the matching field preserves the name-based UUID.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_windowProjection = Rule(
         "TRZ3030", Categories.CSharp,
         "Sliding windows allocated for immediate projections",
         "Pass the projection to `Window` and reuse one buffer across the traversal",
-        "SuperLinq's span-selector overload computes each result without allocating a separate list for every full window.");
+        "SuperLinq's span-selector overload computes each result without allocating a separate list for every full window.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_coalescedStream = Rule(
         "TRZ3029", Categories.CSharp,
         "Pooled stream coalesced for a whole-payload operation",
         "Use `GetReadOnlySequence()` to {0} without coalescing the pooled blocks",
-        "RecyclableMemoryStream can read its blocks as a sequence. A payload snapshot needs only the copy into its final array. An incremental digest can append each segment within the stream lifetime.");
+        "RecyclableMemoryStream can read its blocks as a sequence. A payload snapshot needs only the copy into its final array. An incremental digest can append each segment within the stream lifetime.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_kdTreeCosine = Rule(
         "TRZ3036", Categories.CSharp,
@@ -342,19 +355,22 @@ internal static class Descriptors {
         "TRZ3026", Categories.CSharp,
         "Singular vectors computed without a reader",
         "Pass `computeVectors: false` to `Svd` when only singular values are used",
-        "Math.NET can compute singular values without updating singular vectors. Rank, condition number, and spectral norm only need the singular values.");
+        "Math.NET can compute singular values without updating singular vectors. Rank, condition number, and spectral norm only need the singular values.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_tensorPredicate = Rule(
         "TRZ3032", Categories.CSharp,
         "Numeric predicate restated over a contiguous buffer",
         "Call `TensorPrimitives.{0}` over the numeric span{1}",
-        "A tensor predicate applies the same built-in numeric test across a span without copying it or creating an enumerable and a predicate delegate.");
+        "A tensor predicate applies the same built-in numeric test across a span without copying it or creating an enumerable and a predicate delegate.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_derivativeElement = Rule(
         "TRZ3035", Categories.CSharp,
         "Derivative array copied for one coefficient",
         "Read the coefficient with HyperJet's `{0}` member",
-        "HyperJet exposes individual gradient and Hessian coefficients on fixed-size dual numbers. Reading one coefficient directly avoids copying the entire derivative into an array.");
+        "HyperJet exposes individual gradient and Hessian coefficients on fixed-size dual numbers. Reading one coefficient directly avoids copying the entire derivative into an array.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_advancedBufferView = Rule(
         "TRZ3025", Categories.CSharp,

@@ -8,10 +8,10 @@ use rustc_data_structures::unord::{UnordItems, UnordSet};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{Body, BodyId, Expr, ExprKind, HirId, LetStmt, PatKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, TyCtxt};
+use rustc_middle::ty;
 use rustc_span::{Ident, Span};
 
-use crate::{Shared, emit, expanded_externally, resolve};
+use crate::{emit, expanded_externally, resolve};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

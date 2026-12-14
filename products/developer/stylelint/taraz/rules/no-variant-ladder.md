@@ -10,6 +10,8 @@ Index variants report when `minRun` distinct positive positions assign different
 
 Type-specific indices, positions on ancestors and irregular sequences can share a declaration through a custom property. The rule reports indexed custom properties only when a single formula describes their values.
 
+Fixes join adjacent single-declaration rules into one selector list with the exact formula. Custom properties, separated rules and formulas without a finite decimal step take a manual edit.
+
 ## [02]-[OPTIONS]
 
 | [INDEX] | [OPTION]           | [VALUE]                                        | [DEFAULT]    |

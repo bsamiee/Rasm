@@ -26,20 +26,27 @@ public abstract partial record CameraLens {
             perspective: static (pair, near) => Optional(pair.Other as Perspective).Map(far => pair.Perspective(near, far)),
             twoPoint: static (pair, near) => Optional(pair.Other as TwoPoint).Map(far => pair.TwoPoint(near, far)));
 
-    public CameraLens Toward(CameraLens to, double progress)
-        => Paired<CameraLens>(
+    public Func<double, CameraLens> Toward(CameraLens to)
+        => Paired<Func<double, CameraLens>>(
                 to,
-                parallel: (near, far) => new Parallel(double.Lerp(near.Extent, far.Extent, progress)),
-                perspective: (near, far) => new Perspective(Turned(near.Angle, far.Angle, progress)),
-                twoPoint: (near, far) => new TwoPoint(
-                    Turned(near.Angle, far.Angle, progress),
-                    Transform.Rotation(progress * Vector3d.VectorAngle(near.Up, far.Up), Vector3d.CrossProduct(near.Up, far.Up) switch {
-                        var axis => axis.IsTiny() ? new Plane(Point3d.Origin, near.Up).XAxis : axis,
-                    }, Point3d.Origin) * near.Up))
-            .IfNone(progress > 0d ? to : this);
+                parallel: static (near, far) => progress => new Parallel(double.Lerp(near.Extent, far.Extent, progress)),
+                perspective: static (near, far) => {
+                    Func<double, Angle> turned = Turned(near.Angle, far.Angle);
+                    return progress => new Perspective(turned(progress));
+                },
+                twoPoint: static (near, far) => {
+                    Func<double, Angle> turned = Turned(near.Angle, far.Angle);
+                    double swept = Vector3d.VectorAngle(near.Up, far.Up);
+                    Vector3d crossed = Vector3d.CrossProduct(near.Up, far.Up);
+                    Vector3d axis = crossed.IsTiny() ? new Plane(Point3d.Origin, near.Up).XAxis : crossed;
+                    return progress => new TwoPoint(turned(progress), Transform.Rotation(progress * swept, axis, Point3d.Origin) * near.Up);
+                })
+            .IfNone(() => progress => progress > 0d ? to : this);
 
-    private static Angle Turned(Angle from, Angle to, double progress)
-        => Angle.FromRadians(Quantities.Exact(double.Lerp(from.Radians.ToDouble(), to.Radians.ToDouble(), progress)));
+    private static Func<double, Angle> Turned(Angle from, Angle to) {
+        (double start, double end) = (from.Radians.ToDouble(), to.Radians.ToDouble());
+        return progress => Angle.FromRadians(Quantities.Exact(double.Lerp(start, end, progress)));
+    }
 }
 
 public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
@@ -58,22 +65,20 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
 
     // --- [INTERPOLATION]
 
-    public Fin<CameraPose> Toward(CameraPose to, double progress)
-        => (Fault.Unless(Quaternion.Slerp(Quaternion.Rotation(Plane.WorldXY, Frame), Quaternion.Rotation(Plane.WorldXY, to.Frame), progress).GetRotation(out Plane turned),
-                    RhinoReason.Invalid, progress)
-                .Map(_ => turned),
-            Local,
-            to.Local)
-        .Apply((rotated, near, far) => new Plane(new Line(Target, to.Target).PointAt(progress), rotated.XAxis, rotated.YAxis) switch {
-            var aimed => new CameraPose(
-                new Plane(new Line(near, far).PointAt(progress) switch { var at => aimed.PointAt(at.X, at.Y, at.Z) }, rotated.XAxis, rotated.YAxis),
-                aimed.Origin,
-                Lens.Toward(to.Lens, progress)),
-        })
-        .As();
+    public Fin<Func<double, Fin<CameraPose>>> Toward(CameraPose to)
+        => (Local, to.Local).Apply((near, far) => {
+            (Quaternion start, Quaternion end) = (Quaternion.Rotation(Plane.WorldXY, Frame), Quaternion.Rotation(Plane.WorldXY, to.Frame));
+            (Line aims, Line offsets) = (new Line(Target, to.Target), new Line(near, far));
+            Func<double, CameraLens> lens = Lens.Toward(to.Lens);
+            return fun((double progress) => Fault.Unless(Quaternion.Slerp(start, end, progress).GetRotation(out Plane turned), RhinoReason.Invalid, progress).Map(_ => {
+                Plane aimed = new(aims.PointAt(progress), turned.XAxis, turned.YAxis);
+                Point3d offset = offsets.PointAt(progress);
+                return new CameraPose(new Plane(aimed.PointAt(offset.X, offset.Y, offset.Z), turned.XAxis, turned.YAxis), aimed.Origin, lens(progress));
+            }));
+        }).As();
 
     public Fin<Seq<CameraPose>> Frames(CameraPose to, int count, Func<double, double> progress)
-        => toSeq(Enumerable.Range(0, int.Max(count, 1))).Traverse(frame => Toward(to, progress(count > 1 ? frame / (double)(count - 1) : 1d))).As();
+        => Toward(to).Bind(at => toSeq(Enumerable.Range(0, int.Max(count, 1))).Traverse(frame => at(progress(count > 1 ? frame / (double)(count - 1) : 1d))).As());
 
     private Fin<Point3d> Local
         => Fault.Unless(new Plane(Target, Frame.XAxis, Frame.YAxis).RemapToPlaneSpace(Frame.Origin, out Point3d local), RhinoReason.Invalid, Frame.Origin).Map(_ => local);
@@ -142,11 +147,9 @@ public static class Cameras {
     public static unsafe IO<CameraPose> Matched(RhinoView view, Seq<(Point3d World, System.Drawing.Point Screen)> pairs)
         => use(static () => new ViewportInfo()).Bind(matched =>
             Native.Call<Unit>(view.ActiveViewportID, (_, _) => {
-                Point3d[] world = [.. pairs.Map(static pair => pair.World)];
-                System.Drawing.Point[] screen = [.. pairs.Map(static pair => pair.Screen)];
-                fixed (Point3d* points = world)
-                fixed (System.Drawing.Point* pixels = screen)
-                    return NativeMethods.rasm_rhino_display_perspective_match(view.RuntimeSerialNumber, points, pixels, (nuint)world.Length, (void*)Interop.NativeNonConstPointer(matched));
+                fixed (Point3d* world = pairs.Map(static pair => pair.World).AsSpan())
+                fixed (System.Drawing.Point* screen = pairs.Map(static pair => pair.Screen).AsSpan())
+                    return NativeMethods.rasm_rhino_display_perspective_match(view.RuntimeSerialNumber, world, screen, (nuint)pairs.Count, (void*)Interop.NativeNonConstPointer(matched));
             }).Bind(_ => IO.lift(Read(matched)))).Bracket();
 
     // --- [MOVES]
@@ -166,13 +169,14 @@ public static class Cameras {
     }
 
     public static IO<T> Within<T>(RhinoViewport viewport, Func<ViewportInfo, IO<Unit>> edit, IO<T> body)
-        => from held in use(() => new ViewportInfo(viewport))
-           from edited in (from camera in use(() => new ViewportInfo(viewport))
-                           from staged in edit(camera)
-                           from applied in IO.lift(Applied(viewport, camera))
-                           select applied).Bracket()
-           from value in body.Finally(IO.lift(() => Applied(viewport, held)))
-           select value;
+        => IO.env.Bind(scope =>
+            (from held in use(() => new ViewportInfo(viewport))
+             from edited in (from camera in use(() => new ViewportInfo(viewport))
+                             from staged in edit(camera)
+                             from applied in IO.lift(Applied(viewport, camera))
+                             select applied).Bracket()
+             from value in body.Scoped(scope).Finally(IO.lift(() => Applied(viewport, held)))
+             select value).Bracket());
 
     private static Fin<Unit> Applied(RhinoViewport viewport, ViewportInfo camera)
         => Fault.Unless(!viewport.LockedProjection, RhinoReason.Unavailable, viewport.Name)

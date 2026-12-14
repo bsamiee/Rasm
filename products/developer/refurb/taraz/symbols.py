@@ -4,7 +4,7 @@ from typing import Protocol
 
 from mypy.nodes import Expression, MemberExpr, RefExpr, SymbolNode, TypeInfo
 from mypy.typeops import try_getting_instance_fallback
-from mypy.types import get_proper_type, Instance, Type, TypeType
+from mypy.types import FunctionLike, get_proper_type, Type, TypeType
 from refurb.checks.common import get_mypy_type
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -33,9 +33,13 @@ def typed(expression: Expression, /) -> Type | SymbolNode | None:
 def classed(expression: Expression, /) -> TypeInfo | None:
     """Class of an expression's value, through the bound of a type variable and the fallback of a literal, tuple, or callable, or the class it names."""
     found = typed(expression)
-    match try_getting_instance_fallback(found.item if isinstance(found, TypeType) else found) if isinstance(found, Type) else found:
-        case (TypeInfo() as info) | Instance(type=info):
+    match found.item if isinstance(found, TypeType) else found:
+        case TypeInfo() as info:
             return info
+        case FunctionLike() as callable if callable.is_type_obj():
+            return callable.type_object()
+        case Type() as value if (instance := try_getting_instance_fallback(value)) is not None:
+            return instance.type
         case _:
             return None
 

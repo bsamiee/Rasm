@@ -17,4 +17,4 @@ matches!(state, State::Ready(_) | State::Waiting)
 ```
 
 - Negated chains joined by `&&` become one negated `matches!`
-- Diagnostics state the rewrite in their help, with no automatic fix
+- `cargo dylint --fix` applies the rewrite outside macro output

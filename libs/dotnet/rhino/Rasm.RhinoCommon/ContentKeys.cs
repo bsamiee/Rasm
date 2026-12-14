@@ -14,7 +14,11 @@ public static class ContentKeys {
     // --- [KEYS]
 
     public static UInt128 Of<TOwner>(Func<XxHash128, XxHash128> fields)
-        => fields(new XxHash128().Text(typeof(TOwner).ToString())).GetCurrentHashAsUInt128();
+        => fields(new XxHash128().Bytes(Owner<TOwner>.s_name)).GetCurrentHashAsUInt128();
+
+    private static class Owner<TOwner> {
+        internal static readonly byte[] s_name = Encoding.UTF8.GetBytes(typeof(TOwner).ToString());
+    }
 
     extension(UInt128 value) {
         public Guid Id {

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -14,7 +13,7 @@ namespace Rasm.RhinoCommon.Widgets;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed record WidgetResources(Ref<HashMap<DisplayImage.Pixels, Owned<rasm_rhino_handle>>> Images, Ref<Option<StyleEnvironment>> Environment);
+internal sealed record WidgetResources(Ref<HashMap<DisplayImage.Pixels, Owned<rasm_rhino_handle>>> Images, Atom<Option<StyleEnvironment>> Environment);
 
 internal abstract class Pool(rasm_rhino_display_pool kind) {
     public rasm_rhino_display_pool Kind { get; } = kind;
@@ -46,7 +45,7 @@ internal sealed class Pool<T>(rasm_rhino_display_pool kind) : Pool(kind) where T
     }
 
     private T[] Grown(int needed) {
-        T[] grown = GC.AllocateUninitializedArray<T>((int)BitOperations.RoundUpToPowerOf2((uint)needed), pinned: true);
+        T[] grown = GC.AllocateUninitializedArray<T>((int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)needed), pinned: true);
         Rows.CopyTo(grown);
         return grown;
     }
@@ -66,6 +65,11 @@ internal sealed class Pool<T>(rasm_rhino_display_pool kind) : Pool(kind) where T
         added.CopyTo(Free(added.Length));
         _count += added.Length;
         return new() { first = (uint)(_count - added.Length), count = (uint)added.Length };
+    }
+
+    public rasm_rhino_range Rewritten(ReadOnlySpan<T> rows) {
+        Clear();
+        return Add(rows);
     }
 
     public rasm_rhino_range Add<TSource>(Seq<TSource> sources, Func<TSource, T> row) => Each(sources, source => Add(row(source)));
@@ -194,12 +198,9 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
 
     public IO<Unit> Lowered(Widget widget, WidgetPresence presence, WidgetHost host, rasm_rhino_presence_flags stated)
         => from sourced in IO.lift(() => {
-               Lay(widget, WidgetStyleSheet.Base.Combine(widget.StyleSheet), presence.StyleSheet, panel: false);
-               return toSeq(_lowering.Parts
-                   .Where(static laid => laid.Part.Primitives.Exists(static primitive => primitive is Primitive.Built or Primitive.Image))
-                   .SelectMany(static laid => laid.Part.Primitives)
-                   .ToArray());
-           })
+            Lay(widget, WidgetStyleSheet.Base.Combine(widget.StyleSheet), presence.StyleSheet, panel: false);
+            return toSeq(_lowering.Parts.SelectMany(static laid => laid.Part.Primitives.Where(static primitive => primitive is Primitive.Built or Primitive.Image)).ToArray());
+        })
            from built in toSeq(sourced.OfType<Primitive.Built>().Distinct())
                .TraverseM(held => held.Build.Bind(geometry => IO.lift(() => _lowering.Built[held] = geometry))).As()
            from acquired in toSeq(sourced.OfType<Primitive.Image>().Select(static image => image.Of).OfType<DisplayImage.Pixels>().Distinct())
@@ -212,7 +213,7 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
            select verified;
 
     public IO<Unit> Trimmed
-        => Products.Each(toSeq(resources.Images.Value.Keys).Filter(pixels => !_lowering.Images.ContainsKey(pixels)).Map(pixels => Products.Clear(resources.Images, pixels))).Map(unit);
+        => Products.Each(toSeq(resources.Images.Value.Keys).Filter(pixels => !_lowering.Images.ContainsKey(pixels)).Map(pixels => Products.Clear(resources.Images, pixels))).Map(static _ => unit);
 
     public T Settled<T>(Fin<T> outcome) where T : struct
         => outcome.IfFail(error => {
@@ -502,10 +503,10 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
                 Left: curve => new rasm_rhino_rail { geometry = Lowered(curve) },
                 Right: path => new rasm_rhino_rail { places = Lowered(path.Through, Lowered), degree = path.Degree })
             with {
-                from = Lowered(rail.From),
-                to = Lowered(rail.To),
-                flags = (rail.ByLength ? rasm_rhino_rail_flags.by_length : default) | (rail.Scale == NumberScale.Logarithmic ? rasm_rhino_rail_flags.logarithmic : default),
-            });
+            from = Lowered(rail.From),
+            to = Lowered(rail.To),
+            flags = (rail.ByLength ? rasm_rhino_rail_flags.by_length : default) | (rail.Scale == NumberScale.Logarithmic ? rasm_rhino_rail_flags.logarithmic : default),
+        });
 
     // --- [DRAGS]
 
@@ -731,8 +732,7 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
     }
 
     private rasm_rhino_display_list Headed(IList<Crossing> kept) {
-        _geometries.Clear();
-        _geometries.Add([.. _lowering.Crossings.Values.Select((crossing, at) => at < kept.Count && crossing.Keeps(kept[at]) ? 0 : crossing.Pointer)]);
+        _geometries.Rewritten([.. _lowering.Crossings.Values.Select((crossing, at) => at < kept.Count && crossing.Keeps(kept[at]) ? 0 : crossing.Pointer)]);
         rasm_rhino_display_list rows = _header;
         System.Array.ConvertAll(All, static pool => pool.Native).CopyTo(rows.pools);
         return rows;
@@ -745,13 +745,13 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
 
     // --- [LIFECYCLE]
 
-    public Unit Clear() {
+    public DisplayList Cleared() {
         _retired.UnionWith(_lowering.Built.Values);
         _lowering.Clear();
         System.Array.ForEach(All, static pool => pool.Clear());
         _header = default;
         Transition = default;
-        return unit;
+        return this;
     }
 
     public void Dispose() {

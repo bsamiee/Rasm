@@ -6,7 +6,25 @@
 #include "visualization/pigment.h"
 #include "visualization/visualization.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 using namespace metal;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Stroke_vertex {
+    float4 position [[position]];
+    float2 local;
+    float4 ends [[flat]];
+    float4 span [[flat]];
+    uint path [[flat]];
+    bool resolving [[flat]];
+};
+
+struct Stroke_coverage {
+    float4 color [[color(0)]];
+    half4 marks [[color(1)]];
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,63 +38,75 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[vertex]] auto path_strip_vertex(const device float4* const paths [[buffer(0)]], const constant float2& extent [[buffer(1)]], const uint corner [[vertex_id]], const uint index [[instance_id]])
-    -> Visualization_vertex {
-    return rectangle_corner(paths[index * 7U], extent, corner, index);
+[[vertex]] auto stroke_vertex(const device float4* const paths [[buffer(0)]],
+    const constant float2& extent [[buffer(1)]],
+    const device float4* const vertices [[buffer(2)]],
+    const device uint2* const pieces [[buffer(3)]],
+    const uint corner [[vertex_id]],
+    const uint index [[instance_id]]) -> Stroke_vertex {
+    const uint2 piece = pieces[index];
+    const device float4* const path = paths + piece.x * 7U;
+    const float2 side = strip_corner(corner);
+    const auto resolve = [&]() {
+        const float2 at = path[0].xy + side * path[0].zw;
+        return Stroke_vertex{visualization_clip(at, extent), at, float4(0.0F), float4(0.0F), piece.x, true};
+    };
+    const auto capsule = [&]() {
+        const uint last = as_type<uint>(path[1].y) - 1U;
+        const float progress = path[2].x;
+        const float visible = vertices[last].w * (progress < 0.0F ? 1.0F : saturate(progress));
+        const float4 start = vertices[piece.y];
+        const float4 end = vertices[min(piece.y + 1U, last)];
+        const float4 tip = mix(start, end, saturate((visible - start.w) / max(end.w - start.w, FLT_MIN)));
+        const float2 offset = tip.xy - start.xy;
+        const float travel = length(offset);
+        const float2 along = travel > 0.0F ? offset / travel : float2(1.0F, 0.0F);
+        const float reach = max(start.z, tip.z) + 1.0F;
+        const float2 at = mix(start.xy - along * reach, tip.xy + along * reach, side.x) + float2(-along.y, along.x) * (reach * (2.0F * side.y - 1.0F));
+        const bool drawn = piece.y == last ? progress > 0.0F : start.w < visible;
+        return Stroke_vertex{drawn ? visualization_clip(at, extent) : float4(2.0F, 2.0F, 0.0F, 1.0F), at, float4(start.xy, tip.xy), float4(start.zw, tip.zw), piece.x, false};
+    };
+    return piece.y == ~0U ? resolve() : capsule();
 }
 
-[[fragment]] auto stroke_draw(const Visualization_vertex input [[stage_in]],
+[[fragment]] auto stroke_draw(const Stroke_vertex input [[stage_in]],
+    const Stroke_coverage held,
     const device float4* const paths [[buffer(0)]],
     const device float4* const vertices [[buffer(2)]],
     const texture2d<float> substrate [[texture(0), function_constant(has_dry_substrate)]],
     const constant float4& substrate_bounds [[buffer(3), function_constant(has_dry_substrate)]],
-    const constant float2& substrate_height [[buffer(4), function_constant(has_dry_substrate)]]) -> float4 {
-    const device float4* const path = paths + input.item * 7U;
-    const uint2 limits = as_type<uint2>(path[1].xy);
+    const constant float2& substrate_height [[buffer(4), function_constant(has_dry_substrate)]]) -> Stroke_coverage {
+    const device float4* const path = paths + input.path * 7U;
     const float4 style = path[2];
-    const float4 tint = path[3];
     const float4 highlight = path[4];
     const bool link = style.x < 0.0F;
     const bool dry = style.y < 0.0F;
-    const float length = vertices[limits.y - 1U].w;
-    const float visible = link ? length : length * saturate(style.x);
-    const auto threshold_at = [&]() {
-        const float2 page = input.local + path[6].xy;
-        const float tooth = has_dry_substrate ? dry_tooth(page, substrate, substrate_bounds, substrate_height) : 0.0F;
-        return dry_threshold(page, highlight.xy, path[5], path[6], as_type<uint>(style.w), tooth);
-    };
-    const float threshold = dry ? threshold_at() : 0.0F;
-    const auto deposit_at = [&](const float distance, const float pressure) { return sdf_aa_fill(distance, 1.0F) * dry_contact(pressure / style.z, threshold, path[5], path[6].w); };
-    const auto measures = [&](const auto& self, const uint index, const float4 held) -> float4 {
-        const auto segment = [&]() {
-            const float4 start = vertices[index];
-            const float4 end = vertices[index + 1U];
-            const float fraction = saturate((visible - start.w) / max(end.w - start.w, FLT_MIN));
-            const float4 tip = mix(start, end, fraction);
-            const float2 offset = tip.xy - start.xy;
-            const float t = saturate(dot(input.local - start.xy, offset) / max(length_squared(offset), FLT_MIN));
-            const float d = field_capsule(input.local, start.xy, tip.xy, start.z, tip.z).distance;
-            const float along = mix(start.w, tip.w, t);
+    const auto accumulate = [&]() {
+        const float2 offset = input.ends.zw - input.ends.xy;
+        const float squared = length_squared(offset);
+        const float t = squared > 0.0F ? saturate(dot(input.local - input.ends.xy, offset) / squared) : 0.0F;
+        const float distance = squared > 0.0F ? field_capsule(input.local, input.ends.xy, input.ends.zw, input.span.x, input.span.z).distance : fast::length(input.local - input.ends.xy) - input.span.x;
+        const float coverage = sdf_aa_fill(distance, 1.0F);
+        const auto flowing = [&]() {
+            const float along = mix(input.span.y, input.span.w, t);
             const float pulse = abs(fract((along - style.w) / max(style.y, FLT_MIN) + 0.5F) - 0.5F) * style.y;
-            const float pulse_distance = max(d, pulse - style.z * 0.5F);
-            const float deposit = dry ? deposit_at(d, mix(start.z, tip.z, t)) : 0.0F;
-            return float4(min(held.xy, float2(d, pulse_distance)), max(held.z, deposit), 0.0F);
+            return sdf_aa_fill(max(distance, pulse - style.z * 0.5F), 1.0F);
         };
-        return index + 1U < limits.y && vertices[index].w < visible ? self(self, index + 1U, segment()) : held;
+        const auto deposit = [&]() {
+            const float2 page = input.local + path[6].xy;
+            const float tooth = has_dry_substrate ? dry_tooth(page, substrate, substrate_bounds, substrate_height) : 0.0F;
+            const float threshold = dry_threshold(page, highlight.xy, path[5], path[6], as_type<uint>(style.w), tooth);
+            return coverage * dry_contact(mix(input.span.x, input.span.z, t) / style.z, threshold, path[5], path[6].w);
+        };
+        const float2 marks = float2(dry && coverage > 0.0F ? deposit() : dry ? 0.0F : coverage, link && style.z > 0.0F ? flowing() : 0.0F);
+        return Stroke_coverage{held.color, half4(max(held.marks.xy, half2(marks)), held.marks.zw)};
     };
-    const auto dot_stroke = [&]() {
-        const float3 pen = vertices[limits.x].xyz;
-        const float distance = fast::length(input.local - pen.xy) - pen.z;
-        return float4(distance, INFINITY, dry ? deposit_at(distance, pen.z) : 0.0F, 0.0F);
+    const auto resolve = [&]() {
+        const uint2 limits = as_type<uint2>(path[1].xy);
+        const auto arrow = [&]() { return sdf_aa_fill(path_tip(input.local, vertices[limits.y - 1U].xy, vertices[limits.y - 2U].xy, path[1].wz), 1.0F); };
+        const float tip = link && limits.y > limits.x + 1U && path[1].z > 0.0F && path[1].w > 0.0F ? arrow() : 0.0F;
+        const float4 base = premultiply(path[3], max(float(held.marks.x), tip));
+        return Stroke_coverage{blend_normal_premul(held.color, blend_normal_premul(base, premultiply(highlight, link ? float(held.marks.y) : 0.0F))), half4(0.0H)};
     };
-    const float4 distances = limits.y == limits.x + 1U && style.x > 0.0F ? dot_stroke() : measures(measures, limits.x, float4(INFINITY, INFINITY, 0.0F, 0.0F));
-    const auto arrow = [&]() {
-        const float4 end = vertices[limits.y - 1U];
-        const float4 prior = vertices[limits.y - 2U];
-        return path_tip(input.local, end.xy, prior.xy, float2(path[1].w, path[1].z));
-    };
-    const float tip = link && limits.y > limits.x + 1U && path[1].z > 0.0F && path[1].w > 0.0F ? arrow() : INFINITY;
-    const float4 base = premultiply(tint, dry ? distances.z : sdf_aa_fill(min(distances.x, tip), 1.0F));
-    const float4 active = premultiply(highlight, link && style.z > 0.0F ? sdf_aa_fill(distances.y, 1.0F) : 0.0F);
-    return blend_normal_premul(base, active);
+    return input.resolving ? resolve() : accumulate();
 }

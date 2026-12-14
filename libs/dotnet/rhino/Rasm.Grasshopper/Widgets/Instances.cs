@@ -204,26 +204,24 @@ internal sealed class WidgetInstances<TState>(
             });
 
     private IO<Func<Instance<TState>, Instance<TState>>> Presented
-        => from tolerances in Tolerances
-           from dress in IO.lift(() => {
-               Guises guises = owner.Document?.Display.Guises ?? Defaults.UserDefault;
-               Seq<WidgetInput<TState>> driven = inputs.Filter(static port => port.Driven).Strict();
-               Color standard = inputs.Choose(static port => Optional(port.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto()).IfNone(guises.Standard.Curves.Colour);
-               WidgetStyleSheet selected = owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour ? Tinted(guises.Selected.Curves.Colour) : WidgetStyleSheet.Empty;
-               bool visible = owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true } display } }
-                   && (display.DrawWires || display.DrawMeshes)
-                   && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
-               return fun((Instance<TState> row) => presence(row.State) switch {
-                   var stated => row with {
-                       Presence = stated with {
-                           Visible = stated.Visible && visible,
-                           Locked = driven.IsEmpty ? stated.Locked : stated.Locked.TryAddRange(Locked(driven, Declarations(row, tolerances))),
-                           StyleSheet = Tinted(row.Tint.IfNone(standard)).Combine(stated.StyleSheet).Combine(selected),
-                       },
-                   },
-               });
-           })
-           select dress;
+        => Tolerances.Map(tolerances => {
+            Guises guises = owner.Document?.Display.Guises ?? Defaults.UserDefault;
+            Seq<WidgetInput<TState>> driven = inputs.Filter(static port => port.Driven).Strict();
+            Color standard = inputs.Choose(static port => Optional(port.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto()).IfNone(guises.Standard.Curves.Colour);
+            WidgetStyleSheet selected = owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour ? Tinted(guises.Selected.Curves.Colour) : WidgetStyleSheet.Empty;
+            bool visible = owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true } display } }
+                && (display.DrawWires || display.DrawMeshes)
+                && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
+            return fun((Instance<TState> row) => presence(row.State) switch {
+                var stated => row with {
+                    Presence = stated with {
+                        Visible = stated.Visible && visible,
+                        Locked = driven.IsEmpty ? stated.Locked : stated.Locked.TryAddRange(Locked(driven, Declarations(row, tolerances))),
+                        StyleSheet = Tinted(row.Tint.IfNone(standard)).Combine(stated.StyleSheet).Combine(selected),
+                    },
+                },
+            });
+        });
 
     private static Seq<int> Locked(Seq<WidgetInput<TState>> driven, Seq<DeclaredProperty<TState>> properties)
         => properties

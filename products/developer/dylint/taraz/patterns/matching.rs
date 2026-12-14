@@ -14,13 +14,13 @@ use rustc_data_structures::fx::FxHashMap;
 use rustc_errors::Applicability;
 use rustc_hir::def::Res;
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Arm, BinOp, BinOpKind, ByRef, Expr, ExprKind, PatKind, Path, QPath, UnOp};
+use rustc_hir::{Arm, BinOp, BinOpKind, ByRef, Expr, ExprKind, Item, ItemId, ItemKind, Node, PatKind, Path, QPath, StmtKind, UnOp, UseKind, UseTree};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::TyCtxt;
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
+use rustc_span::Symbol;
 
 use crate::macros::has_temporary_drop;
-use crate::{Gate, Shared, emit, expanded_externally, in_test, path, suggest};
+use crate::{Gate, emit, expanded_externally, in_test, path, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -39,6 +39,16 @@ lint!(|tcx, shared| Pass {
     ASSERT_MATCHES: "asserting a pattern through a boolean when the subject supports native pattern assertion",
     CHAINED_MATCHES: "repeated native pattern tests over the same stable subject",
 );
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn imports(tree: &UseTree<'_>, name: Symbol) -> bool {
+    match tree.kind {
+        UseKind::Single(ident) => ident.name == name,
+        UseKind::Nested { items } => items.iter().any(|(nested, ..)| imports(nested, name)),
+        UseKind::Glob => false,
+    }
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -71,8 +81,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 }?;
                 let method = fn_def_id(cx, condition)?;
                 let pattern = match cx.tcx.item_name(method) {
-                    sym::is_some => Some("core::option::Option::Some(_)"),
-                    sym::is_none => Some("core::option::Option::None"),
+                    sym::is_some => Some((sym::Some, "(_)")),
+                    sym::is_none => Some((sym::None, "")),
                     _ => None,
                 }?;
                 (cx.tcx.inherent_impl_of_assoc(method).opt_impl_ty(cx).is_lang_item(cx, LangItem::Option) && typeck.expr_ty(receiver).peel_refs().is_lang_item(cx, LangItem::Option))
@@ -93,7 +103,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 let pattern = match pattern {
                     Either::Left(Arm { pat, guard: None, .. }) => snippet(cx, pat.span, "pattern"),
                     Either::Left(Arm { pat, guard: Some(guard), .. }) => format!("{} if {}", snippet(cx, pat.span, "pattern"), snippet(cx, guard.span, "condition")).into(),
-                    Either::Right(variant) => variant.into(),
+                    Either::Right((variant, fields)) => {
+                        let shadows = |id: &ItemId| match cx.tcx.hir_item(*id).kind {
+                            ItemKind::Use(tree) => imports(&tree, variant),
+                            item => item.ident().is_some_and(|ident| ident.name == variant),
+                        };
+                        let shadowed = cx.tcx.hir_parent_iter(expr.hir_id).any(|(_, scope)| match scope {
+                            Node::Block(block) => block.stmts.iter().any(|statement| matches!(&statement.kind, StmtKind::Item(id) if shadows(id))),
+                            Node::Item(&Item { kind: ItemKind::Mod(_, module), .. }) | Node::Crate(module) => module.item_ids.iter().any(shadows),
+                            _ => false,
+                        });
+                        format!("{}{variant}{fields}", if shadowed { "::core::option::Option::" } else { "" }).into()
+                    }
                 };
                 let name = cx.tcx.item_name(replacement);
                 let help = format!("assert `{pattern}` through `core::{name}!`{gate}, retaining custom messages");

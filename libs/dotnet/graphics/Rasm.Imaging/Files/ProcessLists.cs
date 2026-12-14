@@ -10,7 +10,6 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Quantization;
 using TinyEXR;
-using static System.FormattableString;
 
 namespace Rasm.Imaging.Files;
 
@@ -31,9 +30,6 @@ public sealed partial class LutFormat {
         public Option<float> Base { get; }
         public bool Camera { get; }
         public bool Inverted { get; }
-
-        public static ClfLogStyle Of(ColorTransform.Log log)
-            => (log.Curve.Camera.IsSome, log.Inverted) switch { (true, true) => CameraLogToLin, (true, false) => CameraLinToLog, (false, true) => LogToLin, _ => LinToLog };
     }
 
     [SmartEnum<string>]
@@ -305,7 +301,7 @@ public sealed partial class LutFormat {
         };
 
     private static Fin<LogCurve> Converted(XElement node, Seq<Option<XElement>> channels)
-        => from stated in channels.Traverse(held => held.Map(element => s_cineon.Map(name => Attribute(element, name).Bind(Single<double>)).Somes()).Filter(static values => values.Count is 5).ToFin(Malformed(node))
+        => from stated in channels.Traverse(held => held.Map(static element => s_cineon.Map(name => Attribute(element, name).Bind(Single<double>)).Somes()).Filter(static values => values.Count is 5).ToFin(Malformed(node))
                 .Bind(values => values is [var gamma, var white, var black, var highlight, var shadow] && gamma > 0.01d && white > black && highlight > shadow
                     ? Fin.Succ((Gamma: gamma, White: white / 1023d, Black: black / 1023d, Highlight: highlight, Shadow: shadow))
                     : Fault.Of(ImagingReason.Range, LogParams, Line(node))))
@@ -400,11 +396,16 @@ public sealed partial class LutFormat {
             range: static (_, range) => !Bounded(range) ? None : Some(Seq(Node(
                 ClfNode.Range.Key,
                 new XAttribute(Style, (range.Clamps ? RangeStyle.Clamp : RangeStyle.NoClamp).Key),
-                range.Minimum.ToSeq().Bind(static bound => Seq(new XElement(MinIn, Invariant($"{bound.In}")), new XElement(MinOut, Invariant($"{bound.Out}")))),
-                range.Maximum.ToSeq().Bind(static bound => Seq(new XElement(MaxIn, Invariant($"{bound.In}")), new XElement(MaxOut, Invariant($"{bound.Out}"))))))),
+                range.Minimum.ToSeq().Bind(static bound => Seq(new XElement(MinIn, Invariant(bound.In)), new XElement(MinOut, Invariant(bound.Out)))),
+                range.Maximum.ToSeq().Bind(static bound => Seq(new XElement(MaxIn, Invariant(bound.In)), new XElement(MaxOut, Invariant(bound.Out))))))),
             log: static (_, log) => Some(Seq(Node(
                 ClfNode.Log.Key,
-                new XAttribute(Style, ClfLogStyle.Of(log).Key),
+                new XAttribute(Style, ((log.Curve.Camera.IsSome, log.Inverted) switch {
+                    (true, true) => ClfLogStyle.CameraLogToLin,
+                    (true, false) => ClfLogStyle.CameraLinToLog,
+                    (false, true) => ClfLogStyle.LogToLin,
+                    _ => ClfLogStyle.LinToLog,
+                }).Key),
                 Parameters(LogParams, channel =>
                     Seq((LogBase, log.Curve.Base), (LogSideSlope, log.Curve.LogSideSlope[channel]), (LogSideOffset, log.Curve.LogSideOffset[channel]), (LinSideSlope, log.Curve.LinSideSlope[channel]), (LinSideOffset, log.Curve.LinSideOffset[channel]))
                     + log.Curve.Camera.ToSeq().Bind(camera => Seq((LinSideBreak, camera.LinSideBreak[channel]), (LinearSlope, camera.LinearSlope[channel]))))))),
@@ -420,14 +421,14 @@ public sealed partial class LutFormat {
                     Vector3.GreaterThanOrEqual(held.Limit, new Vector3(1.001f)) & Vector3.LessThanOrEqual(held.Limit, new Vector3((float)Half.MaxValue)) & Vector3.LessThanOrEqual(held.Threshold, new Vector3(0.9995f))) => Some(Seq(Node(
                     ClfNode.FixedFunction.Key,
                     new XAttribute(Style, (compression.Inverted ? FixedFunctionStyle.GamutComp13Rev : FixedFunctionStyle.GamutComp13Fwd).Key),
-                    new XAttribute(FixedParams, string.Join(' ', Seq(held.Limit.X, held.Limit.Y, held.Limit.Z, held.Threshold.X, held.Threshold.Y, held.Threshold.Z, held.Power).Map(static value => Invariant($"{value}"))))))),
+                    new XAttribute(FixedParams, string.Join(' ', Seq(held.Limit.X, held.Limit.Y, held.Limit.Z, held.Threshold.X, held.Threshold.Y, held.Threshold.Z, held.Power).Map(Invariant)))))),
                 _ => None,
             },
             sequence: static (ctf, sequence) => sequence.Steps.TraverseM(step => Nodes(step, ctf)).As().Map(static nodes => nodes.Flatten()));
 
     private static XElement[] CorrectionNodes(XNamespace space, ColorTransform.Cdl cdl) => [
         new(space + SopNode, new XElement(space + nameof(cdl.Slope), Spaced(cdl.Slope)), new XElement(space + nameof(cdl.Offset), Spaced(cdl.Offset)), new XElement(space + nameof(cdl.Power), Spaced(cdl.Power))),
-        new(space + SatNode, new XElement(space + nameof(cdl.Saturation), Invariant($"{cdl.Saturation}"))),
+        new(space + SatNode, new XElement(space + nameof(cdl.Saturation), Invariant(cdl.Saturation))),
     ];
 
     private static XElement Node(string name, params object?[] content)
@@ -457,7 +458,9 @@ public sealed partial class LutFormat {
             var channels => channels.Map((held, at) => new XElement(element, new XAttribute(Channel, s_channels[at]), Attributes(held))),
         };
 
-    private static Seq<XAttribute> Attributes(Seq<(string Name, float Value)> held) => held.Map(static attribute => new XAttribute(attribute.Name, Invariant($"{attribute.Value}")));
+    private static Seq<XAttribute> Attributes(Seq<(string Name, float Value)> held) => held.Map(static attribute => new XAttribute(attribute.Name, Invariant(attribute.Value)));
+
+    private static string Invariant(float value) => value.ToString(CultureInfo.InvariantCulture);
 
     private static Option<XElement> Child(XElement node, string name) => Children(node, name).Head;
 

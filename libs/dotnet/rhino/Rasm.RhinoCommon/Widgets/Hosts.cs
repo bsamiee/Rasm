@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Document;
@@ -19,6 +18,7 @@ using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 using Rhino.Input.Custom;
 using Rhino.Runtime;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Widgets;
 
@@ -62,14 +62,14 @@ public sealed record DeclaredProperty<T>(string Caption, Measure Measure, T Stat
 
     public Func<T, Fin<T>> With(int component, double value) => current => Assigned(current, Read, Set, Measure.Components.Count, [(component, value)]);
 
-    internal static Fin<T> Assigned(T current, Action<T, Span<double>> read, Func<T, ReadOnlySpan<double>, Fin<T>> set, int width, Seq<(int At, double Value)> changes) {
-        using SpanOwner<double> scratch = SpanOwner<double>.Allocate(width, AllocationMode.Clear);
-        Span<double> row = scratch.Span;
-        read(current, row);
-        foreach ((int at, double value) in changes)
-            row[at] = value;
-        return set(current, row);
+    internal static double[] Readings(T state, Action<T, Span<double>> read, int width) {
+        double[] row = new double[width];
+        read(state, row);
+        return row;
     }
+
+    internal static Fin<T> Assigned(T current, Action<T, Span<double>> read, Func<T, ReadOnlySpan<double>, Fin<T>> set, int width, Seq<(int At, double Value)> changes)
+        => set(current, [.. Readings(current, read, width).Select((own, at) => changes.Find(change => change.At == at).Map(static change => change.Value).IfNone(own))]);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -122,54 +122,43 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
     // --- [STEPS]
 
     public Func<T, Fin<T>> Stepped(double[] moved, Option<T> original = default) {
-        double[]? initial = original.Map(state => {
-            double[] baseline = new double[Width];
-            Rewritten(state, baseline);
-            return baseline;
-        }).ValueUnsafe();
-        Seq<(Action<T, Span<double>> Read, Func<T, ReadOnlySpan<double>, Fin<T>> Set, int Width, Seq<(int At, double Value)> Changes)> changes =
-            toSeq(_properties)
-                .Map(property => (property.Read, property.Set, Width: property.Measure.Components.Count,
-                    Changes: toSeq(Enumerable.Range(property.First, property.Measure.Components.Count))
-                        .Filter(at => !values.Rows[at].Equals(moved[at]) || initial?[at].Equals(moved[at]) is false)
-                        .Map(at => (At: at - property.First, Value: moved[at]))
-                        .Strict()))
-                .Filter(static property => !property.Changes.IsEmpty)
-                .Strict();
-        return current => changes.Fold(Fin.Succ(current), static (stepped, property) =>
+        double[] baseline = original.Map(state => Rewritten(state, new double[Width])).IfNone(moved);
+        Seq<(Action<T, Span<double>> Read, Func<T, ReadOnlySpan<double>, Fin<T>> Set, int Width, Seq<(int At, double Value)> Changes)> changes = toSeq(_properties
+            .Select(static property => (property.Read, property.Set, property.First, Width: property.Measure.Components.Count))
+            .Where(property => !values.Rows.Slice(property.First, property.Width).SequenceEqual(moved.AsSpan(property.First, property.Width))
+                || !baseline.AsSpan(property.First, property.Width).SequenceEqual(moved.AsSpan(property.First, property.Width)))
+            .Select(property => (property.Read, property.Set, property.Width, Changes: toSeq(Enumerable.Range(0, property.Width)
+                .Select(at => (At: at, Value: moved[property.First + at]))
+                .Where(change => !change.Value.Equals(values.Rows[property.First + change.At]) || !change.Value.Equals(baseline[property.First + change.At]))
+                .ToArray())))
+            .ToArray());
+        return current => changes.AsEnumerable().Aggregate(Fin.Succ(current), static (stepped, property) =>
             stepped.Bind(next => DeclaredProperty<T>.Assigned(next, property.Read, property.Set, property.Width, property.Changes)));
     }
 
     public IO<Func<T, Fin<T>>> Ran(T current, uint edit, EditArgument given)
-        => IO.lift(toSeq(_edits).At((int)edit).ToFin(Fault.Of(RhinoReason.OutOfRange, edit))).Bind(run => run(current, given));
+        => IO.lift(Conversions.Within((int)edit, _edits.Count)).Bind(_ => _edits[(int)edit](current, given));
 
-    public void Rewritten(T current, double[] written)
-        => _properties.ForEach(property => property.Read(current, written.AsSpan(property.First, property.Measure.Components.Count)));
+    public double[] Rewritten(T current, double[] written) {
+        _properties.ForEach(property => property.Read(current, written.AsSpan(property.First, property.Measure.Components.Count)));
+        return written;
+    }
 
     // --- [SELECTIONS]
 
     private static void Merged<TItem>(Seq<TItem> items, Action<TItem, Span<double>> read, Span<double> written) {
-        using SpanOwner<double> scratch = SpanOwner<double>.Allocate(written.Length, AllocationMode.Clear);
-        Span<double> other = scratch.Span;
-        read(items[0], written);
-        foreach (TItem item in items.Tail) {
-            read(item, other);
-            for (int at = 0; at < written.Length; at++)
-                written[at] = Conversions.Unset(Conversions.Present(written[at].Equals(other[at]), written[at]));
-        }
+        int width = written.Length;
+        double[][] rows = [.. items.AsEnumerable().Select(item => DeclaredProperty<TItem>.Readings(item, read, width))];
+        Enumerable.Range(0, rows is [] ? 0 : width)
+            .Select(at => Conversions.Unset(Some(rows[0][at]).Filter(shared => System.Array.TrueForAll(rows, row => row[at].Equals(shared)))))
+            .ToArray()
+            .CopyTo(written);
     }
 
     private static Fin<Seq<TItem>> Spread<TItem>(Seq<TItem> items, Action<TItem, Span<double>> read, Func<TItem, ReadOnlySpan<double>, Fin<TItem>> change, double[] given)
-        => items.Traverse(item => Assigned(item, read, change, given)).As();
-
-    private static Fin<TItem> Assigned<TItem>(TItem item, Action<TItem, Span<double>> read, Func<TItem, ReadOnlySpan<double>, Fin<TItem>> change, ReadOnlySpan<double> given) {
-        using SpanOwner<double> scratch = SpanOwner<double>.Allocate(given.Length, AllocationMode.Clear);
-        Span<double> own = scratch.Span;
-        read(item, own);
-        for (int at = 0; at < given.Length; at++)
-            own[at] = RhinoMath.IsValidDouble(given[at]) ? given[at] : own[at];
-        return change(item, own);
-    }
+        => items.Traverse(item => change(
+            item,
+            [.. DeclaredProperty<TItem>.Readings(item, read, given.Length).Zip(given, static (own, asked) => RhinoMath.IsValidDouble(asked) ? asked : own)])).As();
 }
 
 [SupportedOSPlatform("macos")]
@@ -210,39 +199,30 @@ internal sealed unsafe class WidgetPeer<T>(
     bool nativeHost,
     Option<Func<T, IO<RhinoObject>>> shell,
     EnvIO scope,
-    AtomHashMap<DisplayImage.Pixels, rasm_rhino_handle> images) : WidgetPeer where T : notnull {
+    WidgetResources resources) : WidgetPeer where T : notnull {
 
     // --- [STATE]
 
     private readonly Ref<Option<Owned<rasm_rhino_handle>>> _attached = Ref(Option<Owned<rasm_rhino_handle>>.None);
-    private readonly Ref<Peer> _peer = Ref(new Peer(None, None));
-    private readonly Lock _buffers = new();
-    private DisplayList? _spare;
-    private bool _closed;
+    private readonly Ref<Peer> _peer = Ref(new Peer(None, None, None, Closed: false));
     private rasm_rhino_handle _handle;
 
-    private sealed record Peer(Option<Accepted> Shown, Option<T> Pressed);
+    private sealed record Peer(Option<Accepted> Shown, Option<T> Pressed, Option<DisplayList> Spare, bool Closed) {
+        public bool Shows(Accepted at) => Shown.Exists(shown => ReferenceEquals(shown, at));
+    }
 
     private sealed record Accepted(T State, Declarations<T> Declared, Option<Error> Refused, DisplayList List);
-
-    private sealed class Candidate(WidgetPeer<T> owner, DisplayList? spare, AtomHashMap<DisplayImage.Pixels, rasm_rhino_handle> cache) : IDisposable {
-        private DisplayList? _owned = spare ?? new DisplayList(cache);
-
-        public DisplayList List => _owned ?? throw new ObjectDisposedException(nameof(Candidate));
-
-        public void Transfer() => _owned = null;
-
-        public void Dispose() {
-            if (Interlocked.Exchange(ref _owned, value: null) is { } remaining)
-                owner.Returned(remaining);
-        }
-    }
 
     internal ShownWidget Widget => new(Native.Call<BoundingBox>(typeof(T), (session, bounds) => NativeMethods.rasm_rhino_display_list_bounds_read(session, _handle, bounds))) { Handle = _handle };
 
     private IO<Accepted> Current => IO.lift(() => _peer.Value.Shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))));
 
-    private bool Showing(Accepted? frame) => ReferenceEquals(_peer.Value.Shown.Case, frame);
+    private Peer Exchanged(Func<Peer, Peer> next)
+        => atomic(() => {
+            Peer prior = _peer.Value;
+            _peer.Value = next(prior);
+            return prior;
+        });
 
     // --- [LIFECYCLE]
 
@@ -256,31 +236,15 @@ internal sealed unsafe class WidgetPeer<T>(
         : IO.pure(unit);
 
     public override void Dispose() {
-        DisplayList? spare;
-        Option<Accepted> shown;
-        lock (_buffers) {
-            _closed = true;
-            spare = _spare;
-            _spare = null;
-            shown = atomic(() => {
-                Peer prior = _peer.Value;
-                _peer.Value = new Peer(None, None);
-                return prior.Shown;
-            });
-        }
-
-        spare?.Dispose();
-        shown.Iter(static displayed => displayed.List.Dispose());
+        Peer closed = Exchanged(static _ => new Peer(None, None, None, Closed: true));
+        closed.Spare.Iter(static spare => spare.Dispose());
+        closed.Shown.Iter(static shown => shown.List.Dispose());
     }
 
-    private rasm_rhino_status Registered(rasm_rhino_session* session, void* context, rasm_rhino_handle* list, Candidate pending, Accepted fresh) {
+    private rasm_rhino_status Registered(rasm_rhino_session* session, void* context, rasm_rhino_handle* list, Atom<Option<DisplayList>> pending, Accepted fresh) {
         rasm_rhino_status status = fresh.List.Add(session, new rasm_rhino_display_callbacks { on = &Raised, released = &Native.Released, context = context }, list);
-        if (status is rasm_rhino_status.done) {
-            _handle = *list;
-            return Installed(at: null, pending, fresh) ? status : rasm_rhino_status.declined;
-        }
-
-        return status;
+        _handle = status is rasm_rhino_status.done ? *list : default;
+        return status is rasm_rhino_status.done && !Installed(static peer => peer.Shown.IsNone, pending, fresh) ? rasm_rhino_status.declined : status;
     }
 
     // --- [EVENTS]
@@ -374,97 +338,74 @@ internal sealed unsafe class WidgetPeer<T>(
 
     internal IO<Unit> Detached => Refreshed >> Attached;
 
+    internal IO<Unit> Themed => writeIO(resources.Environment, Option<StyleEnvironment>.None).Bind(_ => Refreshed).OnUiThread();
+
     // --- [LOWERING]
 
-    private IO<Option<Accepted>> Lowered(Accepted at, T next, bool held, Option<Error> refusal = default, bool animate = false) {
-        IO<Option<Accepted>> install = Lowering(next, held, refusal, (pending, fresh) =>
-            Native.Find<Unit>(typeof(T), (session, _) => {
-                if (!Showing(at))
-                    return rasm_rhino_status.declined;
-                rasm_rhino_status status = fresh.List.Define(session, _handle, at.List, Conversions.Present(animate, fresh.Declared.Width));
-                return status is rasm_rhino_status.done && !Installed(at, pending, fresh) ? rasm_rhino_status.declined : status;
-            }).Map(installed => installed.Map(_ => fresh)));
-        return IO.lift(() => Showing(at)).Bind(showing => showing ? install : IO.pure(Option<Accepted>.None));
-    }
+    private IO<Option<Accepted>> Lowered(Accepted at, T next, bool held, Option<Error> refusal = default, bool animate = false)
+        => IO.lift(() => _peer.Value.Shows(at)).Bind(showing => showing
+            ? from installed in Lowering(next, held, refusal, (pending, fresh) =>
+                  Native.Find<Unit>(typeof(T), (session, _) => Defined(session, at, pending, fresh, Conversions.Present(animate, fresh.Declared.Width)))
+                      .Map(defined => defined.Map(_ => fresh)))
+              from trimmed in installed.Traverse(static shown => shown.List.Trimmed).As()
+              select installed
+            : IO.pure(Option<Accepted>.None));
 
-    private IO<TResult> Lowering<TResult>(T next, bool held, Option<Error> refusal, Func<Candidate, Accepted, IO<TResult>> cross)
-        => IO.lift(Rented).Bracket(
-            Use: pending =>
+    private IO<TResult> Lowering<TResult>(T next, bool held, Option<Error> refusal, Func<Atom<Option<DisplayList>>, Accepted, IO<TResult>> cross)
+        => IO.lift(() => Rented().Map(static list => (List: list, Pending: Atom(Some(list))))).Bracket(
+            Use: rented =>
                 from tolerances in Tolerances(host)
                 from presence in binding.Presence
-                from fresh in IO.lift(() => new Declarations<T>(next, tolerances, held, refusal, pending.List.Values, pending.List.Declared))
+                from fresh in IO.lift(() => new Declarations<T>(next, tolerances, held, refusal, rented.List.Values, rented.List.Declared))
                 from widget in IO.lift(() => declare(fresh))
-                from lowered in pending.List.Lowered(widget, presence, host, Stated(fresh))
-                from crossed in cross(pending, new Accepted(next, fresh, refusal, pending.List))
+                from lowered in rented.List.Lowered(widget, presence, host, Stated(fresh))
+                from crossed in cross(rented.Pending, new Accepted(next, fresh, refusal, rented.List))
                 select crossed,
-            Fin: static pending => IO.lift(pending.Dispose)).Scoped(scope);
+            Fin: rented => IO.lift(() => rented.Pending.Value.Iter(Returned))).Scoped(scope);
 
     private rasm_rhino_presence_flags Stated(Declarations<T> fresh) => binding.Follows || fresh.Reads ? rasm_rhino_presence_flags.follows : default;
 
-    private bool Installed(Accepted? at, Candidate pending, Accepted next) {
-        lock (_buffers) {
-            if (_closed || !Showing(at))
-                return false;
-            _ = atomic(() => _peer.Value = _peer.Value with { Shown = Some(next) });
-            pending.Transfer();
-        }
+    private Fin<DisplayList> Rented()
+        => Exchanged(static peer => peer with { Spare = None }) is { Closed: false, Spare: var spare }
+            ? spare.IfNone(() => new DisplayList(resources)).Cleared()
+            : Errors.Closed;
 
-        Returned(at?.List);
-        return true;
+    private void Returned(DisplayList list) {
+        Peer prior = Exchanged(peer => peer.Closed ? peer : peer with { Spare = peer.Spare | Some(list) });
+        Conversions.Present(prior.Closed || prior.Spare.IsSome, list).Iter(static surplus => surplus.Dispose());
     }
 
-    private Candidate Rented() {
-        Candidate pending;
-        lock (_buffers) {
-            ObjectDisposedException.ThrowIf(_closed, this);
-            pending = new Candidate(this, _spare, images);
-            _spare = null;
-        }
-
-        try {
-            pending.List.Clear();
-            return pending;
-        } catch {
-            pending.Dispose();
-            throw;
-        }
-    }
-
-    private void Returned(DisplayList? list) {
-        if (list is null)
-            return;
-
-        lock (_buffers) {
-            if (!_closed && _spare is null) {
-                _spare = list;
-                return;
-            }
-        }
-
-        list.Dispose();
+    private bool Installed(Func<Peer, bool> expected, Atom<Option<DisplayList>> pending, Accepted fresh) {
+        Peer prior = Exchanged(peer => !peer.Closed && expected(peer) ? peer with { Shown = Some(fresh) } : peer);
+        bool installed = !prior.Closed && expected(prior);
+        pending.Swap(held => installed ? None : held);
+        prior.Shown.Filter(_ => installed).Iter(shown => Returned(shown.List));
+        return installed;
     }
 
     // --- [CROSSING]
 
+    private rasm_rhino_status Defined(rasm_rhino_session* session, Accepted at, Atom<Option<DisplayList>> pending, Accepted fresh, Option<int> animated)
+        => !_peer.Value.Shows(at) ? rasm_rhino_status.declined
+        : fresh.List.Define(session, _handle, at.List, animated) switch {
+            rasm_rhino_status.done when !Installed(peer => peer.Shows(at), pending, fresh) => rasm_rhino_status.declined,
+            var status => status,
+        };
+
     private IO<Option<Accepted>> Updated(Accepted at, T next, double[] values) {
         Accepted updated = at with { State = next };
-        return Native.Find<Unit>(typeof(T), (session, _) => {
-            if (!Showing(at))
-                return rasm_rhino_status.declined;
-            at.Declared.Rewritten(next, values);
-            rasm_rhino_status status = DisplayList.SetValues(session, _handle, values.AsSpan(0, at.Declared.Width), default);
-            if (status is not rasm_rhino_status.done)
-                return status;
-            lock (_buffers) {
-                if (!Showing(at))
-                    return rasm_rhino_status.declined;
-                at.List.Values.Clear();
-                at.List.Values.Add(values.AsSpan());
-                atomic(() => _peer.Value = _peer.Value with { Shown = Some(updated) });
+        return Native.Find<Unit>(typeof(T), (session, _) => _peer.Value.Shows(at)
+            ? DisplayList.SetValues(session, _handle, at.Declared.Rewritten(next, values).AsSpan(0, at.Declared.Width), default) switch {
+                rasm_rhino_status.done when !Advanced(at, updated, values) => rasm_rhino_status.declined,
+                var status => status,
             }
+            : rasm_rhino_status.declined).Map(installed => installed.Map(_ => updated));
+    }
 
-            return status;
-        }).Map(installed => installed.Map(_ => updated));
+    private bool Advanced(Accepted at, Accepted updated, double[] values) {
+        bool advanced = Exchanged(peer => peer.Shows(at) ? peer with { Shown = Some(updated) } : peer).Shows(at);
+        _ = advanced ? at.List.Values.Rewritten(values) : default;
+        return advanced;
     }
 
     private IO<rasm_rhino_status> Deleted(Seq<uint> parts, void** replacement)
@@ -484,26 +425,22 @@ internal sealed unsafe class WidgetPeer<T>(
              Use: made => IO.lift(() => host is WidgetHost.Grips grips && OwnedPointer(made) is var native && native != 0 && made.RuntimeSerialNumber is > 0u and var serial
                  ? Transfer(grips.Document.Objects, made, serial, native, replacement)
                  : Fault.Of(RhinoReason.Invalid, made.GetType())).OnUiThread(),
-             Fin: static made => IO.lift(() => {
-                 if (OwnedPointer(made) is not 0)
-                     made.Dispose();
-             }).OnUiThread())).Uninterruptible();
+             Fin: static made => IO.lift(() => OwnedPointer(made) is 0 ? unit : fun(made.Dispose)()).OnUiThread())).Uninterruptible();
 
-    private static Fin<Unit> Transfer(ObjectTable objects, RhinoObject made, uint serial, nint native, void** replacement) {
-        try {
-            Track(objects, serial, made, native);
-        } catch {
-            Optional(Tracked(objects))
-                .Filter(tracked => tracked.TryGetValue(serial, out RhinoObject? found) && ReferenceEquals(found, made))
-                .Iter(tracked => tracked.Remove(serial));
-            throw;
-        }
-
-        ObjectSerial(made) = serial;
-        OwnedPointer(made) = 0;
-        *replacement = (void*)native;
-        return unit;
-    }
+    private static Fin<Unit> Transfer(ObjectTable objects, RhinoObject made, uint serial, nint native, void** replacement)
+        => Try.lift(fun(() => Track(objects, serial, made, native))).Run().BiMap(
+            Succ: _ => {
+                ObjectSerial(made) = serial;
+                OwnedPointer(made) = 0;
+                *replacement = (void*)native;
+                return unit;
+            },
+            Fail: error => {
+                Optional(Tracked(objects))
+                    .Filter(tracked => tracked.TryGetValue(serial, out RhinoObject? found) && ReferenceEquals(found, made))
+                    .Iter(tracked => tracked.Remove(serial));
+                return error;
+            });
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "AddCustomObjectForTracking")]
     private static extern void Track(ObjectTable objects, uint serial, RhinoObject made, nint native);
@@ -540,7 +477,7 @@ public static unsafe class Hosts {
                 fresh => preview(fresh.State.Value), new WidgetHost.Overlay { Document = Some(doc) }, None, attach: false)
             from step in prompt([
                 PointHandler.MouseMove(args => writeIO(cursor, args.Point).Map(static _ => unit)),
-             PointHandler.DynamicDraw(args => shown.Widget.Draw(args.Display))])
+                PointHandler.DynamicDraw(args => shown.Widget.Draw(args.Display))])
             select step).Bracket();
 
     [SupportedOSPlatform("macos")]
@@ -568,11 +505,12 @@ public static unsafe class Hosts {
         => from owned in Products.Owned(
             from scope in IO.env
             from initial in binding.Read
-            from peer in IO.lift(() => new WidgetPeer<T>(binding, declare, host, attach, shell, scope, AtomHashMap<DisplayImage.Pixels, rasm_rhino_handle>()))
+            from peer in IO.lift(() => new WidgetPeer<T>(binding, declare, host, attach, shell, scope, new WidgetResources(
+                Ref(HashMap<DisplayImage.Pixels, Owned<rasm_rhino_handle>>()), Atom(Option<StyleEnvironment>.None))))
             from widget in peer.Added(initial)
             from hosted in peer.Attached
             from changed in binding.Changed.Traverse(signal => signal.Attach(_ => peer.Refreshed)).As()
-            from themed in HostTheme.Changed.Attach(_ => peer.Refreshed)
+            from themed in HostTheme.Changed.Attach(_ => peer.Themed)
             from properties in Documents.PropertiesChanged.Attach(_ => peer.Refreshed)
             from recreated in host.Switch(
                 peer,
@@ -653,7 +591,8 @@ public static unsafe class Hosts {
         Ref<Option<Owned<(ShownWidget Widget, IO<Unit> Refreshed)>>> panel) where T : notnull
         => from selected in IO.lift(() => Selected(doc, objects))
            let shown = handles.Value
-           from removed in Products.Each(toSeq(shown.Keys).Filter(id => !selected.Exists(held => held.Id == id)).Map(id => Products.Clear(handles, id)))
+           let kept = toHashSet(selected.Map(static held => held.Id))
+           from removed in Products.Each(toSeq(shown.Keys).Filter(id => !kept.Contains(id)).Map(id => Products.Clear(handles, id)))
            from added in Products.Each(selected.Filter(held => !shown.ContainsKey(held.Id)).Map(held => Products.Replace(handles, held.Id, Handled(doc, objects, definition, held.Id))))
            from paneled in selected.IsEmpty
                ? Products.Clear(panel)
@@ -691,13 +630,13 @@ public static unsafe class Hosts {
              let next = morph.MorphPoint(previous)
              from valid in Fault.Unless(next.IsValid, RhinoReason.Invalid, (owner.Id, grip.Index))
              select (Owner: owner, Grip: grip, Previous: previous, Next: next)))
-            let owners = moves.Filter(static move => move.Previous != move.Next).ToLookup(static move => move.Owner.Id)
-            let update = toSeq(owners).TraverseM(members =>
+            let owners = toSeq(moves.Filter(static move => move.Previous != move.Next).GroupBy(static move => move.Owner.Id).ToArray())
+            let update = owners.TraverseM(members =>
                 IO.lift(() => {
-                    toSeq(members).Iter(static move => move.Grip.Move(move.Next));
+                    members.ForEach(static move => move.Grip.Move(move.Next));
                     return Conversions.Required(doc.Objects.GripUpdate(members.First().Owner, deleteOriginal: true), subject: members.Key).Map(static updated => updated.Id);
-                }).Catch(error => IO.lift(() => toSeq(members).Iter(static move => move.Grip.Move(move.Previous))) >> IO.fail<Guid>(error)).As()).As()
-            from changed in owners.Count is 0
+                }).Catch(error => IO.lift(() => members.ForEach(static move => move.Grip.Move(move.Previous))) >> IO.fail<Guid>(error)).As()).As()
+            from changed in owners.IsEmpty
                 ? IO.pure(Seq<Guid>())
                 : Commits.Commit(doc, "Morph selected grips", new RedrawPolicy.AllViews(Deferred: true), update).Map(static committed => committed.Value)
             select changed).OnUiThread();
@@ -812,7 +751,7 @@ public static unsafe class Hosts {
     // --- [DECLARATIONS]
 
     public static Seq<DeclaredProperty<T>> Declare<T>(T state, UnitsAndTolerances tolerances, Func<WidgetState<T>, Widget> definition) where T : notnull {
-        using Pool<double> values = new(rasm_rhino_display_pool.values);
+        Pool<double> values = new(rasm_rhino_display_pool.values);
         Declarations<T> declarations = new(state, tolerances, held: false, refused: None, values, _ => (uint)values.Rows.Length);
         _ = definition(declarations.State);
         return declarations.Properties;

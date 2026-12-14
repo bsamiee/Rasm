@@ -69,8 +69,3 @@ class ErrorBlockingCall(Rule):
             if call in owners
             for name in (owners[call].rpartition(".")[2],)
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorBlockingCall",)

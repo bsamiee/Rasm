@@ -9,10 +9,10 @@ use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{CoroutineDesugaring, CoroutineKind, Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, Ty, TyCtxt};
+use rustc_middle::ty::{self, Ty};
 use rustc_span::{Span, Symbol};
 
-use crate::{Shared, associated_trait, emit, item_path, path, paths, result_parts};
+use crate::{associated_trait, emit, item_path, path, paths, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -6,15 +6,17 @@
 #include "simulation/particle_flow.h"
 #include "visualization/visualization.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 using namespace metal;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Trail_vertex {
     float4 position [[position]];
-    float4 segment [[flat]];
-    float2 at;
-    float2 style [[flat]];
+    float4 color [[flat]];
+    float2 local;
+    float half_length [[flat]];
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -53,37 +55,42 @@ static inline auto flow_seed(const uint particle, const uint salt, const uint se
     next[index] = alive ? float4(position, age, state.w) : respawn();
 }
 
-[[kernel]] auto flow_trails_fade(const texture2d<float, access::write> output [[texture(0)]],
-    const texture2d<float, access::read> previous [[texture(1)]],
-    const constant float& retention [[buffer(0)]],
-    const uint2 gid [[thread_position_in_grid]]) -> void {
-    const float4 old = retention > 0.0F ? previous.read(gid) : float4(0.0F);
+[[vertex]] auto flow_trails_screen(const uint index [[vertex_id]]) -> Visualization_vertex {
+    const float2 cell = strip_corner(index);
+    return {visualization_clip(cell, float2(1.0F)), cell, 0U};
+}
+
+[[fragment]] auto flow_trails_fade(const Visualization_vertex input [[stage_in]], const texture2d<float, access::read> history [[texture(0)]], const constant float& retention [[buffer(0)]]) -> float4 {
+    const float4 old = retention > 0.0F ? history.read(uint2(input.position.xy)) : float4(0.0F);
     const float4 faded = old * retention;
     const bool4 stranded = half4(faded) == half4(old);
     const float4 decrement = max(float4(0x1p-24F), abs(old) * 0x1p-11F);
     const float4 decayed = select(faded, copysign(max(float4(0.0F), abs(old) - decrement), old), stranded & bool4(retention < 1.0F));
-    output.write(select(decayed, float4(0.0F), abs(decayed) < 3.1e-5F), gid);
+    return select(decayed, float4(0.0F), abs(decayed) < 3.1e-5F);
 }
 
 [[vertex]] auto flow_trails_vertex(const device float4* const previous [[buffer(0)]],
     const device float4* const current [[buffer(1)]],
     const constant float4& viewport [[buffer(2)]],
+    const constant float4* const colors [[buffer(3)]],
+    const constant uint& count [[buffer(4)]],
     const uint corner [[vertex_id]],
     const uint index [[instance_id]]) -> Trail_vertex {
     const float4 prior = previous[index];
     const float4 next = current[index];
-    const float2 from = (next.z < 0.0F ? next.xy : prior.xy) * viewport.xy;
+    const float2 from = prior.xy * viewport.xy;
     const float2 end = next.xy * viewport.xy;
-    const float2 radii = float2(viewport.z + 1.0F);
-    const float2 lo = min(from, end) - radii;
-    const float2 hi = max(from, end) + radii;
-    const float2 at = mix(lo, hi, strip_corner(corner));
-    const float2 style = float2(length(end - from) / max(viewport.w, FLT_MIN), next.z < 0.0F ? 0.0F : saturate(1.0F - next.z / next.w));
-    return {visualization_clip(at, viewport.xy), float4(from, end), at, style};
+    const float travel = length(end - from);
+    const float2 along = travel > 0.0F ? (end - from) / travel : float2(1.0F, 0.0F);
+    const float2 side = strip_corner(corner) * 2.0F - 1.0F;
+    const float reach = viewport.z + 1.0F;
+    const float2 local = float2(side.x * (0.5F * travel + reach), side.y * reach);
+    const float2 at = 0.5F * (from + end) + along * local.x + float2(-along.y, along.x) * local.y;
+    const float opacity = next.z < 0.0F ? 0.0F : saturate(1.0F - next.z / next.w);
+    return {opacity > 0.0F ? visualization_clip(at, viewport.xy) : float4(2.0F, 2.0F, 0.0F, 1.0F), premultiply(visualization_ramp(colors, count, travel / max(viewport.w, FLT_MIN))) * opacity, local, 0.5F * travel};
 }
 
-[[fragment]] auto flow_trails_fragment(
-    const Trail_vertex input [[stage_in]], const constant float4& viewport [[buffer(2)]], const constant float4* const colors [[buffer(3)]], const constant uint& count [[buffer(4)]]) -> float4 {
-    const float d = field_capsule(input.at, input.segment.xy, input.segment.zw, viewport.z, viewport.z).distance;
-    return premultiply(visualization_ramp(colors, count, input.style.x), sdf_aa_fill(d, 1.0F) * input.style.y);
+[[fragment]] auto flow_trails_fragment(const Trail_vertex input [[stage_in]], const constant float4& viewport [[buffer(0)]]) -> float4 {
+    const float2 offset = float2(max(abs(input.local.x) - input.half_length, 0.0F), input.local.y);
+    return input.color * sdf_aa_fill(fast::length(offset) - viewport.z, 1.0F);
 }

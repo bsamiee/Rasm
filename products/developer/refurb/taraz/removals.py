@@ -47,8 +47,3 @@ class ErrorDiscardedRemovalFailure(Rule):
             for _, call in file.calls((f"{shutil.__name__}.rmtree",))
             if ignoring(call)
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorDiscardedRemovalFailure",)

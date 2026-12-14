@@ -166,10 +166,12 @@ public static class Viewports {
         => Preference.Of(
             With(doc, target, row => read(row.Viewport)),
             value => Edit(doc, new ViewportSet.One(target), port => write(port, value), new RedrawPolicy.AllViews(Deferred: true)).Map(unit),
-            Some(Changed(doc).Choose(id => Conversions.Present(Found(doc, target).Exists(row => {
-                using (row)
-                    return row.Viewport.Id == id;
-            }), unit))));
+            Some(Changed(doc).Choose(id => Conversions.Present(target is ViewportTarget.Id { ViewportId: var wanted }
+                ? wanted == id
+                : Found(doc, target).Exists(row => {
+                    using (row)
+                        return row.Viewport.Id == id;
+                }), unit))));
 
     // --- [SCREENS]
 
@@ -191,12 +193,11 @@ public static class Viewports {
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<Option<(Guid Object, Option<ComponentIndex> Component)>>> Under(RhinoView view, Seq<System.Drawing.Point> points)
-        => from coordinates in IO.lift(points.ToArray)
-           let hits = new rasm_rhino_screen_hit[coordinates.Length]
+        => from hits in IO.lift(() => new rasm_rhino_screen_hit[points.Count])
            from found in Native.Call<Unit>(view.RuntimeSerialNumber, (_, _) => {
-               fixed (System.Drawing.Point* at = coordinates)
+               fixed (System.Drawing.Point* at = points.AsSpan())
                fixed (rasm_rhino_screen_hit* output = hits)
-                   return NativeMethods.rasm_rhino_view_hits_read(view.RuntimeSerialNumber, at, output, (nuint)coordinates.Length);
+                   return NativeMethods.rasm_rhino_view_hits_read(view.RuntimeSerialNumber, at, output, (nuint)hits.Length);
            })
            select toSeq(hits).Map(static hit => Conversions.Present(hit.object_id).Map(id => (
                Object: id,

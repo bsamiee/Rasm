@@ -97,7 +97,7 @@ internal sealed record TiffBlocks(int Width, int Height, Size Cell, int Bytes, i
             from sized in Fault.Unless(width > 0 && height > 0 && cell is { Width: > 0, Height: > 0 } && bytes > 0, ImagingReason.Refused, path)
             from colors in (photometric, samples) switch {
                 (Photometric.RGB, >= 3) => Fin.Succ(3),
-                (Photometric.MINISBLACK, >= 1) => Fin.Succ(1),
+                (Photometric.MINISBLACK, >= 1) => 1,
                 _ => Fault.Of(ImagingReason.Unsupported, (path, photometric, samples)),
             }
             let alpha = (tiff.GetField(TiffTag.EXTRASAMPLES) is [_, { Value: ExtraSample[] extras }] ? toSeq(extras) : [])

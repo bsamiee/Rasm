@@ -30,7 +30,7 @@ internal readonly record struct Rewrite(string Text, ImmutableArray<int> Groups,
 
 /// <summary>Applies the edits each finding carries over a document, project, or solution.</summary>
 public abstract class RuleCodeFix : CodeFixProvider {
-    private static readonly SyntaxAnnotation s_written = new();
+    private static readonly SyntaxAnnotation s_named = new();
 
     private static readonly Regex s_operands = new($"([{Edit.First}-{(char)(Edit.Next - 1)}])", RegexOptions.CultureInvariant);
 
@@ -72,16 +72,18 @@ public abstract class RuleCodeFix : CodeFixProvider {
         Rewrite rewrite = Composed(root, text, new(0, text.Length), [.. diagnostics.SelectMany(static diagnostic => Edit.Read(diagnostic))]);
         Document replaced = document.WithText(SourceText.From(rewrite.Text, text.Encoding, text.ChecksumAlgorithm));
         SyntaxNode parsed = (await replaced.GetSyntaxRootAsync(cancellation).ConfigureAwait(false))!;
-        ImmutableHashSet<SyntaxNode> written = [.. rewrite.Written.Where(static span => !span.IsEmpty).Select(span => parsed.FindNode(span, getInnermostNodeForTie: true))];
-        ImmutableHashSet<SyntaxNode> loose = [
-            .. rewrite.Groups.Select(at => parsed.FindToken(at).Parent!),
-            .. written.SelectMany(static node => node.DescendantNodesAndSelf()).Where(static node => node is AliasQualifiedNameSyntax { Alias.Identifier.RawKind: (int)SyntaxKind.GlobalKeyword }).Select(static node => node.Parent!),
+        ImmutableArray<SyntaxNode> written = [.. rewrite.Written.Where(static span => !span.IsEmpty).Select(span => parsed.FindNode(span, getInnermostNodeForTie: true))];
+        ImmutableArray<SyntaxNode> named = [
+            .. written.SelectMany(static node => node.DescendantNodesAndSelf()).Where(static node => node is AliasQualifiedNameSyntax { Alias.Identifier.RawKind: (int)SyntaxKind.GlobalKeyword })
+                .Select(static node => node.AncestorsAndSelf().TakeWhile(static held => held is AliasQualifiedNameSyntax or QualifiedNameSyntax or MemberAccessExpressionSyntax).Last()),
         ];
-        Document annotated = replaced.WithSyntaxRoot(parsed.ReplaceNodes(loose.Union(written), (node, current) =>
-            current.WithAdditionalAnnotations([
-                .. loose.Contains(node) ? [Simplifier.Annotation] : Array.Empty<SyntaxAnnotation>(), .. written.Contains(node) ? [Formatter.Annotation, s_written] : Array.Empty<SyntaxAnnotation>(),
-            ])));
-        return await ImportAdder.AddImportsAsync(annotated, s_written, cancellationToken: cancellation).ConfigureAwait(false);
+        ILookup<SyntaxNode, SyntaxAnnotation> marks = written.Select(static node => (Node: node, Mark: Formatter.Annotation))
+            .Concat(named.Select(static node => (Node: node, Mark: s_named)))
+            .Concat(named.Select(static node => (Node: node.Parent is InvocationExpressionSyntax call ? call : node, Mark: Simplifier.Annotation)))
+            .Concat(rewrite.Groups.Select(at => (Node: parsed.FindToken(at).Parent!, Mark: Simplifier.Annotation)))
+            .Distinct().ToLookup(static row => row.Node, static row => row.Mark);
+        Document annotated = replaced.WithSyntaxRoot(parsed.ReplaceNodes(marks.Select(static row => row.Key), (node, current) => current.WithAdditionalAnnotations(marks[node])));
+        return await ImportAdder.AddImportsAsync(annotated, s_named, cancellationToken: cancellation).ConfigureAwait(false);
     }
 
     private static Rewrite Composed(SyntaxNode root, SourceText text, TextSpan span, ImmutableArray<Edit> edits) {
@@ -95,20 +97,25 @@ public abstract class RuleCodeFix : CodeFixProvider {
     private static Rewrite Applied(SyntaxNode root, SourceText text, Edit edit, ImmutableArray<Edit> inner) {
         SyntaxNode target = root.FindNode(edit.Target, getInnermostNodeForTie: true);
         ImmutableArray<(string Text, TextSpan? Operand)> pieces = [.. s_operands.Split(edit.Text).Select(piece => (piece, piece is [>= Edit.First and var held] ? edit.Spans[held - Edit.First] : (TextSpan?)null))];
-        Rewrite body = pieces.Select(piece => piece.Operand is { } operand
-                ? Composed(root, text, operand, inner).Grouped(root.FindNode(operand, getInnermostNodeForTie: true) is ExpressionSyntax held && Loose(held))
+        ILookup<int, SyntaxTrivia> comments = target.DescendantTrivia()
+            .Where(trivia => edit.Target.Contains(trivia.Span) && !pieces.Any(piece => piece.Operand is { } operand && operand.Contains(trivia.Span))
+                && trivia.Kind() is SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia)
+            .ToLookup(comment => pieces.Where(piece => piece.Operand is { } operand && operand.Start >= comment.Span.End).Select(static piece => piece.Operand!.Value.Start).DefaultIfEmpty(int.MaxValue).Min());
+        Rewrite body = pieces.Select((piece, at) => piece.Operand is { } operand
+                ? Rewrite.Plain(string.Concat(comments[operand.Start].Select(static comment => comment.ToString() + (comment.IsKind(SyntaxKind.SingleLineCommentTrivia) ? "\n" : " "))))
+                    + Composed(root, text, operand, inner).Grouped(root.FindNode(operand, getInnermostNodeForTie: true) is ExpressionSyntax held && Loose(held)
+                        && !Enclosed(at is 0 ? "" : pieces[at - 1].Text, at == pieces.Length - 1 ? "" : pieces[at + 1].Text))
                 : Rewrite.Plain(piece.Text))
             .Aggregate(static (left, right) => left + right);
-        ImmutableArray<SyntaxTrivia> comments = [
-            .. target.DescendantTrivia().Where(trivia => edit.Target.Contains(trivia.Span) && !pieces.Any(piece => piece.Operand is { } operand && operand.Contains(trivia.Span))
-                && trivia.Kind() is SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia),
-        ];
-        int last = pieces.Max(piece => piece.Operand?.Start ?? edit.Target.Start);
-        Rewrite whole = Rewrite.Plain(string.Concat(comments.Where(comment => comment.SpanStart < last).Select(static comment => comment.ToString() + (comment.IsKind(SyntaxKind.SingleLineCommentTrivia) ? "\n" : " "))))
-            + body.Grouped(target is ExpressionSyntax && target.Span == edit.Target && Loose(SyntaxFactory.ParseExpression(body.Text)))
-            + Rewrite.Plain(string.Concat(comments.Where(comment => comment.SpanStart >= last).Select(static comment => " " + comment.ToString())));
+        Rewrite whole = body.Grouped(target.Span == edit.Target && target is ExpressionSyntax { Parent: not (ArgumentSyntax or ArrowExpressionClauseSyntax or LambdaExpressionSyntax or EqualsValueClauseSyntax or ReturnStatementSyntax) }
+                && Loose(SyntaxFactory.ParseExpression(body.Text)))
+            + Rewrite.Plain(string.Concat(comments[int.MaxValue].Select(static comment => " " + comment.ToString())));
         return whole with { Written = whole.Written.Add(new(0, whole.Text.Length)) };
     }
+
+    /// <summary>Reads whether the text around an operand delimits it, the whole replacement deciding for an operand standing alone.</summary>
+    private static bool Enclosed(string before, string after)
+        => (before.TrimEnd() is "" or [.., '(' or ',' or '[' or ':'] || before.TrimEnd().EndsWith("=>", StringComparison.Ordinal)) && after.TrimStart() is "" or [')' or ',' or ']' or ';', ..];
 
     private static bool Loose(ExpressionSyntax expression)
         => expression is BinaryExpressionSyntax or AssignmentExpressionSyntax or ConditionalExpressionSyntax or CastExpressionSyntax or PrefixUnaryExpressionSyntax or AwaitExpressionSyntax or SwitchExpressionSyntax

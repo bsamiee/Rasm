@@ -30,21 +30,15 @@ const ANIMATIONS = new Set(['animation', 'animation-name']);
 
 const isDefinite = (decl: Declaration): boolean => Value.significant(Value.of(decl).nodes).some((node) => !Option.exists(Value.ident(node), (name) => INERT.has(name)));
 
-const isTranslucent = (decl: Declaration): boolean => Value.of(decl).nodes.some((node) => isTokenNode(node) && ((isTokenNumber(node.value) && node.value[4].value < 1) || (isTokenPercentage(node.value) && node.value[4].value < 100)));
-
 const isIsolating = (decl: Declaration): boolean => {
     const property = Sheet.property(decl);
     const hints = HINTS[property];
-    return (BACKDROP_ROOTS.has(property) && isDefinite(decl)) || (OPACITY.has(property) && isTranslucent(decl)) || (hints !== undefined && !Value.of(decl).idents.isDisjointFrom(hints));
+    return (
+        (BACKDROP_ROOTS.has(property) && isDefinite(decl)) ||
+        (OPACITY.has(property) && Value.of(decl).nodes.some((node) => isTokenNode(node) && ((isTokenNumber(node.value) && node.value[4].value < 1) || (isTokenPercentage(node.value) && node.value[4].value < 100)))) ||
+        (hints !== undefined && !Value.of(decl).idents.isDisjointFrom(hints))
+    );
 };
-
-const isolates = (decl: Declaration, sheet: Sheet): boolean =>
-    isIsolating(decl) ||
-    (ANIMATIONS.has(Sheet.property(decl)) &&
-        sheet.keyframes
-            .filter(({ params }) => Value.of(decl).idents.has(params.trim().toLowerCase()))
-            .flatMap(Sheet.descendants)
-            .some((frame) => frame.type === 'decl' && isIsolating(frame)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -61,7 +55,10 @@ const blinkCompositorTraps = LintRule.make(import.meta.url, {
                     .flatMap((decl) => {
                         const owners = Array.fromOption(Selector.owner(decl));
                         const enclosing = owners.flatMap((owner) => sheet.related(owner).enclosing.filter((outer) => Selector.of(owner).descendsFrom(Selector.of(outer)) && !Selector.of(outer).has(WORKAROUND_PSEUDOS)));
-                        const isolating = enclosing.flatMap(Sheet.declarations).find((outer) => isolates(outer, sheet));
+                        const isolating = enclosing.flatMap(Sheet.declarations).find((outer) => {
+                            const frames = ANIMATIONS.has(Sheet.property(outer)) ? sheet.keyframes.filter(({ params }) => Value.of(outer).idents.has(params.trim().toLowerCase())).flatMap(Sheet.descendants) : [];
+                            return isIsolating(outer) || frames.some((frame) => frame.type === 'decl' && isIsolating(frame));
+                        });
                         return isolating === undefined ? [] : [found('nestedBackdropFilter', decl, isolating.prop)];
                     }),
             shadowRootAtProperty: () => (sheet.shadow && (file === undefined || !options.allowSharedSheets(file)) ? sheet.at('property') : []).map((atRule) => found('shadowRootAtProperty', atRule, Option.getOrElse(Array.findFirst(Value.of(atRule).nodes, Value.dashed), () => ({ name: atRule.params.trim() })).name)),
@@ -92,9 +89,9 @@ const blinkCompositorTraps = LintRule.make(import.meta.url, {
                         .map((name) => found('startingStyleDiscrete', atRule, name));
                 }),
             scrollStateWithoutContainer: () =>
-                [...new Set((registry.scrollStateContainer ? [] : sheet.calls('scroll-state')).map(({ value }) => value))]
-                    .filter(({ node, nodes }) => Sheet.isAt('container')(node) && Option.match(Value.ident(Value.significant(nodes)[0]), { onNone: () => true, onSome: (name) => CONNECTIVES.has(name) }))
-                    .map(({ node }) => found('scrollStateWithoutContainer', node)),
+                [...new Set((registry.scrollStateContainer ? [] : sheet.calls('scroll-state')).map(({ value }) => value))].flatMap(({ node, nodes }) =>
+                    Sheet.isAt('container')(node) && Option.match(Value.ident(Value.significant(nodes)[0]), { onNone: () => true, onSome: (name) => CONNECTIVES.has(name) }) ? [found('scrollStateWithoutContainer', node)] : [],
+                ),
         } satisfies Record.ReadonlyRecord<keyof typeof MESSAGES, () => readonly ReturnType<typeof found>[]>;
         return Struct.keys(traps).flatMap((trap) => (options[trap] ? traps[trap]() : []));
     },

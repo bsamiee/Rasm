@@ -93,8 +93,8 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
         static row => row.Key,
         static row => row.Value.Filter(static graduation => graduation.Step < s_point).Add(new Graduation(s_point, 3, new ValueFormat.Item(s_points))));
 
-    private static Seq<Graduation> Turned(Seq<(QuantityValue Count, int Divisions)> rows, AngleUnit unit, AngleDisplayFormat display)
-        => Spanned(rows, count => Angle.From(count, unit).Radians.ToDouble(), new ValueFormat.Angle(display), s_turn);
+    private static Seq<Graduation> Turned(Seq<(QuantityValue Count, int Divisions)> rows, AngleUnit measured, AngleDisplayFormat display)
+        => Spanned(rows, count => Angle.From(count, measured).Radians.ToDouble(), new ValueFormat.Angle(display), s_turn);
 
     public static Seq<Graduation> Angular(AngleDisplayFormat display) => s_angular[display];
 

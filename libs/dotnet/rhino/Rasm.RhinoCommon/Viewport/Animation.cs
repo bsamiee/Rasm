@@ -40,9 +40,13 @@ public abstract partial record AnimationPath {
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record AnimationKind {
     public sealed record Turntable(Seq<Point3d> Camera, Seq<Point3d> Target) : AnimationKind {
-        public static Turntable Orbit(RhinoViewport viewport, int frames)
-            => new(toSeq(Enumerable.Range(0, frames)).Map(frame => Transform.Rotation(frame * Math.Tau / frames, Vector3d.ZAxis, viewport.CameraTarget) * viewport.CameraLocation).Strict(),
-                toSeq(Enumerable.Repeat(viewport.CameraTarget, frames)));
+        public static Fin<Turntable> Orbit(RhinoViewport viewport, int frames)
+            => from valid in Fault.Unless(frames > 0, RhinoReason.OutOfRange, frames)
+               let target = viewport.CameraTarget
+               let location = viewport.CameraLocation
+               select new Turntable(
+                   toSeq(Enumerable.Range(0, frames)).Map(frame => Transform.Rotation(frame * Math.Tau / frames, Vector3d.ZAxis, target) * location).Strict(),
+                   toSeq(Enumerable.Repeat(target, frames)));
     }
 
     public sealed record CameraAndTarget(AnimationPath Camera, AnimationPath Target) : AnimationKind;

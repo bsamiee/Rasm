@@ -13,11 +13,11 @@ use rustc_hir::{Body, Expr, ExprField, ExprKind, FnDecl, HirIdSet, ItemKind, Str
 use rustc_infer::infer::TyCtxtInferExt as _;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::adjustment::{Adjust, PointerCoercion};
-use rustc_middle::ty::{self, TyCtxt, TypingEnv};
+use rustc_middle::ty::{self, TypingEnv};
 use rustc_span::Span;
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 
-use crate::{Gate, Shared, associated_trait, emit, expanded_externally, impl_owner, path};
+use crate::{Gate, associated_trait, emit, expanded_externally, impl_owner, path};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

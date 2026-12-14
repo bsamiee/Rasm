@@ -7,10 +7,10 @@ use rustc_hir::def::{CtorKind, CtorOf, DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{Expr, ExprKind, HirId, Item, ItemKind, Node, Path};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, AdtDef, TyCtxt};
+use rustc_middle::ty::{self, AdtDef};
 
 use crate::duplication::Bodies;
-use crate::{Gate, Shared, collects_vec, derived_impl, emit, expanded_externally, exported, iterator_method, path};
+use crate::{Gate, collects_vec, derived_impl, emit, expanded_externally, exported, iterator_method, path};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -58,16 +58,18 @@ public static class Details {
     // --- [READS]
 
     public static IO<Seq<(DetailViewObject Detail, DetailState State)>> Read(RhinoPageView page)
-        => IO.lift(() => Products.Each(toSeq(page.GetDetailViews()), (detail, index) =>
-            Conversions.Required(detail.DetailGeometry, index).Bind(geometry => State(page.Document, detail, geometry)).Map(state => (detail, state))));
+        => IO.lift(() => Live(page.Document)).Bind(layers => IO.lift(() => Products.Each(toSeq(page.GetDetailViews()), (detail, index) =>
+            Conversions.Required(detail.DetailGeometry, index).Bind(geometry => State(layers, detail, geometry)).Map(state => (detail, state)))));
 
-    private static Fin<DetailState> State(RhinoDoc doc, DetailViewObject detail, DetailView geometry)
+    private static Fin<DetailState> State(Seq<Layer> layers, DetailViewObject detail, DetailView geometry)
         => Conversions.Present(geometry.IsParallelProjection && geometry.PageToModelRatio > 0d, geometry.PageToModelRatio)
             .Traverse(static ratio => DrawingScale.Validated(ratio < 1d ? QuantityValue.Inverse(1d / ratio) : ratio)).As()
-            .Map(scale => new DetailState(Conversions.Present(detail.Attributes.Name), scale, geometry.IsProjectionLocked, detail.IsActive, Some(Hidden(doc, detail.Viewport.Id))));
+            .Map(scale => new DetailState(Conversions.Present(detail.Attributes.Name), scale, geometry.IsProjectionLocked, detail.IsActive, Some(Hidden(layers, detail.Viewport.Id))));
 
-    private static HashMap<Guid, bool> Hidden(RhinoDoc doc, Guid viewport)
-        => toHashMap(Conversions.Rows(doc.Layers).Filter(layer => !layer.IsDeleted && !layer.PerViewportIsVisible(viewport)).Map(static layer => (layer.Id, false)));
+    private static Seq<Layer> Live(RhinoDoc doc) => Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Strict();
+
+    private static HashMap<Guid, bool> Hidden(Seq<Layer> layers, Guid viewport)
+        => toHashMap(layers.Filter(layer => !layer.PerViewportIsVisible(viewport)).Map(static layer => (layer.Id, false)));
 
     // --- [WRITES]
 
@@ -77,7 +79,7 @@ public static class Details {
     public static IO<Unit> Write(RhinoDoc doc, Guid detailId, DetailState wanted)
         => from found in ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detailId)
            from page in Products.Of(() => found.Object.ParentPageView)
-           from held in IO.lift(State(doc, found.Object, found.Geometry))
+           from held in IO.lift(() => State(Live(doc), found.Object, found.Geometry))
            let change = wanted.Except(held)
            from activated in change.Active.Traverse(active => Viewports.Activate(page, Conversions.Present(active, detailId))).As()
            from scaled in change.Scale.Traverse(scale => Products.Accepted(() => found.Geometry.SetScale(
@@ -114,10 +116,11 @@ public static class Details {
 
     public static IO<Seq<Guid>> Arrange(RhinoDoc doc, BoundingBox region, Arrangement arrangement)
         => from ids in IO.lift(Conversions.Unique(arrangement.Details, identity))
-           from frames in ids.TraverseM(id => ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, id).Map(found => (Key: id, Value: found.Geometry.GetBoundingBox(accurate: true)))).As()
-           from moved in Offsets(region, arrangement, toHashMap(frames)).Filter(static row => !row.Offset.IsZero).TraverseM(row =>
-               new ObjectTarget.Ids(Seq(row.Id)).Each(doc, found => doc.Objects.Transform(found, Transform.Translation(row.Offset), deleteOriginal: true) != Guid.Empty)).As()
-           select moved.Flatten();
+           from found in ids.TraverseM(id => ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, id)).As().Map(static rows => toHashMap(rows.Map(static row => (row.Object.Id, row))))
+           from moved in IO.lift(() => Products.Each(
+               Offsets(region, arrangement, found.Map(static row => row.Geometry.GetBoundingBox(accurate: true))).Filter(static row => !row.Offset.IsZero), (row, index) =>
+                   Fault.Unless(doc.Objects.Transform(found[row.Id].Object, Transform.Translation(row.Offset), deleteOriginal: true) != Guid.Empty, RhinoReason.Declined, row.Id, index).Map(_ => row.Id)))
+           select moved;
 
     private static Seq<(Guid Id, Vector3d Offset)> Spaced(PaperAxis axis, BoundingBox region, Seq<(Guid Id, BoundingBox Frame)> rows)
         => (rows.Fold(axis.Along(region.Diagonal), (free, row) => free - axis.Along(row.Frame.Diagonal)) / (rows.Count + 1)) switch {

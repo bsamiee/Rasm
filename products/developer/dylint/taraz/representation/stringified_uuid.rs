@@ -7,9 +7,9 @@ use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{Ty, TyCtxt};
+use rustc_middle::ty::Ty;
 
-use crate::{Access, Place, Renderings, Shared, access, associated_trait, constructed, emit, expanded_externally, is_text, paths, place};
+use crate::{Access, Place, Renderings, access, associated_trait, constructed, emit, expanded_externally, is_text, paths, place};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

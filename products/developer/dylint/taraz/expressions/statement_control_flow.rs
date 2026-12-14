@@ -10,11 +10,11 @@ use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_hir::def_id::DefId;
 use rustc_hir::{BindingMode, Block, BorrowKind, CaptureBy, ClosureKind, Expr, ExprKind, HirId, LoopSource, MatchSource, Mutability, Node, Pat, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, Binder, CallerBoundsIterator as _, Clause, TyCtxt};
+use rustc_middle::ty::{self, Binder, CallerBoundsIterator as _, Clause};
 use rustc_span::Symbol;
 use rustc_span::hygiene::DesugaringKind;
 
-use crate::{Shared, bounds_of, emit, expanded_externally, parameter_of, paths, resolve};
+use crate::{bounds_of, emit, expanded_externally, parameter_of, paths, resolve};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -29,10 +29,9 @@ const shadowDomUnits = LintRule.make(import.meta.url, {
         const document = primary === true ? documentDefault : primary;
         const shadow = mode === 'replace' ? isolated : [...document, ...isolated];
         const queryUnits = new Set(isolated.flatMap(([, units]) => units));
-        const rejected = (property: string): ReadonlySet<string> => new Set(ignoreProperties(property) ? [] : (sheet.shadow ? shadow : document).flatMap(([matches, units]) => (matches(property) ? units : [])));
         return Iterator.concat(
             sheet.properties.flatMap(([property, declarations]) => {
-                const units = rejected(property);
+                const units = new Set(ignoreProperties(property) ? [] : (sheet.shadow ? shadow : document).flatMap(([matches, rejected]) => (matches(property) ? rejected : [])));
                 return units.size === 0
                     ? []
                     : declarations.flatMap((decl) =>

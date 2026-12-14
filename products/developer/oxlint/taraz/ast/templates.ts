@@ -44,7 +44,7 @@ const capture = (pattern: Syntax): Matcher | undefined => {
 };
 
 const global = (pattern: Syntax): Matcher | undefined => {
-    const label = name(pattern) ?? (name(read(pattern, 'object')) === 'globalThis' ? name(read(pattern, 'property')) : undefined);
+    const label = Templates.global(pattern);
     return label === undefined ? undefined : refine((sourceCode, node) => Scopes.isGlobal(sourceCode, node, label));
 };
 
@@ -83,7 +83,7 @@ const structure = (pattern: Syntax): Matcher => {
     const label = read(pattern, 'computed') === false ? name(read(pattern, 'property')) : undefined;
     const fields = sequence(keys.map((key) => (key === 'property' && label !== undefined ? (_, value, held) => (name(value) === label ? held : undefined) : compile(read(pattern, key)))));
     return (sourceCode, value, held) =>
-        isSyntax(value) && value.type === pattern.type
+        Nodes.isNode(value) && value.type === pattern.type && (sourceCode.visitorKeys[value.type] ?? []).every((key) => key in pattern || [read(value, key) ?? []].flat().length === 0)
             ? fields(
                   sourceCode,
                   keys.map((key) => read(value, key)),
@@ -113,6 +113,7 @@ const Templates = {
         const operation = name(read(path, 'property'));
         return module !== undefined && operation !== undefined && /^[A-Z]/u.test(module) ? [module, operation] : undefined;
     },
+    global: (pattern: Syntax): string | undefined => name(pattern) ?? (name(read(pattern, 'object')) === 'globalThis' ? name(read(pattern, 'property')) : undefined),
     root: (text: string): string => {
         const syntax = Templates.parse(text);
         return Templates.member(syntax)?.join('.') ?? syntax.type;

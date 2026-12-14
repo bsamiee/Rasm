@@ -225,8 +225,8 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
             const uint2 at = uint2(metal::clamp(tap, 0, int2(coded) - 1)) - corner;
             const float4 texel = pixels[(at.y << order.x) + at.x];
             const float2 weights = metal::max(1.0F - metal::abs((center - float2(tap)) / reach), 0.0F);
-            const float weight = weights.x * weights.y;
-            return total + metal::select(float4(0.0F), weight * texel.a * float4(texel.rgb, 1.0F), bool4(weight > 0.0F && texel.a != 0.0F));
+            const float share = weights.x * weights.y * texel.a;
+            return total + metal::select(float4(0.0F), share * float4(texel.rgb, 1.0F), bool4(share > 0.0F));
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         return next;

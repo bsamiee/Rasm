@@ -7,11 +7,11 @@ use rustc_hir::{TraitItem, TraitItemKind};
 use rustc_infer::infer::TyCtxtInferExt as _;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::adjustment::{Adjust, PointerCoercion};
-use rustc_middle::ty::{self, CallerBoundsIterator as _, Clause, ExistentialPredicateStableCmpExt as _, Interner as _, Ty, TyCtxt, TypingEnv, Unnormalized};
+use rustc_middle::ty::{self, CallerBoundsIterator as _, Clause, ExistentialPredicateStableCmpExt as _, Interner as _, Ty, TypingEnv, Unnormalized};
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 use rustc_type_ir::elaborate::{elaborate, supertraits};
 
-use crate::{Gate, Shared, emit, expanded_externally, exported, parameter, pointee};
+use crate::{Gate, emit, expanded_externally, exported, parameter, pointee};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

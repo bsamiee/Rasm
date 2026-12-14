@@ -8,14 +8,18 @@ use rustc_errors::Applicability;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{BorrowKind, Expr, ExprKind, LetStmt, MatchSource, Mutability, Pat, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{Ty, TyCtxt, TypeckResults};
+use rustc_middle::ty::{Ty, TypeckResults};
 
-use crate::{Gate, Shared, emit, expanded_externally, path, pattern_fields, suggest};
+use crate::{Gate, emit, expanded_externally, path, pattern_fields, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
-    views: FxHashSet<DefId> = [sym::string_as_str, sym::vec_as_slice].into_iter().filter_map(|view| tcx.get_diagnostic_item(view)).chain(path(tcx, PathNS::Value, "core::option::Option::as_deref")).collect(),
+    views: FxHashSet<DefId> = [sym::string_as_str, sym::vec_as_slice]
+        .into_iter()
+        .filter_map(|view| tcx.get_diagnostic_item(view))
+        .chain(path(tcx, PathNS::Value, "core::option::Option::as_deref"))
+        .collect(),
     gate: Gate = Gate::language(tcx, shared.msrv, sym::deref_patterns),
 }; MANUAL_DEREF_PATTERN: "`as_str`, `as_slice`, `as_deref`, or `&*` scrutinees that deref a value for its patterns");
 

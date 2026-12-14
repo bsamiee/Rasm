@@ -2,16 +2,20 @@ import { hash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { env } from 'node:process';
 import { BenchGate } from '@rasm/nx/benchmark/gate';
+import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Formatter, Schema } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Option, Record, Schema } from 'effect';
 import { CMakeTree } from '#/cmake-tree';
 import { decodeGoogleBenchmark } from '#/executors/bench/decode';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const GPU_DIAGNOSTICS = ['MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION', 'MTL_CAPTURE_ENABLED', 'MTL_HUD_ENABLED'] as const;
+
+// Counts repeat exactly from the second iteration on, so a warmup past first use and a few iterations settle them
+const COUNTING_FLAGS = ['--benchmark_min_time=16x', '--benchmark_min_warmup_time=0.001'] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -61,16 +65,33 @@ const runBench = executor(
             executables,
             Effect.fnUntraced(function* (executable) {
                 const suite = basename(executable).replace(/\.exe$/iu, '');
-                const benchFlags = smoke ? ['--benchmark_dry_run=true'] : ['--benchmark_dry_run=false', `--benchmark_repetitions=${repetitions}`, '--benchmark_enable_random_interleaving=true', `--benchmark_min_warmup_time=${minWarmupTime}`];
+                const measured = smoke ? ['--benchmark_dry_run=true'] : ['--benchmark_dry_run=false', `--benchmark_repetitions=${repetitions}`, '--benchmark_enable_random_interleaving=true'];
                 const gate = yield* BenchGate.open({ root, ecosystem: 'cpp', suite, diagnostic: smoke, words, artifact: join(outFolder, `${suite}.suite.json`), ...gating });
-                yield* gate.measure((index) => {
-                    const outFile = join(outFolder, `${suite}${index === 0 ? '' : `.${index}`}.json`);
-                    return fs.remove(outFile, { force: true }).pipe(
-                        Effect.andThen(run([join(root, executable), ...words, ...benchFlags, `--benchmark_out=${outFile}`, '--benchmark_out_format=json'], { cwd: root, stdout: 'inherit', stderr: 'inherit' })),
+                const pass = (outFile: string, flags: readonly string[], counting: Record.ReadonlyRecord<string, string>) =>
+                    fs.remove(outFile, { force: true }).pipe(
+                        Effect.andThen(run([join(root, executable), ...words, ...measured, ...flags, `--benchmark_out=${outFile}`, '--benchmark_out_format=json'], { cwd: root, env: counting, extendEnv: true, stdout: 'inherit', stderr: 'inherit' })),
                         Effect.andThen(fs.readFileString(outFile)),
-                        Effect.flatMap((text) => decodeGoogleBenchmark(text, suite, outFile, workload, smoke ? 1 : repetitions)),
+                        Effect.flatMap((text) => decodeGoogleBenchmark(text, suite, outFile, { workload, repetitions: smoke ? 1 : repetitions, diagnostic: smoke })),
                     );
-                });
+                yield* gate.measure(
+                    Effect.fnUntraced(function* (index) {
+                        const outFile = (kind: string) => join(outFolder, `${suite}${index === 0 ? '' : `.${index}`}${kind}.json`);
+                        const timed = yield* pass(outFile(''), smoke ? [] : [`--benchmark_min_warmup_time=${minWarmupTime}`], {});
+                        const counted = Record.isEmptyReadonlyRecord(timed.counting) ? Option.none() : Option.some(yield* pass(outFile('.counts'), smoke ? [] : COUNTING_FLAGS, timed.counting));
+                        return Option.match(counted, {
+                            onNone: () => timed.suite,
+                            onSome: ({ suite: counts }) =>
+                                new Suite({
+                                    ...timed.suite,
+                                    benchmarks: timed.suite.benchmarks.map((entry) => {
+                                        const beside = counts.benchmarks.find(({ name }) => name === entry.name);
+                                        const error = [entry.error, beside === undefined ? 'the counting run skipped it' : beside.error].filter((held) => held !== undefined);
+                                        return { ...entry, metrics: { ...beside?.metrics, ...entry.metrics }, ...(Array.isReadonlyArrayNonEmpty(error) && { error: Array.dedupe(error).join(', ') }) };
+                                    }),
+                                }),
+                        });
+                    }),
+                );
             }),
             { discard: true },
         );

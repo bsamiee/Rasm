@@ -61,7 +61,7 @@ public sealed class SuppressionRule() : RuleSource(Descriptors.s_suppression) {
                         var codes => string.Join(", ", codes.Select(static code => $"`{code.WithoutTrivia().ToFullString()}`")),
                     }))),
             new SyntaxRule([SyntaxKind.Attribute], (node, analysis) =>
-                node is AttributeSyntax attribute && Among(analysis.SemanticModel.GetSymbolInfo(attribute, analysis.CancellationToken).Symbol?.ContainingType, attributes)
+                node is AttributeSyntax attribute && Spelled(attribute, attributes) && Among(analysis.SemanticModel.GetSymbolInfo(attribute, analysis.CancellationToken).Symbol?.ContainingType, attributes)
                     ? [Diagnostic.Create(Descriptors.s_suppression, attribute.GetLocation(), attribute.Name,
                         analysis.SemanticModel.GetOperation(attribute, analysis.CancellationToken) is IAttributeOperation { Operation: IObjectCreationOperation { Arguments: var arguments } }
                         && arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1) is { Value.ConstantValue: { HasValue: true, Value: string check } }

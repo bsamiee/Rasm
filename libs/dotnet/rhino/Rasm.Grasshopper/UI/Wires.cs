@@ -60,7 +60,7 @@ public sealed class RoutedWire<TRoute> : WireShape where TRoute : IWireRoute {
     public override float DistanceTo(PointF point) => _opacity > 0f ? Project(point).Distance(point) : float.PositiveInfinity;
 
     public override bool Intersects(RectangleF box)
-        => _opacity > 0f && (box.Contains(Source) || Enumerable.Range(1, int.Max(0, _line.Count - 1))
+        => _opacity > 0f && Bounds.Intersects(box) && (box.Contains(Source) || Enumerable.Range(1, int.Max(0, _line.Count - 1))
             .Any(index => new LineF(_line[index - 1].ToPointF(), _line[index].ToPointF()).Intersect(box, out _, out _) > 0));
 
     private static PointF[] Corner(PointF before, PointF at, PointF after, float radius) {
@@ -131,7 +131,7 @@ public static class Wires {
     // --- [HIGHLIGHTS]
 
     public static IO<Unit> Highlight(Canvas canvas, Func<Seq<WireEnds>> wires)
-        => Canvases.Painted(Subscriptions.Inline<CanvasPaintEventArgs>(h => canvas.BeforePaintWires += h, h => canvas.BeforePaintWires -= h), (args, document) => wires()
+        => Canvases.Painted(h => canvas.BeforePaintWires += h, h => canvas.BeforePaintWires -= h, (args, document) => wires()
             .Choose(ends =>
                 from source in Optional(document.Objects.FindParameter(ends.Source))
                 from target in Optional(document.Objects.FindParameter(ends.Target))
@@ -139,8 +139,9 @@ public static class Wires {
                 from inlet in Optional(target.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasInlet)
                 select (Kind: WiresSkin.ResolveKind(source, target), Shape: WireShape.Create(outlet, inlet)))
             .Filter(wire => wire.Shape.Bounds.Intersects(args.Canvas.VisibleFrame))
-            .Iter(wire => {
-                using Pen pen = new(args.Skin.Wires.Glow, args.Skin.Wires[wire.Kind].Outer.Width + 4f);
-                wire.Shape.Draw(args.Graphics.Content, pen);
+            .GroupBy(static wire => wire.Kind, static wire => wire.Shape).AsIterable()
+            .Iter(shapes => {
+                using Pen pen = new(args.Skin.Wires.Glow, args.Skin.Wires[shapes.Key].Outer.Width + 4f);
+                shapes.AsIterable().Iter(shape => shape.Draw(args.Graphics.Content, pen));
             }));
 }

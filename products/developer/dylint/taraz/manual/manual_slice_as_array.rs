@@ -13,10 +13,10 @@ use rustc_errors::Applicability;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, Mutability};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, TyCtxt};
+use rustc_middle::ty;
 use rustc_span::Spanned;
 
-use crate::{Shared, associated_trait, emit, expanded_externally, path, repeatable, result_parts, suggest};
+use crate::{associated_trait, emit, expanded_externally, path, repeatable, result_parts, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

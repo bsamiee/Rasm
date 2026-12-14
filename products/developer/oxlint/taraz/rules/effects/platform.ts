@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import type { ESTree, SourceCode } from '@oxlint/plugins';
+import type { ESTree, Fixer, SourceCode } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
@@ -130,7 +130,7 @@ const platform = Rule.family(import.meta.url, {
         messages: {
             url: 'A file URL built from text leaves reserved characters unescaped, call `pathToFileURL` or `fileURLToPath`, or `toFileUrl` and `fromFileUrl` of `Path.Path`',
             origin: 'A file URL has the origin "null". Read its href for a URL or call fileURLToPath for a filesystem path.',
-            pathname: 'The pathname keeps URL escapes and can lose the host. Pass the file URL directly or call fileURLToPath.',
+            pathname: { suggest: 'The pathname keeps URL escapes and can lose the host. Pass the file URL directly or call fileURLToPath.' },
             path: 'A path joined with `/` text ignores the host separator, call `join` of `node:path` or `Path.Path`',
         },
         check: {
@@ -149,7 +149,7 @@ const platform = Rule.family(import.meta.url, {
                               const prefix = 'file://';
                               return fileUrl(sourceCode, argument, true) !== undefined || ((method === 'slice' || method === 'substring') && offset === prefix.length) || (method === 'replace' && offset === prefix && Scopes.value(sourceCode, strip?.arguments[1])?.value === '');
                           })
-                          .map((argument) => ({ node: argument, messageId: 'pathname' }))
+                          .map((argument) => ({ node: argument, messageId: 'pathname', to: argument.type === 'MemberExpression' && Nodes.key(argument) === 'pathname' ? (fixer: Fixer) => fixer.replaceText(argument, sourceCode.getText(argument.object)) : undefined }))
                     : [],
             MetaProperty: ({ meta, parent }, { sourceCode }) =>
                 (meta.name === 'import' && LOCATIONS.has(Nodes.key(parent) ?? '') ? Scopes.uses(sourceCode, parent) : [])

@@ -57,13 +57,12 @@ public sealed partial class AnalyticShape {
         : Option<AnalyticShape>.None;
 
     public IO<Surface> ToSurface(bool revolved)
-        => Switch<(Func<Surface?> Nurbs, Func<Surface?> Revolved)>(
-            cone: static cone => (cone.ToNurbsSurface, cone.ToRevSurface),
-            cylinder: static cylinder => (cylinder.ToNurbsSurface, cylinder.ToRevSurface),
-            sphere: static sphere => (sphere.ToNurbsSurface, sphere.ToRevSurface),
-            torus: static torus => (torus.ToNurbsSurface, torus.ToRevSurface)) switch {
-                var lowerings => Products.Of(revolved ? lowerings.Revolved : lowerings.Nurbs),
-            };
+        => Products.Of(() => Switch<bool, Surface?>(
+            revolved,
+            cone: static (revolved, cone) => revolved ? cone.ToRevSurface() : cone.ToNurbsSurface(),
+            cylinder: static (revolved, cylinder) => revolved ? cylinder.ToRevSurface() : cylinder.ToNurbsSurface(),
+            sphere: static (revolved, sphere) => revolved ? sphere.ToRevSurface() : sphere.ToNurbsSurface(),
+            torus: static (revolved, torus) => revolved ? torus.ToRevSurface() : torus.ToNurbsSurface()));
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]

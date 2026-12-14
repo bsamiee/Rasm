@@ -1,8 +1,6 @@
 using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -16,7 +14,6 @@ public sealed class TensorPredicateRule() : RuleSource(Descriptors.s_tensorPredi
         INamedTypeSymbol? tensor = types.GetOrCreateTypeByMetadataName("System.Numerics.Tensors.TensorPrimitives");
         INamedTypeSymbol? number = types.GetOrCreateTypeByMetadataName("System.Numerics.INumberBase`1");
         INamedTypeSymbol? readSpan = types.Resolved(typeof(ReadOnlySpan<>));
-        INamedTypeSymbol? tree = types.GetOrCreateTypeByMetadataName("System.Linq.Expressions.Expression`1");
         LanguageExtTypes languageExt = LanguageExtTypes.For(compilation);
         ImmutableArray<INamedTypeSymbol> numeric = types.Present(
             "System.Byte", "System.SByte", "System.Int16", "System.UInt16", "System.Int32", "System.UInt32",
@@ -52,16 +49,14 @@ public sealed class TensorPredicateRule() : RuleSource(Descriptors.s_tensorPredi
             && method.Parameters is [{ Type: INamedTypeSymbol { TypeArguments: [var input] } span }]
             && Same(span, readSpan) && Same(input, element);
 
-        IEnumerable<Diagnostic> Replacements(SyntaxNode node, SyntaxNodeAnalysisContext analysis)
-            => node is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "All" or "Any" or "ForAll" or "Exists" } or SimpleNameSyntax { Identifier.ValueText: "All" or "Any" } }
-            && analysis.SemanticModel.GetOperation(node, analysis.CancellationToken) is IInvocationOperation call
-            && (Among(call.TargetMethod, all), Among(call.TargetMethod, any)) is (var every, var some) && (every || some)
-            && Receiver(call) is { } receiver
+        IEnumerable<Diagnostic> Replacements(IInvocationOperation call, bool every)
+            => Receiver(call) is { } receiver
             && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate) is { Value: var test }
             && Predicate(test) is { } predicate && predicates.TryGetValue(predicate.Method, out (string? All, string? Any) choices)
             && (every ? choices.All : choices.Any) is { } native
-            && Ancestor<IConversionOperation>(call, cast => Same(cast.Type, tree)) is null
-            && (Stripped(receiver) switch {
+            && !Quoted(call)
+            && Stripped(receiver) is var values
+            && (values switch {
                 IInvocationOperation fresh when Among(fresh.TargetMethod, factories) => "",
                 IInvocationOperation span when !predicate.Narrows && Among(span.TargetMethod, copy)
                     && (!every || span.Instance is ILocalReferenceOperation or IParameterReferenceOperation)
@@ -74,11 +69,17 @@ public sealed class TensorPredicateRule() : RuleSource(Descriptors.s_tensorPredi
                     when !predicate.Narrows && (!every || !elements.IsEmpty) && elements.All(static element => element is not ISpreadOperation) => "",
                 _ => null,
             }) is { } suffix
-                ? [Diagnostic.Create(Descriptors.s_tensorPredicate, Named(call), native, suffix)]
+                ? [Edit.Report(Descriptors.s_tensorPredicate, Named(call), (suffix, values) switch {
+                    ("", IInvocationOperation { Instance: { } span }) => [(call.Syntax.GetLocation(), $"{tensor!}.{native}({span})")],
+                    ("", IArrayCreationOperation array) => [(call.Syntax.GetLocation(), $"{tensor!}.{native}({array})")],
+                    _ => [],
+                }, native, suffix)]
                 : [];
 
-        return tensor is null || !string.Equals(tensor.ContainingAssembly.Identity.Name, "System.Numerics.Tensors", StringComparison.Ordinal) || predicates.IsEmpty
-            ? [] : [new SyntaxRule([SyntaxKind.InvocationExpression], Replacements)];
+        return !Shipped(tensor, "System.Numerics.Tensors") || predicates.IsEmpty ? [] : [
+            new Rule.Members<IInvocationOperation>([.. all], (call, _) => Replacements(call, every: true)),
+            new Rule.Members<IInvocationOperation>([.. any], (call, _) => Replacements(call, every: false)),
+        ];
     }
 
     private static (IMethodSymbol Method, bool Narrows)? Predicate(IOperation predicate)

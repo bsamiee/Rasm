@@ -22,16 +22,16 @@ from mypy.nodes import (
 )
 from refurb.checks.common import is_true_literal
 
-from .consumption import argument, population
+from .consumption import populations
 from .edits import Edit
+from .patterns import captured
 from .rules import File, Rule
 from .symbols import classed, fullname
 from .traversal import inert, walked
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_SEQUENCES = frozenset(map(fullname, (list, tuple)))
-_COLLECTIONS = _SEQUENCES | frozenset(map(fullname, (set, frozenset, dict, sorted)))
+_COLLECTIONS = ("list(items)", "tuple(items)", "set(items)", "frozenset(items)", "dict(items)", "sorted(items)")
 _LAZY = frozenset((fullname(filter), "builtins.map", fullname(filterfalse)))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -39,7 +39,7 @@ _LAZY = frozenset((fullname(filter), "builtins.map", fullname(filterfalse)))
 
 def _built(expression: Expression, /) -> bool:
     """Whether an expression builds a collection in full: a comprehension, or a collection or sorted list of a generator or a lazy `filter` or `map`."""
-    match argument(expression, _COLLECTIONS):
+    match captured(expression, *_COLLECTIONS):
         case GeneratorExpr():
             return True
         case CallExpr(callee=RefExpr(fullname=name)):
@@ -58,15 +58,13 @@ def _generator(expression: Expression | None, /) -> GeneratorExpr | None:
             return None
 
 
-def _counted(count: Expression, /) -> GeneratorExpr | Expression | None:
+def _counted(count: Expression, /) -> Expression | None:
     """The collection a count builds, or the generator `sum` adds one for each item of."""
-    match argument(count, ("builtins.len", "builtins.sum")), count:
-        case GeneratorExpr(left_expr=left) as generator, _ if (isinstance(left, IntExpr) and left.value == 1) or is_true_literal(left):
+    match captured(count, "sum(items)"):
+        case GeneratorExpr(left_expr=left) as generator if (isinstance(left, IntExpr) and left.value == 1) or is_true_literal(left):
             return generator
-        case Expression() as held, CallExpr(callee=RefExpr(fullname="builtins.len")) if _built(held):
-            return held
         case _:
-            return None
+            return held if (held := captured(count, "len(items)")) is not None and _built(held) else None
 
 
 def _unobserved(generator: GeneratorExpr, /) -> bool:
@@ -116,25 +114,30 @@ class ErrorMaterializedTest(Rule):
                     for found in file.nodes(GeneratorExpr, DictionaryComprehension)
                 ),
             )
-            return frozenset(chain.from_iterable(walked(part, ComparisonExpr) for part in parts))
+            return frozenset(chain.from_iterable(walked(part, ComparisonExpr) for part in filter(None, parts)))
 
         def indexed(part: Expression) -> bool:
             """Whether a comprehension iterates one named source."""
-            sequences = (
-                part.sequences if isinstance(part, DictionaryComprehension) else () if (generator := _generator(part)) is None or argument(part, _COLLECTIONS) is not None else generator.sequences
-            )
-            return len(sequences) == 1 and isinstance(sequences[0], NameExpr | MemberExpr)
+            match part:
+                case (
+                    ListComprehension(generator=GeneratorExpr(sequences=[NameExpr() | MemberExpr()]))
+                    | SetComprehension(generator=GeneratorExpr(sequences=[NameExpr() | MemberExpr()]))
+                    | DictionaryComprehension(sequences=[NameExpr() | MemberExpr()])
+                ):
+                    return True
+                case _:
+                    return False
 
         def member(part: Expression) -> tuple[Edit, ...]:
-            match part, argument(part, _SEQUENCES):
+            match part, captured(part, "list(items)", "tuple(items)"):
                 case (ListComprehension(generator=generator), _) | (_, GeneratorExpr() as generator) if _unobserved(generator):
-                    return (Edit.of(part, f"({file.text(part)[1:-1] if isinstance(part, ListComprehension) else file.text(generator)})"),)
+                    return (Edit.of(part, f"({file.text(part)[1:-1]})" if isinstance(part, ListComprehension) else file.text(generator)),)
                 case _:
                     return ()
 
         def existing(site: Expression, built: Expression, negation: str) -> tuple[Edit, ...]:
             """`any` over the last condition, which alone decides whether the collection holds an item."""
-            match _generator(built) or _generator(argument(built, _COLLECTIONS)):
+            match _generator(built) or _generator(captured(built, *_COLLECTIONS)):
                 case GeneratorExpr(indices=[target, *_], condlists=[*_, [condition]]) as generator if _unobserved(generator):
                     test = Edit.of(condition)
                     clause = file.source.text[file.source.text.rindex("for", 0, file.source.offset(target.line, target.column)) : file.source.offset(*test.start)]
@@ -142,19 +145,11 @@ class ErrorMaterializedTest(Rule):
                 case _:
                     return ()
 
-        coerced = {call.args[0]: call for _, call in file.calls(("builtins.bool",)) if len(call.args) == 1}
+        coerced = {held["value"]: found for found, held in file.matches("bool(value)")}
         members = tuple(
-            (found, member(part))
-            for found in file.nodes(ComparisonExpr)
-            for operator, part in (*zip(found.operators, found.operands[1:]),)[:1]
-            if len(found.operators) == 1 and operator in {"in", "not in"} and _built(part) and not (indexed(part) and found in repeated())
+            (found, member(held["items"])) for found, held in file.matches("item in items", "item not in items") if _built(held["items"]) and not (indexed(held["items"]) and found in repeated())
         )
-        counts = (
-            (found, existing(found, held, "" if populated else "not "))
-            for found in file.nodes(ComparisonExpr)
-            for count, populated in filter(None, (population(found),))
-            if (held := _counted(count)) is not None
-        )
+        counts = ((found, existing(found, held, "" if populated else "not ")) for found, count, populated in populations(file) if (held := _counted(count)) is not None)
         truths = ((found, existing(coerced.get(found, found), found, "")) for found in file.truths if _built(found))
         return (
             cls.at(
@@ -164,8 +159,3 @@ class ErrorMaterializedTest(Rule):
             )
             for found, edits in (*members, *counts, *truths)
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorMaterializedTest",)

@@ -1,9 +1,7 @@
 using System.Collections.Immutable;
-using System.Linq.Expressions;
-using System.Runtime.CompilerServices;
 using Analyzer.Utilities;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
@@ -13,8 +11,6 @@ namespace Taraz.Analyzers.Code;
 public sealed class QuantityProjectionRule() : RuleSource(Descriptors.s_quantityProjection) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
-        INamedTypeSymbol? expression = types.Resolved(typeof(Expression<>));
-        INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));
         INamedTypeSymbol? quantity = types.GetOrCreateTypeByMetadataName("UnitsNet.IQuantity");
         INamedTypeSymbol? converter = types.GetOrCreateTypeByMetadataName("UnitsNet.UnitConverter");
         INamedTypeSymbol? extensions = types.GetOrCreateTypeByMetadataName("UnitsNet.QuantityExtensions");
@@ -23,16 +19,17 @@ public sealed class QuantityProjectionRule() : RuleSource(Descriptors.s_quantity
         ImmutableArray<IMethodSymbol> scalar = [.. Members(extensions, "As").Where(static method => method.Arity is 2)];
         IMethodSymbol? convert = Members(converter, "ConvertToUnit").SingleOrDefault(static method => method is { Arity: 2, Parameters.Length: 2 });
         IMethodSymbol? convertValue = Members(converter, "ConvertValue").SingleOrDefault(static method => method is { Arity: 2, Parameters.Length: 2 });
-        return value is null || Sourced(value) || !string.Equals(value.ContainingAssembly.Identity.Name, "UnitsNet", StringComparison.Ordinal)
+        return !Shipped(value, "UnitsNet")
             ? []
-            : [new Rule.Operations<IPropertyReferenceOperation>([OperationKind.PropertyReference], (reference, _) =>
-                reference.Property.ContainingType is { IsReadOnly: true, IsValueType: true } builtIn
-                && Same(builtIn.ContainingAssembly, value.ContainingAssembly)
-                && Same(reference.Property.Type, value.Type)
-                && reference.Instance is IInvocationOperation call && Projection(call) is { } member
-                && Same(reference.Property, builtIn.FindImplementationForInterfaceMember(value))
-                && !CapturesText(reference, caller) && Ancestor<IConversionOperation>(reference, cast => Same(cast.Type, expression)) is null
-                    ? [Diagnostic.Create(Descriptors.s_quantityProjection, reference.Syntax.GetLocation(), member)]
+            : [new Rule.Members<IInvocationOperation>([.. unit, .. convert is null ? [] : new[] { convert }], (call, _) =>
+                call.Parent is IPropertyReferenceOperation { Property: { ContainingType: { IsReadOnly: true, IsValueType: true } builtIn } read } reference
+                && Same(builtIn.ContainingAssembly, value!.ContainingAssembly)
+                && Same(read.Type, value.Type)
+                && Projection(call) is { } member && Receiver(call) is { } receiver
+                && Same(read, builtIn.FindImplementationForInterfaceMember(value))
+                && !Quoted(reference)
+                    ? [Edit.Report(Descriptors.s_quantityProjection, reference.Syntax.GetLocation(), reference.Syntax.GetLocation(),
+                        Edit.Call(receiver, member, [.. call.Arguments.Select(static argument => argument.Value).Where(argument => argument != receiver)]), member)]
                     : [])];
 
         string? Projection(IInvocationOperation call)

@@ -58,10 +58,10 @@ public sealed class CSharpCodeFixTest<TRule> : CSharpCodeFixTest<EmptyDiagnostic
 public abstract class CSharpCodeFixVerifier<TRule>
     where TRule : AnalyzerReference, new() {
     protected static DiagnosticResult Diagnostic()
-        => new(new TRule().GetAnalyzersForAllLanguages().Single().SupportedDiagnostics.Single());
+        => new DiagnosticResult(new TRule().GetAnalyzersForAllLanguages().Single().SupportedDiagnostics.Single()).WithOptions(DiagnosticOptions.IgnoreAdditionalLocations);
 
     protected static DiagnosticResult Diagnostic(string id)
-        => new(new TRule().GetAnalyzersForAllLanguages().Single().SupportedDiagnostics.Single(rule => string.Equals(rule.Id, id, StringComparison.Ordinal)));
+        => new DiagnosticResult(new TRule().GetAnalyzersForAllLanguages().Single().SupportedDiagnostics.Single(rule => string.Equals(rule.Id, id, StringComparison.Ordinal))).WithOptions(DiagnosticOptions.IgnoreAdditionalLocations);
 
     protected static Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected)
         => VerifyAsync(new() { TestCode = source }, expected);

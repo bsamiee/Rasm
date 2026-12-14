@@ -94,7 +94,7 @@ const build = executor.batch(
                                 </Project>`,
                                     );
                                     const args = ['dotnet', verb, join(folder, 'batch.proj'), ...switches, ...(hasMaxCpu ? [] : [`-m:${cpuLimit}`]), ...(withCheck ? ['-check'] : []), ...(withBinlog ? [`-bl:${log}`] : []), ...__unparsed__] as const;
-                                    const built = yield* run(args, { cwd: root }).pipe(
+                                    const built = yield* run(args, { cwd: root, env: { DOTNET_EnableDiagnostics: '0' } }).pipe(
                                         Effect.map(({ stdout, stderr }) => Result.succeed([stdout, stderr].filter(String.isNonEmpty).join('\n'))),
                                         Effect.catchTag('ExitError', (error) => {
                                             const combined = [error.stdout, error.stderr].filter(String.isNonEmpty).join('\n') || error.message;
@@ -105,7 +105,7 @@ const build = executor.batch(
                                     return yield* Option.match(withBinlog ? analyzer : Option.none<string>(), {
                                         onNone: () => Effect.succeed(Array.map(group, ({ id }) => ({ task: id, result: { success: Result.isSuccess(built), terminalOutput: output } }))),
                                         onSome: Effect.fnUntraced(function* (analyzerPath) {
-                                            const { stdout } = yield* run(['dotnet', analyzerPath, 'results', root, log], { cwd: root });
+                                            const { stdout } = yield* run(['dotnet', analyzerPath, 'results', root, log], { cwd: root, env: { DOTNET_EnableDiagnostics: '0' } });
                                             const outcomes = yield* decodeOutcomes(stdout);
                                             const failed = outcomes.batchErrors || (Result.isFailure(built) && projects.every((project) => outcomes.projects[project]?.success === true) ? output : '');
                                             const results = Array.zipWith(

@@ -137,11 +137,11 @@ public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameRul
     }
 
     [Fact]
-    public Task ReportsExternAliasOnceAlongsideAnEscapedGlobalAlias() {
+    public Task ReportsAnEscapedGlobalAliasBesideARequiredExternAlias() {
         CSharpAnalyzerTest<QualifiedNameRule> test = new() {
             TestCode = """
-                extern alias {|#0:Grid|};
-                using {|#1:@global|} = Grid::Vendor;
+                extern alias Grid;
+                using {|#0:@global|} = Grid::Vendor;
 
                 internal static class Shapes {
                     internal static Grid::Vendor.Cell External() => new();
@@ -157,7 +157,7 @@ public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameRul
         test.TestState.AdditionalProjectReferences.Add("Dependency");
         test.SolutionTransforms.Add(static (solution, project) => solution.WithProjectReferences(project,
             solution.GetProject(project)!.ProjectReferences.Select(static reference => new ProjectReference(reference.ProjectId, ["Grid"]))));
-        return VerifyAsync(test, Diagnostic("TRZ3014").WithLocation(0).WithArguments("Grid"), Diagnostic("TRZ3014").WithLocation(1).WithArguments("global"));
+        return VerifyAsync(test, Diagnostic("TRZ3014").WithLocation(0).WithArguments("global"));
     }
 
     [Fact]

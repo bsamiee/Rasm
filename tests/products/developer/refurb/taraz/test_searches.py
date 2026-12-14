@@ -2,13 +2,16 @@
 
 from textwrap import dedent
 
-from refurb_taraz.calls import ErrorMisusedCall
+from refurb_taraz.blocking_calls import ErrorBlockingCall
+from refurb_taraz.existence_tests import ErrorMaterializedTest
+from refurb_taraz.listings import ErrorUnorderedEntry
+from refurb_taraz.races import ErrorRacingTest
+from refurb_taraz.removals import ErrorDiscardedRemovalFailure
 from refurb_taraz.searches import ErrorCollectedSearch
-from refurb_taraz.statements import ErrorStatementForm
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-RULES = (ErrorCollectedSearch, ErrorMisusedCall, ErrorStatementForm)
+RULES = (ErrorBlockingCall, ErrorCollectedSearch, ErrorDiscardedRemovalFailure, ErrorMaterializedTest, ErrorRacingTest, ErrorUnorderedEntry)
 CASES = frozendict(
     matches=dedent("""\
         from re import compile, findall, finditer
@@ -49,14 +52,14 @@ CASES = frozendict(
 
         def selected(folder: Path, catalog: Catalog) -> tuple[object, ...]:
             return (
-                glob_paths("*.log", root_dir=folder)[0],  # expect: TRZ111 "filesystem order"
-                next(iglob("*.log", root_dir=folder), None),  # expect: TRZ111 "filesystem order"
-                next(folder.rglob("entry.log"), None),  # expect: TRZ111 "filesystem order"
-                next(folder.glob("Entry.log", case_sensitive=False), None),  # expect: TRZ111 "filesystem order"
-                next(folder.iterdir(), None),  # expect: TRZ111 "filesystem order"
-                listdir(folder)[0],  # expect: TRZ111 "filesystem order"
-                next(scandir(folder), None),  # expect: TRZ111 "filesystem order"
-                list(folder.glob("*.log")).pop(),  # expect: TRZ111 "filesystem order"
+                glob_paths("*.log", root_dir=folder)[0],  # expect: TRZ120 "filesystem order"
+                next(iglob("*.log", root_dir=folder), None),  # expect: TRZ120 "filesystem order"
+                next(folder.rglob("entry.log"), None),  # expect: TRZ120 "filesystem order"
+                next(folder.glob("Entry.log", case_sensitive=False), None),  # expect: TRZ120 "filesystem order"
+                next(folder.iterdir(), None),  # expect: TRZ120 "filesystem order"
+                listdir(folder)[0],  # expect: TRZ120 "filesystem order"
+                next(scandir(folder), None),  # expect: TRZ120 "filesystem order"
+                list(folder.glob("*.log")).pop(),  # expect: TRZ120 "filesystem order"
                 glob_paths(pathname="entry.log", root_dir=folder)[0],
                 next(folder.glob(pattern="entry.log"), None),
                 sorted(folder.glob("*.log"))[-1],
@@ -66,9 +69,9 @@ CASES = frozendict(
     materialization=dedent("""\
         def queried(rows: list[int], needle: int) -> tuple[bool, ...]:
             return (
-                bool([row for row in rows if row > 0]),  # expect: TRZ111 `any(<test> for <item> in <source>)`
-                len([row for row in rows if row > 0]) == 0,  # expect: TRZ111 `any(<test> for <item> in <source>)`
-                needle in [row + 1 for row in rows],  # expect: TRZ111 `any(<test> for <item> in <source>)`
+                bool([row for row in rows if row > 0]),  # expect: TRZ121 `any(<test> for <item> in <source>)`
+                len([row for row in rows if row > 0]) == 0,  # expect: TRZ121 `any(<test> for <item> in <source>)`
+                needle in [row + 1 for row in rows],  # expect: TRZ121 `any(<test> for <item> in <source>)`
                 any(row > 0 for row in rows),
                 len([row for row in rows if row > 0]) == 2,
             )
@@ -91,7 +94,7 @@ CASES = frozendict(
             return ""
 
         def cached(path: Path) -> str:
-            if path.exists():  # expect: TRZ114 "Existence test" "races"
+            if path.exists():  # expect: TRZ126 "Existence test" "races"
                 return path.read_text()
             return ""
 
@@ -100,7 +103,7 @@ CASES = frozendict(
                 path.unlink()
 
         def checked(path: Path) -> str:
-            if not os.path.exists(path):  # expect: TRZ114 "Existence test" "races"
+            if not os.path.exists(path):  # expect: TRZ126 "Existence test" "races"
                 return ""
             return path.read_text()
 
@@ -122,7 +125,7 @@ CASES = frozendict(
             return path.read_text()
 
         def captured(path: Path) -> Callable[[], str]:
-            if path.exists():  # expect: TRZ114 "Existence test" "races"
+            if path.exists():  # expect: TRZ126 "Existence test" "races"
                 return lambda text=path.read_text(): text
             return str
     """),
@@ -138,16 +141,16 @@ CASES = frozendict(
             rmtree(folder, ignore_errors=False)
 
         async def ambient() -> str:
-            return gettempdir()  # expect: TRZ110 `anyio.gettempdir` "blocks the event loop"
+            return gettempdir()  # expect: TRZ119 `anyio.gettempdir` "blocks the event loop"
 
         async def deferred() -> Callable[[], str]:
             return lambda: gettempdir()
 
         async def eager() -> list[str]:
-            return [gettempdir() for _ in range(2)]  # expect: TRZ110 `anyio.gettempdir`
+            return [gettempdir() for _ in range(2)]  # expect: TRZ119 `anyio.gettempdir`
 
         async def captured() -> Callable[[], str]:
-            return lambda folder=gettempdir(): folder  # expect: TRZ110 `anyio.gettempdir`
+            return lambda folder=gettempdir(): folder  # expect: TRZ119 `anyio.gettempdir`
     """),
 )
 

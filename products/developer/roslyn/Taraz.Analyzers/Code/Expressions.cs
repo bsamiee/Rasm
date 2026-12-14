@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Analyzer.Utilities;
@@ -18,9 +17,6 @@ namespace Taraz.Analyzers.Code;
 
 public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralParity) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
-        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
-        INamedTypeSymbol? expression = types.Resolved(typeof(Expression<>));
-        INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));
         ImmutableDictionary<(SpecialType Type, bool Even), IMethodSymbol> predicates =
             (from primitive in new[] { SpecialType.System_Int32, SpecialType.System_UInt32, SpecialType.System_Int64, SpecialType.System_UInt64, SpecialType.System_IntPtr, SpecialType.System_UIntPtr }
              let owner = compilation.GetSpecialType(primitive)
@@ -46,8 +42,7 @@ public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralPari
             && predicates.TryGetValue((integral.SpecialType, even), out IMethodSymbol? target)
             && test.Syntax is ExpressionSyntax { ContainsDirectives: false } syntax
             && syntax.DescendantTrivia().All(trivia => operand.Span.Contains(trivia.Span) || trivia.IsKind(SyntaxKind.WhitespaceTrivia) || trivia.IsKind(SyntaxKind.EndOfLineTrivia))
-            && Ancestor<IConversionOperation>(test, conversion => Same(conversion.Type, expression)) is null
-            && !CapturesText(test, caller)
+            && !Quoted(test)
             && target.ContainingType.ToDisplayString(s_shown) is var type
             && SyntaxFactory.InvocationExpression(
                 SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, SyntaxFactory.ParseExpression(type), SyntaxFactory.IdentifierName(target.Name)),
@@ -170,7 +165,7 @@ public sealed class EscapeCharacterRule() : RuleSource(Descriptors.s_escapeChara
                         InterpolatedStringTextSyntax { TextToken: var text, Parent: InterpolatedStringExpressionSyntax { StringStartToken: var opening } } when opening.IsKind(SyntaxKind.InterpolatedStringStartToken) => text,
                         _ => default,
                     } is var token
-                        ? s_escape.Matches(token.Text).Cast<Match>()
+                        && token.Text?.Contains('\\') is true ? s_escape.Matches(token.Text).Cast<Match>()
                             .Where(static escape => escape.Groups["code"] is { Success: true, Value: var code } && int.Parse(code, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is 0x1B)
                             .Select(escape => (escape.Value, Site: Location.Create(node.SyntaxTree, new TextSpan(token.SpanStart + escape.Index, escape.Length))))
                             .Select(static escape => Edit.Report(Descriptors.s_escapeCharacter, escape.Site, escape.Site, $@"\e", escape.Value))
@@ -253,13 +248,10 @@ public sealed class FoldedSumRule() : RuleSource(Descriptors.s_foldedSum) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? enumerable = types.Resolved(typeof(Enumerable));
-        INamedTypeSymbol? quoted = types.Resolved(typeof(Expression<>));
         ImmutableArray<IMethodSymbol> folds = [.. Members(enumerable, nameof(Enumerable.Aggregate)).Concat(LanguageExtTypes.For(compilation).Methods("Fold"))
             .Where(static method => method.Parameters.Length == (method.IsExtensionMethod ? 3 : 2))];
-        return [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
-            call.TargetMethod.Name is nameof(Enumerable.Aggregate) or "Fold"
-            && Among(call.TargetMethod, folds)
-            && Ancestor<IConversionOperation>(call, conversion => Same(conversion.Type, quoted)) is null
+        return [new Rule.Members<IInvocationOperation>([.. folds], (call, analysis) =>
+            !Quoted(call)
             && call.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access, ArgumentList: var arguments }
             && arguments.DescendantTrivia().All(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia) || trivia.IsKind(SyntaxKind.EndOfLineTrivia))
             && Receiver(call) is { } receiver && receiver.Syntax == access.Expression

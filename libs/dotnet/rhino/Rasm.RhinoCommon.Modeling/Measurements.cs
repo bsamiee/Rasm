@@ -54,9 +54,11 @@ public static class Measurements {
         Func<IEnumerable<T>, IEnumerable<double>, T> Weighted,
         Option<Func<T, Transform, Fin<T>>> Moved) where T : class, IDisposable {
         public IO<(Seq<Seq<T>> Parts, T Total)> Of(Seq<MassSubject> subjects)
-            => from parts in Products.Each(subjects.Map(Placed))
-               from total in Products.Of(() => Weighted(parts.Bind(static placed => placed), from row in subjects.Zip(parts) from _ in row.Second select row.First.Density))
-               select (parts, total);
+            => (from parts in Products.Each(subjects.Map(Placed))
+                let measured = parts.Flatten().Strict()
+                from held in Products.Acquired(IO.pure(measured))
+                from total in Products.Of(() => Weighted(measured, from row in subjects.Zip(parts) from _ in row.Second select row.First.Density))
+                select (parts, total)).BracketFail();
 
         private IO<Seq<T>> Placed(MassSubject subject, int index)
             => subject.Source.Switch(

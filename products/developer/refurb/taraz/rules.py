@@ -1,7 +1,7 @@
 """Rules stating a defect, its message, and its rewrite once, over one shared analysis of each checked file."""
 
 import ast
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from itertools import chain, groupby
@@ -12,11 +12,15 @@ from typing import ClassVar, override, Self
 import msgspec
 from mypy.nodes import (
     AssertStmt,
+    AssignmentStmt,
     CallExpr,
+    ClassDef,
+    CLASSDEF_NO_INFO,
     ConditionalExpr,
     Context,
     DictionaryComprehension,
     Expression,
+    FuncDef,
     GeneratorExpr,
     IfStmt,
     ListComprehension,
@@ -38,7 +42,7 @@ from .edits import Edit, rendered, Source
 from .patterns import matched, pattern, symbol
 from .project import Project, project
 from .symbols import resolved
-from .traversal import descended, walked
+from .traversal import descended, paired, walked
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -62,8 +66,10 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
         return project(refurb.types.BUILTINS_MYPY_FILE, tuple(Path(root).resolve() for root in self.roots), self.options)
 
     @cached_property
-    def _kinds(self) -> Mapping[type[Node], tuple[Node, ...]]:
-        return {kind: tuple(group) for kind, group in groupby(sorted(walked(self.tree, Node), key=lambda node: type(node).__name__), key=type)}
+    def _kinds(self) -> Mapping[type, tuple[Node, ...]]:
+        """Nodes by kind, less classes of unreachable code, which mypy leaves without members or bases."""
+        resolvable = (node for node in walked(self.tree, Node) if not (isinstance(node, ClassDef) and node.info is CLASSDEF_NO_INFO))
+        return {kind: tuple(group) for kind, group in groupby(sorted(resolvable, key=lambda node: type(node).__name__), key=type)}
 
     @cached_property
     def _calls(self) -> Mapping[str, tuple[CallExpr, ...]]:
@@ -71,6 +77,16 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
             return (call.callee.fullname or call.callee.name).rpartition(".")[2] if isinstance(call.callee, NameExpr | MemberExpr) else ""
 
         return {key: tuple(group) for key, group in groupby(sorted(self.nodes(CallExpr), key=name), key=name)}
+
+    @cached_property
+    def local(self) -> frozenset[Node]:
+        """Nodes function bodies hold."""
+        return frozenset(chain.from_iterable(walked(function.body, Node) for function in self.nodes(FuncDef)))
+
+    @cached_property
+    def bindings(self) -> tuple[tuple[AssignmentStmt, Expression, Expression | None], ...]:
+        """Targets assignment statements bind, each with the value it takes where the source spells one."""
+        return tuple((found, target, value) for found in self.nodes(AssignmentStmt) for written in found.lvalues for target, value in paired(written, found.rvalue))
 
     @cached_property
     def generators(self) -> tuple[GeneratorExpr, ...]:
@@ -107,10 +123,25 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
         """Calls reaching one of the named declarations, resolving only calls that end in its name."""
         return tuple((owner, call) for name in dict.fromkeys(owner.rpartition(".")[2] for owner in owners) for call in self.named(name) if (owner := resolved(call.callee)) in owners)
 
+    def matches(self, *forms: str) -> Iterator[tuple[Expression, Mapping[str, Expression]]]:
+        """Expressions each form matches with their captures, read from the index of the form's root."""
+
+        def candidates(root: Expression) -> Iterable[Expression]:
+            match root:
+                case CallExpr(callee=callee) if name := symbol(callee):
+                    return (call for _, call in self.calls((name,)))
+                case CallExpr(callee=MemberExpr(name=name)):
+                    return self.named(name)
+                case GeneratorExpr():
+                    return self.generators
+                case _:
+                    return self.nodes(type(root))
+
+        return ((found, held) for form in map(pattern, forms) for found in candidates(form) if (held := matched(form, found)) is not None)
+
     def text(self, node: Context, /) -> str:
         """Whole source a node covers."""
-        edit = Edit.of(node)
-        return self.source.text[self.source.offset(*edit.start) : self.source.offset(*edit.end)]
+        return self.source.text[slice(*self.source.covered(Edit.of(node)))]
 
     def line(self, node: Context, /) -> str:
         """Source a node covers on its first line."""
@@ -124,7 +155,7 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
         """Edits replacing every read of a private module binding with a text and deleting it, none where another file or source the typed tree leaves out reads it, or a read's scope binds a name of the text to another value."""
         scope, _, name = node.fullname.rpartition(".")
         reads = tuple(found for found in self.nodes(NameExpr) if found.node is node and not found.is_new_def and self.text(found) == name)
-        spelled = frozenset(part.id for part in ast.walk(ast.parse(text, mode="eval")) if isinstance(part, ast.Name))
+        spelled = frozenset(part.id for part in ast.walk(ast.parse(f"({text})", mode="eval")) if isinstance(part, ast.Name))
         return (
             (*(Edit.of(read, text) for read in reads), Edit.of(declaration))
             if reads
@@ -140,7 +171,7 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
         )
 
 
-class Form(msgspec.Struct, frozen=True, dict=True):
+class Form(msgspec.Struct, frozen=True):
     """One expression replaced by another, both in Python: a name the first leaves unbound captures any expression, and a builtin or a dotted standard library name is the declaration it resolves to.
 
     `holds` reads the captures by name, and `since` is the first Python version whose syntax and behavior the second form needs.
@@ -152,21 +183,12 @@ class Form(msgspec.Struct, frozen=True, dict=True):
     holds: Callable[[File, Expression, Mapping[str, Expression]], bool] = lambda _file, _found, _held: True
     since: tuple[int, int] = (3, 0)
 
-    @cached_property
-    def pattern(self) -> Expression:
-        """Parsed first form."""
-        return pattern(self.before)
-
     def found(self, file: File, /) -> Iterable[tuple[Expression, str]]:
         """Expressions the first form matches, each with the second form over its captures."""
-        root = symbol(self.pattern.callee) if isinstance(self.pattern, CallExpr) else ""
-        candidates: Iterable[Expression] = (
-            () if file.version < self.since else (call for _, call in file.calls((root,))) if root else file.generators if isinstance(self.pattern, GeneratorExpr) else file.nodes(type(self.pattern))
-        )
         return (
             (found, rendered(self.after, {name: file.text(part) for name, part in held.items()}))
-            for found in candidates
-            if (held := matched(self.pattern, found)) is not None and self.holds(file, found, held)
+            for found, held in (file.matches(self.before) if file.version >= self.since else ())
+            if self.holds(file, found, held)
         )
 
 

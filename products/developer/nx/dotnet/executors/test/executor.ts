@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import { dirname, join, normalize, parse, resolve, sep } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -84,8 +85,22 @@ const runTests = executor(
             Result.liftPredicate(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${project} has no test frameworks for ${configuration}`)),
             Effect.fromResult,
         );
+        const pipeRoot = yield* Config.String('TESTINGPLATFORM_PIPE_DIRECTORY').pipe(
+            Config.withDefault(tmpdir()),
+            Effect.map(String.trim),
+            Effect.map((dir) => (String.isNonEmpty(dir) ? dir : tmpdir())),
+        );
         const runSuite = Effect.fnUntraced(function* (folder: string, switches: readonly string[], passthrough: readonly string[]) {
-            const { stdout, stderr } = yield* run(['dotnet', 'test', ...switches, '--no-build', '--configuration', configuration, '--results-directory', folder, '--', ...passthrough], { cwd: dirname(projectFile) });
+            const { stdout, stderr } = yield* Effect.scoped(
+                Effect.gen(function* () {
+                    yield* fs.makeDirectory(pipeRoot, { recursive: true });
+                    const pipeDir = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory: pipeRoot, prefix: 't-' }), (dir) => fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore));
+                    return yield* run(['dotnet', 'test', ...switches, '--no-build', '--configuration', configuration, '--results-directory', folder, '--', ...passthrough], {
+                        cwd: dirname(projectFile),
+                        env: { TESTINGPLATFORM_PIPE_DIRECTORY: pipeDir },
+                    });
+                }),
+            );
             yield* Effect.forEach([stdout, stderr].filter(String.isNonEmpty), (text) => Console.log(text), { discard: true });
             const found = yield* fs.glob(TRX_REPORTS, { root: folder }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${projectFile} completed without a TRX report in ${folder}`)));
             yield* Effect.forEach(

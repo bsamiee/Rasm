@@ -1,7 +1,8 @@
 using System.Collections.Immutable;
 using Analyzer.Utilities;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
@@ -28,13 +29,19 @@ public sealed class UuidNamespaceRule() : RuleSource(Descriptors.s_uuidNamespace
         ImmutableDictionary<Guid, string> canonical = iana.Where(held => names?.GetMembers(held.Field)
             .OfType<IFieldSymbol>().Any(field => field is { IsStatic: true, IsReadOnly: true, DeclaredAccessibility: Accessibility.Public } && Same(field.Type, guid)) is true)
             .ToImmutableDictionary(static held => held.Id, static held => held.Field);
-        return create is null || names is null || Sourced(create) || !string.Equals(create.ContainingAssembly.Identity.Name, "UUIDNext", StringComparison.Ordinal) || canonical.IsEmpty
+        return names is null || !Shipped(create, "UUIDNext") || canonical.IsEmpty
             ? []
-            : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
-                Same(call.TargetMethod, create) && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value is { } supplied
-                && Namespace(Stripped(supplied)) is { } id && canonical.TryGetValue(id, out string? member)
-                    ? [Diagnostic.Create(Descriptors.s_uuidNamespace, supplied.Syntax.GetLocation(), uuid!.Name, names.Name, member)]
+            : [new Rule.Members<IInvocationOperation>([create!], (call, analysis) =>
+                Argument(call, 0) is { } supplied
+                && Namespace(Constant(Stripped(supplied), analysis.CancellationToken)) is { } id && canonical.TryGetValue(id, out string? member)
+                    ? [Edit.Report(Descriptors.s_uuidNamespace, supplied.Syntax.GetLocation(), supplied.Syntax.GetLocation(), $"{names}.{member}", uuid!.Name, names.Name, member)]
                     : [])];
+
+        static IOperation Constant(IOperation value, CancellationToken token)
+            => value is IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true, DeclaringSyntaxReferences: [var declared] }, SemanticModel: { } model } && declared.SyntaxTree == value.Syntax.SyntaxTree
+                && declared.GetSyntax(token) is VariableDeclaratorSyntax { Initializer.Value: var initial } && model.GetOperation(initial, token) is { } stored
+                ? Stripped(stored)
+                : value;
 
         Guid? Namespace(IOperation value)
             => value switch {
@@ -53,8 +60,7 @@ public sealed class UuidNamespaceRule() : RuleSource(Descriptors.s_uuidNamespace
                     when Among(call.TargetMethod, parse) && Guid.TryParse(text, out Guid id) => id,
                 IInvocationOperation { Arguments: var args } call
                     when args.Length is 2 && Among(call.TargetMethod, parse)
-                        && args.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value.ConstantValue.Value is string text
-                        && args.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1)?.Value.ConstantValue.Value is string format
+                        && Argument(call, 0)?.ConstantValue.Value is string text && Argument(call, 1)?.ConstantValue.Value is string format
                         && Guid.TryParseExact(text, format, out Guid id) => id,
                 _ => null,
             };

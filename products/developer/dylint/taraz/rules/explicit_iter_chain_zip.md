@@ -16,4 +16,4 @@ fn joined(left: Vec<u32>, right: Vec<u32>) -> impl Iterator<Item = u32> { left.i
 fn joined(left: Vec<u32>, right: Vec<u32>) -> impl Iterator<Item = u32> { iter::chain(left, right) }
 ```
 
-- Diagnostics hold the rewrite as a suggestion to review, as it can change meaning in some reported cases
+- `cargo dylint --fix` applies the rewrite outside macro output

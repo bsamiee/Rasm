@@ -10,9 +10,9 @@ use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, Mutability};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::layout::{LayoutError, LayoutOf as _};
-use rustc_middle::ty::{self, Instance, Ty, TyCtxt};
+use rustc_middle::ty::{self, Instance, Ty};
 
-use crate::{Gate, Shared, associated_trait, emit, expanded_externally, path, paths, suggest, uses_global_allocator};
+use crate::{Gate, associated_trait, emit, expanded_externally, path, paths, suggest, uses_global_allocator};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

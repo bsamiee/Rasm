@@ -44,7 +44,7 @@ internal sealed record RoleStyle {
         Transition = Cascaded.Transition.IfNone(s_instant);
         UnderGlass = enclosing.Exists(static held => held.UnderGlass || held.Glass.IsSome);
         Fills = Cascaded.Fills.IfNone(s_nativeFills).Filter(fill => !UnderGlass || fill is not Material.Glass).Strict();
-        Glass = Fills.Choose(static fill => Optional(fill as Material.Glass)).Head;
+        Glass = Fills.Choose(static fill => fill.SwitchPartially(@default: static _ => None, glass: static glass => Some(glass))).Head;
         Solid = Fills.Choose(static fill => fill.BaseColor).Head;
         Strokes = Cascaded.Strokes.IfNone(s_nativeStrokes);
         HalfStroke = Strokes.IsEmpty ? 0f : Metrics[Metric.Stroke] / 2f;

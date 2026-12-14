@@ -202,14 +202,19 @@ internal static unsafe class Native {
     // --- [CALLBACKS]
 
     [SupportedOSPlatform("macos")]
-    public static rasm_rhino_status Dispatch<TContext>(void* context, Func<TContext, Fin<rasm_rhino_status>> on, [CallerMemberName] string member = "") where TContext : class
-        => Try.lift(() => Session.Run(
-            Fin<rasm_rhino_status> () => GCHandle<object>.FromIntPtr((nint)context).Target switch {
-                TContext held => on(held),
-                _ => Fault.Of(RhinoReason.Mismatched, typeof(TContext)),
-            },
-            rasm_rhino_status.declined,
-            member)).Run().IfFail(rasm_rhino_status.failed);
+    public static rasm_rhino_status Dispatch<TContext>(void* context, Func<TContext, Fin<rasm_rhino_status>> on, [CallerMemberName] string member = "") where TContext : class {
+        try {
+            return (GCHandle<object>.FromIntPtr((nint)context).Target is TContext held ? on(held) : Fault.Of(RhinoReason.Mismatched, typeof(TContext))) switch {
+                Fin<rasm_rhino_status>.Succ { Value: var status } => status,
+                var refused => Refused(refused, member),
+            };
+        } catch (Exception raised) {
+            return Refused(Error.New(raised), member);
+        }
+    }
+
+    private static rasm_rhino_status Refused(Fin<rasm_rhino_status> refused, string member)
+        => Try.lift(() => Session.Run(() => refused, rasm_rhino_status.declined, member)).Run().IfFail(rasm_rhino_status.failed);
 
     [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

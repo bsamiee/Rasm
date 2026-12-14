@@ -222,8 +222,3 @@ class ErrorNameReaders(Rule):
                 if isinstance(item, StrExpr) and (module, item.value) not in project.public and (module, item.value) not in project.imported
             ),
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorNameReaders",)

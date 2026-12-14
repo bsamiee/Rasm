@@ -56,9 +56,9 @@ public static class Solutions {
                 where message.Level is MessageLevel.Error
                 select (Error)Fault.Of(RhinoReason.Unfinished, (Conversions.Present(member.DisplayName).IfNone(member.Nomen.Name), message.Text),
                     inner: Conversions.Present(message.Info).Map(static info => Error.New(info)))).Strict()) switch {
-                    (SolutionPhase.Completed, { IsEmpty: true }) => solution,
-                    (var phase, var errors) => Fault.Of(RhinoReason.Unfinished, (solution.Id, phase), inner: errors.IsEmpty ? None : Some(Error.Many(errors))),
-                };
+                        (SolutionPhase.Completed, { IsEmpty: true }) => solution,
+                        (var phase, var errors) => Fault.Of(RhinoReason.Unfinished, (solution.Id, phase), inner: errors.IsEmpty ? None : Some(Error.Many(errors))),
+                    };
 }
 
 public static class DocumentFiles {

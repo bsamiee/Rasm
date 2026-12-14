@@ -1,7 +1,7 @@
 import { parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Lexer } from 'css-tree';
-import { Effect, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Array, Effect, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import type { Node, Root } from 'postcss';
 import stylelint, { type Plugin, type PostcssResult, type Problem, type RuleMessages } from 'stylelint';
 import { Sheet } from '#/ast/sheet';
@@ -40,8 +40,6 @@ const Pattern = Schema.Union([Schema.String, Schema.RegExp]).pipe(
         encode: SchemaGetter.forbidden(() => 'a compiled pattern keeps no source'),
     }),
 );
-
-const isLexer = (value: unknown): value is Lexer => Predicate.hasProperty(value, 'matchType') && Predicate.isFunction(value.matchType);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -92,26 +90,29 @@ const LintRule = {
                         onSome: (supplied) => (Predicate.isObject(supplied) && Record.keys(supplied).every((key) => optionNames.has(key)) ? decodeOptions(supplied) : Option.none()),
                     });
                     return (root: Root, result: PostcssResult) => {
-                        const { lexer, referenceRoots } = result.stylelint;
-                        return stylelint.utils.validateOptions(result, ruleName, { actual, possible: () => Option.isSome(primary) }, { actual: secondary, possible: () => Option.isSome(options), optional: true }) && Option.isSome(primary) && Option.isSome(options) && isLexer(lexer)
-                            ? Iterator.from(
-                                  spec.check({
-                                      found: (message, site, ...args) => ({ message, site, args }),
-                                      root,
-                                      result,
-                                      sheet: Sheet.index(root, result.stylelint),
-                                      get references() {
-                                          return referenceRoots.filter(({ source }) => source?.input.file === undefined || source.input.file !== root.source?.input.file).map((reference) => Sheet.index(reference));
-                                      },
-                                      get registry() {
-                                          return this.sheet.resolve(referenceRoots);
-                                      },
-                                      lexer,
-                                      options: options.value,
-                                      primary: primary.value,
-                                  }),
-                              ).forEach(({ message, site, args }) => stylelint.utils.report({ ruleName, result, message: messages[message], messageArgs: [...args], ...('node' in site ? site : { node: site }) }))
-                            : undefined;
+                        const { referenceRoots } = result.stylelint;
+                        const isValid = stylelint.utils.validateOptions(result, ruleName, { actual, possible: () => Option.isSome(primary) }, { actual: secondary, possible: () => Option.isSome(options), optional: true });
+                        Option.all({ primary, options, lexer: Option.liftPredicate(result.stylelint.lexer, (value): value is Lexer => isValid && Predicate.hasProperty(value, 'matchType')) }).pipe(
+                            Array.fromOption,
+                            Array.flatMap((configured) => [
+                                ...spec.check({
+                                    ...configured,
+                                    found: (message, site, ...args) => ({ message, site, args }),
+                                    root,
+                                    result,
+                                    sheet: Sheet.index(root, result.stylelint),
+                                    get references() {
+                                        return referenceRoots.filter(({ source }) => source?.input.file === undefined || source.input.file !== root.source?.input.file).map((reference) => Sheet.index(reference));
+                                    },
+                                    get registry() {
+                                        return this.sheet.resolve(referenceRoots);
+                                    },
+                                }),
+                            ]),
+                            Array.forEach(({ message, site, args }) => {
+                                stylelint.utils.report({ ruleName, result, message: messages[message], messageArgs: [...args], ...('node' in site ? site : { node: site }) });
+                            }),
+                        );
                     };
                 },
                 { ruleName, messages, meta: { url: manifest.page(name), ...(spec.fixable === true && { fixable: true }) } },

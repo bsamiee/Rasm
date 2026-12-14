@@ -338,7 +338,7 @@ auto dismissals_of(const Panels& panels, const CRhinoMouseEventArgs& mouse) -> s
                                 | std::views::transform(&Panel::slots)
                                 | std::views::join
                                 | std::views::filter([](const Slot& slot) { return slot.panel.dismissed.count != 0U; })
-                                | std::views::transform([](const Slot& slot) { return Raised{.list = slot.list, .defined = slot.defined, .edit = slot.panel.dismissed.first}; })
+                                | std::views::transform([](const Slot& slot) { return Raised{.defined = slot.defined, .list = slot.list, .edit = slot.panel.dismissed.first}; })
                                 | std::ranges::to<std::vector>();
     return edits.empty() ? std::nullopt : std::optional{Raising{.edits = std::move(edits)}};
 }

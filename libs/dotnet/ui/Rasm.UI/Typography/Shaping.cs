@@ -32,9 +32,9 @@ public sealed class Shaping : IDisposable {
     private readonly ConditionalWeakTable<SKTypeface, SKTypeface> _bases = [];
     private readonly ThreadLocal<HarfBuzzSharp.Buffer> _buffers = new(static () => new(), trackAllValues: true);
     private readonly ThreadLocal<Func<CultureInfo, BreakIterator>> _lineBreaks = new(static () => memo<CultureInfo, BreakIterator>(BreakIterator.GetLineInstance));
-    private readonly AtomHashMap<(string Family, int Weight, SKFontStyleWidth Width, bool Italic, string Tag, int Point), Option<SKTypeface>> _fallbacks =
-        AtomHashMap<(string Family, int Weight, SKFontStyleWidth Width, bool Italic, string Tag, int Point), Option<SKTypeface>>();
-    private readonly AtomHashMap<CultureInfo, Language> _languages = AtomHashMap<CultureInfo, Language>();
+    private readonly AtomHashMap<(string Family, int Weight, SKFontStyleWidth Width, bool Italic, string Tag, int Point), Lazy<Option<SKTypeface>>> _fallbacks =
+        AtomHashMap<(string Family, int Weight, SKFontStyleWidth Width, bool Italic, string Tag, int Point), Lazy<Option<SKTypeface>>>();
+    private readonly AtomHashMap<CultureInfo, Lazy<Language>> _languages = AtomHashMap<CultureInfo, Lazy<Language>>();
     private readonly Seq<SKTypeface> _embedded;
 
     public Shaping(Seq<SKTypeface> embedded = default) {
@@ -48,7 +48,7 @@ public sealed class Shaping : IDisposable {
 
     internal BreakIterator LineBreaks(CultureInfo culture) => Optional(_lineBreaks.Value).IfNone(BreakIterator.GetLineInstance)(culture);
 
-    internal Language LanguageOf(CultureInfo culture) => _languages.FindOrAdd(culture, () => new Language(culture.IetfLanguageTag));
+    internal Language LanguageOf(CultureInfo culture) => _languages.FindOrAdd(culture, () => new Lazy<Language>(() => new Language(culture.IetfLanguageTag))).Value;
 
     // --- [TYPEFACES]
 
@@ -60,8 +60,8 @@ public sealed class Shaping : IDisposable {
             .MinBy(face => (face.IsItalic != (slant is not SKFontStyleSlant.Upright), Math.Abs(face.FontWeight - (int)weight), Math.Abs(face.FontWidth - (int)width))));
 
     internal Option<SKTypeface> Covering(TextStyle style, string tag, int point)
-        => _fallbacks.FindOrAdd((style.FontFamily, style.FontWeight, style.FontWidth, style.FontItalic, tag, point), () =>
-            Optional(SKFontManager.Default.MatchCharacter(style.FontFamily, style.FontWeight, (int)style.FontWidth, Slant(style), [tag], point)));
+        => _fallbacks.FindOrAdd((style.FontFamily, style.FontWeight, style.FontWidth, style.FontItalic, tag, point), () => new Lazy<Option<SKTypeface>>(() =>
+            Optional(SKFontManager.Default.MatchCharacter(style.FontFamily, style.FontWeight, (int)style.FontWidth, Slant(style), [tag], point)))).Value;
 
     internal SKFontMetrics Metrics(SKTypeface typeface, float size)
         => _metrics.GetOrAdd(typeface, static face => memoUnsafe<float, SKFontMetrics>(size => {
@@ -106,12 +106,12 @@ public sealed class Shaping : IDisposable {
     }
 
     private sealed class FontMapping(Shaping shaping) : FontMapper {
-        private readonly AtomHashMap<(string Family, int Weight, SKFontStyleWidth Width, bool Italic), SKTypeface> _mapped = AtomHashMap<(string Family, int Weight, SKFontStyleWidth Width, bool Italic), SKTypeface>();
+        private readonly AtomHashMap<(string Family, int Weight, SKFontStyleWidth Width, bool Italic), Lazy<SKTypeface>> _mapped = AtomHashMap<(string Family, int Weight, SKFontStyleWidth Width, bool Italic), Lazy<SKTypeface>>();
 
         public override SKTypeface TypefaceFromStyle(IStyle style, bool ignoreFontVariants) {
             TextStyle stated = (TextStyle)style;
-            return stated.Fallback.IfNone(() => _mapped.FindOrAdd((stated.FontFamily, stated.FontWeight, stated.FontWidth, stated.FontItalic), () =>
-                shaping.Matching(stated.FontFamily, (SKFontStyleWeight)stated.FontWeight, stated.FontWidth, Slant(stated)).IfNone(() => base.TypefaceFromStyle(style, ignoreFontVariants))));
+            return stated.Fallback.IfNone(() => _mapped.FindOrAdd((stated.FontFamily, stated.FontWeight, stated.FontWidth, stated.FontItalic), () => new Lazy<SKTypeface>(() =>
+                shaping.Matching(stated.FontFamily, (SKFontStyleWeight)stated.FontWeight, stated.FontWidth, Slant(stated)).IfNone(() => base.TypefaceFromStyle(style, ignoreFontVariants)))).Value);
         }
     }
 

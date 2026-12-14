@@ -32,4 +32,19 @@ fn text_view<'tcx>(cx: &LateContext<'tcx>, inner: &'tcx Expr<'tcx>) -> Option<&'
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-rules!(fallback, formatted_tracing_value, manual_reference_impl, manual_variant_array, needless_reference_field, needless_struct, option_field_pairs, restated_constant, single_impl_trait, stringified_uuid, stringly_typed_value, type_alias, untyped_json_access, variant_constant_functions);
+rules!(
+    fallback,
+    formatted_tracing_value,
+    manual_reference_impl,
+    manual_variant_array,
+    needless_reference_field,
+    needless_struct,
+    option_field_pairs,
+    restated_constant,
+    single_impl_trait,
+    stringified_uuid,
+    stringly_typed_value,
+    type_alias,
+    untyped_json_access,
+    variant_constant_functions
+);

@@ -2,9 +2,9 @@ use clippy_utils::paths::PathNS;
 use clippy_utils::source::walk_span_to_context;
 use rustc_hir::Expr;
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, TyCtxt};
+use rustc_middle::ty;
 
-use crate::{Gate, Recorded, Shared, emit, is_error, path};
+use crate::{Gate, Recorded, emit, is_error, path};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -52,8 +52,3 @@ class ErrorLiteralMappingProxy(Rule):
     code = 108
     categories = ("builtin",)
     forms = (Form("types.MappingProxyType(mapping)", "frozendict(mapping)", "Write `frozendict(<mapping>)` for the read-only Mapping", _exposed, (3, 15)),)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorLiteralMappingProxy",)

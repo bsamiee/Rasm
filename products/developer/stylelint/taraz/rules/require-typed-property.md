@@ -6,7 +6,7 @@
 
 Each message names its case:
 - `untyped` -> transition of an unregistered or universal custom property without `allow-discrete`
-- `invalidSyntax` -> quoted `syntax` whose contents fail the registration grammar
+- `invalidSyntax` -> quoted `syntax` naming a reserved keyword, such as a CSS-wide keyword. `syntax-string-no-invalid` checks the grammar itself
 - `mismatchedInitialValue` -> concrete initial value outside the registered syntax
 - `dependentInitialValue` -> typed initial value in a font or container unit, or a shorthand initial value that reads another custom property
 

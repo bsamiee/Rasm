@@ -202,8 +202,8 @@ public sealed class ScriptRunnerRule() : RuleSource(Descriptors.s_scriptRunner, 
 public sealed class DisplayModeOverrideRule() : RuleSource(Descriptors.s_displayModeOverride) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
         => Members(HostTypes.For(compilation).ObjectAttributes, "SetDisplayModeOverride") is { IsEmpty: false } overrides
-            ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (invocation, _) =>
-                Among(invocation.TargetMethod, overrides) && !RhinoResults.Discarded(invocation)
+            ? [new Rule.Members<IInvocationOperation>([.. overrides], (invocation, _) =>
+                !RhinoResults.Discarded(invocation)
                     ? [Diagnostic.Create(Descriptors.s_displayModeOverride, invocation.Syntax.GetLocation(), invocation.Syntax)]
                     : [])]
             : [];
@@ -265,8 +265,8 @@ public sealed class DiscardedUndoSerialRule() : RuleSource(Descriptors.s_discard
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
         => Members(HostTypes.For(compilation).RhinoDoc, "BeginUndoRecord").Where(static method => method.Parameters is [{ Type.SpecialType: SpecialType.System_String }]).ToImmutableArray()
             is { IsEmpty: false } begins
-            ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
-                Among(call.TargetMethod, begins) && RhinoResults.Discarded(call)
+            ? [new Rule.Members<IInvocationOperation>([.. begins], (call, _) =>
+                RhinoResults.Discarded(call)
                     ? [Diagnostic.Create(Descriptors.s_discardedUndoSerial, call.Syntax.GetLocation(), call.Syntax)]
                     : [])]
             : [];
@@ -279,8 +279,8 @@ public sealed class EmptyStringDeleteRule() : RuleSource(Descriptors.s_emptyStri
         return HostTypes.For(compilation).StringTables.SelectMany(static table => Members(table, "SetString"))
             .Where(static method => method.Parameters is [_, _] or [_, _, _] && method.Parameters.All(static parameter => parameter.Type.SpecialType is SpecialType.System_String)).ToImmutableArray()
             is { IsEmpty: false } writes
-            ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
-                Among(call.TargetMethod, writes) && call.Instance is { } table
+            ? [new Rule.Members<IInvocationOperation>([.. writes], (call, analysis) =>
+                call.Instance is { } table
                 && call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == call.TargetMethod.Parameters.Length - 1) is { Value: var value }
                 && flow.Origins(ControlFlow.At(value), analysis.CancellationToken) is { IsEmpty: false } origins && origins.All(origin => origin.Operation switch {
                     { ConstantValue: { HasValue: true, Value: null or "" } } => true,
@@ -312,8 +312,8 @@ public sealed class LoadProtectionBesideOutRule() : RuleSource(Descriptors.s_loa
         static bool Read(IOperation read) => Consumer(read) is not ISimpleAssignmentOperation { Target: var target } || target != read;
         return Members(host.PlugInInfo, "IsLoadProtected").Concat(Members(host.PlugIn, "GetLoadProtection"))
             .Where(static method => method.Parameters is [.., { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Boolean }]).ToImmutableArray() is { IsEmpty: false } protections
-            ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
-                Among(call.TargetMethod, protections) && !RhinoResults.Discarded(call) && !Presence(call)
+            ? [new Rule.Members<IInvocationOperation>([.. protections], (call, analysis) =>
+                !RhinoResults.Discarded(call) && !Presence(call)
                 && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.RefKind is RefKind.Out) is { } silent && Held(silent.Value) is { } held
                 && Extent(call).Descendants().Any(read => read != silent.Value && Read(read) && Same(Held(read), held) && (read switch {
                     ILocalReferenceOperation { IsDeclaration: false } or IParameterReferenceOperation =>
@@ -443,8 +443,8 @@ public sealed class LocationBeforeTwoPointRule() : RuleSource(Descriptors.s_loca
                     (condition, taken) => Permitted(condition, taken, position.Value, token), token).Contains(ControlFlow.Scope.PathEnd.Escaped));
 
         return viewports.SelectMany(static viewport => Members(viewport, "ChangeToTwoPointPerspectiveProjection")).ToImmutableArray() is { IsEmpty: false } projections
-            ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
-                Among(call.TargetMethod, projections) && call.Instance is { } camera && Lost(call, analysis.CancellationToken)
+            ? [new Rule.Members<IInvocationOperation>([.. projections], (call, analysis) =>
+                call.Instance is { } camera && Lost(call, analysis.CancellationToken)
                     ? [Diagnostic.Create(Descriptors.s_locationBeforeTwoPoint, call.Syntax.GetLocation(), camera.Syntax)]
                     : [])]
             : [];
@@ -526,8 +526,8 @@ public sealed class UnclearedObjectEffectRule() : RuleSource(Descriptors.s_uncle
                 ILocalFunctionOperation function => function.Symbol,
                 _ => owner as IMethodSymbol,
             }) is { Parameters: var parameters } && parameters.Any(parameter => host.Draws.Any(draw => Derives(parameter.Type, draw)));
-        return effects.IsEmpty || attributes.IsEmpty || host.Draws.IsEmpty ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
-            Among(call.TargetMethod, effects) && Drawing(call, analysis.ContainingSymbol) && call.Instance is { } receiver && Amount(call) is { } amount
+        return effects.IsEmpty || attributes.IsEmpty || host.Draws.IsEmpty ? [] : [new Rule.Members<IInvocationOperation>([.. effects], (call, analysis) =>
+            Drawing(call, analysis.ContainingSymbol) && call.Instance is { } receiver && Amount(call) is { } amount
             && Leaks(call, analysis.CancellationToken)
                 ? [Diagnostic.Create(Descriptors.s_unclearedObjectEffect, call.Syntax.GetLocation(), receiver.Syntax, call.TargetMethod.Name, amount.Syntax)]
                 : [])];
@@ -572,7 +572,7 @@ public sealed class ForeignInstanceIndexRule() : RuleSource(Descriptors.s_foreig
                 CancellationToken token = analysis.CancellationToken;
                 return Among(call.TargetMethod, placements) && flow.Positions(call, token).Any(position =>
                     position.Value.Operation is IInvocationOperation { Instance: { } table } placed
-                    && placed.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0) is { Value: var raw }
+                    && Argument(placed, 0) is { } raw
                     && flow.Origins(position.Value.With(raw), token) is [var slot]
                     && slot.Operation is IPropertyReferenceOperation { Instance: { } definition } index && Among(index.Property, indices)
                     && flow.Origins(slot.With(definition), token) is [var source]

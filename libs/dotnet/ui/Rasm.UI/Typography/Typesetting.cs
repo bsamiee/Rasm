@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
@@ -83,7 +84,7 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
         internal float FontSize => Style.FontSize * Em;
         internal Seq<int> Stops => toSeq(MemoryMarshal.ToEnumerable(Clusters).Append(Text.Start).Append(End).Distinct().Order());
 
-        public bool Equals(Run? other) => other is not null && Glyphs.Equals(other.Glyphs) && Positions.Equals(other.Positions);
+        public bool Equals([NotNullWhen(true)] Run? other) => other is not null && Glyphs.Equals(other.Glyphs) && Positions.Equals(other.Positions);
 
         public override int GetHashCode() => HashCode.Combine(Glyphs, Positions);
 

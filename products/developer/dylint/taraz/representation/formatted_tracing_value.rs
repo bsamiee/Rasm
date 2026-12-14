@@ -11,9 +11,9 @@ use rustc_attr_ir::lang_items::LangItem;
 use rustc_errors::Applicability;
 use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{Ty, TyCtxt};
+use rustc_middle::ty::Ty;
 
-use crate::{Recorded, Renderings, Shared, associated_trait, emit, is_text, suggest};
+use crate::{Recorded, Renderings, associated_trait, emit, is_text, suggest};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -1,5 +1,5 @@
 import { type LayerName, parse } from '@csstools/cascade-layer-name-parser';
-import { type FunctionNode, isFunctionNode, isTokenNode, parseListOfComponentValues } from '@csstools/css-parser-algorithms';
+import { type FunctionNode, isTokenNode, parseListOfComponentValues } from '@csstools/css-parser-algorithms';
 import { isTokenIdent, isTokenString } from '@csstools/css-tokenizer';
 import { parseFromTokens, parseFunctionParameters } from '@csstools/custom-function-parser';
 import { parseCustomMediaFromTokens } from '@csstools/media-query-list-parser';
@@ -84,8 +84,8 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
     );
     readonly shadow = this.rules.some(Selector.isShadow);
 
-    static index(root: Root, { fixersData, rangesOfComputedEditInfos }: Pick<PostcssResult['stylelint'], 'fixersData' | 'rangesOfComputedEditInfos'> = { fixersData: {}, rangesOfComputedEditInfos: [] }): Sheet {
-        const revision = Object.values(fixersData).reduce((total, count) => total + count, rangesOfComputedEditInfos.length);
+    static index(root: Root, result?: Pick<PostcssResult['stylelint'], 'fixersData' | 'rangesOfComputedEditInfos'>): Sheet {
+        const revision = Object.values(result?.fixersData ?? {}).reduce((total, count) => total + count, result?.rangesOfComputedEditInfos.length ?? 0);
         const held = Sheet.#held.get(root);
         const sheet = held?.revision === revision ? held : new Sheet({ root, nodes: Sheet.descendants(root), revision });
         Sheet.#held.set(root, sheet);
@@ -196,8 +196,10 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
     static transitions(declarations: readonly Declaration[]) {
         return Array.fromNullishOr(Sheet.winner(declarations, 'transition', 'transition-property')).flatMap((node) => {
             const modes = Array.fromNullishOr(Sheet.winner(declarations, 'transition', 'transition-behavior')).flatMap((behavior) => Value.split(Value.of(behavior).nodes, 'comma'));
-            const mayAllow = (tokens: Value['nodes'] = []): boolean => tokens.some((token) => Option.exists(Value.ident(token), (name) => POSSIBLY_DISCRETE.has(name)) || (isFunctionNode(token) && (SUBSTITUTIONS.has(token.getName().toLowerCase()) || token.getName().startsWith('--'))));
-            return Value.split(Value.of(node).nodes, 'comma').flatMap((tokens, index) => (modes.length > 0 && mayAllow(modes[index % modes.length]) ? [] : [{ value: Value.of(node), tokens }]));
+            return Value.split(Value.of(node).nodes, 'comma').flatMap((tokens, index) => {
+                const mode = modes[index % modes.length] ?? [];
+                return mode.some((token) => Option.exists(Value.ident(token), (name) => POSSIBLY_DISCRETE.has(name)) || SUBSTITUTIONS.has(Value.callee(token) ?? '') || Value.callee(token)?.startsWith('--') === true) ? [] : [{ value: Value.of(node), tokens }];
+            });
         });
     }
 
@@ -241,7 +243,8 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
     static registration(property: AtRule): Option.Option<{ readonly names: readonly string[]; readonly syntax: { readonly text: string; readonly value: Value | undefined } | undefined; readonly initialValue: (Pick<Value, 'nodes'> & { readonly value: Value }) | undefined }> {
         const prelude = Value.of(property);
         const descriptor = (name: string): Value | undefined => Array.fromNullishOr(Sheet.declarations(property).findLast((decl) => Sheet.property(decl) === name)).map(Value.of)[0];
-        const [syntax, initialValue] = [descriptor('syntax'), descriptor('initial-value')];
+        const syntax = descriptor('syntax');
+        const initialValue = descriptor('initial-value');
         const text = syntax?.nodes.find((item) => isTokenNode(item) && isTokenString(item.value));
         return property.nodes === undefined
             ? parsed(parseFunctionParameters([...prelude.nodes])).pipe(

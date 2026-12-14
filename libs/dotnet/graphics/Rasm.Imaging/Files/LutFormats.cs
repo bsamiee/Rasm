@@ -18,7 +18,6 @@ using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.PixelFormats;
 using TinyEXR;
-using static System.FormattableString;
 
 namespace Rasm.Imaging.Files;
 
@@ -102,17 +101,17 @@ public sealed partial class LutFormat {
         => from parts in Parts(table)
            where parts is not These<Lut1D, Lut3D>.Both(var shaper, var cube) || (Uniform(shaper.DomainMinimum, shaper.DomainMaximum) && Uniform(cube.DomainMinimum, cube.DomainMaximum))
            select parts.Match(
-               This: curve => Seq(Section.Of(Invariant($"TITLE \"{name}\"\n{Lut1DSize} {curve.Length}\n{Bounded(None, curve.DomainMinimum, curve.DomainMaximum)}"), () => curve.Data, 3)),
-               That: lattice => Seq(Section.Of(Invariant($"TITLE \"{name}\"\n{Lut3DSize} {lattice.Size}\n{Bounded(None, lattice.DomainMinimum, lattice.DomainMaximum)}"), () => lattice.Data, 3)),
+               This: curve => Seq(Section.Of(string.Create(CultureInfo.InvariantCulture, $"TITLE \"{name}\"\n{Lut1DSize} {curve.Length}\n{Bounded(None, curve.DomainMinimum, curve.DomainMaximum)}"), () => curve.Data, 3)),
+               That: lattice => Seq(Section.Of(string.Create(CultureInfo.InvariantCulture, $"TITLE \"{name}\"\n{Lut3DSize} {lattice.Size}\n{Bounded(None, lattice.DomainMinimum, lattice.DomainMaximum)}"), () => lattice.Data, 3)),
                Both: (curve, lattice) => Seq(
                    Section.Of(
-                       Invariant($"# {name}\n{Lut1DSize} {curve.Length}\n{Bounded(Lut1DInputRange, curve.DomainMinimum, curve.DomainMaximum)}{Lut3DSize} {lattice.Size}\n{Bounded(Lut3DInputRange, lattice.DomainMinimum, lattice.DomainMaximum)}"),
+                       string.Create(CultureInfo.InvariantCulture, $"# {name}\n{Lut1DSize} {curve.Length}\n{Bounded(Lut1DInputRange, curve.DomainMinimum, curve.DomainMaximum)}{Lut3DSize} {lattice.Size}\n{Bounded(Lut3DInputRange, lattice.DomainMinimum, lattice.DomainMaximum)}"),
                        () => curve.Data, 3),
                    Section.Of("", () => lattice.Data, 3)));
 
     private static string Bounded(Option<string> range, Vector3 minimum, Vector3 maximum)
         => (minimum, maximum) == s_unitDomain ? "" : range.Match(
-            Some: keyword => Invariant($"{keyword} {minimum.X} {maximum.X}\n"),
+            Some: keyword => string.Create(CultureInfo.InvariantCulture, $"{keyword} {minimum.X} {maximum.X}\n"),
             None: () => $"{DomainMin} {Spaced(minimum)}\n{DomainMax} {Spaced(maximum)}\n");
 
     // --- [SPI]
@@ -136,7 +135,7 @@ public sealed partial class LutFormat {
            let rows = width is 1 ? curve.Channel(0).ToArray() : []
            select Seq(
                Section.Of(
-                   Invariant($"{Version} 1\n{From} {curve.DomainMinimum.X} {curve.DomainMaximum.X}\n{Length} {curve.Length}\n{Components} {width}\n{{\n"),
+                   string.Create(CultureInfo.InvariantCulture, $"{Version} 1\n{From} {curve.DomainMinimum.X} {curve.DomainMaximum.X}\n{Length} {curve.Length}\n{Components} {width}\n{{\n"),
                    () => width is 1 ? rows : curve.Data, width),
                Section.Of("}\n", static () => [], width));
 
@@ -151,7 +150,7 @@ public sealed partial class LutFormat {
 
     private static Option<Seq<Section>> RenderSpi3d(ColorTransform table, string name)
         => UnitLattice(table).Map(static lattice => Seq(new Section(
-            Invariant($"{SpiLut} 1.0\n3 3\n{lattice.Size} {lattice.Size} {lattice.Size}\n"),
+            string.Create(CultureInfo.InvariantCulture, $"{SpiLut} 1.0\n3 3\n{lattice.Size} {lattice.Size} {lattice.Size}\n"),
             lattice.Data.Length / 3,
             (node, text) => {
                 Vector3 color = new(lattice.Data.Slice(3 * node, 3));
@@ -225,7 +224,7 @@ public sealed partial class LutFormat {
            let ramp = Quantized(Generate.LinearSpacedMap(lattice.Size, 0d, 1d, static value => (float)value), mesh)
            let codes = Quantized(Transposed(lattice.Data, lattice.Size, 1f), depth.Levels)
            select Seq(
-               Section.Of(legible.IsSome ? "" : Invariant($"{Mesh} {int.Log2(lattice.Size - 1)} {depth.Bits}\n"), () => ramp, ramp.Length),
+               Section.Of(legible.IsSome ? "" : string.Create(CultureInfo.InvariantCulture, $"{Mesh} {int.Log2(lattice.Size - 1)} {depth.Bits}\n"), () => ramp, ramp.Length),
                Section.Of("", () => codes, 3));
 
     private static bool Ramped(ReadOnlySpan<float> mesh) {
@@ -279,10 +278,10 @@ public sealed partial class LutFormat {
                     Both: (shaper, lattice) => (
                         Generate.LinearSpacedMap(shaper.Length, shaper.DomainMinimum[channel], shaper.DomainMaximum[channel], static value => (float)value),
                         Normalized(shaper.Channel(channel).ToArray(), lattice.DomainMinimum[channel], lattice.DomainMaximum[channel])));
-                return Seq(Section.Of(Invariant($"{(channel is 0 ? head : "")}{inputs.Length}\n"), () => inputs, inputs.Length), Section.Of("", () => outputs, outputs.Length));
+                return Seq(Section.Of(string.Create(CultureInfo.InvariantCulture, $"{(channel is 0 ? head : "")}{inputs.Length}\n"), () => inputs, inputs.Length), Section.Of("", () => outputs, outputs.Length));
             });
-            Section Body(Lut3D lattice) => Section.Of(Invariant($"\n{lattice.Size} {lattice.Size} {lattice.Size}\n"), () => lattice.Data, 3);
-            return prelut.Add(parts.Match(This: static curve => Section.Of(Invariant($"\n{curve.Length}\n"), () => curve.Data, 3), That: Body, Both: (_, lattice) => Body(lattice)));
+            Section Body(Lut3D lattice) => Section.Of(string.Create(CultureInfo.InvariantCulture, $"\n{lattice.Size} {lattice.Size} {lattice.Size}\n"), () => lattice.Data, 3);
+            return prelut.Add(parts.Match(This: static curve => Section.Of(string.Create(CultureInfo.InvariantCulture, $"\n{curve.Length}\n"), () => curve.Data, 3), That: Body, Both: (_, lattice) => Body(lattice)));
         });
 
     private static Fin<(Seq<(float[] Inputs, float[] Outputs)> Channels, int Next)> Prelut(Scan scan)
@@ -455,7 +454,7 @@ public sealed partial class LutFormat {
             },
             (table, name, _) => Written(render(table, name), key, static (sections, stream) => Section.Written(sections, (text, token) => stream.WriteAsync(text, token))));
 
-    private static string Spaced(Vector3 value) => Invariant($"{value.X} {value.Y} {value.Z}");
+    private static string Spaced(Vector3 value) => string.Create(CultureInfo.InvariantCulture, $"{value.X} {value.Y} {value.Z}");
 
     private static Option<T> Single<T>(string text) where T : struct, INumberBase<T>
         => T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T value) ? Some(value) : None;

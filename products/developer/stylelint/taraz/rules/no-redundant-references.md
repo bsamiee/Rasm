@@ -2,7 +2,7 @@
 
 `taraz/no-redundant-references` reports a `var()` fallback that immediately reads the same custom property. The lookup has the same result in both places, so one `var()` can hold the final fallback.
 
-It also reports local custom properties that forward an unchanged parameter or independent local value. Reads can use the source directly when all local bindings and lookups are visible. [CSS Variables](https://drafts.csswg.org/css-variables-2/#using-variables) · [CSS Custom Functions](https://drafts.csswg.org/css-mixins-1/#function-evaluation)
+It also reports local custom properties that forward an unchanged parameter or independent local value. Reads can use the source directly when all local bindings and lookups are visible. Fixes keep the outer `var()`, or point each read at the source and remove the local, and leave a fallback with a comment as written. [CSS Variables](https://drafts.csswg.org/css-variables-2/#using-variables) · [CSS Custom Functions](https://drafts.csswg.org/css-mixins-1/#function-evaluation)
 
 ## [01]-[EXAMPLES]
 

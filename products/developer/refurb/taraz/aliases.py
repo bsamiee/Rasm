@@ -14,7 +14,6 @@ from mypy.nodes import (
     ForStmt,
     FuncDef,
     GDEF,
-    ListExpr,
     MemberExpr,
     MypyFile,
     NameExpr,
@@ -22,9 +21,7 @@ from mypy.nodes import (
     OperatorAssignmentStmt,
     OverloadedFuncDef,
     RefExpr,
-    StarExpr,
     TryStmt,
-    TupleExpr,
     TypeAlias,
     TypeInfo,
     Var,
@@ -33,32 +30,26 @@ from mypy.nodes import (
 from mypy.patterns import AsPattern, MappingPattern, StarredPattern
 
 from .rules import File, Rule
+from .traversal import paired
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _bindings(target: Expression | None, value: Expression | None, /) -> Iterable[tuple[RefExpr, Expression | None]]:
-    match target, value:
-        case NameExpr() as name, _ if name.kind == GDEF:
-            return ((name, value),)
-        case MemberExpr(expr=RefExpr(node=MypyFile())) as member, _:
-            return ((member, None),)
-        case TupleExpr(items=names) | ListExpr(items=names), TupleExpr(items=items) | ListExpr(items=items) if len(names) == len(items) and not any(isinstance(name, StarExpr) for name in names):
-            return chain.from_iterable(map(_bindings, names, items))
-        case TupleExpr(items=names) | ListExpr(items=names), _:
-            return chain.from_iterable(_bindings(name, None) for name in names)
-        case StarExpr(expr=name), _:
-            return _bindings(name, None)
-        case _:
-            return ()
+def _named(target: Expression | None, value: Expression | None, /) -> Iterable[tuple[RefExpr, Expression | None]]:
+    """Module names and members of imported modules a target binds."""
+    return (
+        (part, held if isinstance(part, NameExpr) else None)
+        for part, held in (() if target is None else paired(target, value))
+        if (isinstance(part, NameExpr) and part.kind == GDEF) or (isinstance(part, MemberExpr) and isinstance(part.expr, RefExpr) and isinstance(part.expr.node, MypyFile))
+    )
 
 
 def _writes(found: Node, /) -> Iterable[tuple[RefExpr, Expression | None]]:
     match found:
         case AssignmentStmt(lvalues=names, rvalue=value, unanalyzed_type=annotation):
-            return chain.from_iterable(_bindings(name, value if annotation is None else None) for name in names)
+            return chain.from_iterable(_named(name, value if annotation is None else None) for name in names)
         case TryStmt(vars=names) | WithStmt(target=names):
-            return chain.from_iterable(_bindings(name, None) for name in names)
+            return chain.from_iterable(_named(name, None) for name in names)
         case (
             AssignmentExpr(target=name)
             | AsPattern(name=name)
@@ -68,7 +59,7 @@ def _writes(found: Node, /) -> Iterable[tuple[RefExpr, Expression | None]]:
             | OperatorAssignmentStmt(lvalue=name)
             | StarredPattern(capture=name)
         ):
-            return _bindings(name, None)
+            return _named(name, None)
         case _:
             return ()
 
@@ -121,8 +112,3 @@ class ErrorAliasedBinding(Rule):
                 or (isinstance(source.node, Var) and source.node.is_final and writes[source.fullname] <= 1)
             )
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorAliasedBinding",)

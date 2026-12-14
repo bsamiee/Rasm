@@ -1,6 +1,6 @@
-#include <metal_stdlib>
-
 #include "graphics/effects/pair.h"
+
+#pragma METAL fp math_mode(relaxed)
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,9 +11,8 @@ constant bool shard_manual_filtering [[function_constant(0)]];
 struct Shard_varying {
     float4 position [[position]];
     float2 uv;
-    float2 opening [[flat]];
-    float2 edge [[flat]];
-    float movement [[flat]];
+    float crack [[center_no_perspective]];
+    float2 wear [[flat]];
     uint exterior [[flat]];
 };
 
@@ -36,17 +35,20 @@ static inline auto shard_clip_position(const float2 uv, const float depth) -> fl
     const float2 extent = uniforms.from_rect.xy;
     const auto exterior = [&] {
         const float2 uv = shard_exterior_uv(index);
-        return Shard_varying{shard_clip_position(uv, 0.99F), uv, float2(0.0F), float2(0.0F), 0.0F, 1U};
+        return Shard_varying{shard_clip_position(uv, 0.99F), uv, 0.0F, float2(0.0F), 1U};
     };
     const auto shard = [&] {
         const shader_transition_shard tile = triangles[index - 3U];
         const float p = metal::saturate((uniforms.progress - tile.delay) / (1.0F - tile.delay));
         const float2 arm = (tile.point - tile.pivot) * extent;
         const float turn = tile.spin * uniforms.parameters.x * p;
-        const float2 swung = rotation(turn) * float2(arm.x * metal::cos(0.7F * turn), arm.y);
+        const float2 swung = rotation(turn) * float2(arm.x * metal::fast::cos(0.7F * turn), arm.y);
         const float2 fall = p * tile.velocity * uniforms.parameters.z + float2(0.0F, uniforms.parameters.y * p * p);
         const float2 uv = tile.pivot + (swung + fall) / extent;
-        return Shard_varying{shard_clip_position(uv, 0.25F), tile.point, tile.opening, tile.edge, p, 0U};
+        const float2 edge = (tile.edge - tile.opening) * extent;
+        const float crack = wedge((tile.point - tile.opening) * extent, edge) / metal::max(1e-5F, metal::length(edge));
+        const float2 wear(1.0F - metal::smoothstep(0.65F, 1.0F, p), metal::smoothstep(0.0F, 0.08F, p) * uniforms.tint.a);
+        return Shard_varying{shard_clip_position(uv, 0.25F), tile.point, crack, wear, 0U};
     };
     return index < 3U ? exterior() : shard();
 }
@@ -57,15 +59,9 @@ static inline auto shard_clip_position(const float2 uv, const float depth) -> fl
     const metal::texture2d<float> to [[texture(1)]]) {
     const bool manual = is_function_constant_defined(shard_manual_filtering) && shard_manual_filtering;
     const auto surface = [&] {
-        const float2 extent = uniforms.from_rect.xy;
-        const float2 edge = (pixel.edge - pixel.opening) * extent;
-        const float2 point = (pixel.uv - pixel.opening) * extent;
-        const float crack = metal::abs(wedge(point, edge)) / metal::max(1e-5F, metal::length(edge));
-        const float alpha = 1.0F - metal::smoothstep(0.65F, 1.0F, pixel.movement);
-        const float rim = (1.0F - metal::smoothstep(0.0F, 1.75F, crack)) * metal::smoothstep(0.0F, 0.08F, pixel.movement);
+        const float rim = (1.0F - metal::smoothstep(0.0F, 1.75F, metal::abs(pixel.crack))) * pixel.wear.y;
         const float4 image = pair_texture_sample(from, pixel.uv, Pair_pixel_format(uniforms.pixel_formats.x), manual);
-        const float3 color = metal::mix(image.rgb, uniforms.tint.rgb * image.a, rim * uniforms.tint.a);
-        return float4(color, image.a) * alpha;
+        return float4(metal::mix(image.rgb, uniforms.tint.rgb * image.a, rim), image.a) * pixel.wear.x;
     };
     return {pixel.exterior == 1U ? pair_texture_sample(to, pixel.uv, Pair_pixel_format(uniforms.pixel_formats.y), manual) * uniforms.progress : surface()};
 }

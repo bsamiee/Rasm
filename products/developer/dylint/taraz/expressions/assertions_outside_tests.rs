@@ -8,18 +8,21 @@ use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def_id::{CRATE_DEF_ID, DefId};
 use rustc_hir::{CRATE_HIR_ID, Expr};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, TyCtxt};
+use rustc_middle::ty;
 use rustc_span::FileName;
 
 use crate::macros::{assertions, cargo_test_target};
-use crate::{Shared, emit, expanded_externally, in_test};
+use crate::{emit, expanded_externally, in_test};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
     assertions: FxHashSet<DefId> = assertions(tcx),
     test_target: Option<bool> = cargo_test_target(tcx).then_some(true),
-}; ASSERTIONS_OUTSIDE_TESTS: "assertion macros outside test and benchmark targets, `const` contexts, `const fn` constructors over `'static` data, and libraries other packages read as a development dependency alone");
+};
+    ASSERTIONS_OUTSIDE_TESTS:
+        "assertion macros outside test and benchmark targets, `const` contexts, `const fn` constructors over `'static` data, and libraries other packages read as a development dependency alone",
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

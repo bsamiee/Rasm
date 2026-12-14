@@ -1,7 +1,5 @@
 using Rasm.Drafting;
-using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Document.Files;
-using Rasm.RhinoCommon.Document.Tables;
 using Rasm.RhinoCommon.Document.Units;
 using Rhino;
 using Rhino.Display;
@@ -78,7 +76,7 @@ public sealed record PageMark {
             select drawn);
 
     public static PageMark Line((UnitsNet.Length X, UnitsNet.Length Y) start, (UnitsNet.Length X, UnitsNet.Length Y) next, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> rest, Option<System.Drawing.Color> fill, System.Drawing.Color stroke, UnitsNet.Length width)
-        => new(page => IO.lift(() => page.Pdf.DrawPolyline(page.Number, [.. start.Cons(next.Cons(rest)).Map(page.Placed)], Conversions.Unset(fill), stroke, page.Dots(width))));
+        => new(page => IO.lift(() => page.Pdf.DrawPolyline(page.Number, [page.Placed(start), page.Placed(next), .. rest.Map(page.Placed)], Conversions.Unset(fill), stroke, page.Dots(width))));
 
     public static PageMark Image(System.Drawing.Bitmap bitmap, (UnitsNet.Length X, UnitsNet.Length Y) corner, (UnitsNet.Length Width, UnitsNet.Length Height) extent, double rotation)
         => new(page =>
@@ -113,11 +111,9 @@ public static class Outputs {
                 select Seq(page));
 
     private static IO<PrintedPage> Page(RhinoDoc doc, ViewportRef row, IO<ViewCaptureSettings> settings)
-        => from found in Optional(row.View as RhinoPageView).Traverse(page => new ObjectTarget.Lookup(table => table.GetObjectList(
-                new ObjectEnumeratorSettings { SpaceFilter = ActiveSpace.PageSpace, ViewportFilter = page.MainViewport, HiddenObjects = true, LockedObjects = true }))
-            .Objects(doc)).As()
-           let owner = found.Bind(static objects => objects.Head)
-           select new PrintedPage(settings, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs), obj: owner, topParent: owner));
+        => IO.lift(() => Optional(row.View as RhinoPageView).Bind(page => toSeq(doc.Objects.GetObjectList(
+                new ObjectEnumeratorSettings { SpaceFilter = ActiveSpace.PageSpace, ViewportFilter = page.MainViewport, HiddenObjects = true, LockedObjects = true })).Head))
+            .Map(owner => new PrintedPage(settings, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs), obj: owner, topParent: owner)));
 
     private static IO<ViewCaptureSettings> Projected(RhinoDoc doc, ViewportRef row, int index, PageSource.Named named)
         => from mode in use(Products.Of(() => row.Viewport.DisplayMode))
@@ -138,17 +134,18 @@ public static class Outputs {
             printed: static (document, printed) => Pages(document, printed.Source).Map(static pages => pages.Map(static page =>
                 use(page.Settings).Bind(static settings => Captured(Products.Of(() => ViewCapture.CaptureToBitmap(settings)), settings.Resolution)))),
             screen: static (document, screen) => Views(document, screen.Set, view => Products.Of(() => screen.Capture.CaptureToBitmap(view))),
-            mode: static (document, mode) => Views(document, mode.Set, view => Displayed(view, mode)),
+            mode: static (document, mode) =>
+                from description in use(Products.Of(() => DisplayModeDescription.GetDisplayMode(mode.Id)).OnUiThread())
+                from edited in IO.lift(() => mode.Edits.Iter(edit => edit(description.DisplayAttributes)))
+                from views in Views(document, mode.Set, view =>
+                    Products.Of(() => view.CaptureToBitmap(mode.Pixels.IfNone(() => view.ActiveViewport.Size), description.DisplayAttributes)))
+                select views,
             posed: static (document, posed) => IO.pure(posed.Poses.Map(pose => Captured(Viewports.With(document, posed.Viewport, row => Cameras.Within(
                 row.Viewport, camera => IO.lift(() => Cameras.Pose(camera, pose)), Products.Of(() => row.View.CaptureToBitmap(posed.Pixels.IfNone(() => row.Viewport.Size)))))))),
             depth: static (document, depth) => IO.pure(Seq(Captured(Viewports.With(document, depth.Viewport, row => ZBuffer.Capture(row.Viewport, depth.Setup, static buffer => buffer.Grayscale))))));
 
     private static IO<(System.Drawing.Bitmap Bitmap, Option<double> Density)> Captured(IO<System.Drawing.Bitmap> capture, Option<double> density = default)
         => use(capture).Map(bitmap => (Bitmap: bitmap, Density: density));
-
-    private static IO<System.Drawing.Bitmap> Displayed(RhinoView view, RasterSource.Mode mode)
-        => DisplayModes.With(mode.Id, description =>
-            IO.lift(() => mode.Edits.Iter(edit => edit(description.DisplayAttributes))).Bind(_ => Products.Of(() => view.CaptureToBitmap(mode.Pixels.IfNone(() => view.ActiveViewport.Size), description.DisplayAttributes))));
 
     private static IO<Seq<IO<(System.Drawing.Bitmap Bitmap, Option<double> Density)>>> Views(RhinoDoc doc, ViewportSet set, Func<RhinoView, IO<System.Drawing.Bitmap>> capture)
         => Viewports.Resolve(doc, set).Map(rows => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Map(view => Captured(capture(view))).Strict());

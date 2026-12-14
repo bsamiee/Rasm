@@ -67,8 +67,3 @@ class ErrorAnnotatedRegistration(Rule):
                 )
             )
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorAnnotatedRegistration",)

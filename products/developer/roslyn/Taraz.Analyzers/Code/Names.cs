@@ -50,24 +50,22 @@ public sealed class QualifiedNameRule() : RuleSource(Descriptors.s_shadowedName,
                     (null, true, INamespaceSymbol space)
                         when !space.GetTypeMembers().Select(static member => member.Name).Intersect(model.LookupSymbols(node.SpanStart).Where(Sourced).Select(static symbol => symbol.Name), StringComparer.Ordinal).Any()
                         && !ambiguous.GetOrAdd(node.SyntaxTree, static _ => new(SymbolEqualityComparer.Default)).GetOrAdd(space, imported => imported.GetTypeMembers().Any(Ambiguous)) =>
-                        [Diagnostic.Create(Descriptors.s_qualifiedName, node.GetLocation(), node, owner.ToDisplayString(), right)],
+                        [Edit.Report(Descriptors.s_qualifiedName, node.GetLocation(), node.GetLocation(), $"global::{space.ToDisplayString()}.{right}", node, owner.ToDisplayString(), right)],
                     _ => [],
                 }
                 : [];
         }
 
         return [
-            new SyntaxRule([SyntaxKind.UsingDirective, SyntaxKind.ExternAliasDirective], static (node, _) =>
-                (node switch {
-                    UsingDirectiveSyntax { Alias.Name.Identifier: var name } => name,
-                    ExternAliasDirectiveSyntax { Identifier: var name } => name,
-                    _ => default,
-                }) is { RawKind: (int)SyntaxKind.IdentifierToken, IsMissing: false } alias
+            new SyntaxRule([SyntaxKind.UsingDirective], static (node, _) =>
+                node is UsingDirectiveSyntax { Alias.Name.Identifier: { RawKind: (int)SyntaxKind.IdentifierToken, IsMissing: false } alias }
                     ? [Diagnostic.Create(Descriptors.s_aliasDeclaration, alias.GetLocation(), alias.ValueText)]
                     : []),
-            new SyntaxRule([SyntaxKind.AliasQualifiedName], static (node, _) =>
+            new SyntaxRule([SyntaxKind.AliasQualifiedName], static (node, analysis) =>
                 node is AliasQualifiedNameSyntax { Alias.Identifier.RawKind: (int)SyntaxKind.GlobalKeyword } qualified
-                    ? [Diagnostic.Create(Descriptors.s_aliasQualifier, qualified.GetLocation(), qualified)]
+                && Same(analysis.SemanticModel.GetSymbolInfo(qualified, analysis.CancellationToken).Symbol,
+                    analysis.SemanticModel.GetSpeculativeSymbolInfo(qualified.SpanStart, qualified.Name, SpeculativeBindingOption.BindAsTypeOrNamespace).Symbol)
+                    ? [Edit.Report(Descriptors.s_aliasQualifier, qualified.GetLocation(), qualified.GetLocation(), $"{qualified.Name}", qualified)]
                     : []),
             new SyntaxRule([SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression], (node, analysis) => node switch {
                 QualifiedNameSyntax qualified when Used(qualified) => Qualified(qualified, qualified.Left, qualified.Right, analysis.SemanticModel, analysis.CancellationToken),

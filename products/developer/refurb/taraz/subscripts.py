@@ -66,8 +66,3 @@ class ErrorUnsubscriptableBuiltin(Rule):
             for value, edits in sites
             if isinstance(value, IndexExpr) and isinstance(value.base, RefExpr) and (name := named(value.base)) in _UNSUBSCRIPTABLE
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorUnsubscriptableBuiltin",)

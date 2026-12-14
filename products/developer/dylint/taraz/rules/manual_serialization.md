@@ -16,4 +16,4 @@ serde_json::to_string(value).map(String::into_bytes)
 serde_json::to_vec(value)
 ```
 
-- Diagnostics name the byte serializer. The caller's existing `Result` handling stays in place
+- `cargo dylint --fix` applies the rewrite outside macro output

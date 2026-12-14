@@ -1,5 +1,6 @@
 using MathNet.Numerics;
 using Rasm.RhinoCommon.Document.Units;
+using Rhino;
 using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
@@ -35,10 +36,10 @@ public sealed partial class PointGroup {
             return rotation;
         }).Strict();
 
-    private static Seq<Transform> Reflected(Seq<Transform> rotations, Vector3d normal)
-        => Transform.Mirror(Point3d.Origin, normal) switch {
-            var reflection => rotations + rotations.Map(rotation => reflection * rotation).Strict(),
-        };
+    private static Seq<Transform> Reflected(Seq<Transform> rotations, Vector3d normal) {
+        Transform reflection = Transform.Mirror(Point3d.Origin, normal);
+        return rotations + rotations.Map(rotation => reflection * rotation).Strict();
+    }
 }
 
 public sealed record Hull {
@@ -52,27 +53,25 @@ public sealed record Hull {
         => Products.Each(facets, (facet, index) => Fault.Unless(facet.Count >= 3 && facet.ForAll(at => at >= 0 && at < points.Count), RhinoReason.OutOfRange, facet.Count, index))
             .Map(_ => new Hull(points, facets));
 
-    public Fin<Seq<Point3d>> Poles(Point3d centre, double tolerance)
-        => (Points.Fold(Point3d.Origin, static (sum, point) => sum + point) / Points.Count) switch {
-            var inside => Products.Each(Facets, (facet, index) => facet.Map(at => Points[at]).Strict() switch {
-                var corners =>
-                    from normal in FacetNormal(corners, index)
-                    let middle = corners.Fold(Point3d.Origin, static (sum, point) => sum + point) / corners.Count
-                    let outward = normal * double.Sign(normal * (middle - inside))
-                    let distance = outward * (middle - centre)
-                    from clear in Fault.Unless(distance > tolerance, RhinoReason.OutOfRange, distance, index)
-                    select centre + (outward / distance),
-            }),
-        };
+    public Fin<Seq<Point3d>> Poles(Point3d centre, double tolerance) {
+        Point3d inside = Middle(Points);
+        return Products.Each(Facets, (facet, index) =>
+            from corners in Fin.Succ(facet.Map(at => Points[at]).Strict())
+            from normal in FacetNormal(corners, index)
+            let middle = Middle(corners)
+            let outward = normal * double.Sign(normal * (middle - inside))
+            let distance = outward * (middle - centre)
+            from clear in Fault.Unless(distance > tolerance, RhinoReason.OutOfRange, distance, index)
+            select centre + (outward / distance));
+    }
+
+    private static Point3d Middle(Seq<Point3d> points) => points.Fold(Point3d.Origin, static (sum, point) => sum + point) / points.Count;
 
     private static Fin<Vector3d> FacetNormal(Seq<Point3d> corners, int index) {
-        Point3d origin = corners[0];
-        Seq<Point3d> offsets = corners.Map(corner => new Point3d(corner - origin)).Strict();
-        Point3d farthest = offsets.MaxBy(static offset => offset.DistanceToSquared(Point3d.Origin));
-        return offsets.Exists(offset => Plane.CreateFromPoints(Point3d.Origin, farthest, offset).IsValid)
-            && Plane.FitPlaneToPoints(offsets, out Plane plane) is PlaneFitResult.Success && plane.IsValid
-            ? plane.ZAxis
-            : Fault.Of(RhinoReason.Invalid, corners.Count, index);
+        Seq<Vector3d> spokes = corners.Tail.Map(corner => corner - corners[0]).Strict();
+        Vector3d area = spokes.Zip(spokes.Tail).Fold(Vector3d.Zero, static (sum, pair) => sum + Vector3d.CrossProduct(pair.First, pair.Second));
+        double reach = spokes.Fold(0d, static (held, spoke) => double.Max(held, spoke.SquareLength));
+        return area.Length > RhinoMath.SqrtEpsilon * reach ? area / area.Length : Fault.Of(RhinoReason.Invalid, corners.Count, index);
     }
 }
 
@@ -86,8 +85,9 @@ public static class Polyhedra {
         => Hulled(tolerances, IO.lift(() => hull.Poles(centre, tolerances.Absolute)));
 
     private static IO<(Mesh Mesh, Hull Hull)> Hulled(Tolerances tolerances, IO<Seq<Point3d>> read)
-        => from points in read
-           from made in MeshConstruction.Hull(tolerances, points, HullMethod.Quick)
-           from hull in IO.lift(Hull.Validated(points, made.Facets))
-           select (made.Hull, hull);
+        => (from points in read
+            from made in MeshConstruction.Hull(tolerances, points, HullMethod.Quick)
+            from held in Products.Acquired(IO.pure(made.Hull))
+            from hull in IO.lift(Hull.Validated(points, made.Facets))
+            select (held, hull)).BracketFail();
 }

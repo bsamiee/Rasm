@@ -36,8 +36,6 @@ const repeated: typeof flexible = Template.table<Message>([
 
 const alternatives = (fn: FunctionNode): readonly (readonly ComponentValue[])[] => [...(Value.isCall('if')(fn) ? Value.branches(fn).map(({ value }) => value) : []), ...(SUBSTITUTIONS.has(Value.callee(fn) ?? '') ? Array.fromNullishOr(Value.variable(fn).fallback) : [])];
 
-const isAutoRepeat = ([count = []]: readonly (readonly ComponentValue[])[]): boolean => Option.exists(Value.ident(Value.significant(count)[0]), (name) => AUTO_REPEAT.has(name));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const gridMinmax = LintRule.make(import.meta.url, {
@@ -52,17 +50,18 @@ const gridMinmax = LintRule.make(import.meta.url, {
     },
     check: ({ sheet, options, lexer, found }) => {
         const axes = new Set(options.axes);
-        const tracks = (value: Value, nodes: readonly ComponentValue[], rows: typeof flexible = flexible): readonly ReturnType<typeof found>[] =>
+        const tracks = (value: Value, nodes: readonly ComponentValue[], rows = flexible): readonly ReturnType<typeof found>[] =>
             Value.significant(nodes).flatMap((node) =>
                 Option.match(rows(value, node, lexer), {
                     onSome: ({ message, edits }) => [found(message, value.at(Value.span(node), edits), node.toString())],
-                    onNone: () => (isFunctionNode(node) ? nested(value, node, rows) : []),
+                    onNone: () => {
+                        const [first = [], list = []] = isFunctionNode(node) ? Value.args(node) : [];
+                        const floors = rows === repeated && Value.isCall('minmax')(node) ? [first] : [];
+                        const isAutomatic = Option.exists(Value.ident(Value.significant(first)[0]), (name) => AUTO_REPEAT.has(name));
+                        return Value.isCall('repeat')(node) ? tracks(value, list, isAutomatic ? repeated : flexible) : [...floors, ...(isFunctionNode(node) ? alternatives(node) : [])].flatMap((branch) => tracks(value, branch, rows));
+                    },
                 }),
             );
-        const nested = (value: Value, fn: FunctionNode, rows: typeof flexible): ReturnType<typeof tracks> => {
-            const args = Value.args(fn);
-            return Value.isCall('repeat')(fn) ? tracks(value, args[1] ?? [], isAutoRepeat(args) ? repeated : flexible) : [...(rows === repeated && Value.isCall('minmax')(fn) ? args.slice(0, 1) : []), ...alternatives(fn)].flatMap((nodes) => tracks(value, nodes, rows));
-        };
         const shorthand = (value: Value, nodes: readonly ComponentValue[]): ReturnType<typeof tracks> => {
             const slash = nodes.findIndex((node) => isTokenNode(node) && isTokenDelim(node.value) && node.value[4].value === '/');
             const [only, ...others] = Value.significant(nodes);

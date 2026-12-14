@@ -30,11 +30,14 @@ fn direct(port: &Port) -> Result<ContentBlock, ErrorData> { ContentBlock::json(p
 
 fn rendered(port: &Port) -> ContentBlock { ContentBlock::text(port.number.to_string()) }
 
-fn encoded(port: &Port) -> Result<Vec<u8>, serde_json::Error> { serde_json::to_string(port).map(String::into_bytes) } //~ manual_serialization to_vec
+//~v manual_serialization fix ["serde_json::to_string(port).map(String::into_bytes)", "serde_json::to_vec(port)"]
+fn encoded(port: &Port) -> Result<Vec<u8>, serde_json::Error> { serde_json::to_string(port).map(String::into_bytes) }
 
-fn indented(port: &Port) -> Result<Vec<u8>, serde_json::Error> { Ok(serde_json::to_string_pretty(port)?.into_bytes()) } //~ manual_serialization to_vec_pretty
+//~v manual_serialization fix ["serde_json::to_string_pretty(port)?.into_bytes()", "serde_json::to_vec_pretty(port)?"]
+fn indented(port: &Port) -> Result<Vec<u8>, serde_json::Error> { Ok(serde_json::to_string_pretty(port)?.into_bytes()) }
 
-fn copied(port: &Port) -> Result<Vec<u8>, serde_json::Error> { Ok(String::into_bytes(serde_json::to_string(port)?)) } //~ manual_serialization to_vec
+//~v manual_serialization fix ["String::into_bytes(serde_json::to_string(port)?)", "serde_json::to_vec(port)?"]
+fn copied(port: &Port) -> Result<Vec<u8>, serde_json::Error> { Ok(String::into_bytes(serde_json::to_string(port)?)) }
 
 fn amended(port: &Port) -> Result<Vec<u8>, serde_json::Error> { serde_json::to_string(port).map(|text| format!("{text}\n").into_bytes()) }
 

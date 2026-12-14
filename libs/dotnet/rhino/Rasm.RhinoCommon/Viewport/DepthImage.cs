@@ -18,20 +18,23 @@ public sealed record DepthImage(ReadOnlyMemory2D<double> Depth, ReadOnlyMemory2D
 
     // --- [RENDERING]
 
+    private const int BandsPerWorker = 4;
+
     [SupportedOSPlatform("macos")]
     public static IO<DepthImage> Render(DepthScene scene, Size extent, int? workers = null)
         => (from valid in IO.lift(() => Fault.Unless(extent is { Width: > 0, Height: > 0 }
              && (long)extent.Width * extent.Height <= System.Array.MaxLength && workers is null or > 0, RhinoReason.OutOfRange, (extent, workers)))
             from snapshot in Products.Acquired(IO.lift(() => Capture(scene, extent)).OnUiThread(), static held => IO.lift(() => Release(held)))
-            from rendered in Rasterize(snapshot, extent, int.Min(workers ?? System.Environment.ProcessorCount, extent.Height))
+            from rendered in Rasterize(snapshot, extent, workers ?? System.Environment.ProcessorCount)
             select rendered).Bracket();
 
     [SupportedOSPlatform("macos")]
-    private static IO<DepthImage> Rasterize(nint scene, Size extent, int bands)
+    private static IO<DepthImage> Rasterize(nint scene, Size extent, int workers)
         => IO.liftVAsync(async environment => {
+            int bands = workers is 1 ? 1 : (int)long.Min((long)workers * BandsPerWorker, extent.Height);
             double[] depths = GC.AllocateUninitializedArray<double>(extent.Width * extent.Height);
             uint[] ids = GC.AllocateUninitializedArray<uint>(depths.Length);
-            await Parallel.ForEachAsync(Enumerable.Range(0, bands), new ParallelOptions { CancellationToken = environment.Token, MaxDegreeOfParallelism = bands }, (band, token) => {
+            await Parallel.ForEachAsync(Enumerable.Range(0, bands), new ParallelOptions { CancellationToken = environment.Token, MaxDegreeOfParallelism = workers }, (band, token) => {
                 token.ThrowIfCancellationRequested();
                 int top = (int)((long)extent.Height * band / bands);
                 int bottom = (int)((long)extent.Height * (band + 1) / bands);
@@ -43,19 +46,16 @@ public sealed record DepthImage(ReadOnlyMemory2D<double> Depth, ReadOnlyMemory2D
 
     [SupportedOSPlatform("macos")]
     private static unsafe Fin<nint> Capture(DepthScene scene, Size extent) {
-        DepthObject[] owners = [.. scene.Objects];
-        rasm_rhino_depth_object[] objects = [.. owners.Select(static entry => new rasm_rhino_depth_object {
+        rasm_rhino_depth_object[] objects = [.. scene.Objects.Map(static entry => new rasm_rhino_depth_object {
             geometry = (void*)Interop.NativeGeometryConstPointer(entry.Geometry),
             id = entry.Id,
         })];
-        Plane[] clipping = [.. scene.InwardClippingPlanes];
         rasm_rhino_depth_scene* snapshot = null;
         fixed (rasm_rhino_depth_object* geometry = objects)
-        fixed (Plane* planes = clipping) {
+        fixed (Plane* planes = scene.InwardClippingPlanes.AsSpan()) {
             rasm_rhino_status status = NativeMethods.rasm_rhino_depth_scene_create((void*)Interop.NativeNonConstPointer(scene.Projection), (uint)extent.Width, (uint)extent.Height,
-                geometry, (nuint)objects.Length, planes, (nuint)clipping.Length, &snapshot);
-            GC.KeepAlive(scene.Projection);
-            GC.KeepAlive(owners);
+                geometry, (nuint)objects.Length, planes, (nuint)scene.InwardClippingPlanes.Count, &snapshot);
+            GC.KeepAlive(scene);
             return status.ToFin(typeof(DepthScene), (nint)snapshot);
         }
     }

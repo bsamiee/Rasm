@@ -151,8 +151,3 @@ class ErrorForwardingProperty(Rule):
             for statement in definition.defs.body
             for site, name, read in _forwarding(statement)
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorForwardingProperty",)

@@ -195,8 +195,3 @@ class ErrorDuplicateDefinition(Rule):
             chain.from_iterable(repeated(found.defs.body, frozenset(chain.from_iterable(base.names for base in found.info.mro[1:]))) for found in file.nodes(ClassDef)),
             chain.from_iterable(repeated(found.body.body, frozenset()) for found in file.nodes(FuncDef)),
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorDuplicateDefinition",)

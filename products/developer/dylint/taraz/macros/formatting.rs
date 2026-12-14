@@ -8,11 +8,11 @@ use rustc_errors::Applicability;
 use rustc_hir::def_id::LocalDefIdMap;
 use rustc_hir::{Body, Expr, ExprKind, HirId, Node, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass, std_or_core};
-use rustc_middle::ty::{AdtDef, TyCtxt};
+use rustc_middle::ty::AdtDef;
 use rustc_span::Span;
 
 use super::has_temporary_drop;
-use crate::{Renderings, Shared, associated_trait, emit, expanded_externally, impl_owner, suggest};
+use crate::{Renderings, associated_trait, emit, expanded_externally, impl_owner, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

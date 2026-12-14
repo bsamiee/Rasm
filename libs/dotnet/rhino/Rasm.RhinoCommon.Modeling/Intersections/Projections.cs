@@ -13,9 +13,9 @@ public abstract partial record ProjectionTargets {
 
     public sealed record OnPlane(Plane Plane, Option<Vector3d> Along) : ProjectionTargets {
         internal Fin<Transform> Projection
-            => Along.Match(Some: along => Transform.ProjectAlong(Plane, along), None: () => Transform.PlanarProjection(Plane)) switch {
-                var xform => Fault.Unless(!xform.IsIdentity, RhinoReason.Invalid, Along).Map(_ => xform),
-            };
+            => from xform in Fin.Succ(Along.Match(Some: along => Transform.ProjectAlong(Plane, along), None: () => Transform.PlanarProjection(Plane)))
+               from projected in Fault.Unless(!xform.IsIdentity, RhinoReason.Invalid, Along)
+               select xform;
     }
 }
 

@@ -1,6 +1,6 @@
-import { type ComponentValue, type FunctionNode, isFunctionNode, parseListOfComponentValues, stringify } from '@csstools/css-parser-algorithms';
+import { type ComponentValue, isFunctionNode, parseListOfComponentValues, stringify } from '@csstools/css-parser-algorithms';
 import { parseDashedFunctionArguments } from '@csstools/custom-function-parser';
-import { type CustomMedia, isMediaFeatureBoolean, type MediaFeature } from '@csstools/media-query-list-parser';
+import { isMediaFeatureBoolean, type MediaFeature } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
 import { Array, Function, Graph, Match, Number, Option } from 'effect';
 import { Sheet } from '#/ast/sheet';
@@ -29,44 +29,6 @@ const define = (sheet: Sheet) => {
     );
 };
 
-const callGraph = (functions: ReadonlyMap<string, ReturnType<typeof define>>) => {
-    const entries = new Map(functions.keys().map((name, index) => [name, index] as const));
-    const calls = (nodes: readonly ComponentValue[]) => Value.calls(nodes).flatMap((call) => Array.fromNullishOr(entries.get(call.getName())));
-    const graph = Graph.directed<string, ReadonlySet<string>>((mutable) => {
-        entries.forEach((_, name) => Graph.addNode(mutable, name));
-        [...functions.values()].flat().forEach(({ name, signature, body, parameters, locals }) => {
-            const edges = [
-                ...signature.parameters.flatMap((parameter) => calls(parseListOfComponentValues(parameter.defaultValue)).map((callee) => [callee, parameters] as const)),
-                ...body.filter(({ value }) => mayReference(value)).flatMap((decl) => calls(Value.of(decl).nodes).map((callee) => [callee, locals] as const)),
-            ];
-            edges.forEach(([callee, scope]) => Graph.addEdge(mutable, entries.get(name) ?? callee, callee, scope));
-        });
-    });
-    return Function.memoize(({ name }: ReturnType<typeof define>[number]) => {
-        const reached = graph.pipe(Graph.dfs({ start: Array.fromNullishOr(entries.get(name)), direction: 'incoming' }), Graph.indices, Iterator.from);
-        return new Set(reached.flatMap((callee) => Graph.incomingEdges(graph, callee)).flatMap((edge) => Array.fromOption(Graph.getEdge(graph, edge)).flatMap(({ data }) => [...data])));
-    });
-};
-
-const cycles = (queries: ReadonlyMap<string, CustomMedia>): ReadonlySet<string> => {
-    const entries = new Map(queries.keys().map((name, index) => [name, index] as const));
-    const graph = Graph.directed<string, undefined>((mutable) => {
-        entries.forEach((_, name) => Graph.addNode(mutable, name));
-        queries.forEach((definition, name) => {
-            Value.media(definition)
-                .filter(({ feature }) => isMediaFeatureBoolean(feature))
-                .flatMap((feature) => Array.fromNullishOr(entries.get(feature.getName())))
-                .forEach((target) => Graph.addEdge(mutable, entries.get(name) ?? target, target, undefined));
-        });
-    });
-    return new Set(
-        Graph.stronglyConnectedComponents(graph)
-            .filter(([first, ...rest]) => first !== undefined && (rest.length > 0 || Graph.hasEdge(graph, first, first)))
-            .flat()
-            .flatMap((index) => Array.fromOption(Graph.getNode(graph, index))),
-    );
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noUnknownReferences = LintRule.make(import.meta.url, {
@@ -88,32 +50,30 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
         const definitions = sheets.flatMap(define);
         const byNode = new Map(definitions.map((definition) => [definition.node, definition]));
         const functions = Map.groupBy(definitions, ({ name }) => name);
-        const inherited = callGraph(functions);
+        const entries = new Map(functions.keys().map((name, index) => [name, index] as const));
+        const callees = (nodes: readonly ComponentValue[]) => Value.calls(nodes).flatMap((call) => Array.fromNullishOr(entries.get(call.getName())));
+        const graph = Graph.directed<string, ReadonlySet<string>>((mutable) => {
+            entries.forEach((_, name) => {
+                Graph.addNode(mutable, name);
+            });
+            definitions
+                .flatMap(({ name, signature, body, parameters, locals }) => [
+                    ...signature.parameters.flatMap((parameter) => callees(parseListOfComponentValues(parameter.defaultValue)).map((callee) => ({ name, callee, scope: parameters }))),
+                    ...body.filter(({ value }) => mayReference(value)).flatMap((decl) => callees(Value.of(decl).nodes).map((callee) => ({ name, callee, scope: locals }))),
+                ])
+                .forEach(({ name, callee, scope }) => {
+                    Graph.addEdge(mutable, entries.get(name) ?? callee, callee, scope);
+                });
+        });
+        const inherited = Function.memoize(({ name }: ReturnType<typeof define>[number]) => {
+            const reached = graph.pipe(Graph.dfs({ start: Array.fromNullishOr(entries.get(name)), direction: 'incoming' }), Graph.indices, Iterator.from);
+            return new Set(reached.flatMap((callee) => graph.pipe(Graph.incomingEdges(callee))).flatMap((edge) => graph.pipe(Graph.getEdge(edge), Array.fromOption).flatMap(({ data }) => [...data])));
+        });
 
         const media = (value: Value, feature: MediaFeature) => {
             const name = feature.getName();
-            const [, , start, end] = feature.getNameToken();
-            return name.startsWith('--') && !registry.customMedia.has(name) && !options.ignoreCustomMedia(name) ? [found('customMedia', value.at({ start, end: end + 1 }), name)] : [];
-        };
-        const invocation = (value: Value, fn: FunctionNode): readonly ReturnType<typeof found>[] => {
-            const name = fn.getName();
-            const site = value.at(Value.span(fn));
-            const args = parseDashedFunctionArguments(fn.value) || undefined;
-            const ranges = (functions.get(name) ?? []).map(({ signature: { parameters }, required }) => ({ parameters, required, minimum: parameters.findLastIndex(({ colon }) => colon === null) + 1, maximum: parameters.length }));
-            const candidates = ranges.filter((range) => args !== undefined && Number.between(args.length, range));
-            const rejected = candidates.map(({ parameters, required }) =>
-                Array.zip(args ?? [], parameters)
-                    .filter(([argument, parameter]) => required === parameter.getName() && parameter.colon === null && isMismatch(lexer, parameter.getParameterType(), argument))
-                    .map(([argument, parameter]) => ({ parameter: parameter.getName(), syntax: parameter.getParameterType(), span: Value.span(argument) })),
-            );
-            const distinct = Array.dedupeWith(rejected.flat(), (left, right) => left.parameter === right.parameter && left.syntax === right.syntax);
-            return Match.value({ known: ranges.length > 0, parsed: args !== undefined, accepted: candidates.length > 0, typed: rejected.some(Array.isArrayEmpty) }).pipe(
-                Match.when({ known: false }, () => [found('function', site, name)]),
-                Match.when({ parsed: false }, () => [found('functionArguments', site, name)]),
-                Match.when({ accepted: false }, () => [found('functionArity', site, name, args?.length ?? 0, Array.dedupe(ranges.map(({ minimum, maximum }) => (minimum === maximum ? String(minimum) : `${minimum}..${maximum}`))).join(' or '))]),
-                Match.when({ typed: true }, () => []),
-                Match.orElse(() => (distinct.length > 1 ? [found('functionSignature', site, name)] : distinct.map(({ parameter, syntax, span }) => found('functionArgumentType', value.at(span), name, parameter, syntax)))),
-            );
+            const token = feature.getNameToken();
+            return name.startsWith('--') && !registry.customMedia.has(name) && !options.ignoreCustomMedia(name) ? [found('customMedia', value.at({ start: token[2], end: token[3] + 1 }), name)] : [];
         };
         const read = (value: Value, kind: 'var' | 'style', nodes = value.nodes): readonly ReturnType<typeof found>[] => {
             const owner = Sheet.isAt('function')(value.node) ? value.node : Option.getOrUndefined(Sheet.enclosingFunction(value.node));
@@ -122,10 +82,26 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
             return Value.reads(nodes, {
                 kind,
                 property: ({ name, span }) => (registry.customProperties.has(name) || options.ignoreCustomProperties(name) || scope?.has(name) === true || (definition !== undefined && inherited(definition).has(name)) ? [] : [found('customProperty', value.at(span), name)]),
-                call: (fn) => {
+                call: (fn): readonly ReturnType<typeof found>[] => {
                     const name = fn.getName();
-                    const features = value.node === owner && Value.isCall('media')(fn) ? Value.media(fn) : [];
-                    return name.startsWith('--') && !options.ignoreFunctions(name) ? invocation(value, fn) : features.flatMap((feature) => media(value, feature));
+                    const site = value.at(Value.span(fn));
+                    const args = parseDashedFunctionArguments(fn.value) || undefined;
+                    const ranges = (functions.get(name) ?? []).map(({ signature: { parameters }, required }) => ({ parameters, required, minimum: parameters.findLastIndex(({ colon }) => colon === null) + 1, maximum: parameters.length }));
+                    const candidates = ranges.filter((range) => args !== undefined && Number.between(args.length, range));
+                    const rejected = candidates.map(({ parameters, required }) =>
+                        Array.zip(args ?? [], parameters)
+                            .filter(([argument, parameter]) => required === parameter.getName() && parameter.colon === null && isMismatch(lexer, parameter.getParameterType(), argument))
+                            .map(([argument, parameter]) => ({ parameter: parameter.getName(), syntax: parameter.getParameterType(), span: Value.span(argument) })),
+                    );
+                    const distinct = Array.dedupeWith(rejected.flat(), (left, right) => left.parameter === right.parameter && left.syntax === right.syntax);
+                    return Match.value({ dashed: name.startsWith('--') && !options.ignoreFunctions(name), known: ranges.length > 0, parsed: args !== undefined, accepted: candidates.length > 0, typed: rejected.some(Array.isArrayEmpty) }).pipe(
+                        Match.when({ dashed: false }, () => (value.node === owner && Value.isCall('media')(fn) ? Value.media(fn).flatMap((feature) => media(value, feature)) : [])),
+                        Match.when({ known: false }, () => [found('function', site, name)]),
+                        Match.when({ parsed: false }, () => [found('functionArguments', site, name)]),
+                        Match.when({ accepted: false }, () => [found('functionArity', site, name, args?.length ?? 0, Array.dedupe(ranges.map(({ minimum, maximum }) => (minimum === maximum ? String(minimum) : `${minimum}..${maximum}`))).join(' or '))]),
+                        Match.when({ typed: true }, () => []),
+                        Match.orElse(() => (distinct.length > 1 ? [found('functionSignature', site, name)] : distinct.map(({ parameter, syntax, span }) => found('functionArgumentType', value.at(span), name, parameter, syntax)))),
+                    );
                 },
             });
         };
@@ -138,11 +114,32 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
             const last = alternatives.at(-1);
             return last?.node.parent?.type === 'root' && !options.ignoreCustomMedia(name) && alternatives.every(({ node }) => node.parent === last.node.parent) ? [{ name, ...last }] : [];
         });
-        const cyclic = cycles(new Map(queries.map(({ name, definition }) => [name, definition])));
+        const indices = new Map(queries.map(({ name }, index) => [name, index] as const));
+        const dependencies = Graph.directed<string, undefined>((mutable) => {
+            queries.forEach(({ name }) => {
+                Graph.addNode(mutable, name);
+            });
+            queries.forEach(({ definition }, index) => {
+                Value.media(definition)
+                    .filter(({ feature }) => isMediaFeatureBoolean(feature))
+                    .flatMap((feature) => Array.fromNullishOr(indices.get(feature.getName())))
+                    .forEach((target) => {
+                        Graph.addEdge(mutable, index, target, undefined);
+                    });
+            });
+        });
+        const cyclic = new Set(
+            Graph.stronglyConnectedComponents(dependencies)
+                .filter(([first, ...rest]) => first !== undefined && (rest.length > 0 || Graph.hasEdge(dependencies, first, first)))
+                .flat(),
+        );
         return [
             ...sheet.properties.flatMap(([, declarations]) => declarations.filter(({ value }) => mayReference(value)).flatMap((decl) => read(Value.of(decl), 'var'))),
             ...sheet.declared('result').flatMap((decl) => {
-                const signature = Option.getOrUndefined(Option.map(Sheet.enclosingFunction(decl), (owner) => byNode.get(owner)?.signature));
+                const signature = Sheet.enclosingFunction(decl).pipe(
+                    Option.map((owner) => byNode.get(owner)?.signature),
+                    Option.getOrUndefined,
+                );
                 const value = Value.of(decl);
                 return signature !== undefined && isMismatch(lexer, signature.getReturnType(), value.nodes) ? [found('functionReturnType', value.at({ start: 0, end: value.source.length }), signature.getName(), signature.getReturnType())] : [];
             }),
@@ -151,7 +148,7 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
                 .filter(({ params }) => mayReference(params))
                 .flatMap((node) => read(Value.of(node), 'style')),
             ...sheet.mediaFeatures.flatMap(({ value, feature }) => media(value, feature)),
-            ...queries.filter(({ name, node }) => node.parent === root && cyclic.has(name)).flatMap(({ name, node, definition }) => Array.fromNullishOr(definition.getNameToken()).map(([, , start, end]) => found('customMediaCycle', Value.of(node).at({ start, end: end + 1 }), name))),
+            ...queries.filter(({ node }, index) => node.parent === root && cyclic.has(index)).flatMap(({ name, node, definition }) => Array.fromNullishOr(definition.getNameToken()).map((token) => found('customMediaCycle', Value.of(node).at({ start: token[2], end: token[3] + 1 }), name))),
             ...definitions
                 .filter(({ node }) => node.root() === root)
                 .flatMap(({ node, name, signature }) =>

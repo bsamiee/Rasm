@@ -18,7 +18,7 @@ public sealed class WidgetMathAndGraphsTests {
 
     [Fact]
     public void DisplayPoolCommitsFilledRowsAndClearsAbandonedStorage() {
-        using Pool<double> values = new(default);
+        Pool<double> values = new(default);
         Assert.Equal(0u, values.Add(4d));
         Assert.Throws<InvalidOperationException>(() => values.Add(2, static (sample, target) => {
             target[0] = sample;

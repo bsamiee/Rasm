@@ -97,8 +97,8 @@ public static class Products {
 
     public static Fin<Seq<T>> Each<TItem, T>(Seq<TItem> items, Func<TItem, int, Fin<T>> element)
         => items.Map(element).Strict().Partition() switch {
-            ({ IsEmpty: true }, var held) => held,
-            var (fails, _) => Error.Many(fails),
+            { Fails.IsEmpty: true, Succs: var held } => held,
+            { Fails: var fails } => Error.Many(fails),
         };
 
     public static IO<Seq<T>> Each<T>(Seq<IO<T>> effects)

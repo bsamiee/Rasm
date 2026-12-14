@@ -30,24 +30,24 @@ public sealed record Overlay(BoundingBox Bounds, Action<DisplayPipeline> Draw) {
     public static IO<Overlay> Image(DisplayImage image, Func<DisplayPipeline, Rectangle> destination)
         => from handle in image.Acquire()
            from refused in atomIO(HashMap<Guid, Rectangle>())
-           select new Overlay(BoundingBox.Empty, pipeline => Session.Run(Fin<Unit> () => {
-               (Guid viewport, Rectangle area) = (pipeline.Viewport.Id, destination(pipeline));
-               bool repeated = refused.Value.Find(viewport) == Some(area);
-               return repeated && image is DisplayImage.Svg
-                   ? unit
-                   : Drawn(pipeline, handle, viewport, area) switch {
-                       Fin<Unit>.Succ => refused.Value.ContainsKey(viewport) ? ignore(refused.Swap(held => held.Remove(viewport))) : unit,
-                       Fin<Unit>.Fail when repeated => unit,
-                       var failed => failed.MapFail(error => {
-                           _ = refused.Swap(held => held.AddOrUpdate(viewport, area));
-                           return error;
-                       }),
-                   };
-           }, unit));
+           select new Overlay(BoundingBox.Empty, pipeline => Session.Run(() => Drawn(pipeline, handle, image, destination(pipeline), refused), unit));
 
     [SupportedOSPlatform("macos")]
-    private static unsafe Fin<Unit> Drawn(DisplayPipeline pipeline, rasm_rhino_handle image, Guid viewport, Rectangle area)
-        => Native.Invoke<Unit>((viewport, area), (session, _) => NativeMethods.rasm_rhino_display_image_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), image, area));
+    private static unsafe Fin<Unit> Drawn(DisplayPipeline pipeline, rasm_rhino_handle handle, DisplayImage image, Rectangle area, Atom<HashMap<Guid, Rectangle>> refused) {
+        Guid viewport = pipeline.Viewport.Id;
+        Option<Rectangle> held = refused.Value.Find(viewport);
+        bool repeated = held == Some(area);
+        bool idle = repeated && image is DisplayImage.Svg;
+        Fin<Unit> drawn = idle
+            ? unit
+            : Native.Invoke<Unit>((viewport, area), (session, _) => NativeMethods.rasm_rhino_display_image_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), handle, area));
+        return drawn switch {
+            Fin<Unit>.Succ when idle || held.IsNone => drawn,
+            Fin<Unit>.Succ => ignore(refused.Swap(known => known.Remove(viewport))),
+            _ when repeated => unit,
+            _ => Fin.Succ(refused.Swap(known => known.AddOrUpdate(viewport, area))).Bind(_ => drawn),
+        };
+    }
 
     // --- [OVERLAYS]
 

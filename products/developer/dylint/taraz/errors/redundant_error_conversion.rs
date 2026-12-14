@@ -10,10 +10,10 @@ use rustc_hir::def_id::DefId;
 use rustc_hir::{ClosureKind, CoroutineKind, CoroutineSource, Expr, ExprKind, FnRetTy, HirId, Item, ItemKind, MatchSource, Node};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
-use rustc_middle::ty::{self, FieldDef, TyCtxt, TypeVisitableExt as _, VariantDef};
+use rustc_middle::ty::{self, FieldDef, TypeVisitableExt as _, VariantDef};
 
 use super::derives;
-use crate::{Gate, Shared, associated_trait, awaited_output, constructed, derived_impl, emit, expanded_externally, impl_owner, is_error, parameter, result_parts, suggest};
+use crate::{Gate, associated_trait, awaited_output, constructed, derived_impl, emit, expanded_externally, impl_owner, is_error, parameter, result_parts, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

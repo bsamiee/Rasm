@@ -69,9 +69,12 @@ fn literals() -> impl fmt::Display {
 
 fn ordinary_text(value: &str, owned: &String) -> impl IntoIterator<Item = String> { [format!("{value}"), format!("{owned}"), format!("literal"), String::new()] }
 
-//~vv display_format
-//~v display_format
+//~vv display_format fix ["format!(\"{}\", 42_u32)", "42_u32.to_string()"]
+//~v display_format fix ["format!(\"{}\", format_args!(\"{}\", 7_u8))", "format_args!(\"{}\", 7_u8).to_string()"]
 fn literal_arguments() -> impl IntoIterator<Item = String> { [format!("{}", 42_u32), format!("{}", format_args!("{}", 7_u8))] }
+
+//~v display_format fix ["format!(\"{count}\")", "count.to_string()"]
+fn captured(count: u32) -> String { format!("{count}") }
 
 fn temporary_owners() -> impl IntoIterator<Item = String> { [format!("{}", Box::new(1)), format!("{}", &Box::new(2)), format!("{}", format_args!("{}", Box::new(3)))] }
 
@@ -101,6 +104,7 @@ fn main() -> fmt::Result {
         literals().to_string(),
         ordinary_text("text", &String::from("owned")),
         literal_arguments(),
+        captured(5),
         temporary_owners(),
         shadowed(),
     ));

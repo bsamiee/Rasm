@@ -16,4 +16,4 @@ fn kind(error: &io::Error) -> String { format!("{}", error.kind()) }
 fn kind(error: &io::Error) -> String { error.kind().to_string() }
 ```
 
-- Diagnostics state the rewrite in their help, with no automatic fix
+- `cargo dylint --fix` applies the rewrite outside macro output

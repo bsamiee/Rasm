@@ -6,10 +6,9 @@ use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{Body, Expr, ExprKind, LetStmt};
 use rustc_lint::{LateContext, LateLintPass, Lint};
-use rustc_middle::ty::TyCtxt;
 use rustc_span::{ExpnId, MacroKind, Span};
 
-use crate::{Gate, Shared, emit, expanded_externally, item_path, path, paths, resolve};
+use crate::{Gate, emit, expanded_externally, item_path, path, paths, resolve};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

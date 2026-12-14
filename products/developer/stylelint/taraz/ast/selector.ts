@@ -1,6 +1,6 @@
 import { isTokenIdent, isTokenWhitespace, tokenize } from '@csstools/css-tokenizer';
 import { resolveNestedSelector } from '@csstools/selector-resolve-nested';
-import { Array, Option, Predicate, pipe, Result, Schema } from 'effect';
+import { Array, Option, pipe, Result, Schema } from 'effect';
 import type { AtRule, Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Source } from '#/ast/source';
@@ -78,21 +78,21 @@ class Selector extends Source<Rule> {
     // --- [IDENTITY]
 
     get canonical(): string {
-        return normalize(Option.match(this.resolved, { onNone: () => this.node.selector, onSome: String }));
+        return this.resolved.pipe(Option.match({ onNone: () => this.node.selector, onSome: String }), normalize);
     }
 
     descendsFrom(ancestor: Selector): boolean {
         return Option.exists(Option.all([this.resolved, ancestor.resolved]), ([inner, outer]) => {
             const enclosing = [...outer.nodes, ...(outer.nodes.length > 1 ? parser.astSync(`:is(${outer.map((selector) => selector.toString().trim()).join(',')})`).nodes : [])].map((selector) => ({ text: normalize(selector.toString()), size: selector.nodes.length }));
-            return inner.nodes.every(({ nodes: parts }) =>
-                parts.some(
+            return inner.nodes.every(({ nodes }) =>
+                nodes.some(
                     (part, index) =>
                         selectorParser.isCombinator(part) &&
                         DESCENT.has(part.value) &&
-                        !parts.slice(index).some((later) => selectorParser.isCombinator(later) && later.value === '||') &&
+                        !nodes.slice(index).some((later) => selectorParser.isCombinator(later) && later.value === '||') &&
                         enclosing.some(({ text, size }) => {
-                            const first = Math.max(0, parts.slice(0, index).findLastIndex(selectorParser.isCombinator) + 2 - size);
-                            return parts.slice(first, index).some((_, shift) => first + shift + size <= index && normalize(parts.slice(first + shift, first + shift + size).join('')) === text);
+                            const first = Math.max(0, nodes.slice(0, index).findLastIndex(selectorParser.isCombinator) + 2 - size);
+                            return nodes.slice(first, index).some((_, shift) => first + shift + size <= index && normalize(nodes.slice(first + shift, first + shift + size).join('')) === text);
                         }),
                 ),
             );
@@ -120,7 +120,7 @@ class Selector extends Source<Rule> {
     }
 
     get direction() {
-        const directions = Array.fromOption(this.resolved).flatMap((ast) => ast.map(({ last }) => Array.findFirst(last === undefined ? [] : Selector.compound(last), (node) => (Selector.isPseudo(node, DIRECTION) ? Option.liftPredicate(node.nodes.toString().trim().toLowerCase(), isDirection) : Option.none()))));
+        const directions = Array.fromOption(this.resolved).flatMap((ast) => ast.map(({ nodes }) => Array.findFirst(nodes.slice(-1).flatMap(Selector.compound), (node) => (Selector.isPseudo(node, DIRECTION) ? Option.liftPredicate(node.nodes.toString().trim().toLowerCase(), isDirection) : Option.none()))));
         return Option.flatMap(Option.all(directions), (found) => Option.filter(Array.head(found), (first) => found.every((direction) => direction === first)));
     }
 

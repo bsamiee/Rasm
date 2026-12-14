@@ -2,11 +2,12 @@
 
 from textwrap import dedent
 
-from refurb_taraz.faults import ErrorMisusedExpression
+from refurb_taraz.faults import ErrorUntypedFault
+from refurb_taraz.iterated_absence import ErrorIteratedAbsence
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-RULES = (ErrorMisusedExpression,)
+RULES = (ErrorUntypedFault, ErrorIteratedAbsence)
 CASES = frozendict(
     error_types=dedent("""\
         from collections.abc import AsyncGenerator
@@ -66,21 +67,21 @@ CASES = frozendict(
             return sum(values)
 
         def read(found: Option[int], outcome: Result[int, int]) -> None:
-            for value in found:  # expect: TRZ101 `found` `Nothing`
+            for value in found:  # expect: TRZ117 `found` `Nothing`
                 print(value)
-            print(*outcome, tuple(found))  # expect: TRZ101 `outcome` `Error`; TRZ101 `found` `Nothing`
+            print(*outcome, tuple(found))  # expect: TRZ117 `outcome` `Error`; TRZ117 `found` `Nothing`
             print(str(found), repr(outcome))
-            print(sum(found))  # expect: TRZ101 `found` `Nothing`
-            print(total(found))  # expect: TRZ101 `found` `Nothing`
-            print(1 in found, 2 not in outcome)  # expect: TRZ101 `found` `Nothing`; TRZ101 `outcome` `Error`
-            first, second = found  # expect: TRZ101 `found` `Nothing`
+            print(sum(found))  # expect: TRZ117 `found` `Nothing`
+            print(total(found))  # expect: TRZ117 `found` `Nothing`
+            print(1 in found, 2 not in outcome)  # expect: TRZ117 `found` `Nothing`; TRZ117 `outcome` `Error`
+            first, second = found  # expect: TRZ117 `found` `Nothing`
             print(first, second)
             match found:
                 case Some() as held:
                     print(*held, *found.to_list())
 
         def delegated(found: Option[int]) -> Iterator[int]:
-            yield from found  # expect: TRZ101 `found` `Nothing`
+            yield from found  # expect: TRZ117 `found` `Nothing`
 
         def consumed(found: Option[int]) -> Iterator[int]:
             yield from found.to_list()

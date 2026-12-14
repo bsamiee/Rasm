@@ -144,14 +144,12 @@ auto Measurement::finish() -> void {
     std::ranges::for_each(published | std::views::filter([&](const Published& row) { return std::isfinite(value_of(row)); }),
         [&](const Published& row) { state_.counters[std::string{row.metric.name}] = benchmark::Counter{value_of(row), benchmark::Counter::kAvgThreads}; });
     const std::array defects{
-        Defect{.present = total_[Quantity::cycles] > settled_cycles && total_[Quantity::performance_cycles] < minimum_performance_share * total_[Quantity::cycles], .reason = "an efficiency core ran part of the loop"},
+        Defect{.present = state_.threads() == 1 && total_[Quantity::cycles] > settled_cycles && total_[Quantity::performance_cycles] < minimum_performance_share * total_[Quantity::cycles], .reason = "an efficiency core ran part of the loop"},
         Defect{.present = std::isfinite(began_[Quantity::cycles]) && !std::isfinite(total_[Quantity::cycles]), .reason = "the host stopped counting during the loop"},
         Defect{.present = !counting_ && thermal_state() != thermal_, .reason = "thermal state changed during the loop"},
     };
-    std::ranges::for_each(defects | std::views::filter(&Defect::present), [this](const Defect& defect) {
-        state_.counters["invalid"] = 1.0;
-        state_.SetLabel(std::string{defect.reason});
-    });
+    std::ranges::for_each(defects | std::views::filter(&Defect::present), [this](const Defect& defect) { state_.SetLabel(std::string{defect.reason}); });
+    state_.counters["invalid"] = std::ranges::any_of(defects, &Defect::present) ? 1.0 : 0.0;
     counting_ ? state_.SetLabel(call_sites(total_[Quantity::iterations])) : void();
 }
 
@@ -162,6 +160,10 @@ auto describe(std::string_view owner, std::span<const Metric> metrics) -> void {
         std::format("{{{:n:s}}}", metrics | std::views::transform([](const Metric& metric) static { return std::format(R"("{}":{})", metric.name, metric.classification); })));
 }
 
-auto describe_measurement() -> void { describe("measurement", published | std::views::transform(&Published::metric) | std::ranges::to<std::vector>()); }
+auto describe_measurement() -> void {
+    auto metrics = published | std::views::transform(&Published::metric) | std::ranges::to<std::vector>();
+    metrics.push_back({.name = "invalid", .classification = R"({"sampling":"context"})"});
+    describe("measurement", metrics);
+}
 
 }

@@ -35,11 +35,7 @@ impl Shared {
         tracked("CARGO_PKG_NAME").into_iter().for_each(|package| _ = tracked(&format!("{}_MODULE_FILES_{}", env!("CARGO_CRATE_NAME").to_uppercase(), package.as_str().replace('-', "_"))));
         let msrv = tracked("CARGO_PKG_RUST_VERSION").filter(|stated| !stated.is_empty()).and_then(|stated| {
             let comparator = stated.as_str().parse::<Comparator>().inspect_err(|error| _ = session.dcx().err(format!("could not read Cargo's declared Rust version `{stated}`: {error}"))).ok()?;
-            Some(RustcVersion {
-                major: comparator.major.try_into().ok()?,
-                minor: comparator.minor.unwrap_or_default().try_into().ok()?,
-                patch: comparator.patch.unwrap_or_default().try_into().ok()?,
-            })
+            Some(RustcVersion { major: comparator.major.try_into().ok()?, minor: comparator.minor.unwrap_or_default().try_into().ok()?, patch: comparator.patch.unwrap_or_default().try_into().ok()? })
         });
         Self { msrv, format_args: FormatArgsStorage::default(), renderings: Renderings::default() }
     }

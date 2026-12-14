@@ -29,12 +29,12 @@ public static class Shells {
     // --- [OFFSETS]
 
     public static IO<OffsetResult> Offset(Tolerances tolerances, Brep brep, double distance, bool solid, bool extend, bool shrink)
-        => from answered in Products.Many(() => (Brep.CreateOffsetBrep(brep, distance, solid, extend, shrink, tolerances.Absolute, out Brep[] blends, out Brep[] walls), (Blends: blends, Walls: walls)))
-           from blends in Products.Many(() => answered.Out.Blends, required: false)
-           from walls in Products.Many(() => answered.Out.Walls, required: false)
-           from oriented in when(solid, IO.lift(() => answered.Values.Filter(static offset => offset.SolidOrientation is BrepSolidOrientation.Inward)
+        => from answered in IO.lift(() => (Offsets: Brep.CreateOffsetBrep(brep, distance, solid, extend, shrink, tolerances.Absolute, out Brep[] blends, out Brep[] walls), Blends: blends, Walls: walls))
+           from parts in Products.Each(Seq(
+               Products.Many(() => answered.Offsets), Products.Many(() => answered.Blends, required: false), Products.Many(() => answered.Walls, required: false)))
+           from oriented in when(solid, IO.lift(() => parts[0].Filter(static offset => offset.SolidOrientation is BrepSolidOrientation.Inward)
                .Iter(static offset => offset.Flip()))).As()
-           select new OffsetResult(answered.Values, blends, walls);
+           select new OffsetResult(parts[0], parts[1], parts[2]);
 
     public static IO<Seq<Brep>> Shell(Tolerances tolerances, Brep brep, Seq<int> removedFaces, double distance)
         => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, removedFaces))

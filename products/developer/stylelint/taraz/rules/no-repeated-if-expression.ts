@@ -1,5 +1,5 @@
-import { type ComponentValue, isFunctionNode } from '@csstools/css-parser-algorithms';
-import { Effect, Option, Schema } from 'effect';
+import { isFunctionNode } from '@csstools/css-parser-algorithms';
+import { Array, Effect, Schema } from 'effect';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
@@ -7,31 +7,6 @@ import { LintRule } from '#/lint-rule';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TESTS = new Set(['media', 'style', 'supports']);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const label = (condition: readonly ComponentValue[]): string => {
-    const [test, ...rest] = Value.significant(condition);
-    const name = Value.callee(test) ?? '';
-    return rest.length === 0 && isFunctionNode(test) && TESTS.has(name) ? `${name}(${Value.text(test.value)})` : Value.text(condition);
-};
-
-const isFallback = ({ condition }: { readonly condition: readonly ComponentValue[] }): boolean => {
-    const [head, ...rest] = Value.significant(condition);
-    return rest.length === 0 && Option.contains(Value.ident(head), 'else');
-};
-
-const conditions = (nodes: readonly ComponentValue[], target: string): readonly string[] =>
-    Value.calls(nodes)
-        .filter(Value.isCall('if'))
-        .flatMap((call) => {
-            const branches = Value.branches(call);
-            const end = branches.findIndex(isFallback);
-            return (end === -1 ? branches : branches.slice(0, end)).flatMap(({ condition }) => {
-                const text = label(condition);
-                return text.length > 0 && !Value.reads(condition, { kind: 'style', property: ({ name }) => [name] }).includes(target) ? [text] : [];
-            });
-        });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -48,7 +23,19 @@ const noRepeatedIfExpression = LintRule.make(import.meta.url, {
             .filter(({ length }) => length >= options.threshold)
             .flatMap((block) =>
                 Map.groupBy(
-                    block.flatMap((decl) => conditions(Value.of(decl).nodes, Sheet.property(decl)).map((condition) => ({ condition, decl }))),
+                    block.flatMap((decl) =>
+                        Value.calls(Value.of(decl).nodes)
+                            .filter(Value.isCall('if'))
+                            .flatMap((call) =>
+                                Array.takeWhile(Value.branches(call), (branch) => Value.text(branch.condition).toLowerCase() !== 'else').flatMap(({ condition: nodes }) => {
+                                    const [test, ...rest] = Value.significant(nodes);
+                                    const name = Value.callee(test) ?? '';
+                                    const condition = rest.length === 0 && isFunctionNode(test) && TESTS.has(name) ? `${name}(${Value.text(test.value)})` : Value.text(nodes);
+                                    const cyclic = Value.reads(nodes, { kind: 'style', property: (read) => [read.name] }).includes(Sheet.property(decl));
+                                    return condition.length > 0 && !cyclic ? [{ condition, decl }] : [];
+                                }),
+                            ),
+                    ),
                     ({ condition }) => condition,
                 ),
             )

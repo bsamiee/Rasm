@@ -74,20 +74,20 @@ public static class MeshTopology {
     // --- [EXTRACTION]
 
     public static IO<(Mesh Remaining, Option<Mesh> Extracted)> Extract(Mesh source, MeshExtraction extraction)
-        => from copy in Products.Copied(source)
-           from extracted in extraction.Switch(
-               copy,
-               nonManifoldEdges: static (held, of) => Products.Maybe(() => held.ExtractNonManifoldEdges(of.Selective)),
-               duplicateFaces: static (held, _) => Products.Maybe(held.Faces.ExtractDuplicateFaces),
-               faces: static (held, of) => IO.lift(() => held.Within(ComponentIndexType.MeshFace, of.Indices))
-                   .Bind(faces => Products.Maybe(() => held.Faces.ExtractFaces(faces))))
-           select (Remaining: copy, Extracted: extracted);
+        => (from copy in Products.Acquired(Products.Copied(source))
+            from extracted in extraction.Switch(
+                copy,
+                nonManifoldEdges: static (held, of) => Products.Maybe(() => held.ExtractNonManifoldEdges(of.Selective)),
+                duplicateFaces: static (held, _) => Products.Maybe(held.Faces.ExtractDuplicateFaces),
+                faces: static (held, of) => IO.lift(() => held.Within(ComponentIndexType.MeshFace, of.Indices))
+                    .Bind(faces => Products.Maybe(() => held.Faces.ExtractFaces(faces))))
+            select (Remaining: copy, Extracted: extracted)).BracketFail();
 
     // --- [MATCHING]
 
     public static IO<Seq<Mesh>> MatchEdges(Seq<Mesh> inputMeshes, double distance, bool simpleSplits, bool rachet, bool average, bool join)
-        => Products.Each(inputMeshes.Map(static mesh => Products.Copied(mesh)))
-            .Bind(copies => Products.Many(() => Mesh.MatchEdges(copies, distance, simpleSplits, rachet, average, join)));
+        => Products.Acquired(Products.Each(inputMeshes.Map(static mesh => Products.Copied(mesh))))
+            .Bind(copies => Products.Many(() => Mesh.MatchEdges(copies, distance, simpleSplits, rachet, average, join))).Bracket();
 
     // --- [MEASURES]
 

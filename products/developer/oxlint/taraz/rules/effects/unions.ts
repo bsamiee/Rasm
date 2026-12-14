@@ -1,4 +1,5 @@
-import type { ESTree, SourceCode } from '@oxlint/plugins';
+import type { ESTree, Fixer, SourceCode } from '@oxlint/plugins';
+import { Edits } from '#/ast/edits';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
@@ -29,14 +30,17 @@ const union = (sourceCode: SourceCode, site: ESTree.Node, type: ESTree.TSType | 
                   })?.parent;
     const name = data?.type === 'VariableDeclarator' && data.id.type === 'Identifier' ? data.id : undefined;
     const owner = value?.type === 'CallExpression' && Members.isCore(sourceCode, value.callee, { Schema: ['TaggedUnion'] }) && schema !== undefined ? Scopes.resolve(sourceCode, schema) : Scopes.declared(sourceCode, name);
-    return owner !== undefined && Scopes.lookup(sourceCode.getScope(site), owner.name) === owner ? owner.name : undefined;
+    return owner !== undefined && Scopes.lookup(sourceCode.getScope(site), owner.name) === owner ? { owner: owner.name, isSchema: name === undefined } : undefined;
 };
 
 const guard = (node: ESTree.Node, { sourceCode }: { readonly sourceCode: SourceCode }) => {
     const subject = Nodes.tagSubject(node);
     const declaration = subject?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, subject))?.name : undefined;
-    const owner = declaration === undefined ? undefined : union(sourceCode, node, declaration.typeAnnotation?.typeAnnotation);
-    return owner === undefined ? [] : [{ node, messageId: 'guard' as const, data: { owner } }];
+    const held = declaration === undefined ? undefined : union(sourceCode, node, declaration.typeAnnotation?.typeAnnotation);
+    const tag = node.type === 'BinaryExpression' ? [node.left, node.right].map((side) => Scopes.value(sourceCode, side)?.value).find((value) => typeof value === 'string') : undefined;
+    const test = held === undefined || tag === undefined || subject === undefined ? undefined : `${held.owner}${held.isSchema ? `.guards[${JSON.stringify(tag)}]` : `.$is(${JSON.stringify(tag)})`}(${sourceCode.getText(subject)})`;
+    const negation = node.type === 'BinaryExpression' && node.operator.startsWith('!') ? '!' : '';
+    return held === undefined ? [] : [{ node, messageId: 'guard' as const, data: { owner: held.owner }, to: test === undefined ? undefined : (fixer: Fixer) => fixer.replaceText(node, negation + test) }];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -108,36 +112,35 @@ const unions = Rule.family(import.meta.url, {
         description: 'Use the cases and guards of a locally declared Effect union',
         messages: {
             data: 'Declare the cases once with Data.TaggedEnum for a type-only union',
-            schema: 'Use Schema.TaggedUnion to derive the tagged structs, constructors and guards from the case fields',
-            guard: 'Use {{owner}} to select the case through its guard or match operation',
-            construct: 'Build the case through {{owner}} to keep its tag and fields together',
+            schema: { fix: 'Use `Schema.TaggedUnion` to derive the tagged structs, constructors and guards from the case fields' },
+            guard: { suggest: 'Use `{{owner}}` to select the case through its guard or match operation' },
+            construct: { suggest: 'Build the case through `{{owner}}` to keep its tag and fields together' },
         },
-        members: [
-            [
-                { Schema: ['Union'] },
-                (member, { sourceCode }) => {
-                    const call = Nodes.call(member);
-                    const input = call?.arguments.length === 1 && Members.isCore(sourceCode, member, { Schema: ['Union'] }) ? call.arguments[0] : undefined;
-                    const tags =
-                        input?.type === 'ArrayExpression'
-                            ? input.elements.map((element) => {
-                                  const tag = element?.type === 'CallExpression' && element.arguments.length === 2 && Members.isCore(sourceCode, element.callee, { Schema: ['TaggedStruct'] }) ? element.arguments[0] : undefined;
-                                  return tag?.type === 'Literal' && typeof tag.value === 'string' && tag.value !== '__proto__' && !/^\d+$/u.test(tag.value) ? tag.value : undefined;
-                              })
-                            : [];
-                    const nested =
-                        call !== undefined &&
-                        Scopes.uses(sourceCode, call).some((use) => {
-                            const { parent } = use;
-                            const step = Pipes.next(sourceCode, use);
-                            const custom = Members.isCore(sourceCode, step?.callee, { Schema: ['toTaggedUnion'] }) && !Nodes.isLiteral(step?.rest[0], '_tag');
-                            const outer = parent?.type === 'ArrayExpression' ? parent.parent : undefined;
-                            return custom || (outer?.type === 'CallExpression' && Members.isCore(sourceCode, outer.callee, { Schema: ['Union'] })) || ['members', 'mapMembers', 'discriminants'].includes(Nodes.key(parent) ?? '');
-                        });
-                    return call !== undefined && !nested && distinct(tags) ? [{ node: call, messageId: 'schema' }] : [];
-                },
-            ],
-        ],
+        uses: { Schema: ['Union'] },
+        member: (member, { sourceCode }) => {
+            const call = Nodes.call(member);
+            const input = call?.arguments.length === 1 && Members.isCore(sourceCode, member, { Schema: ['Union'] }) ? call.arguments[0] : undefined;
+            const tags =
+                input?.type === 'ArrayExpression'
+                    ? input.elements.map((element) => {
+                          const tag = element?.type === 'CallExpression' && element.arguments.length === 2 && Members.isCore(sourceCode, element.callee, { Schema: ['TaggedStruct'] }) ? element.arguments[0] : undefined;
+                          return tag?.type === 'Literal' && typeof tag.value === 'string' && tag.value !== '__proto__' && !/^\d+$/u.test(tag.value) ? tag.value : undefined;
+                      })
+                    : [];
+            const nested =
+                call !== undefined &&
+                Scopes.uses(sourceCode, call).some((use) => {
+                    const { parent } = use;
+                    const step = Pipes.next(sourceCode, use);
+                    const custom = Members.isCore(sourceCode, step?.callee, { Schema: ['toTaggedUnion'] }) && !Nodes.isLiteral(step?.rest[0], '_tag');
+                    const outer = parent?.type === 'ArrayExpression' ? parent.parent : undefined;
+                    return custom || (outer?.type === 'CallExpression' && Members.isCore(sourceCode, outer.callee, { Schema: ['Union'] })) || ['members', 'mapMembers', 'discriminants'].includes(Nodes.key(parent) ?? '');
+                });
+            const fields = input?.type === 'ArrayExpression' ? input.elements.flatMap((element) => (element?.type === 'CallExpression' ? element.arguments.slice(1) : [])) : [];
+            const cases = fields.map((field, position) => `${/^[$\p{ID_Start}_][$\p{ID_Continue}]*$/u.test(tags[position] ?? '') ? (tags[position] ?? '') : JSON.stringify(tags[position])}: ${sourceCode.getText(field)}`).join(', ');
+            const isPlain = input !== undefined && sourceCode.getCommentsInside(input).every((comment) => fields.some((field) => Nodes.contains(field, comment)));
+            return call !== undefined && input !== undefined && !nested && distinct(tags) ? [{ node: call, messageId: 'schema', captures: { $cases: { type: 'ObjectExpression', range: input.range, text: `{ ${cases} }` } }, to: isPlain ? 'Schema.TaggedUnion($cases)' : undefined }] : [];
+        },
         check: {
             TSUnionType: (node, { sourceCode }) => {
                 const alternatives = node.parent.type === 'TSTypeAliasDeclaration' && Members.imported(sourceCode) ? node.types : [];
@@ -161,8 +164,12 @@ const unions = Rule.family(import.meta.url, {
                 const arrow = parent.type === 'ArrowFunctionExpression' && parent.body === node ? parent : undefined;
                 const declared = parent.type === 'VariableDeclarator' ? parent.id.typeAnnotation : (returned ?? arrow)?.returnType;
                 const type = parent.type === 'TSSatisfiesExpression' ? parent.typeAnnotation : declared?.typeAnnotation;
-                const owner = tag?.type === 'Literal' && typeof tag.value === 'string' ? union(sourceCode, node, type) : undefined;
-                return owner === undefined ? [] : [{ node, messageId: 'construct', data: { owner } }];
+                const held = tag?.type === 'Literal' && typeof tag.value === 'string' ? union(sourceCode, node, type) : undefined;
+                const label = tag === undefined ? '' : sourceCode.getText(tag);
+                const fields = node.properties.filter((field) => Nodes.key(field) !== '_tag').map((field) => sourceCode.getText(field));
+                const empty = held?.isSchema === false ? '' : '{}';
+                const input = fields.length === 0 ? empty : `{ ${fields.join(', ')} }`;
+                return held === undefined ? [] : [{ node, messageId: 'construct', data: { owner: held.owner }, to: sourceCode.getCommentsInside(node).length > 0 ? undefined : (fixer: Fixer) => fixer.replaceText(node, `${held.owner}${held.isSchema ? `.cases[${label}].make` : `[${label}]`}(${input})`) }];
             },
         },
     },

@@ -1,13 +1,16 @@
-"""TRZ112 and TRZ113 distinguish record fields, owned state, and descriptor bindings."""
+"""TRZ112, TRZ113, TRZ122, TRZ123, and TRZ124 distinguish record fields, owned state, and descriptor bindings."""
 
 from textwrap import dedent
 
-from refurb_taraz.bindings import ErrorStateBinding
-from refurb_taraz.classes import ErrorClassMember
+from refurb_taraz.forwarding import ErrorForwardingProperty
+from refurb_taraz.module_cells import ErrorModuleCell
+from refurb_taraz.partials import ErrorPartialAttribute
+from refurb_taraz.sentinels import ErrorIdentitySentinel
+from refurb_taraz.structs import ErrorMutableStruct
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-RULES = (ErrorClassMember, ErrorStateBinding)
+RULES = (ErrorForwardingProperty, ErrorIdentitySentinel, ErrorModuleCell, ErrorMutableStruct, ErrorPartialAttribute)
 CASES = frozendict(
     record=dedent("""\
         from collections.abc import Mapping
@@ -42,7 +45,7 @@ CASES = frozendict(
                 return self._count
 
             @property
-            def number(self) -> int:  # expect: TRZ112 `number` `self.state.number`
+            def number(self) -> int:  # expect: TRZ122 `number` `self.state.number`
                 return self.state.number
 
             @number.setter
@@ -64,7 +67,7 @@ CASES = frozendict(
             def snapshot(self) -> int:
                 return self.computed()
 
-            relay = property(attrgetter("state.number"))  # expect: TRZ112 `relay`
+            relay = property(attrgetter("state.number"))  # expect: TRZ122 `relay`
     """),
     scope=dedent("""\
         import os
@@ -73,7 +76,7 @@ CASES = frozendict(
         if os.name == "posix":
             pending: queue[int] = queue()  # expect: TRZ113 "module cell"
 
-        missing = object()  # expect: TRZ113 `missing` `Nothing`
+        missing = object()  # expect: TRZ123 `missing` `Nothing`
 
         class Item:
             def __init__(self) -> None:
@@ -90,7 +93,7 @@ CASES = frozendict(
             return prefix * count
 
         class Codec:
-            encode = partial(render, "prefix")  # expect: TRZ113 `partial(render, "prefix")` `staticmethod`
+            encode = partial(render, "prefix")  # expect: TRZ124 `partial(render, "prefix")` `staticmethod`
             raw = staticmethod(partial(render, "raw"))
             encode_more = staticmethod(render)
 
@@ -99,7 +102,7 @@ CASES = frozendict(
             local(2)
 
         def replace() -> None:
-            Codec.encode_more, local = (partial(render, "replacement"), render)  # expect: TRZ113 `partial(render, "replacement")` `staticmethod`
+            Codec.encode_more, local = (partial(render, "replacement"), render)  # expect: TRZ124 `partial(render, "replacement")` `staticmethod`
             local("local", 2)
     """),
 )

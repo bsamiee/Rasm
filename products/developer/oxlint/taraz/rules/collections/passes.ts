@@ -1,4 +1,5 @@
-import type { ESTree, SourceCode } from '@oxlint/plugins';
+import type { ESTree, Fixer, SourceCode } from '@oxlint/plugins';
+import { Edits } from '#/ast/edits';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
@@ -73,8 +74,7 @@ const bulkReads = (sourceCode: SourceCode, value: ESTree.Node): readonly ESTree.
     const wrapper = fields ?? struct ?? cast;
     const input = Scopes.origin(sourceCode, bulk?.arguments[0], 'unescaped');
     const singleBatch = input?.type === 'ArrayExpression' && input.elements.length < 2 && input.elements[0]?.type !== 'SpreadElement';
-    const binding = parent?.type === 'VariableDeclarator' && parent.id.type === 'Identifier' && parent.init === value && parent.parent.type === 'VariableDeclaration' && parent.parent.kind === 'const' ? sourceCode.getDeclaredVariables(parent)[0] : undefined;
-    const next = wrapper === undefined ? Scopes.reads(binding).filter((read) => read.range[0] >= value.range[1]) : [wrapper];
+    const next = wrapper === undefined ? Scopes.reads(Scopes.bound(sourceCode, value)).filter((read) => read.range[0] >= value.range[1]) : [wrapper];
     return bulk?.arguments.length === 1 && !singleBatch ? [bulk] : next.flatMap((read) => bulkReads(sourceCode, read));
 };
 const wrappedValue = (node: ESTree.Node): ESTree.Node => {
@@ -84,8 +84,7 @@ const wrappedValue = (node: ESTree.Node): ESTree.Node => {
 
 const fixed = (sourceCode: SourceCode, node: ESTree.Node, seen: ReadonlySet<ESTree.Node>): boolean => {
     const origin = Scopes.origin(sourceCode, node);
-    const stated = Scopes.definition(Scopes.resolve(sourceCode, node))?.name.typeAnnotation?.typeAnnotation;
-    const tuple = stated?.type === 'TSTypeOperator' && stated.operator === 'readonly' ? stated.typeAnnotation : stated;
+    const tuple = Nodes.mutable(Scopes.annotation(sourceCode, node));
     return (
         origin !== undefined &&
         !seen.has(origin) &&
@@ -172,11 +171,11 @@ const passes = Rule.family(import.meta.url, {
         type: 'problem',
         description: 'Report a temporary array or copied sort that can be avoided by a single traversal',
         messages: {
-            eager: 'Adjacent filter and map passes allocate an intermediate array. Use an iterator or a single flatMap where callback order permits',
+            eager: { suggest: 'Adjacent filter and map passes allocate an intermediate array. Use an iterator or a single flatMap where callback order permits' },
             sorted: 'A copied sort only reads its {{edge}} element. Select the extreme in one pass, keeping the {{edge}} item on ties and preserving the empty result',
             twoPass: 'Mapping to `Option` and collecting with `Array.getSomes` walks the list twice. Use `Array.filterMap` with a `Result` mapper',
-            resultPass: 'Use `Array.filterMap` to map and collect successful results in one traversal',
-            iterator: 'The constructor accepts an iterable. Map the source iterator directly',
+            resultPass: { fix: 'Use `Array.filterMap` to map and collect successful results in one traversal' },
+            iterator: { fix: 'The constructor accepts an iterable. Map the source iterator directly' },
             extreme: 'Spreading an unbounded iterable into `Math.{{name}}` can exceed the call argument limit. Fold it with the corresponding numeric reducer',
         },
         check: {
@@ -219,17 +218,17 @@ const passes = Rule.family(import.meta.url, {
                 const edge = ENDS.get(typeof position === 'number' || position === '0' ? position : (select ?? ''));
                 const native = callee.type === 'MemberExpression' && ((edge !== undefined && copied) || (collect !== undefined && method === 'map')) && Scopes.array(sourceCode, callee.object);
                 return (
-                    (eager ? [{ node, messageId: 'eager' }] : undefined) ??
+                    (eager ? [{ node, messageId: 'eager', to: (fixer: Fixer) => [fixer.insertTextAfter(first.object, '.values()'), fixer.insertTextAfter(node, '.toArray()')] }] : undefined) ??
                     (extreme ? [{ node, messageId: 'extreme', data: { name: method } }] : undefined) ??
                     (edge !== undefined && (sorted || (copied && native)) ? [{ node, messageId: 'sorted', data: { edge } }] : undefined) ??
-                    (collect !== undefined && (mapped || (method === 'map' && native)) ? [{ node, messageId: collect === 'getSomes' ? 'twoPass' : 'resultPass' }] : [])
+                    (collect !== undefined && (mapped || (method === 'map' && native)) ? [{ node, messageId: collect === 'getSomes' ? 'twoPass' : 'resultPass', to: Edits.rewrite(sourceCode, next?.node, { 'Array.getSuccesses(Array.map($items, $project))': 'Array.filterMap($items, $project)' }) }] : [])
                 );
             },
             NewExpression: ({ callee, arguments: args }, { sourceCode }) => {
                 const [input] = args;
                 const mapped = args.length === 1 && input !== undefined ? Nodes.unwrap(input) : undefined;
                 const mapper = mapped?.type === 'CallExpression' && mapped.arguments.length === 1 ? mapped.arguments[0] : undefined;
-                const spread =
+                const entries =
                     mapped?.type === 'CallExpression' &&
                     !mapped.optional &&
                     mapped.callee.type === 'MemberExpression' &&
@@ -238,16 +237,17 @@ const passes = Rule.family(import.meta.url, {
                     mapped.callee.object.type === 'ArrayExpression' &&
                     mapped.callee.object.elements.length === 1 &&
                     mapped.callee.object.elements[0]?.type === 'SpreadElement'
-                        ? mapped.callee.object.elements[0]
+                        ? mapped.callee.object
                         : undefined;
+                const spread = entries?.elements[0]?.type === 'SpreadElement' ? entries.elements[0] : undefined;
                 const map = spread !== undefined && Scopes.isGlobal(sourceCode, callee, 'Map');
                 const selecting = spread !== undefined && mapper?.type === 'ArrowFunctionExpression' && !mapper.async && mapper.params.length <= 2 && mapper.params.every((param) => param.type === 'Identifier') && (map || Scopes.isGlobal(sourceCode, callee, 'Set'));
                 const made = Scopes.origin(sourceCode, selecting ? spread.argument : undefined);
                 const values = made?.type === 'NewExpression' && Scopes.isGlobal(sourceCode, made.callee, 'Set') ? made.arguments[0] : made;
                 const primitives = values?.type === 'ArrayExpression' && values.elements.every((item) => item !== null && Scopes.value(sourceCode, item) !== undefined);
                 const body = selecting ? Nodes.returned(mapper) : undefined;
-                return selecting && mapped !== undefined && body !== undefined && (!map || Nodes.unwrap(body).type === 'ArrayExpression') && projection(sourceCode, body, new Set(mapper.params.flatMap((param) => Scopes.reads(Scopes.declared(sourceCode, param)))), primitives)
-                    ? [{ node: mapped, messageId: 'iterator' }]
+                return selecting && mapped !== undefined && entries !== undefined && body !== undefined && (!map || Nodes.unwrap(body).type === 'ArrayExpression') && projection(sourceCode, body, new Set(mapper.params.flatMap((param) => Scopes.reads(Scopes.declared(sourceCode, param)))), primitives)
+                    ? [{ node: mapped, messageId: 'iterator', to: Edits.to(sourceCode, entries, 'globalThis.Iterator.from($items)', { $items: spread.argument }) }]
                     : [];
             },
         },

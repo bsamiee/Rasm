@@ -6,9 +6,9 @@ use itertools::Itertools as _;
 use rustc_errors::Applicability;
 use rustc_hir::{Expr, ExprField, ExprKind, StructTailExpr};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, TyCtxt};
+use rustc_middle::ty;
 
-use crate::{Gate, Shared, emit, expanded_externally, suggest};
+use crate::{Gate, emit, expanded_externally, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

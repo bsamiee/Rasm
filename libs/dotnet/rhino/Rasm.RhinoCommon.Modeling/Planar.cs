@@ -32,9 +32,7 @@ public sealed record PlanarGeometry {
     public Seq<PlanarRegion> Regions { get; }
 
     public static Fin<PlanarGeometry> Validated(Seq<Point3d> points, Seq<Curve> curves, Seq<PlanarRegion> regions)
-        => (points.Count + curves.Count + regions.Count) switch {
-            var count => Fault.Unless(count > 0, RhinoReason.Missing, count).Map(_ => new PlanarGeometry(points, curves, regions)),
-        };
+        => Fault.Unless(!(points.IsEmpty && curves.IsEmpty && regions.IsEmpty), RhinoReason.Missing, nameof(PlanarGeometry)).Map(_ => new PlanarGeometry(points, curves, regions));
 }
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
@@ -44,6 +42,15 @@ public abstract partial record ConcaveCriterion {
     public sealed record MaximumEdgeLengthRatio(double Ratio) : ConcaveCriterion;
 
     public sealed record Alpha(double Radius) : ConcaveCriterion;
+
+    internal Fin<Func<MultiPoint, bool, NetTopologySuite.Geometries.Geometry>> Hull
+        => Switch(
+            maximumEdgeLength: static of => Fault.Unless(of.Length is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, of)
+                .Map(_ => fun((MultiPoint points, bool holes) => ConcaveHull.ConcaveHullByLength(points, of.Length, holes))),
+            maximumEdgeLengthRatio: static of => Fault.Unless(of.Ratio is >= 0d and <= 1d, RhinoReason.OutOfRange, of)
+                .Map(_ => fun((MultiPoint points, bool holes) => ConcaveHull.ConcaveHullByLengthRatio(points, of.Ratio, holes))),
+            alpha: static of => Fault.Unless(of.Radius is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, of)
+                .Map(_ => fun((MultiPoint points, bool holes) => ConcaveHull.AlphaShape(points, of.Radius, holes))));
 }
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
@@ -79,9 +86,10 @@ public static class Planar {
         => Analyzed(plane, () => Collection(tolerances, plane, input), geometry => Enclosure(plane, MinimumAreaRectangle.GetMinimumRectangle(geometry)));
 
     public static IO<(Line Diameter, Line SupportingSegment, PlanarEnclosure Rectangle)> Width(Tolerances tolerances, Plane plane, PlanarGeometry input)
-        => Analyzed(plane, () => Collection(tolerances, plane, input), geometry => new MinimumDiameter(geometry) switch {
-            var diameter => Enclosure(plane, diameter.GetMinimumRectangle())
-                .Map(rectangle => (Diameter: Segment(plane, diameter.Diameter), SupportingSegment: Segment(plane, diameter.SupportingSegment), Rectangle: rectangle)),
+        => Analyzed(plane, () => Collection(tolerances, plane, input), geometry => {
+            MinimumDiameter diameter = new(geometry);
+            return Enclosure(plane, diameter.GetMinimumRectangle())
+                .Map(rectangle => (Diameter: Segment(plane, diameter.Diameter), SupportingSegment: Segment(plane, diameter.SupportingSegment), Rectangle: rectangle));
         });
 
     // --- [HULLS]
@@ -89,15 +97,11 @@ public static class Planar {
     public static IO<(Polyline Boundary, Seq<Polyline> Holes)> ConcaveBoundary(Tolerances tolerances, Plane plane, Seq<Point3d> points, ConcaveCriterion criterion, bool holesAllowed)
         => Analyzed(
             plane,
-            () => IO.lift(Products.Each(points, (point, index) => Local(tolerances, plane, point, index))),
-            coordinates => criterion.Switch(
-                (Plane: plane, Points: s_factory.CreateMultiPointFromCoords([.. coordinates]), HolesAllowed: holesAllowed),
-                maximumEdgeLength: static (at, of) => Fault.Unless(double.IsFinite(of.Length) && of.Length >= 0d, RhinoReason.OutOfRange, of)
-                    .Bind(_ => Region(at.Plane, ConcaveHull.ConcaveHullByLength(at.Points, of.Length, at.HolesAllowed))),
-                maximumEdgeLengthRatio: static (at, of) => Fault.Unless(of.Ratio is >= 0d and <= 1d, RhinoReason.OutOfRange, of)
-                    .Bind(_ => Region(at.Plane, ConcaveHull.ConcaveHullByLengthRatio(at.Points, of.Ratio, at.HolesAllowed))),
-                alpha: static (at, of) => Fault.Unless(double.IsFinite(of.Radius) && of.Radius >= 0d, RhinoReason.OutOfRange, of)
-                    .Bind(_ => Region(at.Plane, ConcaveHull.AlphaShape(at.Points, of.Radius, at.HolesAllowed)))));
+            () =>
+                from hull in IO.lift(criterion.Hull)
+                from coordinates in IO.lift(Products.Each(points, (point, index) => Local(tolerances, plane, point, index)))
+                select (Hull: hull, Points: s_factory.CreateMultiPointFromCoords([.. coordinates])),
+            input => Region(plane, input.Hull(input.Points, holesAllowed)));
 
     // --- [DIAGRAMS]
 
@@ -143,16 +147,16 @@ public static class Planar {
     private static IO<Seq<Coordinate>> Vertices(Tolerances tolerances, Plane plane, Curve curve, int index)
         => (from lines in Products.Acquired(Products.Of(() => curve.ToPolyline(tolerances.Absolute, tolerances.Angle, 0, 0)))
             from vertices in IO.lift(Products.Each(toSeq(lines.ToPolyline()), (vertex, _) => Local(tolerances, plane, vertex, index)))
-            from ring in IO.lift(curve.IsClosed switch {
-                true => Fault.Unless(vertices.Count >= 4, RhinoReason.OutOfRange, vertices.Count, index).Map(_ => vertices.Init.Add(vertices[0].Copy())),
-                false => vertices,
-            })
+            from ring in IO.lift(curve.IsClosed
+                ? Fault.Unless(vertices.Count >= 4, RhinoReason.OutOfRange, vertices.Count, index).Map(_ => vertices.Init.Add(vertices[0].Copy()))
+                : Fin.Succ(vertices))
             select ring).Bracket();
 
-    private static Fin<Coordinate> Local(Tolerances tolerances, Plane plane, Point3d point, int index)
-        => from mapped in Fault.Unless(plane.RemapToPlaneSpace(point, out Point3d local), RhinoReason.Declined, point, index).Map(_ => local)
-           from flat in Fault.Unless(Math.Abs(mapped.Z) <= tolerances.Absolute, RhinoReason.OutOfRange, mapped.Z, index)
-           select new Coordinate(mapped.X, mapped.Y);
+    private static Fin<Coordinate> Local(Tolerances tolerances, Plane plane, Point3d point, int index) {
+        Vector3d offset = point - plane.Origin;
+        double height = offset * plane.ZAxis;
+        return Fault.Unless(Math.Abs(height) <= tolerances.Absolute, RhinoReason.OutOfRange, height, index).Map(_ => new Coordinate(offset * plane.XAxis, offset * plane.YAxis));
+    }
 
     private static Point3d World(Plane plane, Coordinate at) => plane.PointAt(at.X, at.Y);
 
@@ -160,10 +164,10 @@ public static class Planar {
 
     private static Polyline Ring(Plane plane, LineString ring) => [.. ring.Coordinates.Select(at => World(plane, at))];
 
-    private static Fin<(Circle Circle, Point3d RadiusPoint)> Radius(Plane plane, LineString radius)
-        => Segment(plane, radius) switch {
-            var line => (Circle: new Circle(new Plane(line.From, plane.XAxis, plane.YAxis), line.Length), RadiusPoint: line.To),
-        };
+    private static Fin<(Circle Circle, Point3d RadiusPoint)> Radius(Plane plane, LineString radius) {
+        Line line = Segment(plane, radius);
+        return (Circle: new Circle(new Plane(line.From, plane.XAxis, plane.YAxis), line.Length), RadiusPoint: line.To);
+    }
 
     private static Fin<(Polyline Boundary, Seq<Polyline> Holes)> Region(Plane plane, NetTopologySuite.Geometries.Geometry hull)
         => hull switch {
@@ -173,15 +177,17 @@ public static class Planar {
 
     private static Fin<PlanarEnclosure> Enclosure(Plane plane, NetTopologySuite.Geometries.Geometry enclosure)
         => enclosure switch {
-            Polygon { IsEmpty: false } rectangle => toSeq(rectangle.Shell.Coordinates).Map(at => World(plane, at)) switch {
-                var corners => new Plane(corners[0], corners[1] - corners[0], Vector3d.CrossProduct(plane.ZAxis, corners[1] - corners[0])) switch {
-                    var frame => (frame.YAxis * (corners[3] - corners[0])) switch {
-                        var height => new PlanarEnclosure.Rectangle(new Rectangle3d(frame, new Interval(0, corners[0].DistanceTo(corners[1])), new Interval(Math.Min(0, height), Math.Max(0, height)))),
-                    },
-                },
-            },
+            Polygon { IsEmpty: false } rectangle => Framed(plane, rectangle.Shell.GetCoordinateN(0), rectangle.Shell.GetCoordinateN(1), rectangle.Shell.GetCoordinateN(3)),
             LineString { NumPoints: 2 } segment => new PlanarEnclosure.Segment(Segment(plane, segment)),
             NetTopologySuite.Geometries.Point { IsEmpty: false } point => new PlanarEnclosure.Single(World(plane, point.Coordinate)),
             _ => Fault.Of(enclosure.IsEmpty ? RhinoReason.Missing : RhinoReason.Mismatched, enclosure.GeometryType),
         };
+
+    private static PlanarEnclosure Framed(Plane plane, Coordinate corner, Coordinate along, Coordinate across) {
+        (double x, double y) = (along.X - corner.X, along.Y - corner.Y);
+        double width = along.Distance(corner);
+        double height = ((x * (across.Y - corner.Y)) - (y * (across.X - corner.X))) / width;
+        Plane frame = new(World(plane, corner), (x * plane.XAxis) + (y * plane.YAxis), (x * plane.YAxis) - (y * plane.XAxis));
+        return new PlanarEnclosure.Rectangle(new Rectangle3d(frame, new Interval(0d, width), new Interval(double.Min(0d, height), double.Max(0d, height))));
+    }
 }

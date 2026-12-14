@@ -1,6 +1,6 @@
 """Values iterated while they can hold `Nothing` or `Error`."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from itertools import chain, repeat
 from typing import override, Self
 
@@ -28,7 +28,7 @@ from mypy.nodes import (
 )
 from mypy.subtypes import is_subtype
 from mypy.typeops import type_object_type
-from mypy.types import AnyType, flatten_nested_unions, FunctionLike, get_proper_type, Instance, is_named_instance, TupleType, Type, TypeOfAny
+from mypy.types import AnyType, CallableType, flatten_nested_unions, FunctionLike, get_proper_type, Instance, is_named_instance, TupleType, Type, TypeOfAny
 from refurb.checks.common import stringify
 
 from .rules import File, Rule
@@ -89,7 +89,7 @@ def _passed(call: CallExpr, /) -> tuple[tuple[Expression, Type], ...]:
         if isinstance(made, FunctionLike)
     )
 
-    def formals(signature: FunctionLike) -> dict[int, tuple[Type, ...]]:
+    def formals(signature: CallableType) -> Mapping[int, tuple[Type, ...]]:
         """Members of each argument's declared type that accept it, none where the signature does not take the call."""
         mapped = map_actuals_to_formals(call.arg_kinds, call.arg_names, signature.arg_kinds, signature.arg_names, actuals.__getitem__)
         fits = sorted(chain.from_iterable(mapped)) == list(range(len(actuals))) and all(indices or not kind.is_required() for indices, kind in zip(mapped, signature.arg_kinds))
@@ -156,8 +156,3 @@ class ErrorIteratedAbsence(Rule):
             for operand, found in dict(operands).items()
             for info in _held(found)[:1]
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorIteratedAbsence",)

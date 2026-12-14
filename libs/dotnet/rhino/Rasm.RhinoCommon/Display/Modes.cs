@@ -337,7 +337,7 @@ public static class DisplayModes {
     private static unsafe IO<Unit> WriteRows(DisplayModeDescription mode, ModeTable table)
         => IO.lift(() => {
             ModeRow[] rows = table.Ordered;
-            string characters = string.Concat(rows.Select(static row => $"{row.Section}{row.Name}{row.Value}"));
+            string characters = string.Concat(rows.Select(static row => row.Section + row.Name + row.Value));
             fixed (char* start = characters) {
                 nint units = (nint)start;
                 rasm_rhino_mode_row[] values = [.. rows.Zip(toSeq(rows).Scan(0, static (offset, row) => offset + (row.Section?.Length ?? 0) + row.Name.Length + row.Value.Length),

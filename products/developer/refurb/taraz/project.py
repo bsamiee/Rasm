@@ -131,7 +131,10 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
     )
     imports = tuple((module, source, alias.name) for module, alias, source in statements if source in trees)
     bindings = _grouped(
-        ((module, alias.asname or (alias.name if source else alias.name.partition(".")[0])), f"{source}.{alias.name}" if source else alias.name if alias.asname else alias.name.partition(".")[0])
+        (
+            (module, alias.asname or (alias.name if source else alias.name.partition(".")[0])),
+            f"{source}.{alias.name}" if source else alias.name if alias.asname is not None else alias.name.partition(".")[0],
+        )
         for module, alias, source in statements
     )
     qualified = frozenset(

@@ -1,4 +1,4 @@
-import { type ComponentValue, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
+import { type ComponentValue, type FunctionNode, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenAtKeyword, isTokenCloseParen, isTokenComma } from '@csstools/css-tokenizer';
 import type { Lexer } from 'css-tree';
 import { Array, Data, Function, Option } from 'effect';
@@ -13,7 +13,6 @@ type Bindings = ReadonlyMap<string, Binding>;
 
 const HOLE = /@(?<type>[\w-]+)/u;
 const REST = 'declaration-value';
-const COMMENT = '/*';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,16 +38,13 @@ class Template<M extends string> extends Data.Class<{
         return isTokenNode(node) && isTokenAtKeyword(node.value) ? node.value[4].value : undefined;
     }
 
-    static #arguments(node: ComponentValue, arity: number): readonly Binding[] {
-        const { value = [], endToken = undefined, name = undefined } = isFunctionNode(node) ? node : {};
+    static #arguments({ value, endToken }: FunctionNode, arity: number): readonly Binding[] {
         const commas = value.flatMap((item, index) => (isTokenNode(item) && isTokenComma(item.value) ? [index] : [])).slice(0, arity - 1);
-        return name === undefined || endToken === undefined
-            ? []
-            : Array.zipWith([-1, ...commas], [...commas, value.length], (from, to) => {
-                  const nodes = Value.trim(value.slice(from + 1, to));
-                  const end = isTokenNode(value[to]) ? value[to].value[2] : endToken[2];
-                  return { nodes, ...(nodes.length === 0 ? { start: end, end } : Value.span([...nodes])) };
-              });
+        return Array.zipWith([-1, ...commas], [...commas, value.length], (from, to) => {
+            const nodes = Value.trim(value.slice(from + 1, to));
+            const end = isTokenNode(value[to]) ? value[to].value[2] : endToken[2];
+            return { nodes, ...(nodes.length === 0 ? { start: end, end } : Value.span([...nodes])) };
+        });
     }
 
     static #bind(pattern: ComponentValue | undefined, target: Binding, lexer: Lexer, held: Bindings): Option.Option<Bindings> {
@@ -77,7 +73,7 @@ class Template<M extends string> extends Data.Class<{
                     this.parts.filter((_, index) => index % 2 === 0),
                     (gap, text) => ({ ...gap, text }),
                 ).filter(({ start, end, text }) => source.slice(start, end) !== text);
-                return { message: this.message, bindings, edits: edits.some(({ start, end }) => source.slice(start, end).includes(COMMENT)) ? [] : edits };
+                return { message: this.message, bindings, edits: edits.some(({ start, end }) => source.slice(start, end).includes('/*')) ? [] : edits };
             }),
         );
     }

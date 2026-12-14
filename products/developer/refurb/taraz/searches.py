@@ -1,14 +1,15 @@
 """Regex searches collecting every match to read or test one."""
 
 from collections.abc import Iterable
-from itertools import starmap
+from itertools import chain
 from re import findall, finditer, Pattern
 from typing import override, Self
 
-from mypy.nodes import AssignmentStmt, CallExpr, ComparisonExpr, Context, Expression, IndexExpr, IntExpr, MemberExpr, NameExpr, Var
+from mypy.nodes import AssignmentStmt, CallExpr, Context, Expression, MemberExpr, NameExpr
 
-from .consumption import argument, copied, firsts, population
+from .consumption import COPIES, firsts, populations
 from .edits import Edit
+from .patterns import captured
 from .rules import File, Rule
 from .symbols import fullname, resolved
 
@@ -22,7 +23,7 @@ _FINDITER = frozenset((fullname(finditer), f"{fullname(Pattern)}.{Pattern.findit
 
 def _collected(expression: Expression, /) -> CallExpr | None:
     """The search whose every match an expression holds: a whole copy of one, or a `findall` result."""
-    source = copied(expression)
+    source = captured(expression, *COPIES)
     match source or expression:
         case CallExpr() as call if resolved(call.callee) in (_FINDALL if source is None else _FINDALL | _FINDITER):
             return call
@@ -61,10 +62,10 @@ class ErrorCollectedSearch(Rule):
 
         def first_alone(target: NameExpr) -> bool:
             """Whether a variable's reads take its first item or its truth, the first item at least once."""
-            zeroed = frozenset(found.base for found in file.nodes(IndexExpr) if isinstance(found.index, IntExpr) and found.index.value == 0)
-            writes = frozenset(written for found in file.nodes(AssignmentStmt) for written in found.lvalues)
-            reads = tuple(found for found in file.nodes(NameExpr) if found.node is target.node and found is not target)
-            return any(read in zeroed for read in reads) and all(read not in writes and (read in zeroed or read in file.truths) for read in reads)
+            zeroed = frozenset(held["source"] for _, held in file.matches("source[0]"))
+            writes = frozenset(chain.from_iterable(found.lvalues for found in file.nodes(AssignmentStmt)))
+            reads = frozenset(found for found in file.nodes(NameExpr) if found.node is target.node) - {target}
+            return not zeroed.isdisjoint(reads) and writes.isdisjoint(reads) and reads <= zeroed | file.truths
 
         def searching(call: CallExpr) -> str | None:
             """The same call through `search`, none where the module binds no name for it or `regex` takes an option by name."""
@@ -76,21 +77,15 @@ class ErrorCollectedSearch(Rule):
             search = searching(call)
             return cls.at(site, f"`{file.line(site)}` collects every regex match, test `search` against `None` for an existence check", () if search is None else (Edit.of(site, f"{search}{test}"),))
 
-        firsts_ = (
-            *((found, call) for found, source in firsts(file) if (call := _collected(source)) is not None),
-            *(
+        taken = chain(
+            ((found, _collected(source)) for found, source in firsts(file)),
+            (
                 (found.rvalue, call)
-                for found in file.nodes(AssignmentStmt)
-                for target in found.lvalues
-                if len(found.lvalues) == 1 and isinstance(target, NameExpr) and isinstance(target.node, Var) and (call := _collected(found.rvalue)) is not None and first_alone(target)
+                for found, target, value in file.bindings
+                if value is found.rvalue and len(found.lvalues) == 1 and isinstance(target, NameExpr) and (call := _collected(value)) is not None and first_alone(target)
             ),
         )
-        counted = (
-            (found, call, " is not None" if populated else " is None")
-            for found in file.nodes(ComparisonExpr)
-            for count, populated in filter(None, (population(found),))
-            if (held := argument(count, ("builtins.len",))) is not None and (call := _collected(held)) is not None
-        )
+        counted = ((found, held, " is not None" if populated else " is None") for found, count, populated in populations(file) if (held := captured(count, "len(source)")) is not None)
         return (
             *(
                 cls.at(
@@ -99,13 +94,8 @@ class ErrorCollectedSearch(Rule):
                     if resolved(call.callee) in _FINDALL
                     else f"`{file.line(site)}` collects every regex match, use `search` for the first match and preserve the no-match behavior",
                 )
-                for site, call in firsts_
+                for site, call in taken
+                if call is not None
             ),
-            *starmap(tested, counted),
-            *(tested(found, call, "") for found in file.truths if (call := _collected(found)) is not None),
+            *(tested(site, call, test) for site, held, test in chain(counted, ((found, found, "") for found in file.truths)) if (call := _collected(held)) is not None),
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorCollectedSearch",)

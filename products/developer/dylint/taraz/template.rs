@@ -1,7 +1,6 @@
-use core::array;
-use core::iter;
 use core::mem::{self, Discriminant};
 use core::ops::ControlFlow;
+use core::{array, iter};
 
 use clippy_utils::higher::{ForLoop, Range, RangeTy, While};
 use clippy_utils::paths::{PathNS, lookup_path_str};
@@ -19,9 +18,9 @@ use rustc_errors::Applicability;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Block, Expr, ExprKind, LetStmt, LoopSource, MatchSource, Node, Pat, PatKind, PrimTy, QPath, Stmt, StmtKind};
 use rustc_lint::{LateContext, Lint, std_or_core};
+use rustc_middle::ty::TyCtxt;
 use rustc_middle::ty::adjustment::Adjust;
 use rustc_middle::ty::fast_reject::{SimplifiedType, TreatParams, simplify_type};
-use rustc_middle::ty::TyCtxt;
 use rustc_parse::lexer::StripTokens;
 use rustc_parse::new_parser_from_source_str;
 use rustc_span::{FileName, Span, Symbol, SyntaxContext};
@@ -137,8 +136,21 @@ impl Templates {
             && let holes = bound.into_iter().flatten().collect::<Vec<_>>()
             && form.rewrite.when.iter().all(|when| when(cx, expr, &holes))
         {
-            let mut site = Site { cx, form, expr, holes: &holes, ctxt: span.ctxt(), applicability: if matches!(form.gate, Gate::Feature(_)) { Applicability::MaybeIncorrect } else { Applicability::MachineApplicable } };
-            let message = form.rewrite.message.split(['{', '}']).enumerate().map(|(index, text)| if index % 2 == 0 { text.to_owned() } else { site.hole(text).map_or_else(|| text.to_owned(), |hole| hole.to_string()) }).join("");
+            let mut site = Site {
+                cx,
+                form,
+                expr,
+                holes: &holes,
+                ctxt: span.ctxt(),
+                applicability: if matches!(form.gate, Gate::Feature(_)) { Applicability::MaybeIncorrect } else { Applicability::MachineApplicable },
+            };
+            let message = form
+                .rewrite
+                .message
+                .split(['{', '}'])
+                .enumerate()
+                .map(|(index, text)| if index % 2 == 0 { text.to_owned() } else { site.hole(text).map_or_else(|| text.to_owned(), |hole| hole.to_string()) })
+                .join("");
             let replacement = site.render(&form.after, false);
             let help = format!("write `{}`{}", form.rewrite.after, form.gate);
             emit(cx, form.rewrite.lint, expr.hir_id, span, message, |diag| match replacement {
@@ -186,19 +198,40 @@ impl Templates {
                 (PatKind::Wild, ExprKind::Block(body, _)) => Some((Kind::For, flat(looped.arg, body)?)),
                 _ => None,
             }),
-            ExprKind::Break(destination, None) => cx.tcx.hir_parent_iter(expr.hir_id).find_map(|(node, parent)| matches!(parent, Node::Expr(Expr { kind: ExprKind::Loop(..), .. })).then_some(node)).filter(|&looped| destination.target_id == Ok(looped)).map(|_| (Kind::Break, SmallVec::new())),
+            ExprKind::Break(destination, None) => cx
+                .tcx
+                .hir_parent_iter(expr.hir_id)
+                .find_map(|(node, parent)| matches!(parent, Node::Expr(Expr { kind: ExprKind::Loop(..), .. })).then_some(node))
+                .filter(|&looped| destination.target_id == Ok(looped))
+                .map(|_| (Kind::Break, SmallVec::new())),
             _ => None,
         }
     }
 
-    fn parts<'tcx>(&self, cx: &LateContext<'tcx>, form: &Form, ctxt: SyntaxContext, shape: &Shape, parts: &[&'tcx Expr<'tcx>], bound: [Option<&'tcx Expr<'tcx>>; HOLES]) -> Option<[Option<&'tcx Expr<'tcx>>; HOLES]> {
+    fn parts<'tcx>(
+        &self,
+        cx: &LateContext<'tcx>,
+        form: &Form,
+        ctxt: SyntaxContext,
+        shape: &Shape,
+        parts: &[&'tcx Expr<'tcx>],
+        bound: [Option<&'tcx Expr<'tcx>>; HOLES],
+    ) -> Option<[Option<&'tcx Expr<'tcx>>; HOLES]> {
         match shape {
-            Shape::Node(_, shapes) if shapes.len() == parts.len() => iter::zip(shapes, parts).try_fold(bound, |bound, (shape, part)| self.matched(cx, form, ctxt, shape, part, bound)),
+            Shape::Node(_, shapes) if shapes.len() == parts.len() => iter::zip(shapes, parts).try_fold(bound, |held, (inner, part)| self.matched(cx, form, ctxt, inner, part, held)),
             _ => None,
         }
     }
 
-    fn matched<'tcx>(&self, cx: &LateContext<'tcx>, form: &Form, ctxt: SyntaxContext, shape: &Shape, expr: &'tcx Expr<'tcx>, bound: [Option<&'tcx Expr<'tcx>>; HOLES]) -> Option<[Option<&'tcx Expr<'tcx>>; HOLES]> {
+    fn matched<'tcx>(
+        &self,
+        cx: &LateContext<'tcx>,
+        form: &Form,
+        ctxt: SyntaxContext,
+        shape: &Shape,
+        expr: &'tcx Expr<'tcx>,
+        bound: [Option<&'tcx Expr<'tcx>>; HOLES],
+    ) -> Option<[Option<&'tcx Expr<'tcx>>; HOLES]> {
         match shape {
             &Shape::Hole(hole) => {
                 let typed = form.types[hole].is_none_or(|held| simplify_type(cx.tcx, cx.typeck_results().expr_ty_adjusted(expr).peel_refs(), TreatParams::AsRigid) == Some(held));
@@ -275,17 +308,17 @@ impl Site<'_, '_> {
 
     fn callee(&self, callee: &ast::Expr) -> Option<String> {
         let parent = |item| impl_owner(self.cx.tcx, item).opt_def_id().unwrap_or_else(|| self.cx.tcx.parent(item));
-        let (called, text) = (self.form.called?, pprust::expr_to_string(callee));
+        let (item, text) = (self.form.called?, pprust::expr_to_string(callee));
         let qualifier = for_each_expr_without_closures(self.expr, |part| match part.kind {
             ExprKind::Call(Expr { kind: ExprKind::Path(path), span, .. }, _)
                 if span.ctxt() == self.ctxt
                     && let Some(last) = path_name(path).filter(|last| last.lo() > span.lo())
-                    && fn_def_id(self.cx, part).is_some_and(|written| parent(written) == parent(called)) =>
+                    && fn_def_id(self.cx, part).is_some_and(|written| parent(written) == parent(item)) =>
                 ControlFlow::Break(span.with_hi(last.lo())),
             _ => ControlFlow::Continue(()),
         });
         match qualifier {
-            Some(qualifier) => Some(format!("{}{}", snippet(self.cx, qualifier, ".."), self.cx.tcx.item_name(called))),
+            Some(qualifier) => Some(format!("{}{}", snippet(self.cx, qualifier, ".."), self.cx.tcx.item_name(item))),
             None => match text.strip_prefix("::") {
                 Some(_) => (std_or_core(self.cx) == Some("std")).then_some(text),
                 None => text.starts_with('<').then_some(text),
@@ -295,8 +328,9 @@ impl Site<'_, '_> {
 
     fn render(&mut self, form: &ast::Expr, operand: bool) -> Option<Sugg<'static>> {
         match &form.kind {
-            ast::ExprKind::Path(None, named) if let [segment] = &named.segments[..] => self.hole(segment.ident.as_str()),
-            ast::ExprKind::AddrOf(_, mutability, part) if let Some(hole) = self.form.rewrite.holes.iter().position(|&(hole, _)| pprust::expr_to_string(part) == hole) => Some(self.borrowed(*mutability, self.holes[hole], operand)),
+            ast::ExprKind::Path(None, named) if let [segment] = &*named.segments => self.hole(segment.ident.as_str()),
+            ast::ExprKind::AddrOf(_, mutability, part) if let Some(hole) = self.form.rewrite.holes.iter().position(|&(hole, _)| pprust::expr_to_string(part) == hole) =>
+                Some(self.borrowed(*mutability, self.holes[hole], operand)),
             ast::ExprKind::Binary(operator, left, right) => Some(make_binop(operator.node, &self.render(left, true)?, &self.render(right, true)?)),
             ast::ExprKind::MethodCall(call) => {
                 let (receiver, arguments) = (self.render(&call.receiver, true)?.maybe_paren(), call.args.iter().map(|argument| self.render(argument, false)).collect::<Option<Vec<_>>>()?);
@@ -324,7 +358,7 @@ impl Compiler<'_, '_> {
         self.types = rewrite
             .holes
             .iter()
-            .map(|(_, types)| match types.get(variant).or(types.first()) {
+            .map(|(_, types)| match types.get(variant).or_else(|| types.first()) {
                 Some(held) => self.held(held).map(Some),
                 None => Some(None),
             })
@@ -339,7 +373,7 @@ impl Compiler<'_, '_> {
             rewrite,
             types: self.types.clone(),
             repeated: shape.holes().into_iter().duplicates().collect(),
-            unit: matches!(head, Kind::Call(called) if self.tcx.fn_sig(called).skip_binder().skip_binder().output().is_unit()),
+            unit: matches!(head, Kind::Call(item) if self.tcx.fn_sig(item).skip_binder().skip_binder().output().is_unit()),
             shape,
             after,
             called,
@@ -350,7 +384,7 @@ impl Compiler<'_, '_> {
     fn parsed(&self, form: &str) -> Option<Box<ast::Expr>> {
         let form = form.to_owned();
         new_parser_from_source_str(&self.tcx.sess.psess, FileName::anon_source_code(&form), form, StripTokens::Nothing)
-            .map_err(|refused| refused.into_iter().for_each(|refused| _ = refused.emit()))
+            .map_err(|refused| refused.into_iter().for_each(|diagnostic| diagnostic.emit()))
             .ok()?
             .parse_expr()
             .map_err(|refused| refused.emit())
@@ -404,8 +438,8 @@ impl Compiler<'_, '_> {
                 None => self.named(form).map(|item| untyped(Shape::Node(Kind::Item(item), Vec::new()))),
             },
             ast::ExprKind::Call(callee, arguments) => {
-                let called = self.named(callee)?;
-                Some((self.nodes(Kind::Call(called), arguments.iter().map(|argument| &**argument))?, self.output(called)))
+                let item = self.named(callee)?;
+                Some((self.nodes(Kind::Call(item), arguments.iter().map(|argument| &**argument))?, self.output(item)))
             }
             ast::ExprKind::MethodCall(call) => {
                 let (_, receiver) = self.shape(&call.receiver)?;

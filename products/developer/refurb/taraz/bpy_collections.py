@@ -47,8 +47,3 @@ class ErrorCollectionTypeTest(Rule):
             for found in ((owner,) if isinstance(owner, TypeInfo) else map(get_proper_type, flatten_nested_unions([owner.target])))
             if isinstance(info := found.type if isinstance(found, Instance) else found, TypeInfo) and info.has_base("bpy.types.bpy_prop_collection") and info.has_base("bpy.types.bpy_struct")
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorCollectionTypeTest",)

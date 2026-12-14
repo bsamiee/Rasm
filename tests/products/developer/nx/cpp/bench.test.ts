@@ -47,7 +47,7 @@ const BENCH_MAIN = [
     '    } else if (empty == nullptr || empty[0] == 0) {',
     '        for (int rep = 0; rep < reps; ++rep) {',
     '            const double sample = base + static_cast<double>(rep % 3) * 0.5;',
-    String.raw`            std::fprintf(file, "%s{\"name\":\"BM_Kernel/repeats:%d\",\"run_name\":\"BM_Kernel\",\"run_type\":\"iteration\",\"real_time\":%.3f,\"cpu_time\":%.3f,\"time_unit\":\"ns\",\"items_per_second\":%.3f,\"allocs_per_iter\":%.3f,\"instructions_per_iter\":%.3f,\"ipc\":3.5}", rep == 0 ? "" : ",", reps, sample, sample, 1e9 / sample, alloc_val, instr_val);`,
+    String.raw`            std::fprintf(file, "%s{\"name\":\"BM_Kernel/repeats:%d\",\"run_name\":\"BM_Kernel\",\"run_type\":\"iteration\",\"real_time\":%.3f,\"cpu_time\":%.3f,\"time_unit\":\"ns\",\"items_per_second\":%.3f,\"allocs_per_iter\":%.3f,\"instructions\":%.3f}", rep == 0 ? "" : ",", reps, sample, sample, 1e9 / sample, alloc_val, instr_val);`,
     '        }',
     '    }',
     String.raw`    std::fprintf(file, "]}\n");`,
@@ -168,10 +168,10 @@ describe('bench inference', () => {
 describe('google benchmark decoder', () => {
     it('decodes time units, PMU counters, zero-tolerance allocs, GPU time, errors, skips, and drops aggregates into canonical Suite', async () => {
         const raw = Formatter.formatJson({
-            context: { date: '2026-12-10T00:00:00Z', num_cpus: 16 },
+            context: { date: '2026-12-10T00:00:00Z', num_cpus: 16, 'metrics/measurement': Formatter.formatJson({ p_core_ratio: { polarity: 'higher', sampling: 'context' } }) },
             benchmarks: [
-                { name: 'BM_Op/repeats:2', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 1.5, real_time: 2, time_unit: 'us', allocs_per_iter: 0, instructions_per_iter: 4200, pcore_ratio: 0.99, gpu_execute_ms: 0.4, kernel_submit_ms: 0.1, mpix_per_sec: 20 },
-                { name: 'BM_Op/repeats:2', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 1600, real_time: 2100, time_unit: 'ns', allocs_per_iter: 0, instructions_per_iter: 4210, pcore_ratio: 1, gpu_execute_ms: 0.42, kernel_submit_ms: 0.12, mpix_per_sec: 22 },
+                { name: 'BM_Op/repeats:2', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 1.5, real_time: 2, time_unit: 'us', allocs_per_iter: 0, instructions: 4200, p_core_ratio: 0.99, gpu_execute_ms: 0.4, kernel_submit_ms: 0.1, mpix_per_sec: 20 },
+                { name: 'BM_Op/repeats:2', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 1600, real_time: 2100, time_unit: 'ns', allocs_per_iter: 0, instructions: 4210, p_core_ratio: 1, gpu_execute_ms: 0.42, kernel_submit_ms: 0.12, mpix_per_sec: 22 },
                 { name: 'BM_Op_mean', run_name: 'BM_Op', run_type: 'aggregate', cpu_time: 999, time_unit: 'us' },
                 { name: 'BM_Err', run_name: 'BM_Err', run_type: 'iteration', error_occurred: true, error_message: 'OOM' },
                 { name: 'BM_Skip', run_name: 'BM_Skip', run_type: 'iteration', skipped: true, skip_message: 'unsupported' },
@@ -180,7 +180,7 @@ describe('google benchmark decoder', () => {
             ],
         });
 
-        const suite = await Effect.runPromise(decodeGoogleBenchmark(raw, 'kernel_bench', 'out.json'));
+        const { suite } = await Effect.runPromise(decodeGoogleBenchmark(raw, 'kernel_bench', 'out.json'));
 
         expect({
             ecosystem: suite.ecosystem,
@@ -189,7 +189,7 @@ describe('google benchmark decoder', () => {
             errored: suite.erroredEntries(),
         }).toStrictEqual({
             ecosystem: 'cpp',
-            host: { platform, arch, capturedAt: '2026-12-10T00:00:00Z', cpuCores: 16 },
+            host: { platform, arch, pCoreRatio: 0.99, capturedAt: '2026-12-10T00:00:00Z', cpuCores: 16 },
             opMetrics: {
                 cpu_ns: { samples: [1500, 1600], unit: 'ns', polarity: 'lower', budget: 'latency', sampling: 'sampled' },
                 wall_ns: { samples: [2000, 2100], unit: 'ns', polarity: 'lower', budget: 'latency', sampling: 'sampled' },
@@ -198,7 +198,7 @@ describe('google benchmark decoder', () => {
                 mpix_per_sec: { samples: [20, 22], unit: 'MPix/s', polarity: 'higher', budget: 'latency', sampling: 'sampled' },
                 instructions: { samples: [4200, 4210], polarity: 'lower', budget: 'instructions', sampling: 'sampled' },
                 alloc_count: { samples: [0, 0], polarity: 'lower', budget: 'zero-tolerance', sampling: 'sampled' },
-                pcore_ratio: { samples: [0.99, 1], polarity: 'higher', budget: 'latency', sampling: 'context' },
+                p_core_ratio: { samples: [0.99, 1], polarity: 'higher', budget: 'latency', sampling: 'context' },
             },
             errored: [
                 { benchmark: 'BM_Err', message: 'OOM' },
@@ -209,7 +209,7 @@ describe('google benchmark decoder', () => {
     });
 
     it('uses the allocator denominator from the report and keeps undivided totals out of count comparisons', async () => {
-        const suite = await Effect.runPromise(
+        const { suite } = await Effect.runPromise(
             decodeGoogleBenchmark(
                 Formatter.formatJson({
                     benchmarks: [
@@ -233,7 +233,7 @@ describe('google benchmark decoder', () => {
 
     it('reports iteration rows without measured samples as errored', async () => {
         const raw = Formatter.formatJson({ benchmarks: [{ name: 'BM_Empty', run_type: 'iteration' }] });
-        const suite = await Effect.runPromise(decodeGoogleBenchmark(raw, 'kernel_bench', 'out.json'));
+        const { suite } = await Effect.runPromise(decodeGoogleBenchmark(raw, 'kernel_bench', 'out.json'));
 
         expect(suite.erroredEntries()).toStrictEqual([{ benchmark: 'BM_Empty', message: 'benchmark recorded no metrics' }]);
     });

@@ -18,15 +18,16 @@ public abstract partial record EdgeReplacement {
 
     public sealed record Along(Curve Path) : EdgeReplacement;
 
-    public Step<Brep> ReplaceEdge(Tolerances tolerances, Seq<int> edges)
+    private (BrepReplaceEdgeMethod Method, Option<Curve> Guide) Lowered
         => Switch(
-            line: static _ => (Method: BrepReplaceEdgeMethod.Line, Guide: Option<Curve>.None),
-            extendSideEdges: static _ => (Method: BrepReplaceEdgeMethod.ExtendSideEdges, Guide: Option<Curve>.None),
-            along: static replacement => (Method: BrepReplaceEdgeMethod.Curve, Guide: Some(replacement.Path))) switch {
-                var (method, guide) => Step.Derived<Brep>(brep =>
-                    IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, edges))
-                        .Bind(held => Products.Of(() => brep.ReplaceEdge(held, method, guide.ValueUnsafe(), tolerances.Absolute)))),
-            };
+            line: static _ => (BrepReplaceEdgeMethod.Line, Option<Curve>.None),
+            extendSideEdges: static _ => (BrepReplaceEdgeMethod.ExtendSideEdges, Option<Curve>.None),
+            along: static replacement => (BrepReplaceEdgeMethod.Curve, Some(replacement.Path)));
+
+    public Step<Brep> ReplaceEdge(Tolerances tolerances, Seq<int> edges)
+        => Step.Derived<Brep>(brep =>
+            IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, edges))
+                .Bind(held => Products.Of(() => brep.ReplaceEdge(held, Lowered.Method, Lowered.Guide.ValueUnsafe(), tolerances.Absolute))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

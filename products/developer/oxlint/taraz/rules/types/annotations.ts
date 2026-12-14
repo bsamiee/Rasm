@@ -24,11 +24,13 @@ const annotations = Rule.family(import.meta.url, {
     'no-erased-literal': {
         type: 'problem',
         description: 'Preserve the inferred fields of a local literal',
-        messages: { erased: 'Remove the broad annotation. Let the literal supply its keys and use satisfies to check a required contract' },
+        messages: { erased: { fix: 'Remove the broad annotation. Let the literal supply its keys and use satisfies to check a required contract' } },
         check: {
             VariableDeclarator: (node) => {
                 const type = node.id.typeAnnotation?.typeAnnotation;
-                return node.parent.type === 'VariableDeclaration' && node.parent.kind === 'const' && (type?.type === 'TSUnknownKeyword' || type?.type === 'TSObjectKeyword') && (node.init?.type === 'ObjectExpression' || node.init?.type === 'ArrayExpression') ? [{ node: type, messageId: 'erased' }] : [];
+                return node.parent.type === 'VariableDeclaration' && node.parent.kind === 'const' && (type?.type === 'TSUnknownKeyword' || type?.type === 'TSObjectKeyword') && (node.init?.type === 'ObjectExpression' || node.init?.type === 'ArrayExpression')
+                    ? [{ node: type, messageId: 'erased', to: (fixer: Fixer) => fixer.remove(type.parent) }]
+                    : [];
             },
         },
     },

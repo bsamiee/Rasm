@@ -1,6 +1,7 @@
 """Nodes of a mypy tree in visit order, through Refurb's visitor completed for the node kinds it omits and for operations nested past the recursion limit."""
 
 from collections.abc import Callable, Iterable, Iterator
+from functools import partial, reduce
 from itertools import chain
 from types import NoneType
 from typing import override
@@ -16,10 +17,13 @@ from mypy.nodes import (
     FuncItem,
     GeneratorExpr,
     ListComprehension,
+    ListExpr,
     Node,
     OpExpr,
     SetComprehension,
+    StarExpr,
     TemplateStrExpr,
+    TupleExpr,
     TypeFormExpr,
     YieldExpr,
     YieldFromExpr,
@@ -35,85 +39,74 @@ from .symbols import fullname, resolved
 _IMMUTABLE = frozenset(map(fullname, (str, bytes, int, float, tuple, frozenset, range)))
 _EFFECTLESS = frozenset(map(fullname, (abs, bool, callable, isinstance, issubclass, len, ord, type)))
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type _Pending[T] = tuple[T, _Pending[T]] | None
+
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
-class _Recorder(TraverserVisitor):
-    """Walks a tree once, holding each node its visit methods record."""
+class _Children(TraverserVisitor):
+    """Holds each node it visits in place of descending into it, a function's shared visit aside."""
 
-    def __init__(self, root: Node) -> None:
+    vars().update({name: lambda self, o: self.nodes.append(o) for name in METHOD_NODE_MAPPINGS if name != "visit_func"})
+
+    def __init__(self) -> None:
         super().__init__()
         self.nodes: list[Node] = []
-        self.accept(root)
 
 
-def _recorded(name: str, /) -> Callable[[_Recorder, Node], None]:
-    descend = getattr(TraverserVisitor, name)
+class _Opening(TraverserVisitor):
+    """Runs Refurb's own descent into the one node it visits, over the visitor holding its children."""
 
-    def visit(self: _Recorder, o: Node) -> None:
-        self.nodes.append(o)
-        descend(self, o)
-
-    return visit
-
-
-class _Tree(_Recorder):
-    """Records every node of a tree in preorder."""
-
-    vars().update({name: _recorded(name) for name in METHOD_NODE_MAPPINGS})
+    def __init__(self, children: _Children) -> None:
+        super().__init__()
+        self.children = children
 
     @override
-    def visit_call_expr(self, o: CallExpr) -> None:
-        self.nodes.append(o)
-        for part in (*o.args, o.callee):
-            self.accept(part)
-
-    @override
-    def visit_op_expr(self, o: OpExpr) -> None:
-        for part in descended((o,), lambda part: (*(() if part.analyzed is None else (part.analyzed,)), part.left, part.right) if isinstance(part, OpExpr) else ()):
-            (self.nodes.append if isinstance(part, OpExpr) else self.accept)(part)
-
-
-class _Frame(_Tree):
-    """Records the nodes a root evaluates in its own frame: defaults of a function or lambda, and the first iterable of a generator no list or set consumes in place."""
-
-    @override
-    def visit_func(self, o: FuncItem) -> None:
-        for argument in o.arguments:
-            self.accept(argument.initializer)
-
-    @override
-    def visit_generator_expr(self, o: GeneratorExpr) -> None:
-        self.nodes.append(o)
-        self.accept(o.sequences[0])
-
-    @override
-    def visit_list_comprehension(self, o: ListComprehension) -> None:
-        self.nodes.append(o)
-        super().visit_generator_expr(o.generator)
-
-    @override
-    def visit_set_comprehension(self, o: SetComprehension) -> None:
-        self.nodes.append(o)
-        super().visit_generator_expr(o.generator)
+    def __getattribute__(self, name: str) -> object:
+        return partial(getattr(TraverserVisitor, name), object.__getattribute__(self, "children"))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def descended[T](roots: Iterable[T], children: Callable[[T], Iterable[T]], /) -> Iterator[T]:
+    """Yields each root, then its children, in preorder at any depth without recursion."""
+
+    def pushed(parts: Iterable[T], pending: _Pending[T]) -> _Pending[T]:
+        return reduce(lambda rest, part: (part, rest), reversed(tuple(parts)), pending)
+
+    return iter(Seq.unfold(lambda pending: NOTHING if pending is None else Some((pending[0], pushed(children(pending[0]), pending[1]))), pushed(roots, None)))
+
+
+def _held(node: Node, /) -> list[Node]:
+    children = _Children()
+    accept(node, _Opening(children))
+    return children.nodes
+
+
+def _framed(node: Node, /) -> Iterable[Node]:
+    """Children a node evaluates in its own frame: defaults of a function or lambda, and the first iterable of a generator no list or set consumes in place."""
+    match node:
+        case FuncItem(arguments=arguments):
+            return (argument.initializer for argument in arguments if argument.initializer is not None)
+        case ListComprehension(generator=generator) | SetComprehension(generator=generator):
+            return _held(generator)
+        case GeneratorExpr(sequences=[first, *_]):
+            return (first,)
+        case _:
+            return _held(node)
+
+
 def walked[N: Node](root: Node, /, *kinds: type[N]) -> tuple[N, ...]:
     """Nodes of the given kinds a tree holds, each once."""
-    return tuple(found for found in dict.fromkeys(_Tree(root).nodes) if isinstance(found, kinds))
+    return tuple(found for found in dict.fromkeys(descended((root,), _held)) if isinstance(found, kinds))
 
 
 def evaluated[N: Node](root: Node, /, *kinds: type[N]) -> tuple[N, ...]:
     """Nodes of the given kinds evaluated in the root's own frame."""
-    return tuple(found for found in dict.fromkeys(_Frame(root).nodes) if isinstance(found, kinds))
-
-
-def descended[T](roots: Iterable[T], children: Callable[[T], Iterable[T]], /) -> Iterator[T]:
-    """Yields each root, then its children, in preorder at any depth without recursion."""
-    return chain.from_iterable(Seq.unfold(lambda pending: Some((pending[0], (*children(pending[0]), *pending[1:]))) if pending else NOTHING, (root,)) for root in roots)
+    return tuple(found for found in dict.fromkeys(descended((root,), _framed)) if isinstance(found, kinds))
 
 
 def bound(values: Iterable[Expression], /) -> Iterator[Expression]:
@@ -129,6 +122,21 @@ def bound(values: Iterable[Expression], /) -> Iterator[Expression]:
                 return ()
 
     return descended(values, branches)
+
+
+def paired(target: Expression, value: Expression | None, /) -> tuple[tuple[Expression, Expression | None], ...]:
+    """Each target an assignment binds at any depth of its pattern, with the value it takes where the source spells one."""
+    match target, value:
+        case ((TupleExpr(items=targets) | ListExpr(items=targets)), (TupleExpr(items=values) | ListExpr(items=values))) if len(targets) == len(values) and not any(
+            isinstance(part, StarExpr) for part in (*targets, *values)
+        ):
+            return tuple(chain.from_iterable(map(paired, targets, values)))
+        case ((TupleExpr(items=targets) | ListExpr(items=targets)), _):
+            return tuple(chain.from_iterable(paired(part, None) for part in targets))
+        case StarExpr(expr=part), _:
+            return paired(part, None)
+        case _:
+            return ((target, value),)
 
 
 def fields(node: Node, /) -> tuple[object, ...]:
@@ -160,7 +168,7 @@ def inert(expression: Expression, /) -> bool:
 @accept.register
 def _template(node: TemplateStrExpr, visitor: TraverserVisitor) -> None:
     for part in node.items:
-        for value in (part[0], part[3]) if isinstance(part, tuple) else (part,):
+        for value in filter(None, (part[0], part[3]) if isinstance(part, tuple) else (part,)):
             visitor.accept(value)
 
 
@@ -172,4 +180,4 @@ def _childless(_node: TypeFormExpr | None, _visitor: TraverserVisitor) -> None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("bound", "descended", "evaluated", "fields", "inert", "same", "walked")
+__all__ = ("bound", "descended", "evaluated", "fields", "inert", "paired", "same", "walked")

@@ -10,7 +10,13 @@ namespace Taraz.Analyzers;
 
 /// <summary>Templates embedded in the assembly, parsed once per process.</summary>
 internal static class TemplateRows {
+    private const string Imports = """
+        global using System; global using System.Collections.Generic; global using System.Collections.Immutable; global using System.IO;
+        global using System.Linq; global using System.Threading; global using System.Threading.Tasks;
+        """;
+
     internal static readonly ImmutableArray<SyntaxTree> s_trees = [
+        CSharpSyntaxTree.ParseText(Imports, new CSharpParseOptions(LanguageVersion.Preview)),
         .. typeof(TemplateRows).Assembly.GetManifestResourceNames().Where(static name => name.EndsWith(".cs", StringComparison.Ordinal)).OrderBy(static name => name, StringComparer.Ordinal).Select(Parsed),
     ];
 

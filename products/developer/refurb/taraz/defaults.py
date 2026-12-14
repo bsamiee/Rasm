@@ -29,7 +29,7 @@ from mypy.nodes import (
     UnaryExpr,
     Var,
 )
-from mypy.types import CallableType, FunctionLike, get_proper_type, Instance
+from mypy.types import CallableType, get_proper_type, Instance
 from refurb.checks.common import is_bool_literal, is_equivalent, is_none_literal, stringify
 
 from .edits import Edit
@@ -47,9 +47,8 @@ _FIELD = fullname(msgspec.field)
 def _declared(assigned: Counter[Var], callee: Expression, /) -> SymbolNode | None:
     """Declaration a call reaches: its referenced symbol, the member of its receiver's type, or the function a callable variable holds where it is final or bound once, since Refurb types a rebound variable by its first binding."""
     unresolved = isinstance(callee, MemberExpr) and callee.node is None
-    receiver = typed(callee.expr) if unresolved else None
-    owner = receiver.type_object() if isinstance(receiver, FunctionLike) and receiver.is_type_obj() else classed(callee.expr) if unresolved else None
-    symbol = (None if owner is None or (member := owner.get(callee.name)) is None else member.node) if unresolved else callee.node if isinstance(callee, RefExpr) else None
+    member = owner.get(callee.name) if unresolved and (owner := classed(callee.expr)) is not None else None
+    symbol = callee.node if isinstance(callee, RefExpr) and not unresolved else None if member is None else member.node
     match callee, symbol:
         case IndexExpr(analyzed=TypeApplication(expr=constructor)), _:
             return _declared(assigned, constructor)
@@ -134,8 +133,3 @@ class ErrorRestatedDefault(Rule):
             for name, value in stated
             if is_equivalent(value, _defaults(declared).get(name))
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorRestatedDefault",)

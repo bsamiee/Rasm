@@ -10,12 +10,12 @@ use rustc_data_structures::fx::FxHashMap;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, Node, Pat, PatExpr, PatExprKind, PatKind};
 use rustc_lint::{LateContext, LateLintPass};
+use rustc_middle::ty::Ty;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
-use rustc_middle::ty::{Ty, TyCtxt};
 
 use super::text_view;
 use crate::macros::cargo_test_target;
-use crate::{Shared, emit, expanded_externally, fn_item_value, item_path, paths, resolve, signature};
+use crate::{emit, expanded_externally, fn_item_value, item_path, paths, resolve, signature};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

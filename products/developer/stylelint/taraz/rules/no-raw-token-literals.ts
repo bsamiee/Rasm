@@ -1,5 +1,4 @@
-import { type ComponentValue, type FunctionNode, isFunctionNode, isSimpleBlockNode, isTokenNode, type TokenNode } from '@csstools/css-parser-algorithms';
-import { isTokenIdent } from '@csstools/css-tokenizer';
+import { type ComponentValue, type FunctionNode, isFunctionNode, isSimpleBlockNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { Effect, Option, type Record, Schema, Struct } from 'effect';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -48,23 +47,19 @@ const noRawTokenLiterals = LintRule.make(import.meta.url, {
                     return Array.isArray(setting) && setting.length === 1 && setting[0] === enabled;
                 }),
         );
-        const isRawToken = (node: TokenNode, source: string): boolean => {
-            const { start, end } = Value.span(node);
-            const nativeGap = ignoreColorSyntaxes === undefined && (node.value[1].includes('\\') || BLOCK_DELIMITER.test(`${source[start - 1] ?? ''}${source[end] ?? ''}`));
-            const literal = colors && Option.exists(Option.map(Value.color(node), Value.colorKind), (kind) => kind !== 'keyword' && (!ignored.has(kind) || nativeGap));
-            return literal || other.some((type) => (type !== EASING || !isTokenIdent(node.value)) && Value.matches(lexer, type, [node]));
-        };
-        const isRawCall = (fn: FunctionNode): boolean => {
-            const kind = colors ? Option.map(Value.color(fn), Value.colorKind) : Option.none<Kind>();
-            const colorCall = colors && colorFunctions.has(`${Value.callee(fn) ?? ''}()`);
-            const relative = Option.contains(kind, 'relative') || (colorCall && Option.contains(Value.ident(Value.significant(fn.value)[0]), 'from'));
-            return Option.contains(kind, 'literal') || (relative ? !allowRelativeColors : colorCall && Value.matches(lexer, 'color-function', [fn])) || other.some((type) => Value.matches(lexer, type, [fn]));
-        };
         const literals = (nodes: readonly ComponentValue[], source: string): readonly ComponentValue[] =>
             nodes.flatMap((node) => {
                 const name = Value.callee(node) ?? '';
-                const alternatives = isFunctionNode(node) ? (OPAQUE[name]?.(node) ?? (isRawCall(node) ? undefined : [node.value])) : isSimpleBlockNode(node) ? [node.value] : [];
-                return alternatives === undefined || (isTokenNode(node) && isRawToken(node, source)) ? [node] : alternatives.flatMap((parts) => literals(parts, source));
+                const { start, end } = Value.span(node);
+                const kind = colors && !isSimpleBlockNode(node) ? Value.color(node).pipe(Option.map(Value.colorKind)) : Option.none<Kind>();
+                const typed = other.some((type) => (type !== EASING || Option.isNone(Value.ident(node))) && Value.matches(lexer, type, [node]));
+                const nativeGap = ignoreColorSyntaxes === undefined && (node.toString().includes('\\') || BLOCK_DELIMITER.test(`${source[start - 1] ?? ''}${source[end] ?? ''}`));
+                const isRawToken = isTokenNode(node) && (typed || Option.exists(kind, (color) => color !== 'keyword' && (!ignored.has(color) || nativeGap)));
+                const colorCall = colors && colorFunctions.has(`${name}()`);
+                const relative = Option.contains(kind, 'relative') || (colorCall && isFunctionNode(node) && Option.contains(Value.ident(Value.significant(node.value)[0]), 'from'));
+                const isRawCall = isFunctionNode(node) && OPAQUE[name] === undefined && (typed || Option.contains(kind, 'literal') || (relative ? !allowRelativeColors : colorCall && Value.matches(lexer, 'color-function', [node])));
+                const inner = isFunctionNode(node) || isSimpleBlockNode(node) ? [node.value] : [];
+                return isRawToken || isRawCall ? [node] : ((isFunctionNode(node) ? OPAQUE[name]?.(node) : undefined) ?? inner).flatMap((parts) => literals(parts, source));
             });
         return sheet.customProperties
             .filter((decl) => !Sheet.isWithinLayer(decl, layers))

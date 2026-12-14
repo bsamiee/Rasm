@@ -78,11 +78,12 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         => Line.Filter(_ => along == Axis).Map(extent => Ruler.Uniform(Count, extent, Gap)).IfNone(() => {
             HashMap<int, float> widest = spans.Filter(static span => span.Span is 1).Map(span => (span.Index, Reach: Layouts.IntrinsicSize.MaxContent.Reach(span.Layout, along)))
                 .Fold(HashMap<int, float>(), static (held, span) => held.AddOrUpdate(span.Index, most => float.Max(most, span.Reach), span.Reach));
+            HashMap<int, float> reached = along != Axis ? widest : spans.Filter(static span => span.Span > 1).Fold(widest, (held, span) => {
+                float rest = Layouts.Basis(span.Layout, along, float.PositiveInfinity) - (Gap * (span.Span - 1)) - Range(span.Index, span.Span - 1).Fold(0f, (sum, line) => sum + held.Find(line).IfNone(0f));
+                return held.AddOrUpdate(span.Index + span.Span - 1, extent => float.Max(extent, rest), float.Max(0f, rest));
+            });
             return Ruler.Of(along == Axis
-                ? spans.Filter(static span => span.Span > 1).Fold(toSeq(Range(0, Count)).Map(line => widest.Find(line).IfNone(0f)).Strict(), (lines, span) =>
-                    lines.Map((extent, line) => line == span.Index + span.Span - 1
-                        ? float.Max(extent, Layouts.Basis(span.Layout, along, float.PositiveInfinity) - Layouts.Summed(lines.Skip(span.Index).Take(span.Span - 1), Gap) - Gap)
-                        : extent).Strict())
+                ? toSeq(Range(0, Count)).Map(line => reached.Find(line).IfNone(0f)).Strict()
                 : Sizing.Shared(Tracks, Tracks.Map((_, track) => widest.Find(track).IfNone(0f)), space - (Gap * int.Max(0, Tracks.Count - 1))), Gap);
         });
 

@@ -9,9 +9,9 @@ use rustc_errors::Applicability;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, TyCtxt};
+use rustc_middle::ty;
 
-use crate::{Shared, associated_trait, emit, expanded_externally, path, suggest};
+use crate::{associated_trait, emit, expanded_externally, path, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

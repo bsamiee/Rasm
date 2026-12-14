@@ -45,17 +45,13 @@ public static class SolidTopology {
                 Accepted: Brep.ExtendBrepFacesToConnect(state.Face0, picks.Pick0, state.Face1, picks.Pick1, state.Tolerances.Absolute, state.Tolerances.Angle, out Brep extended0, out Brep extended1),
                 First: extended0, Second: extended1)))
            from accepted in Products.Accepted(() => answered.Accepted)
-           from first in Products.Of(() => answered.First)
-           from second in Products.Of(() => answered.Second)
-           select (first, second);
+           from extended in Products.Each(Seq(Products.Of(() => answered.First), Products.Of(() => answered.Second)))
+           select (extended[0], extended[1]);
 
     // --- [SPLITS]
 
     public static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitDisjointPieces(Brep brep)
-        => IO.pure(brep).Bind(static held => NativeAvailable ? SplitNative(held) : SplitManaged(held));
-
-    [SupportedOSPlatformGuard("macos")]
-    private static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
+        => IO.pure(brep).Bind(static held => Morphs.NativeAvailable ? SplitNative(held) : SplitManaged(held));
 
     [SupportedOSPlatform("macos")]
     private static unsafe IO<Seq<Grouped<Brep, ComponentIndex>>> SplitNative(Brep brep)
@@ -101,7 +97,6 @@ public static class SolidTopology {
                     open.Curve, at.Direction, open.TrimDirection, Conversions.Unset(open.Depth.Map(static depth => depth.Depth)), Conversions.Unset(open.Depth.Map(static depth => depth.TrimDepth)),
                     open.BothSides, open.Depth.Exists(static depth => depth.TrimBothSides), at.Tolerance, at.SplitKinkyFaces, out Brep[] kept, out Brep[] cutAway),
                 (Kept: kept, CutAway: cutAway))))
-           from kept in Products.Many(() => cut.Kept, required: false)
-           from cutAway in Products.Many(() => cut.CutAway, required: false)
-           select (Kept: kept, CutAway: cutAway);
+           from parts in Products.Each(Seq(Products.Many(() => cut.Kept, required: false), Products.Many(() => cut.CutAway, required: false)))
+           select (Kept: parts[0], CutAway: parts[1]);
 }

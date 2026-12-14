@@ -64,9 +64,11 @@ public sealed record Loft(Seq<Curve> Sections) {
                 asIs: static (run, _) => Products.Many(() => Brep.CreateFromLoft(run.Loft.Sections, run.Start, run.End, run.Loft.Type, run.Loft.Closed, run.Angle)),
                 rebuild: static (run, rebuild) => Products.Many(() => Brep.CreateFromLoftRebuild(run.Loft.Sections, run.Start, run.End, run.Loft.Type, run.Loft.Closed, run.Angle, rebuild.Count)),
                 refit: static (run, refit) => Products.Many(() => Brep.CreateFromLoftRefit(run.Loft.Sections, run.Start, run.End, run.Loft.Type, run.Loft.Closed, run.Angle, refit.Tolerance))),
-            tangent: static (at, ends) => (Start: Placed(ends.Start), End: Placed(ends.End)) switch {
-                var (start, end) => Products.Many(() => Brep.CreateFromLoft(
-                    at.Loft.Sections, start.Apex, end.Apex, start.Trim.IsSome, end.Trim.IsSome, start.Trim.ValueUnsafe(), end.Trim.ValueUnsafe(), at.Loft.Type, at.Loft.Closed)),
+            tangent: static (at, ends) => {
+                (Point3d startApex, Option<BrepTrim> startTrim) = Placed(ends.Start);
+                (Point3d endApex, Option<BrepTrim> endTrim) = Placed(ends.End);
+                return Products.Many(() => Brep.CreateFromLoft(
+                    at.Loft.Sections, startApex, endApex, startTrim.IsSome, endTrim.IsSome, startTrim.ValueUnsafe(), endTrim.ValueUnsafe(), at.Loft.Type, at.Loft.Closed));
             });
 
     // --- [SUBDS]
@@ -123,13 +125,13 @@ public static class Lofts {
                 ordered.U.Curves, ordered.U.Start, ordered.U.End, ordered.V.Curves, ordered.V.Start, ordered.V.End, at.Tolerances.Absolute, at.Interior, at.Tolerances.Angle, out int error), error)));
 
     private static IO<NurbsSurface> Networked(Func<(NurbsSurface? Surface, int Error)> network, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => from made in IO.lift(network)
-           from held in Products.Maybe(() => made.Surface, member, line)
-           let failure = (NetworkFailure)made.Error
-           from surface in IO.lift(failure is NetworkFailure.None
-               ? held.ToFin(Fault.Of(RhinoReason.Missing, (member, line)))
-               : Fault.Of(RhinoReason.Declined, failure))
-           select surface;
+        => (from made in IO.lift(network)
+            from held in Products.Acquired(Products.Maybe(() => made.Surface, member, line))
+            let failure = (NetworkFailure)made.Error
+            from surface in IO.lift(failure is NetworkFailure.None
+                ? held.ToFin(Fault.Of(RhinoReason.Missing, (member, line)))
+                : Fault.Of(RhinoReason.Declined, failure))
+            select surface).BracketFail();
 
     // --- [PATCHES]
 

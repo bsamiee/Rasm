@@ -65,8 +65,9 @@ public static class Diagnostics {
         })
            from manifold in MeshManifold.Of(mesh)
            let counts = checkedMesh.Counts
+           let edges = new Lazy<ILookup<int, int>>(() => Enumerable.Range(0, mesh.TopologyEdges.Count).ToLookup(edge => mesh.TopologyEdges.GetConnectedFaces(edge).Length))
            select (checkedMesh.Logs, Located<T, Mesh>([
-               (DefectKind.Invalid, invalid, static () => [], []),
+            (DefectKind.Invalid, invalid, static () => [], []),
             (DefectKind.ZeroAreaFaces, counts.DegenerateFaceCount, () => {
                 mesh.Faces.GetZeroAreaFaces(out int[] whole, out int[] partial);
                 return Components(ComponentIndexType.MeshFace, toSeq(whole) + toSeq(partial));
@@ -74,8 +75,8 @@ public static class Diagnostics {
                 int repaired = 0;
                 return held.Faces.RemoveZeroAreaFaces(ref repaired) + repaired;
             }, static count => count >= 0)]),
-            (DefectKind.NakedEdges, counts.NakedEdgeCount, () => Edges(mesh, static faces => faces is 1), [Step.Of<Mesh>(static held => held.FillHoles())]),
-            (DefectKind.NonManifoldEdges, counts.NonManifoldEdgeCount, () => Edges(mesh, static faces => faces > 2), []),
+            (DefectKind.NakedEdges, counts.NakedEdgeCount, () => Components(ComponentIndexType.MeshTopologyEdge, toSeq(edges.Value[1])), [Step.Of<Mesh>(static held => held.FillHoles())]),
+            (DefectKind.NonManifoldEdges, counts.NonManifoldEdgeCount, () => Components(ComponentIndexType.MeshTopologyEdge, toSeq(edges.Value.Where(static shared => shared.Key > 2).SelectMany(static shared => shared).Order())), []),
             (DefectKind.ShortEdges, counts.ExtremelyShortEdgeCount, static () => [], [Step.Count<Mesh>(held => held.CollapseFacesByEdgeLength(bGreaterThan: false, tolerances.Absolute), static count => count >= 0)]),
             (DefectKind.BadNormals, counts.NonUnitVectorNormalCount + counts.ZeroLengthNormalCount + counts.VertexFaceNormalsDifferCount, static () => [],
                 [Step.Of<Mesh>(static held => held.FaceNormals.ComputeFaceNormals()), Step.Of<Mesh>(static held => held.Normals.ComputeNormals())]),
@@ -89,7 +90,10 @@ public static class Diagnostics {
             (DefectKind.SelfIntersections, counts.SelfIntersectingPairsCount,
                 () => Components(ComponentIndexType.MeshFace, toSeq(mesh.Faces.GetClashingFacePairs(counts.SelfIntersectingPairsCount)).Bind(static pair => Seq(pair.I, pair.J)).Distinct()), []),
             (DefectKind.InvalidNgons, counts.InvalidNgonCount, () => Components(ComponentIndexType.MeshNgon, Ngons(mesh)),
-                [Step.Of<Mesh>(static held => Ngons(held) switch { var invalid => held.Ngons.RemoveNgons(invalid) == invalid.Count })]),
+                [Step.Of<Mesh>(static held => {
+                    Seq<int> broken = Ngons(held);
+                    return held.Ngons.RemoveNgons(broken) == broken.Count;
+                })]),
             (DefectKind.InwardSolid, manifold is MeshManifold.Solid { Outward: false } ? 1 : 0, static () => [], [Step.Then<Mesh>(static held => {
                 Mesh rebuilt = new();
                 rebuilt.Append(held);
@@ -97,9 +101,6 @@ public static class Diagnostics {
                 return rebuilt;
             })]),
         ]));
-
-    private static Seq<ComponentIndex> Edges(Mesh mesh, Func<int, bool> faces)
-        => Components(ComponentIndexType.MeshTopologyEdge, toSeq(Range(0, mesh.TopologyEdges.Count)).Filter(edge => faces(mesh.TopologyEdges.GetConnectedFaces(edge).Length)));
 
     private static Seq<int> Ngons(Mesh mesh) => toSeq(Range(0, mesh.Ngons.Count)).Filter(ngon => mesh.Ngons.IsValid(ngon) is 0u).Strict();
 
@@ -128,7 +129,7 @@ public static class Diagnostics {
             (DefectKind.Invalid, invalid, static () => [], [Step.Of<Curve>(held => held.Repair(tolerances.Absolute))]),
             (DefectKind.ShortCurve, curve.IsShort(tolerances.Absolute) ? 1 : 0, static () => [], []),
             (DefectKind.OpenCurve, !curve.IsClosed && curve.IsClosable(tolerances.Absolute) ? 1 : 0, static () => [], [Step.Of<Curve>(held => held.MakeClosed(tolerances.Absolute))]),
-            (DefectKind.SeamKink, curve.IsClosed && CurveEvaluation.Kinks(tolerances, curve, Continuity.G1_continuous).Exists(t => t >= curve.Domain.T1) ? 1 : 0, static () => [], []),
+            (DefectKind.SeamKink, curve.IsClosed && curve.TangentAtStart * curve.TangentAtEnd < Math.Cos(tolerances.Angle) ? 1 : 0, static () => [], []),
         ]);
 
     // --- [STEPS]

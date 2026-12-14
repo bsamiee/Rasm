@@ -4,9 +4,10 @@ from functools import reduce
 from sys import getrecursionlimit
 from textwrap import dedent
 
-from mypy.nodes import ArgKind, CallExpr, MemberExpr, NameExpr, OpExpr, StrExpr
-from refurb_taraz.events import check, ErrorLostLogField
-from refurb_taraz.findings import fullname
+from mypy.nodes import ArgKind, CallExpr, ExpressionStmt, MemberExpr, MypyFile, NameExpr, OpExpr, StrExpr
+from refurb.settings import Settings
+from refurb_taraz.events import ErrorLostLogField
+from refurb_taraz.symbols import fullname
 import structlog
 lazy from refurb.error import Error
 
@@ -95,5 +96,6 @@ def test_a_logger_bound_past_the_recursion_limit_reports_its_formatted_event() -
     factory.fullname = fullname(structlog.get_logger)
     receiver = reduce(lambda receiver, _: CallExpr(MemberExpr(receiver, "bind"), [], [], []), range(getrecursionlimit() * 2), CallExpr(factory, [], [], []))
     errors: list[Error] = []
-    check(CallExpr(MemberExpr(receiver, "info"), [OpExpr("+", StrExpr("Queue sent "), NameExpr("issued"))], [ArgKind.ARG_POS], []), errors)
+    call = CallExpr(MemberExpr(receiver, "info"), [OpExpr("+", StrExpr("Queue sent "), NameExpr("issued"))], [ArgKind.ARG_POS], [])
+    ErrorLostLogField.check(MypyFile([ExpressionStmt(call)], []), errors, Settings())
     assert [(type(error), error.msg.split("`")[1], "formats" in error.msg) for error in errors] == [(ErrorLostLogField, "info", True)]

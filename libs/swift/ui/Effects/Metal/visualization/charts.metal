@@ -6,11 +6,48 @@
 #include "graphics/shading/sampling.h"
 #include "visualization/visualization.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 using namespace metal;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float sqrt_three = 1.7320508075688772F;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Series_extent {
+    float low;
+    float high;
+    float energy;
+    uint hits;
+
+    auto with(const float4 values, const bool4 active) const -> Series_extent {
+        const bool4 finite = active && isfinite(values);
+        const float4 lows = select(float4(INFINITY), values, finite);
+        const float4 highs = select(float4(-INFINITY), values, finite);
+        const float4 kept = select(float4(0.0F), values, finite);
+        const uint4 counted = uint4(finite);
+        return {min(low, min(min3(lows.x, lows.y, lows.z), lows.w)), max(high, max(max3(highs.x, highs.y, highs.z), highs.w)), energy + dot(kept, kept), hits + counted.x + counted.y + counted.z + counted.w};
+    }
+};
+
+struct Scatter_vertex {
+    float4 position [[position]];
+    float2 local;
+    float4 fill [[flat]];
+    float4 outline [[flat]];
+    float2 size [[flat]];
+    uint shape [[flat]];
+};
+
+struct Treemap_vertex {
+    float4 position [[position]];
+    float2 local;
+    float2 gradient;
+    float2 half_size [[flat]];
+    float4 color [[flat]];
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -52,22 +89,20 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const uint hi = size.z + (size.w > 0U ? uint(min(ulong(group + 1U) * ulong(size.w), ulong(count))) : uint(ulong(group + 1U) * ulong(count) / ulong(column_count)));
     const uint first = min(lo, size.z + count - 1U);
     const uint end = max(first + 1U, hi);
-    const auto fold = [&](const auto& self, const uint index, const float4 kept) -> float4 {
-        const bool active = index < end;
-        const float value = active ? values[index] : NAN;
-        const bool finite = isfinite(value);
-        const float4 next(finite ? min(kept.x, value) : kept.x, finite ? max(kept.y, value) : kept.y, kept.z + (finite ? value * value : 0.0F), as_type<float>(as_type<uint>(kept.w) + uint(finite)));
-        return active ? self(self, index + width, next) : kept;
+    const uint whole = first + ((end - first) & ~3U);
+    const auto fold = [&](const auto& self, const uint index, const Series_extent held) -> Series_extent {
+        return index < whole ? self(self, index + 4U * width, held.with(float4(*reinterpret_cast<const device packed_float4*>(values + index)), bool4(true))) : held;
     };
-    const float4 reduced = fold(fold, first + lane, float4(INFINITY, -INFINITY, 0.0F, as_type<float>(0U)));
-    const float minimum = simd_min(reduced.x);
-    const float maximum = simd_max(reduced.y);
-    const float energy = simd_sum(reduced.z);
-    const uint hits = simd_sum(as_type<uint>(reduced.w));
-    if (lane == 0U) {
-        columns[2U * group] = float4(minimum, maximum, energy / max(1.0F, float(hits)), float(hits));
-        columns[2U * group + 1U] = float4(values[first], values[end - 1U], float(end - first), 0.0F);
-    }
+    const uint rest = whole + lane;
+    const Series_extent blocks = fold(fold, first + 4U * lane, {INFINITY, -INFINITY, 0.0F, 0U});
+    const Series_extent reduced = blocks.with(float4(rest < end ? values[rest] : 0.0F), bool4(rest < end, false, false, false));
+    const float minimum = simd_min(reduced.low);
+    const float maximum = simd_max(reduced.high);
+    const float energy = simd_sum(reduced.energy);
+    const uint hits = simd_sum(reduced.hits);
+    const uint part = 2U * group + lane;
+    const float4 entry = lane == 0U ? float4(minimum, maximum, energy / max(1.0F, float(hits)), float(hits)) : float4(values[first], values[end - 1U], float(end - first), 0.0F);
+    lane < 2U ? static_cast<void>(columns[part] = entry) : static_cast<void>(0);
 }
 
 [[vertex]] auto chart_fullscreen(const uint index [[vertex_id]]) -> Visualization_vertex {
@@ -87,29 +122,31 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const float pitch = viewport.x / float(counts.x);
     const int center = min(int(at.x / pitch), int(counts.x) - 1);
     const int reach = min(int(counts.x), int(ceil((style.x + 1.0F) / pitch)) + 1);
-    const auto project = [&](const float v) { return viewport.y * (1.0F - (v - viewport.z) / viewport.w); };
-    const auto coverage = [&](const auto& self, const int column, const float closest) -> float {
-        const auto segments = [&]() {
-            const uint c = uint(column);
-            const float x = (float(c) + 0.5F) * pitch;
-            const float4 summary = columns[2U * c];
-            const float4 endpoints = columns[2U * c + 1U];
-            const float head = c + 1U < counts.x ? columns[2U * c + 3U].x : NAN;
-            const auto distance = [&](const float2 start, const float2 end) { return length(segment_offset(at, start, end)); };
-            const float from = isfinite(endpoints.x) ? distance(float2(x, project(endpoints.x)), float2(x, project(endpoints.x))) : INFINITY;
-            const float to = isfinite(endpoints.y) ? distance(float2(x, project(endpoints.y)), float2(x, project(endpoints.y))) : INFINITY;
+    const auto project = [&](const auto v) { return viewport.y * (1.0F - (v - viewport.z) / viewport.w); };
+    const uint last = uint(min(center + reach + 1, int(counts.x)));
+    const auto nearest = [&](const auto& self, const uint column, const float2 endpoints, const float closest) -> float {
+        const auto measured = [&]() __attribute__((always_inline)) {
+            const float4 summary = columns[2U * column];
+            const float4 ends = columns[2U * column + 1U];
+            const float2 next = column + 1U < counts.x ? columns[2U * column + 3U].xy : float2(NAN);
+            const float4 heights = at.y - project(float4(endpoints, summary.xy));
+            const float across = at.x - (float(column) + 0.5F) * pitch;
             const auto isolated = [&]() {
-                const float2 lo = float2(x, project(summary.x));
-                const float2 hi = float2(x, project(summary.y));
-                return min(min(from, to), min(distance(lo, lo), distance(hi, hi)));
+                const float2 points = select(float2(INFINITY), heights.xy * heights.xy, isfinite(endpoints));
+                return min(min(points.x, points.y), min(heights.z * heights.z, heights.w * heights.w));
             };
-            const float envelope = summary.w == endpoints.z ? distance(float2(x, project(summary.x)), float2(x, project(summary.y))) : summary.w > 0.0F ? isolated() : INFINITY;
-            const float joined = isfinite(endpoints.y) && isfinite(head) ? distance(float2(x, project(endpoints.y)), float2(x + pitch, project(head))) : INFINITY;
-            return min(closest, min(envelope, joined));
+            const auto spanned = [&]() {
+                const float outside = max3(0.0F, heights.z, -heights.w);
+                return outside * outside;
+            };
+            const float envelope = summary.w == ends.z ? spanned() : summary.w > 0.0F ? isolated() : INFINITY;
+            const float joined = isfinite(endpoints.y) && isfinite(next.x) ? length_squared(segment_offset(float2(across, heights.y), float2(0.0F), float2(pitch, project(next.x) - project(endpoints.y)))) : INFINITY;
+            return self(self, column + 1U, next, min(closest, min(across * across + envelope, joined)));
         };
-        return column < min(center + reach + 1, int(counts.x)) ? self(self, column + 1, segments()) : closest;
+        return column < last ? measured() : closest;
     };
-    const float distance = coverage(coverage, max(center - reach, 0), INFINITY);
+    const uint opening = uint(max(center - reach, 0));
+    const float distance = fast::sqrt(nearest(nearest, opening, columns[2U * opening + 1U].xy, INFINITY));
     const uint left = uint(clamp(int(floor(at.x / pitch - 0.5F)), 0, int(counts.x) - 1));
     const uint right = min(left + 1U, counts.x - 1U);
     const float low = columns[2U * left + 1U].y;
@@ -155,17 +192,13 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     return level.w > 0.0F ? shade() : float4(0.0F);
 }
 
-[[kernel]] auto density_clear(device uint* const bins [[buffer(0)]], const uint index [[thread_position_in_grid]]) -> void { bins[index] = 0U; }
-
 [[kernel]] auto density_accumulate(const device float2* const points [[buffer(0)]],
     device atomic_uint* const bins [[buffer(1)]],
     const constant float4& grid [[buffer(2)]],
     const constant uint2& extent [[buffer(3)]],
     const uint index [[thread_position_in_grid]]) -> void {
     const uint bin = heat_index(heat_cell((points[index] - grid.xy) / grid.z, grid.w > 0.0F), extent);
-    if (bin != ~0U) {
-        (void)atomic_fetch_add_explicit(&bins[bin], 1U, memory_order_relaxed);
-    }
+    bin != ~0U ? static_cast<void>(atomic_fetch_add_explicit(&bins[bin], 1U, memory_order_relaxed)) : static_cast<void>(0);
 }
 
 [[kernel]] auto density_resolve(const texture2d<float, access::write> output [[texture(0)]],
@@ -201,60 +234,50 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     output.write(bin != ~0U ? resolve() : float4(0.0F), gid);
 }
 
-[[vertex]] auto scatter_vertex(const device float4* const points [[buffer(0)]], const constant float4* const config [[buffer(1)]], const uint corner [[vertex_id]], const uint item [[instance_id]])
-    -> Visualization_vertex {
-    const float4 data = points[2U * item];
-    const float2 extent = config[0].xy;
-    const float4 view = config[1];
-    const float2 at = (data.xy - view.xy) / view.zw * extent;
-    const float2 basis = strip_corner(corner) * 2.0F - 1.0F;
-    const float2 local = basis * (max(data.z, 0.5F) + config[0].z + 1.0F);
-    return {visualization_clip(at + local, extent), local, item};
-}
-
-[[fragment]] auto scatter_marks(const Visualization_vertex input [[stage_in]],
-    const device float4* const points [[buffer(0)]],
+[[vertex]] auto scatter_vertex(const device float4* const points [[buffer(0)]],
     const constant float4* const config [[buffer(1)]],
     const constant float4* const palette [[buffer(2)]],
     const device uint* const bins [[buffer(3)]],
-    const constant uint2& extent [[buffer(4)]]) -> float4 {
-    const float4 data = points[2U * input.item];
-    const float4 appearance = points[2U * input.item + 1U];
+    const constant uint2& extent [[buffer(4)]],
+    const uint corner [[vertex_id]],
+    const uint item [[instance_id]]) -> Scatter_vertex {
+    const float4 data = points[2U * item];
+    const float4 appearance = points[2U * item + 1U];
+    const float4 style = config[0];
+    const float4 view = config[1];
+    const float4 grid = config[2];
+    const uint bin = heat_index(heat_cell((data.xy - grid.xy) / grid.z, grid.w > 0.0F), extent);
+    const float neighborhood = bin != ~0U ? float(bins[bin]) : 1.0F;
+    const float strength = appearance.y * min(1.0F, data.z * data.z * 4.0F) / (1.0F + style.w * max(0.0F, neighborhood - 1.0F));
     const float radius = max(data.z, 0.5F);
+    const float2 local = (strip_corner(corner) * 2.0F - 1.0F) * (radius + style.z + 1.0F);
+    const float2 at = (data.xy - view.xy) / view.zw * style.xy;
+    return {visualization_clip(at + local, style.xy), local, premultiply(palette[as_type<uint>(appearance.x)]) * strength, premultiply(config[3]) * strength, float2(radius, style.z), as_type<uint>(data.w)};
+}
+
+[[fragment]] auto scatter_marks(const Scatter_vertex input [[stage_in]]) -> float4 {
+    const float radius = input.size.x;
     const float2 at = input.local;
     const float2 size = float2(radius);
-    const uint shape = as_type<uint>(data.w);
-    const float d = shape == 0U   ? fast::length(at) - radius
-                    : shape == 1U ? sdf_rounded_box(at, size, radius * 0.12F)
-                    : shape == 2U ? field_triangle(at, size, 0.5F, 0.0F).distance
-                                  : (abs(at.x) + abs(at.y) - radius) * M_SQRT1_2_F;
-    const float2 grid_place = (data.xy - config[2].xy) / config[2].z;
-    const uint bin = heat_index(heat_cell(grid_place, config[2].w > 0.0F), extent);
-    const float neighborhood = bin != ~0U ? float(bins[bin]) : 1.0F;
-    const float corrected = min(1.0F, data.z * data.z * 4.0F) / (1.0F + config[0].w * max(0.0F, neighborhood - 1.0F));
-    const float4 tint = palette[as_type<uint>(appearance.x)];
-    const float4 fill = premultiply(tint, sdf_aa_fill(d, 1.0F));
-    const float4 outline = premultiply(config[3], config[0].z > 0.0F ? sdf_aa_stroke(d, config[0].z, 1.0F) : 0.0F);
-    return blend_normal_premul(fill, outline) * (corrected * appearance.y);
+    const float d = input.shape == 0U   ? fast::length(at) - radius
+                    : input.shape == 1U ? sdf_rounded_box(at, size, radius * 0.12F)
+                    : input.shape == 2U ? field_triangle(at, size, 0.5F, 0.0F).distance
+                                        : (abs(at.x) + abs(at.y) - radius) * M_SQRT1_2_F;
+    const float rim = input.size.y > 0.0F ? sdf_aa_stroke(d, input.size.y, 1.0F) : 0.0F;
+    return blend_normal_premul(input.fill * sdf_aa_fill(d, 1.0F), input.outline * rim);
 }
 
 [[vertex]] auto treemap_vertex(const device float4* const rectangles [[buffer(0)]], const constant float2& extent [[buffer(1)]], const uint corner [[vertex_id]], const uint item [[instance_id]])
-    -> Visualization_vertex {
-    return rectangle_corner(rectangles[item * 3U], extent, corner, item);
+    -> Treemap_vertex {
+    const float4 rect = rectangles[3U * item];
+    const float4 parabola = rectangles[3U * item + 1U];
+    const float2 at = rect.xy + strip_corner(corner) * rect.zw;
+    const float2 half_size = rect.zw * 0.5F;
+    return {visualization_clip(at, extent), at - rect.xy - half_size, fma(parabola.xy, at / extent, parabola.zw), half_size, rectangles[3U * item + 2U]};
 }
 
-[[fragment]] auto treemap_cushion(
-    const Visualization_vertex input [[stage_in]], const device float4* const rectangles [[buffer(0)]], const constant float2& extent [[buffer(1)]], const constant float4& lighting [[buffer(2)]])
-    -> float4 {
-    const device float4* const entry = rectangles + 3U * input.item;
-    const float4 rect = entry[0];
-    const float4 parabola = entry[1];
-    const float4 color = entry[2];
-    const float2 gradient = fma(parabola.xy, input.local / extent, parabola.zw);
-    const float3 normal = normalize(float3(-gradient, 1.0F));
-    const float diffuse = saturate(dot(normal, lighting.xyz));
-    const float ink = mix(lighting.w, 1.0F, diffuse);
-    const float2 half_size = rect.zw * 0.5F;
-    const float coverage = sdf_aa_fill(sdf_rounded_box(input.local - rect.xy - half_size, half_size, 0.0F), 1.0F);
-    return premultiply(float4(color.rgb * ink, color.a), coverage);
+[[fragment]] auto treemap_cushion(const Treemap_vertex input [[stage_in]], const constant float4& lighting [[buffer(0)]]) -> float4 {
+    const float3 normal = fast::normalize(float3(-input.gradient, 1.0F));
+    const float ink = mix(lighting.w, 1.0F, saturate(dot(normal, lighting.xyz)));
+    return premultiply(float4(input.color.rgb * ink, input.color.a), sdf_aa_fill(sdf_rounded_box(input.local, input.half_size, 0.0F), 1.0F));
 }

@@ -17,6 +17,7 @@ const valid = (name, code, options) => { let err; RuleTester.describe = (_, f) =
   new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'ts' } } }).run(name, plugin.rules[name], { valid: [{ code, ...(options && { options }) }], invalid: [] }); return err; };
 const lit = (s) => '`' + s.replaceAll('\\', '\\\\').replaceAll('`', '\\`').replaceAll('${', '\\${').replaceAll('\n', '\\n').replaceAll('\r', '\\r') + '`';
 const edits = [];
+const suggested = (name, code, options, errors, at) => { const e = run(name, { code, output: null, errors: errors.map((x, i) => i === at ? { ...x, suggestions: [{ messageId: x.messageId, output: '@@none' }] } : { messageId: x.messageId, line: x.line }), ...(options && { options }) }); return e && e.expected === '@@none' ? e.actual : undefined; };
 for (const rule of decl.init.properties) {
   const name = key(rule); if (only && !only.split(',').includes(name)) continue;
   for (const c of get(rule.value, 'invalid').value.elements) {
@@ -24,6 +25,7 @@ for (const rule of decl.init.properties) {
     const errs = get(c, 'errors').value.elements.map((e) => e.elements);
     const errors = errs.map(([m, l, s]) => ({ messageId: ev(m), line: ev(l), ...(s && { suggestions: ev(s) }) }));
     const held = get(c, 'output') ? ev(get(c, 'output').value) : null;
+    if (held === null) errs.forEach((e, i) => { if (e.length > 2) return; const out = suggested(name, code, options, errors, i); if (typeof out === 'string') { console.log('?? ' + name + '\n  in : ' + code.replaceAll('\n', '\\n') + '\n  sug: ' + out.replaceAll('\n', '\\n')); if (mode === 'write') edits.push([e[1].end, e[1].end, ', [{ messageId: ' + src(e[0]) + ', output: ' + lit(out) + ' }]']); } });
     let output = held; let e = run(name, { code, output, errors, ...(options && { options }) });
     if (!e) { if (mode === 'all' && output !== null) console.log('OK', name); continue; }
     const probe = run(name, { code, output: '@@none', errors, ...(options && { options }) });

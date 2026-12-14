@@ -19,12 +19,12 @@ public sealed record Fault<TReason>(object? Subject, Option<TReason> Reason, Opt
 
     public override string Message
         => (Rendered(Subject), Reason.Map(static reason => reason.Message).ValueUnsafe(), Index.ToNullable()) switch {
-            ({ } held, { } stated, { } at) => string.Create(CultureInfo.InvariantCulture, $"{held} {stated} at index {at}"),
-            ({ } held, { } stated, null) => $"{held} {stated}",
-            ({ } held, null, { } at) => string.Create(CultureInfo.InvariantCulture, $"{held} at index {at}"),
+            ( { } held, { } stated, { } at) => string.Create(CultureInfo.InvariantCulture, $"{held} {stated} at index {at}"),
+            ( { } held, { } stated, null) => $"{held} {stated}",
+            ( { } held, null, { } at) => string.Create(CultureInfo.InvariantCulture, $"{held} at index {at}"),
             (null, { } stated, { } at) => string.Create(CultureInfo.InvariantCulture, $"{stated} at index {at}"),
             (null, null, { } at) => string.Create(CultureInfo.InvariantCulture, $"at index {at}"),
-            ({ } held, null, null) => held,
+            ( { } held, null, null) => held,
             (null, { } stated, null) => stated,
             (null, null, null) => "",
         };

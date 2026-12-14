@@ -142,7 +142,7 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
                     };
             return Conjoined(value)
                 || (Consumer(value) is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { RefKind: RefKind.None } local } }
-                    && Root(value).Descendants().OfType<ILocalReferenceOperation>().All(read => !Same(read.Local, local) || Conjoined(read)));
+                    && References(value, local).OfType<ILocalReferenceOperation>().All(Conjoined));
         }
 
         static bool Converted(IOperation value, IOperation? receiver)
@@ -426,8 +426,7 @@ public sealed class GraphPartitionRule() : RuleSource(Descriptors.s_graphPartiti
             || !Same(graph.ContainingAssembly, edge?.ContainingAssembly)
             || !Same(graph.ContainingAssembly, types.GetOrCreateTypeByMetadataName("QuikGraph.Collections.ForestDisjointSet`1")?.ContainingAssembly)
             ? []
-            : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) => Among(call.TargetMethod, count)
-                && Receiver(call) is { } receiver && Stripped(receiver) is ILocalReferenceOperation { Local: var local } read
+            : [new Rule.Members<IInvocationOperation>([.. count], (call, _) => Receiver(call) is { } receiver && Stripped(receiver) is ILocalReferenceOperation { Local: var local } read
                 && Same(local.Type, graph) && local.Type is INamedTypeSymbol { TypeArguments: [_, var carried] } && Same(carried, edge)
                 && Ancestor<IBlockOperation>(call, static _ => true) is { } block
                 && block.Operations.Where(statement => statement.Syntax.SpanStart < call.Syntax.SpanStart)

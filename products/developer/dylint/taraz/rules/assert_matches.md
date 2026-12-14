@@ -17,4 +17,4 @@ assert_matches!(value, Some(_));
 ```
 
 - Custom messages carry over to the new assertion
-- Diagnostics state the rewrite in their help, with no automatic fix
+- `cargo dylint --fix` applies the rewrite outside macro output

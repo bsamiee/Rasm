@@ -1,6 +1,5 @@
-import { type ComponentValue, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
+import { type ComponentValue, isFunctionNode } from '@csstools/css-parser-algorithms';
 import { Array, Option } from 'effect';
-import type { AtRule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { Template } from '#/ast/template';
 import { Value } from '#/ast/value';
@@ -16,28 +15,6 @@ const repeated = Template.table([
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = (node: ComponentValue | undefined) => (isFunctionNode(node) && Value.isCall('var')(node) ? Value.variable(node) : undefined);
-
-const isDynamic = (call: ComponentValue): boolean => Value.callee(call)?.startsWith('--') === true || Value.isCall('style')(call) || (Value.isCall('var')(call) && Option.isNone(Value.variable(call).target));
-
-const forwards = (body: AtRule, parameters: ReadonlySet<string>) => {
-    const declarations = Sheet.declarations(body);
-    const calls = declarations.flatMap((decl) => Value.calls(Value.of(decl).nodes).map((call) => ({ call, value: Value.of(decl) })));
-    const reads = Map.groupBy(
-        calls.flatMap(({ call, value }) => Array.fromOption(read(call)?.target ?? Option.none()).map((target) => ({ ...target, value }))),
-        ({ name }) => name,
-    );
-    const locals = Map.groupBy(declarations.filter(Sheet.isCustom), Sheet.property);
-    const isSource = (name: string): boolean => (locals.has(name) ? locals.get(name)?.length === 1 && !Value.calls(Value.of(locals.get(name)?.[0] ?? body).nodes).some(Value.isCall('var')) : parameters.has(name));
-    return calls.some(({ call }) => isDynamic(call))
-        ? []
-        : [...locals].flatMap(([name, [decl, ...others]]) => {
-              const value = Value.of(decl ?? body);
-              const [part, ...rest] = Value.significant(value.nodes);
-              const lookup = rest.length === 0 ? read(part) : undefined;
-              const uses = reads.get(name) ?? [];
-              return part !== undefined && others.length === 0 && !parameters.has(name) && uses.length > 0 && lookup?.fallback === undefined ? Array.fromOption(lookup?.target ?? Option.none()).flatMap((target) => (isSource(target.name) ? [{ name, target, value, part, uses }] : [])) : [];
-          });
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -55,32 +32,41 @@ const noRedundantReferences = LintRule.make(import.meta.url, {
                 return found(message, value.at(Value.span(fallback), edits), Value.text(bindings.get('custom-property-name')?.nodes ?? []));
             }),
         ),
-        ...sheet
-            .at('function')
-            .filter(({ nodes }) => nodes?.every(({ type }) => type === 'decl' || type === 'comment') === true)
-            .flatMap((node) =>
-                Array.fromOption(Sheet.signature(Value.of(node))).flatMap(({ parameters }) =>
-                    forwards(node, new Set(parameters.map((parameter) => parameter.getName()))).map(({ name, target, value, part, uses }) =>
-                        found(
-                            'localForward',
-                            {
-                                ...value.at(Value.span(part)),
-                                fix: {
-                                    node,
-                                    apply: () => {
-                                        uses.forEach((use) => {
-                                            use.value.edit([{ ...use.span, text: value.source.slice(target.span.start, target.span.end) }]);
-                                        });
-                                        value.node.remove();
-                                    },
-                                },
+        ...sheet.at('function').flatMap((node) => {
+            const flat = node.nodes?.every(({ type }) => type === 'decl' || type === 'comment') === true;
+            const declarations = flat ? Sheet.declarations(node) : [];
+            const parameters = new Set(Array.fromOption(Sheet.signature(Value.of(node))).flatMap((signature) => signature.parameters.map((parameter) => parameter.getName())));
+            const calls = declarations.flatMap((decl) => Value.calls(Value.of(decl).nodes).map((call) => ({ call, value: Value.of(decl) })));
+            const dynamic = calls.some(({ call }) => Value.callee(call)?.startsWith('--') === true || Value.isCall('style')(call) || (Value.isCall('var')(call) && Option.isNone(Value.variable(call).target)));
+            const reads = Map.groupBy(
+                calls.flatMap(({ call, value }) => Array.fromOption(read(call)?.target ?? Option.none()).map((target) => ({ ...target, value }))),
+                ({ name }) => name,
+            );
+            const locals = Map.groupBy(dynamic ? [] : declarations.filter(Sheet.isCustom), Sheet.property);
+            const sources = new Set([...parameters].filter((name) => !locals.has(name)).concat([...locals].flatMap(([name, [decl, ...others]]) => (decl !== undefined && others.length === 0 && !Value.calls(Value.of(decl).nodes).some(Value.isCall('var')) ? [name] : []))));
+            return [...locals].flatMap(([name, entries]) => {
+                const uses = reads.get(name) ?? [];
+                return (entries.length === 1 && !parameters.has(name) && uses.length > 0 ? entries : []).flatMap((decl) => {
+                    const value = Value.of(decl);
+                    const [part, ...rest] = Value.significant(value.nodes);
+                    const lookup = rest.length === 0 ? read(part) : undefined;
+                    const targets = lookup?.fallback === undefined ? Array.fromOption(lookup?.target ?? Option.none()) : [];
+                    return targets.flatMap((target) => {
+                        const text = value.source.slice(target.span.start, target.span.end);
+                        const fix = {
+                            node,
+                            apply: () => {
+                                uses.forEach((use) => {
+                                    use.value.edit([{ ...use.span, text }]);
+                                });
+                                decl.remove();
                             },
-                            name,
-                            target.name,
-                        ),
-                    ),
-                ),
-            ),
+                        };
+                        return sources.has(target.name) && part !== undefined ? [found('localForward', { ...value.at(Value.span(part)), fix }, name, target.name)] : [];
+                    });
+                });
+            });
+        }),
     ],
 });
 

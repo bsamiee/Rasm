@@ -28,12 +28,7 @@ public sealed class SceneView : Drawable {
                             .Map(bitmap => (Target: bitmap, Stale: SKRectI.Intersect(whole, SKRectI.Ceiling(SKRect.Create(clip.X * scale, clip.Y * scale, clip.Width * scale, clip.Height * scale), outwards: true))))
                             .IfNone(() => (Allocated(pixels), whole));
                     })
-                    from _ in (from data in use(held.Target.Lock)
-                               let rows = data.Flipped ? 1 : held.Stale.Height
-                               from read in IO.lift(Fault.Unless(Range(0, held.Stale.IsEmpty ? 0 : held.Stale.Height / rows).Map(row => held.Stale.Top + row).ForAll(row =>
-                                   surface.ReadPixels(format.WithSize(held.Stale.Width, rows),
-                                       data.Data + ((data.Flipped ? pixels.Height - 1 - row : row) * data.ScanWidth) + (held.Stale.Left * format.BytesPerPixel), data.ScanWidth, held.Stale.Left, row)), UIReason.Refused, pixels))
-                               select read).Bracket()
+                    from copied in use(held.Target.Lock).Bind(data => IO.lift(Fault.Unless(Copied(surface, data, held.Stale, pixels.Height), UIReason.Refused, pixels))).Bracket()
                     from drawn in IO.lift(() => {
                         graphics.ImageInterpolation = ImageInterpolation.None;
                         graphics.DrawImage(held.Target, new RectangleF(PointF.Empty, logical));
@@ -41,6 +36,14 @@ public sealed class SceneView : Drawable {
                     select drawn,
                 _ => IO.pure(unit),
             };
+
+        private bool Copied(SKSurface surface, BitmapData data, SKRectI stale, int height) {
+            int rows = data.Flipped ? 1 : stale.Height;
+            return stale.IsEmpty || Range(0, stale.Height / rows).ForAll(step => {
+                int row = stale.Top + step;
+                return surface.ReadPixels(format.WithSize(stale.Width, rows), data.Data + ((data.Flipped ? height - 1 - row : row) * data.ScanWidth) + (stale.Left * format.BytesPerPixel), data.ScanWidth, stale.Left, row);
+            });
+        }
 
         private Bitmap Allocated(Size pixels) {
             Dispose();
@@ -265,10 +268,7 @@ public sealed class SceneView : Drawable {
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing)
-        => when(!IsDisposed,
-            from released in when(disposing, IO.lift(Release)).As()
-            from disposed in IO.lift(() => base.Dispose(disposing))
-            select disposed).As().Run();
+        => when(!IsDisposed, when(disposing, IO.lift(Release)).As().Bind(_ => IO.lift(() => base.Dispose(disposing)))).As().Run();
 
     private void Release() {
         _frames.Dispose();

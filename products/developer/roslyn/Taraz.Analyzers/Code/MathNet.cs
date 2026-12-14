@@ -18,8 +18,6 @@ public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
             "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.L2Norm",
             "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.ConditionNumber");
         ImmutableArray<ISymbol> queries = Declared(compilation, "T:System.Linq.Enumerable", "T:LanguageExt.Fin`1");
-        ISymbol? expression = Declared(compilation, "T:System.Linq.Expressions.Expression`1").SingleOrDefault();
-        bool Quoted(IOperation operation) => Ancestor<IConversionOperation>(operation, cast => Same(cast.Type, expression)) is not null;
         bool UsesSpectrum(IOperation value)
             => Chain(value, static held => held.Parent is IConversionOperation { Conversion.IsIdentity: true, OperatorMethod: null } or IParenthesizedOperation
                     ? held.Parent : null).Last() is var provided
@@ -29,9 +27,7 @@ public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
                         input == provided && Among(property.Property, spectrum) && !Quoted(value),
                     _ => false,
                 };
-        bool LocalOnly(IInvocationOperation call, ILocalSymbol local)
-            => Root(call).Descendants().OfType<ILocalReferenceOperation>().Where(read => Same(read.Local, local)).ToImmutableArray() is { IsEmpty: false } reads
-            && reads.All(UsesSpectrum);
+        bool LocalOnly(IInvocationOperation call, ILocalSymbol local) => References(call, local) is var reads && reads.Any() && reads.All(UsesSpectrum);
         bool QueryOnly(IInvocationOperation call, SemanticModel model, CancellationToken token)
             => call.Syntax.Parent is LetClauseSyntax let
             && let.FirstAncestorOrSelf<QueryExpressionSyntax>() is { } query
@@ -43,15 +39,16 @@ public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
                 .Where(name => string.Equals(name.Identifier.ValueText, range.Name, StringComparison.Ordinal) && Same(model.GetSymbolInfo(name, token).Symbol, range)).ToImmutableArray() is { IsEmpty: false } reads
             && reads.All(name => name.Parent is MemberAccessExpressionSyntax { Expression: var subject } access && subject == name
                 && model.GetOperation(access, token) is IPropertyReferenceOperation property && Among(property.Property, spectrum) && !Quoted(property));
-        return svd is null || !string.Equals(svd.ContainingAssembly.Identity.Name, "MathNet.Numerics", StringComparison.Ordinal) ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
-            call.Arguments is [IArgumentOperation { Value.ConstantValue: { HasValue: true, Value: true } }]
-            && SymbolEqualityComparer.Default.Equals(call.TargetMethod.ContainingAssembly, svd.ContainingAssembly)
-            && Overridden(call.TargetMethod).Any(method => Same(method, svd))
+        return !Shipped(svd, "MathNet.Numerics") ? [] : [new Rule.Members<IInvocationOperation>([svd!], (call, analysis) =>
+            call is { Arguments: [{ Value: { ConstantValue: { HasValue: true, Value: true } } vectors } supplied], Syntax: InvocationExpressionSyntax { Expression: var callee } }
+            && SymbolEqualityComparer.Default.Equals(call.TargetMethod.ContainingAssembly, svd!.ContainingAssembly)
             && !Quoted(call)
             && (UsesSpectrum(call)
                 || (call.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { RefKind: RefKind.None } local } } && LocalOnly(call, local))
                 || (call.SemanticModel is { } model && QueryOnly(call, model, analysis.CancellationToken)))
-                ? [Diagnostic.Create(Descriptors.s_svdVectors, Named(call))]
+                ? [supplied.ArgumentKind is ArgumentKind.Explicit
+                    ? Edit.Report(Descriptors.s_svdVectors, Named(call), vectors.Syntax.GetLocation(), $"false")
+                    : Edit.Report(Descriptors.s_svdVectors, Named(call), call.Syntax.GetLocation(), $"{callee}(false)")]
                 : [])];
     }
 }

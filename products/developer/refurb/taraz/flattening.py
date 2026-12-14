@@ -86,8 +86,3 @@ class ErrorChainFlattening(Rule):
             )
         ),
     )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorChainFlattening",)

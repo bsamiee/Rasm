@@ -44,8 +44,8 @@ public static class Booleans {
             difference: Mapped(() => (Brep.CreateBooleanDifferenceWithIndexMap(operation.First, operation.Second, tolerances.Absolute, manifoldOnly, out int[]? owners), owners?.Select(static int[] (owner) => [owner]))),
             split: PerFirst(operation.First, first => Products.Many(() => Brep.CreateBooleanSplit([first], operation.Second, tolerances.Absolute), required: false)));
 
-    public static IO<Seq<Grouped<Brep, int>>> Planar(Tolerances tolerances, Boolean<Brep> operation, Plane plane)
-        => operation.Combined(
+    public static IO<Seq<Grouped<Brep, int>>> Planar(Tolerances tolerances, Boolean<Brep> operation, Plane plane) {
+        return operation.Combined(
             union: Products.Many(() => Brep.CreatePlanarUnion(operation.First + operation.Second, plane, tolerances.Absolute), required: false)
                 .Map(regions => regions.Map(region => new Grouped<Brep, int>(region, toSeq(Range(0, operation.First.Count + operation.Second.Count)))).Strict()),
             intersection: Meet(
@@ -55,19 +55,21 @@ public static class Booleans {
                 (first, region) => Products.Many(() => Brep.CreatePlanarIntersection(first, region, plane, tolerances.Absolute), required: false)),
             difference: PerFirst(operation.First, first => operation.Second.IsEmpty
                 ? Products.Copied(first).Map(static copy => Seq(copy))
-                : operation.Second.FoldM(Seq(first), (pieces, cutter) => Products.Each(pieces
-                        .Map(piece => Products.Many(() => Brep.CreatePlanarDifference(piece, cutter, plane, tolerances.Absolute), required: false)))
-                        .Map(static cut => cut.Flatten()))
-                    .As()));
+                : operation.Second.Tail.Fold(Remaining(first, operation.Second[0]), (held, cutter) =>
+                    Products.Acquired(held).Bind(pieces => Products.Each(pieces.Map(piece => Remaining(piece, cutter)))).Map(static cut => cut.Flatten()).Bracket())));
+
+        IO<Seq<Brep>> Remaining(Brep piece, Brep cutter) => Products.Many(() => Brep.CreatePlanarDifference(piece, cutter, plane, tolerances.Absolute), required: false);
+    }
 
     // --- [MESHES]
 
     public static IO<(Seq<Grouped<Mesh, int>> Groups, MeshBooleanOptions Report)> Meshes(Tolerances tolerances, Boolean<Mesh> operation, Func<MeshBooleanOptions> options)
-        => from report in MeshTopology.Configured(tolerances, options, None)
-           from answered in IO.lift(() => operation.Operation.Meshes(operation.First, operation.Second, report))
-           from ended in IO.lift(Results.Ended(answered.Result))
-           from groups in Mapped(() => (answered.Meshes, answered.Map))
-           select (groups, report);
+        => (from report in MeshTopology.Configured(tolerances, options, None)
+            from answered in IO.lift(() => operation.Operation.Meshes(operation.First, operation.Second, report))
+            from held in Products.Acquired(IO.pure(Conversions.Rows(answered.Meshes)))
+            from ended in IO.lift(Results.Ended(answered.Result))
+            from groups in Mapped(() => (answered.Meshes, answered.Map))
+            select (groups, report)).BracketFail();
 
     // --- [CURVES]
 
@@ -77,8 +79,10 @@ public static class Booleans {
             intersection: Meet(
                 operation.First,
                 operation.Second,
-                United(tolerances, operation.Second)
-                    .Bind(static regions => IO.lift(Products.Each(regions, static (region, index) => Fault.Unless(!region.From.IsEmpty, RhinoReason.Missing, region.From, index).Map(_ => region.Value)))),
+                (from regions in United(tolerances, operation.Second)
+                 from held in Products.Acquired(IO.pure(regions.Map(static region => region.Value).Strict()))
+                 from owned in IO.lift(Products.Each(regions, static (region, index) => Fault.Unless(!region.From.IsEmpty, RhinoReason.Missing, region.From, index)))
+                 select held).BracketFail(),
                 (first, outer) => Products.Many(() => Curve.CreateBooleanIntersection(first, outer, tolerances.Absolute), required: false)),
             difference: PerFirst(operation.First, first => Products.Many(() => Curve.CreateBooleanDifference(first, operation.Second, tolerances.Absolute), required: false)));
 
@@ -96,20 +100,18 @@ public static class Booleans {
     // --- [OPERANDS]
 
     private static IO<Seq<Grouped<T, int>>> Mapped<T>(Func<(T[]? Rows, IEnumerable<int[]>? Map)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase
-        => from answered in Products.Many(() => call(), required: false, member, line)
-           from map in IO.lift(Conversions.Required(answered.Out, member: member, line: line))
-           let inputs = toSeq(map).Strict()
-           from paired in IO.lift(Fault.Unless(inputs.Count == answered.Values.Count, RhinoReason.Mismatched, (inputs.Count, answered.Values.Count)))
-           select answered.Values.Zip(inputs, static (row, owners) => new Grouped<T, int>(row, toSeq(owners))).Strict();
+        => (from answered in Products.Many(() => call(), required: false, member, line)
+            from rows in Products.Acquired(IO.pure(answered.Values))
+            from map in IO.lift(Conversions.Required(answered.Out, member: member, line: line))
+            let inputs = toSeq(map).Strict()
+            from paired in IO.lift(Fault.Unless(inputs.Count == rows.Count, RhinoReason.Mismatched, (inputs.Count, rows.Count)))
+            select rows.Zip(inputs, static (row, owners) => new Grouped<T, int>(row, toSeq(owners))).Strict()).BracketFail();
 
     private static IO<Seq<Grouped<T, int>>> PerFirst<T>(Seq<T> first, Func<T, IO<Seq<T>>> step) where T : GeometryBase
         => Products.Each(first.Map(step))
             .Map(static groups => groups.Map(static (pieces, index) => pieces.Map(piece => new Grouped<T, int>(piece, [index]))).Flatten().Strict());
 
     private static IO<Seq<Grouped<T, int>>> Meet<T>(Seq<T> first, Seq<T> second, IO<Seq<T>> union, Func<T, T, IO<Seq<T>>> binary) where T : GeometryBase
-        => (second.Count switch {
-            0 => IO.pure(Seq<T>()),
-            1 => IO.pure(second),
-            _ => union,
-        }).Bind(pieces => PerFirst(first, operand => Products.Each(pieces.Map(piece => binary(operand, piece))).Map(static rows => rows.Flatten())));
+        => (second.Count > 1 ? Products.Acquired(union) : IO.pure(second))
+            .Bind(pieces => PerFirst(first, operand => Products.Each(pieces.Map(piece => binary(operand, piece))).Map(static rows => rows.Flatten()))).Bracket();
 }

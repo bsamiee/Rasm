@@ -118,7 +118,8 @@ auto stage_of(const Gesture& gesture) noexcept -> Stage {
 
 auto revert(const Overlay& overlay, Gesture gesture, scene::Clock::time_point now) -> void {
     const auto released = [&overlay, now](rasm_rhino_handle handle, input::Hold held) {
-        overlay.with_list(handle, [&](scene::List& shown) {
+        const auto found = overlay.list_of(handle);
+        const auto _ = present(found.get(), Refusal::missing).transform([&](scene::List& shown) {
             input::cancel(shown, std::move(held), now);
             scene::redraw(shown);
         });
@@ -229,9 +230,9 @@ auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_hand
 }
 
 auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::uint32_t edit, ON_wString text, scene::Clock::time_point now) -> void {
-    overlay.with_list(list, [&](const scene::List& source) {
-        std::ranges::for_each(source.pending ? std::nullopt : std::optional{Raised{.list = list, .defined = source.defined, .edit = edit, .text = std::move(text)}},
-            [&](const Raised& raised) { run(overlay, mouse, Raising{.edits = {raised}}, now); });
+    const auto source = overlay.list_of(list);
+    const auto _ = require(source && !source->pending, Refusal::declined).transform([&] {
+        run(overlay, mouse, Raising{.edits = {Raised{.defined = source->defined, .list = list, .edit = edit, .text = std::move(text)}}}, now);
     });
 }
 
@@ -319,7 +320,7 @@ auto handle_mouse_down(Overlay& overlay, Focusable& self, CRhinoDoc& document, c
                     });
             });
         };
-        const auto drag = [&] { run(overlay, mouse, Dragging{.list = target.list, .defined = list.defined, .part = target.part}, now); };
+        const auto drag = [&] { run(overlay, mouse, Dragging{.defined = list.defined, .list = target.list, .part = target.part}, now); };
         const auto begin = [&] {
             magic_enum::enum_switch(Overloaded{
                                         [](magic_enum::enum_constant<rasm_rhino_input_kind_passive>) {},
@@ -393,7 +394,7 @@ auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::s
                 const rasm_rhino_input input = released ? list->rows->parts[pressed.part.part].input : rasm_rhino_input{};
                 const bool committed = input.kind == rasm_rhino_input_kind_choose && commit(overlay, mouse, pressed.part.list, pressed.part.part, input.component, input.choice, now).has_value();
                 std::ranges::for_each(committed && stage_of(overlay.gesture) == Stage::commanded ? std::nullopt : std::optional{pressed}, [&](Pressing ended) { revert(overlay, ended, now); });
-                std::ranges::for_each(input.kind == rasm_rhino_input_kind_press ? std::optional{Raised{.list = pressed.part.list, .defined = pressed.defined, .edit = input.edit}} : std::nullopt,
+                std::ranges::for_each(input.kind == rasm_rhino_input_kind_press ? std::optional{Raised{.defined = pressed.defined, .list = pressed.part.list, .edit = input.edit}} : std::nullopt,
                     [&](const Raised& raised) { run(overlay, mouse, Raising{.edits = {raised}}, now); });
             },
             [&](One_of<std::monostate, Waiting, Running, Stepping> auto held) { overlay.gesture = std::move(held); },

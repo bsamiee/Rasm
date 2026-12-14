@@ -12,9 +12,9 @@ use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, HirId, LetStmt, Mutability, Node, Pat, PatKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::middle::region::{Scope, ScopeData};
-use rustc_middle::ty::{self, TyCtxt, UpvarCapture};
+use rustc_middle::ty::{self, UpvarCapture};
 
-use crate::{Access, Shared, access, emit, expanded_externally, impl_owner, item_path, paths};
+use crate::{Access, access, emit, expanded_externally, impl_owner, item_path, paths};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -53,7 +53,11 @@ lint!(|tcx, _| {
             "tokio_stream::StreamExt::filter_map",
         ],
     ),
-    wrappers: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["tokio_stream::wrappers::WatchStream::new", "tokio_stream::wrappers::WatchStream::from_changes", "tokio_stream::wrappers::BroadcastStream::new"]),
+    wrappers: FxHashSet<DefId> = paths(
+        tcx,
+        PathNS::Value,
+        &["tokio_stream::wrappers::WatchStream::new", "tokio_stream::wrappers::WatchStream::from_changes", "tokio_stream::wrappers::BroadcastStream::new"],
+    ),
     senders: FxHashSet<DefId> = subscriptions.iter().filter_map(|&method| impl_owner(tcx, method).opt_def_id()).collect(),
     subscriptions: FxHashSet<DefId> = subscriptions,
     channels: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["tokio::sync::watch::channel", "tokio::sync::broadcast::channel"]),

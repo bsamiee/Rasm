@@ -2,11 +2,10 @@ use clippy_utils::paths::PathNS;
 use clippy_utils::sym;
 use rustc_hir::FnRetTy;
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::TyCtxt;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
 use super::derives;
-use crate::{Gate, Shared, emit, is_error, path, result_parts, signature};
+use crate::{Gate, emit, is_error, path, result_parts, signature};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

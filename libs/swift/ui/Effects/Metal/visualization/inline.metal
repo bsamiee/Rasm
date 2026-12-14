@@ -7,6 +7,8 @@
 #include "visualization/comparison.h"
 #include "visualization/visualization.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 using namespace metal;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

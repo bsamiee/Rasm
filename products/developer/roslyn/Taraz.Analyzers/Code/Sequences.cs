@@ -1,9 +1,7 @@
 using System.Collections.Immutable;
-using System.Linq.Expressions;
-using System.Runtime.CompilerServices;
 using Analyzer.Utilities;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
@@ -13,8 +11,6 @@ namespace Taraz.Analyzers.Code;
 public sealed class WindowProjectionRule() : RuleSource(Descriptors.s_windowProjection) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
-        INamedTypeSymbol? expression = types.Resolved(typeof(Expression<>));
-        INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));
         INamedTypeSymbol? super = types.GetOrCreateTypeByMetadataName("SuperLinq.SuperEnumerable");
         ImmutableArray<IMethodSymbol> windows = Members(super, "Window");
         IMethodSymbol? unbuffered = windows.SingleOrDefault(static method => method is { Arity: 1, Parameters: [_, { Type.SpecialType: SpecialType.System_Int32 }] });
@@ -30,23 +26,18 @@ public sealed class WindowProjectionRule() : RuleSource(Descriptors.s_windowProj
         ImmutableArray<IMethodSymbol> toSeq = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.Prelude"), "toSeq");
         IMethodSymbol? strict = Members(seq, "Strict").SingleOrDefault(static method => method.Parameters.IsEmpty);
 
-        return !available || unbuffered is null || !string.Equals(unbuffered.ContainingAssembly.Identity.Name, "SuperLinq", StringComparison.Ordinal)
+        return !available || !Shipped(unbuffered, "SuperLinq")
             ? []
-            : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
-                call.Arguments.Length is 2
-                && Same(call.TargetMethod, unbuffered)
-                && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1)?.Value.ConstantValue is { HasValue: true, Value: int size }
-                && size > 0
-                && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0) is { Value: var source }
-                && Stable(source)
+            : [new Rule.Members<IInvocationOperation>([unbuffered!], (call, _) =>
+                Argument(call, 1) is { ConstantValue: { HasValue: true, Value: int size and > 0 } } width && Argument(call, 0) is { } source && Stable(source)
                 && Consumer(call) is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation projected }
                 && Among(projected.TargetMethod, select)
-                && projected.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1) is { Value: var selector }
+                && Argument(projected, 1) is { } selector
                 && Lambda(selector) is { Symbol.Parameters: [var window], Body.Operations: [IReturnOperation { ReturnedValue: { } value }] }
                 && value.DescendantsAndSelf().All(operation => Projected(operation, window, size))
                 && Consumed(projected)
-                && !CapturesText(call, caller) && Ancestor<IConversionOperation>(call, cast => Same(cast.Type, expression)) is null
-                    ? [Diagnostic.Create(Descriptors.s_windowProjection, Named(call))]
+                && !Quoted(call)
+                    ? [Edit.Report(Descriptors.s_windowProjection, Named(call), projected.Syntax.GetLocation(), Edit.Call(source, unbuffered!.Name, width, selector))]
                     : [])];
 
         bool Stable(IOperation value)

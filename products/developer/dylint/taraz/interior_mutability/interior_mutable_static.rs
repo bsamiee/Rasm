@@ -6,9 +6,9 @@ use rustc_hir::def_id::DefId;
 use rustc_hir::{Item, ItemKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
-use rustc_middle::ty::{self, GenericArg, TyCtxt};
+use rustc_middle::ty::{self, GenericArg};
 
-use crate::{Shared, emit, expanded_externally, generated, in_test, path};
+use crate::{emit, expanded_externally, generated, in_test, path};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 import { isIdentifierName, isKeyword, isStrictBindReservedWord } from '@babel/helper-validator-identifier';
-import type { ESTree, SourceCode, Variable } from '@oxlint/plugins';
-import { Edits } from '#/ast/edits';
+import type { ESTree, FixFn, Fixer, SourceCode, Variable } from '@oxlint/plugins';
+import { type Edit, Edits } from '#/ast/edits';
 import { Exports } from '#/ast/exports';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
@@ -23,7 +23,15 @@ const isShape = Nodes.is('TSTypeLiteral', 'TSFunctionType', 'TSConstructorType',
 
 const isBindable = (name: string): boolean => isIdentifierName(name) && !isKeyword(name) && !isStrictBindReservedWord(name, true);
 
-const aliased = (node: ESTree.Node, name: string, alias: string) => [{ node, messageId: 'aliased' as const, data: { name, alias } }];
+const aliased = (node: ESTree.Node, name: string, alias: string, to?: FixFn) => [{ node, messageId: 'aliased' as const, data: { name, alias }, to }];
+
+const replaced = (sourceCode: SourceCode, declaration: ESTree.Node, variable: Variable | undefined, declared: Edit, name: string): FixFn | undefined =>
+    variable === undefined || Scopes.reads(variable).some(({ parent }) => parent?.type === 'ExportSpecifier') || declaration.parent?.type === 'ExportNamedDeclaration' || sourceCode.getCommentsInside(declaration).length > 0 ? undefined : () => [declared, ...Edits.rename(variable, name)];
+
+const single = (sourceCode: SourceCode, node: ESTree.VariableDeclarator, name: string): FixFn | undefined => {
+    const { parent } = node;
+    return parent.type === 'VariableDeclaration' && parent.declarations.length === 1 ? replaced(sourceCode, parent, sourceCode.getDeclaredVariables(node)[0], Edits.remove(sourceCode, parent), name) : undefined;
+};
 
 const canRename = (variable: Variable | undefined, name: string): boolean => variable !== undefined && !Scopes.binds(variable.scope, name) && !variable.scope.through.some(({ identifier }) => identifier.name === name) && variable.references.every(({ from }) => !Scopes.binds(from, name));
 
@@ -38,7 +46,7 @@ const canRead = (sourceCode: SourceCode, root: ESTree.IdentifierReference, varia
 };
 
 const unparenthesized = (type: ESTree.TSType): ESTree.TSType => (type.type === 'TSParenthesizedType' ? unparenthesized(type.typeAnnotation) : type);
-const single = (sourceCode: SourceCode, node: ESTree.Node, kind: 'expression' | 'steps' | 'type' | 'value', isHot = false) => {
+const unread = (sourceCode: SourceCode, node: ESTree.Node, kind: 'expression' | 'steps' | 'type' | 'value', isHot = false) => {
     const [variable] = sourceCode.getDeclaredVariables(node);
     const [read, ...rest] = Scopes.reads(variable);
     const isEligible = variable?.defs.length === 1 && read !== undefined && rest.length === 0 && !Nodes.contains(node, read) && !Exports.has(sourceCode, node) && !Exports.memberValues(sourceCode).has(read);
@@ -64,7 +72,7 @@ const single = (sourceCode: SourceCode, node: ESTree.Node, kind: 'expression' | 
         : [];
 };
 
-const callable = (sourceCode: SourceCode, node: ESTree.Node, held: ESTree.Node | null) => (Nodes.isCallable(held) ? single(sourceCode, node, Nodes.returned(held) === undefined || held.generator ? 'steps' : 'expression') : []);
+const callable = (sourceCode: SourceCode, node: ESTree.Node, held: ESTree.Node | null) => (Nodes.isCallable(held) ? unread(sourceCode, node, Nodes.returned(held) === undefined || held.generator ? 'steps' : 'expression') : []);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -73,7 +81,7 @@ const declarations = Rule.family(import.meta.url, {
         type: 'suggestion',
         description: 'Report a second name bound to an import, export, destructured key, type, or constant',
         messages: {
-            aliased: '`{{alias}}` is a second name for `{{name}}`, use `{{name}}` itself',
+            aliased: { fix: '`{{alias}}` is a second name for `{{name}}`, use `{{name}}` itself' },
             collision: 'Rename the local declaration of `{{name}}` and import `{{name}}` without `{{alias}}`',
         },
         check: {
@@ -84,12 +92,12 @@ const declarations = Rule.family(import.meta.url, {
                 const declared = colliding?.parent?.type === 'VariableDeclaration' ? colliding.parent : colliding?.node;
                 const local = colliding !== undefined && colliding.type !== 'ImportBinding' && declared !== undefined && (!('declare' in declared) || !declared.declare) && declared.parent?.type !== 'ExportNamedDeclaration' && !Exports.has(sourceCode, colliding.node);
                 const messageId = local ? 'collision' : 'aliased';
-                return local || canRename(variable, name) ? [{ node, messageId, data: { name, alias: node.local.name } }] : [];
+                return local || canRename(variable, name) ? [{ node, messageId, data: { name, alias: node.local.name }, to: local ? undefined : replaced(sourceCode, node, variable, { range: [node.imported.range[0], node.range[1]], text: name }, name) }] : [];
             },
             TSImportEqualsDeclaration: (node, { sourceCode }) => {
                 const { id, moduleReference } = node;
                 const target = moduleReference.type === 'TSExternalModuleReference' ? undefined : rootName(moduleReference);
-                return target !== undefined && canRead(sourceCode, target, Scopes.declared(sourceCode, id)) ? aliased(node, sourceCode.getText(moduleReference), id.name) : [];
+                return target !== undefined && canRead(sourceCode, target, Scopes.declared(sourceCode, id)) ? aliased(node, sourceCode.getText(moduleReference), id.name, replaced(sourceCode, node, Scopes.declared(sourceCode, id), Edits.remove(sourceCode, node), sourceCode.getText(moduleReference))) : [];
             },
             TSTypeAliasDeclaration: (node, { sourceCode }) => {
                 const { id, typeAnnotation, typeParameters } = node;
@@ -120,7 +128,7 @@ const declarations = Rule.family(import.meta.url, {
                         true);
                 const variable = transparent ? Scopes.lookup(sourceCode.getScope(node), id.name) : undefined;
                 const secondName = variable !== undefined && (target === undefined ? variable.defs.length === 1 : canRead(sourceCode, target, variable));
-                return secondName ? aliased(node, sourceCode.getText(type), id.name) : [];
+                return secondName ? aliased(node, sourceCode.getText(type), id.name, typeParameters === null ? replaced(sourceCode, node, variable, Edits.remove(sourceCode, node), sourceCode.getText(type)) : undefined) : [];
             },
             ExportSpecifier: (node, { sourceCode }) => {
                 const name = Exports.name(node.local);
@@ -134,18 +142,19 @@ const declarations = Rule.family(import.meta.url, {
                 const isRenamed = local.type === 'Identifier' && local.name !== name && isBindable(name) && (!VALUE.test(local.name) || VALUE.test(name));
                 const variable = isRenamed ? Scopes.declared(sourceCode, local) : undefined;
                 const isOmitted = variable?.references.every((reference) => !reference.isRead()) === true && node.parent.properties.at(-1)?.type === 'RestElement';
-                return isRenamed && !isOmitted && canRename(variable, name) ? aliased(node, name, local.name) : [];
+                const text = node.value.type === 'AssignmentPattern' ? `${name} = ${sourceCode.getText(node.value.right)}` : name;
+                return isRenamed && !isOmitted && canRename(variable, name) ? aliased(node, name, local.name, replaced(sourceCode, node, variable, { range: node.range, text }, name)) : [];
             },
             'VariableDeclaration[kind="const"] > VariableDeclarator[init.type="Identifier"]': (node: ESTree.VariableDeclarator & { readonly init: ESTree.IdentifierReference }, { sourceCode }) => {
                 const { id, init } = node;
                 const variable = Scopes.resolve(sourceCode, init);
                 const definition = Scopes.definition(variable);
-                const isStable = definition !== undefined && (definition.type !== 'ImportBinding' || definition.node.type === 'ImportNamespaceSpecifier') && variable?.references.every((reference) => reference.init || !reference.isWrite()) === true;
+                const isStable = definition !== undefined && (definition.type !== 'ImportBinding' || definition.node.type === 'ImportNamespaceSpecifier') && Scopes.isFixed(variable);
                 const isVisible = sourceCode
                     .getDeclaredVariables(node)
                     .flatMap(Scopes.reads)
                     .every((reader) => Scopes.lookup(sourceCode.getScope(reader), init.name) === variable);
-                return id.type === 'Identifier' && (id.typeAnnotation ?? null) === null && isStable && isVisible ? aliased(node, init.name, id.name) : [];
+                return id.type === 'Identifier' && (id.typeAnnotation ?? null) === null && isStable && isVisible ? aliased(node, init.name, id.name, single(sourceCode, node, init.name)) : [];
             },
             'VariableDeclaration[kind="const"] > VariableDeclarator[init.type="MemberExpression"]': (node: ESTree.VariableDeclarator & { readonly init: ESTree.MemberExpression }, { sourceCode }) => {
                 const { id, init } = node;
@@ -161,7 +170,7 @@ const declarations = Rule.family(import.meta.url, {
                     binding !== undefined &&
                     reads.length > 0 &&
                     reads.every(({ identifier }) => Scopes.lookup(sourceCode.getScope(identifier), binding.name) === binding && identifier.parent.type !== 'ExportSpecifier' && (identifier.parent.type !== 'Property' || !identifier.parent.shorthand))
-                    ? aliased(node, sourceCode.getText(init), id.name)
+                    ? aliased(node, sourceCode.getText(init), id.name, single(sourceCode, node, sourceCode.getText(init)))
                     : [];
             },
         },
@@ -170,13 +179,13 @@ const declarations = Rule.family(import.meta.url, {
         type: 'suggestion',
         description: 'Report a literal built only to unpack its fields at once',
         messages: {
-            packed: 'The literal only groups {{count}} separate values. Bind them directly while preserving when each expression runs',
+            packed: { suggest: 'The literal only groups {{count}} separate values. Bind them directly while preserving when each expression runs' },
             dropped: 'The literal evaluates {{count}} values and binds {{bound}}. Make the discarded evaluations explicit',
         },
         check: {
-            'VariableDeclarator[id.type=/^(Array|Object)Pattern$/u]': (node: ESTree.VariableDeclarator) => {
+            'VariableDeclarator[id.type=/^(Array|Object)Pattern$/u]': (node: ESTree.VariableDeclarator, { sourceCode }) => {
                 const { id, init } = node;
-                const literal = init?.type === 'TSAsExpression' && init.typeAnnotation.type === 'TSTypeReference' && init.typeAnnotation.typeName.type === 'Identifier' && init.typeAnnotation.typeName.name === 'const' ? init.expression : init;
+                const literal = init?.type === 'TSAsExpression' && Nodes.isConst(init.typeAnnotation) ? init.expression : init;
                 const tuple =
                     id.type === 'ArrayPattern' && literal?.type === 'ArrayExpression' && id.elements.length <= literal.elements.length && id.elements.every((element) => element === null || element.type === 'Identifier') && literal.elements.every((element) => element !== null && element.type !== 'SpreadElement')
                         ? { count: literal.elements.length, bound: id.elements.filter((element) => element !== null).length }
@@ -192,7 +201,17 @@ const declarations = Rule.family(import.meta.url, {
                         ? { count: keys.size, bound: new Set(id.properties.map(Nodes.key)).size }
                         : undefined;
                 const data = tuple ?? record;
-                return data !== undefined && data.bound > 0 && (id.typeAnnotation ?? null) === null ? [{ node, messageId: data.bound < data.count ? 'dropped' : 'packed', data }] : [];
+                const { parent } = node;
+                const values =
+                    literal?.type === 'ArrayExpression' && id.type === 'ArrayPattern'
+                        ? id.elements.map((element, position) => [element, literal.elements[position]] as const)
+                        : literal?.type === 'ObjectExpression' && id.type === 'ObjectPattern'
+                          ? literal.properties.map((property) => [id.properties.find((held) => Nodes.key(held) === Nodes.key(property)), property] as const)
+                          : [];
+                const steps = values.map(([target, value]) => `const ${target === null || target === undefined ? '' : sourceCode.getText(target.type === 'Property' ? target.value : target)} = ${value === null || value === undefined ? '' : sourceCode.getText(value.type === 'Property' ? value.value : value)};`);
+                const isStatement = parent.type === 'VariableDeclaration' && parent.kind === 'const' && parent.declarations.length === 1 && (parent.parent.type === 'BlockStatement' || parent.parent.type === 'Program');
+                const unpacked = isStatement && sourceCode.getCommentsInside(parent).length === 0 ? (fixer: Fixer) => fixer.replaceText(parent, steps.join('\n')) : undefined;
+                return data !== undefined && data.bound > 0 && (id.typeAnnotation ?? null) === null ? [{ node, messageId: data.bound < data.count ? 'dropped' : 'packed', data, to: unpacked }] : [];
             },
         },
     },
@@ -211,16 +230,16 @@ const declarations = Rule.family(import.meta.url, {
                     (node.id.typeAnnotation ?? null) === null &&
                     node.init?.type !== 'TSSatisfiesExpression' &&
                     (value?.type === 'ArrayExpression' || value?.type === 'ObjectExpression' || (value?.type === 'NewExpression' && Scopes.isGlobal(sourceCode, value.callee, 'Set')) || (value?.type === 'CallExpression' && Members.is(sourceCode, value.callee, SIMPLE_SCHEMAS)));
-                return [...callable(sourceCode, node, node.init), ...(node.parent.parent?.type === 'Program' && (isPlain || isConfig) ? single(sourceCode, node, 'value', !isPlain) : [])];
+                return [...callable(sourceCode, node, node.init), ...(node.parent.parent?.type === 'Program' && (isPlain || isConfig) ? unread(sourceCode, node, 'value', !isPlain) : [])];
             },
             TSTypeAliasDeclaration: (node, { sourceCode }) => {
                 const type = node.typeAnnotation;
                 const argumentsUsed = type.type === 'TSTypeReference' && type.typeArguments !== null && node.typeParameters === null;
                 const projected = type.type === 'TSIndexedAccessType' && (type.indexType.type !== 'TSLiteralType' || !Nodes.isLiteral(type.indexType.literal, 'Type'));
                 const keys = type.type === 'TSTypeOperator' && type.operator === 'keyof';
-                return !node.declare && (node.parent.type === 'Program' || node.parent.type === 'BlockStatement') && (isShape(type) || argumentsUsed || projected || keys) && (node.typeParameters === null || !Nodes.has(sourceCode, type, { matches: isConditionalType })) ? single(sourceCode, node, 'type') : [];
+                return !node.declare && (node.parent.type === 'Program' || node.parent.type === 'BlockStatement') && (isShape(type) || argumentsUsed || projected || keys) && (node.typeParameters === null || !Nodes.has(sourceCode, type, { matches: isConditionalType })) ? unread(sourceCode, node, 'type') : [];
             },
-            TSInterfaceDeclaration: (node, { sourceCode }) => (!node.declare && (node.parent.type === 'Program' || node.parent.type === 'BlockStatement') && node.extends.length === 0 && !Nodes.has(sourceCode, node.body, { matches: isThis }) ? single(sourceCode, node, 'type') : []),
+            TSInterfaceDeclaration: (node, { sourceCode }) => (!node.declare && (node.parent.type === 'Program' || node.parent.type === 'BlockStatement') && node.extends.length === 0 && !Nodes.has(sourceCode, node.body, { matches: isThis }) ? unread(sourceCode, node, 'type') : []),
         },
     },
 });

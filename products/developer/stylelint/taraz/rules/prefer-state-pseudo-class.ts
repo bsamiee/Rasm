@@ -1,6 +1,6 @@
 import { isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenComment, isTokenIdent, isTokenString, isTokenURL, tokenize } from '@csstools/css-tokenizer';
-import { Array, Option } from 'effect';
+import { Array } from 'effect';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
@@ -19,35 +19,21 @@ const HTML = 'http://www.w3.org/1999/xhtml';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const namespaces = (sheet: Sheet): ReadonlyMap<string, string> =>
-    new Map(
-        sheet
-            .at('namespace')
-            .filter(({ parent }) => parent?.type === 'root')
-            .flatMap((atRule) => {
-                const nodes = Value.significant(Value.of(atRule).nodes);
-                const [first] = nodes;
-                const prefix = isTokenNode(first) && isTokenIdent(first.value) ? first.value[4].value : undefined;
-                const [address, ...rest] = prefix === undefined ? nodes : nodes.slice(1);
-                const [literal, ...others] = isFunctionNode(address) && Value.isCall('url')(address) ? Value.significant(address.value) : [address];
-                return rest.length === 0 && others.length === 0 && isTokenNode(literal) && (isTokenString(literal.value) || isTokenURL(literal.value)) ? [[prefix ?? '', literal.value[4].value] as const] : [];
-            }),
-    );
-
 const elements = (spaces: ReadonlyMap<string, string>, scope: ReadonlySet<string> | undefined) => {
     const meet = (sets: readonly (ReadonlySet<string> | undefined)[]): ReadonlySet<string> | undefined => sets.filter((set) => set !== undefined).reduce<ReadonlySet<string> | undefined>((held, set) => held?.intersection(set) ?? set, undefined);
     const union = (items: readonly selectorParser.Selector[]): ReadonlySet<string> | undefined => {
-        const sets = items.map(({ last }) => last && meet(Selector.compound(last).map(simple)));
+        const sets = items.map(({ nodes }) => meet(nodes.slice(-1).flatMap(Selector.compound).map(simple)));
         return sets.length > 0 && sets.every((set) => set !== undefined) ? new Set(sets.flatMap((set) => [...set])) : undefined;
     };
     const simple = (node: selectorParser.Node): ReadonlySet<string> | undefined => {
-        const isHtml = selectorParser.isTag(node) && node.namespace !== true && spaces.get(node.namespace ?? '') === HTML;
-        return (isHtml && new Set([node.value])) || (selectorParser.isNesting(node) && scope) || (Selector.isPseudo(node, MATCHES) && union(node.nodes)) || undefined;
+        const tag = selectorParser.isTag(node) && node.namespace !== true && spaces.get(typeof node.namespace === 'string' ? node.namespace : '') === HTML ? new Set([node.value]) : undefined;
+        const outer = selectorParser.isNesting(node) ? scope : undefined;
+        return tag ?? outer ?? (Selector.isPseudo(node, MATCHES) ? union(node.nodes) : undefined);
     };
     const around = (node: selectorParser.Node): ReadonlySet<string> | undefined => {
         const compound = Selector.compound(node);
         const outer = node.parent?.parent;
-        const enclosing = node.parent?.last !== undefined && compound.includes(node.parent.last) && Selector.isPseudo(outer, SAME_ELEMENT) ? around(outer) : undefined;
+        const enclosing = node.parent?.nodes.slice(-1).some((last) => compound.includes(last)) === true && Selector.isPseudo(outer, SAME_ELEMENT) ? around(outer) : undefined;
         return meet([...compound.map(simple), enclosing]);
     };
     return { union, around };
@@ -62,7 +48,19 @@ const preferStatePseudoClass = LintRule.make(import.meta.url, {
     },
     options: {},
     check: ({ sheet, found }) => {
-        const spaces = namespaces(sheet);
+        const spaces = new Map(
+            sheet
+                .at('namespace')
+                .filter(({ parent }) => parent?.type === 'root')
+                .flatMap((atRule) => {
+                    const nodes = Value.significant(Value.of(atRule).nodes);
+                    const [first] = nodes;
+                    const prefix = isTokenNode(first) && isTokenIdent(first.value) ? first.value[4].value : undefined;
+                    const [address, ...rest] = prefix === undefined ? nodes : nodes.slice(1);
+                    const [literal, ...others] = isFunctionNode(address) && Value.isCall('url')(address) ? Value.significant(address.value) : [address];
+                    return rest.length === 0 && others.length === 0 && isTokenNode(literal) && (isTokenString(literal.value) || isTokenURL(literal.value)) ? [[prefix ?? '', literal.value[4].value] as const] : [];
+                }),
+        );
         return (spaces.values().some((uri) => uri === HTML) ? sheet.rules : [])
             .filter(({ selector }) => selector.includes('['))
             .flatMap((rule) => {

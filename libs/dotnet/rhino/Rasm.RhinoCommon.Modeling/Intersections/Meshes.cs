@@ -37,15 +37,17 @@ public static class MeshIntersections {
                 polylines, overlapped, merged)));
 
     public static IO<Seq<IntersectingMeshPair>> Pairs(Tolerances tolerances, Sets<Mesh> meshes, bool fast)
-        => IO.lift(env => meshes.Operands switch {
-            var (first, second) => Intersection.MeshMeshPredicate(first, second, tolerances.MeshIntersection, fast, out IntersectingMeshPair[] pairs, textLog: null, env.Token)
+        => IO.lift(env => {
+            (IEnumerable<Mesh> first, IEnumerable<Mesh>? second) = meshes.Operands;
+            return Intersection.MeshMeshPredicate(first, second, tolerances.MeshIntersection, fast, out IntersectingMeshPair[] pairs, textLog: null, env.Token)
                 ? Conversions.Rows(pairs)
-                : Seq<IntersectingMeshPair>(),
+                : Seq<IntersectingMeshPair>();
         });
 
     public static IO<bool> Intersects(Tolerances tolerances, Sets<Mesh> meshes, bool fast)
-        => IO.lift(env => meshes.Operands switch {
-            var (first, second) => Intersection.MeshMeshPredicate(first, second, tolerances.MeshIntersection, fast, textLog: null, env.Token),
+        => IO.lift(env => {
+            (IEnumerable<Mesh> first, IEnumerable<Mesh>? second) = meshes.Operands;
+            return Intersection.MeshMeshPredicate(first, second, tolerances.MeshIntersection, fast, textLog: null, env.Token);
         });
 
     public static IO<Seq<Option<MeshClash>>> Clashes(Seq<Mesh> setA, Seq<Mesh> setB, double distance, int maxEvents)

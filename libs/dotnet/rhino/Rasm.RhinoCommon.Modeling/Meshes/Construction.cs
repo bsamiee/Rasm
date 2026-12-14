@@ -103,7 +103,7 @@ public static class MeshConstruction {
 
     public static IO<Mesh> CreateFromFilteredFaceList(Mesh mesh, Seq<int> faces)
         => IO.lift(() => mesh.Within(ComponentIndexType.MeshFace, faces))
-            .Bind(held => Products.Of(() => Mesh.CreateFromFilteredFaceList(mesh, Enumerable.Range(0, mesh.Faces.Count).Select(toHashSet(held).Contains))));
+            .Bind(held => Products.Of(() => Mesh.CreateFromFilteredFaceList(mesh, MeshEdits.Mask(mesh.Faces.Count, held))));
 
     public static IO<Mesh> Refine(Mesh mesh, Refinement refinement, int level, CreaseEdges nakedEdgeMode)
         => IO.env.Bind(env => Products.Of(() => refinement.Switch(
@@ -121,10 +121,10 @@ public static class MeshConstruction {
             try {
                 bool[] naked = previous.GetNakedEdgePointStatus();
                 MeshTextureCoordinateList? textures = refined.TextureCoordinates.Count is 0 ? null : refined.TextureCoordinates;
-                Enumerable.Range(0, previous.Vertices.Count).DistinctBy(index => previous.Vertices[index]).Index()
-                    .Where(pair => naked[pair.Item]).ForEach(pair => {
-                        refined.Vertices[pair.Index] = previous.Vertices[pair.Item];
-                        textures?[pair.Index] = previous.TextureCoordinates[pair.Item];
+                previous.Vertices.ToPoint3fArray().Index().DistinctBy(static vertex => vertex.Item).Index()
+                    .Where(pair => naked[pair.Item.Index]).ForEach(pair => {
+                        refined.Vertices[pair.Index] = pair.Item.Item;
+                        textures?[pair.Index] = previous.TextureCoordinates[pair.Item.Index];
                     });
 
                 refined.RebuildNormals();
@@ -143,10 +143,11 @@ public static class MeshConstruction {
            select (Mesh: answered.Value, WallFaces: toSeq(answered.Out));
 
     public static IO<(Mesh Mesh, Seq<ComponentIndex> Components, Seq<int> WallFaces)> Extrude(Mesh source, Seq<ComponentIndex> components, Action<MeshExtruder> configure)
-        => from held in IO.lift(() => source.Within(components))
-           from extruder in use(() => new MeshExtruder(source, held))
-           from configured in IO.lift(() => configure(extruder))
-           from answered in Products.Accepted(() => (extruder.ExtrudedMesh(out Mesh mesh, out List<ComponentIndex> map), (Mesh: mesh, Map: map)), nameof(MeshExtruder.ExtrudedMesh))
-           from extruded in Products.Of(() => answered.Mesh, nameof(MeshExtruder.ExtrudedMesh))
-           select (Mesh: extruded, Components: toSeq(answered.Map), WallFaces: toSeq(extruder.GetWallFaces()));
+        => (from held in IO.lift(() => source.Within(components))
+            from extruder in use(() => new MeshExtruder(source, held))
+            from configured in IO.lift(() => configure(extruder))
+            from answered in Products.Accepted(() => (extruder.ExtrudedMesh(out Mesh mesh, out List<ComponentIndex> map), (Mesh: mesh, Map: map)), nameof(MeshExtruder.ExtrudedMesh))
+            let walls = toSeq(extruder.GetWallFaces())
+            from extruded in Products.Of(() => answered.Mesh, nameof(MeshExtruder.ExtrudedMesh))
+            select (Mesh: extruded, Components: toSeq(answered.Map), WallFaces: walls)).Bracket();
 }

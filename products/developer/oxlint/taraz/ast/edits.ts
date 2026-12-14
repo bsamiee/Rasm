@@ -1,12 +1,14 @@
-import type { ESTree, FixFn, SourceCode, Variable } from '@oxlint/plugins';
+import type { ESTree, FixFn, Ranged, SourceCode, Variable } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
-import { type Captures, type Syntax, Templates } from '#/ast/templates';
+import { type Syntax, Templates } from '#/ast/templates';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Fragment = { readonly type: ESTree.Node['type']; readonly range: readonly [start: number, end: number]; readonly text: string };
+type Pieces = Readonly<Record<string, ESTree.Node | Fragment>>;
 type Edit = { readonly range: [number, number]; readonly text: string };
 type Span = readonly [start: number, end: number];
 
@@ -45,6 +47,7 @@ const SLOTS = new Map([
     ['TaggedTemplateExpression.tag', 8],
     ['UnaryExpression.argument', 6],
 ]);
+const isTyped = Nodes.is('TSTypeAnnotation', 'TSTypeParameterInstantiation');
 const CONTINUATIONS = /^[([+\-/`<]/u;
 const BLOCK_STARTS = /^(?:\{|(?:async )?function|class|let ?\[)/u;
 
@@ -64,6 +67,14 @@ const stages = (sourceCode: SourceCode, node: ESTree.Node) => {
     const position = steps.indexOf(node);
     return { first: position > 0 ? steps[0] : undefined, next: position > 0 ? steps[position + 1] : undefined, pipe: position > 0 ? node.parent : null };
 };
+
+const fragment = (sourceCode: SourceCode, held: ESTree.Node | Fragment): Fragment => {
+    const { pipe } = 'text' in held ? { pipe: null } : stages(sourceCode, held);
+    const whole = 'text' in held ? held : { type: held.type, range: held.range, text: sourceCode.getText(held) };
+    return pipe === null ? whole : { type: pipe.type, range: [pipe.range[0], held.range[1]], text: `${sourceCode.text.slice(pipe.range[0], held.range[1])})` };
+};
+
+const imported = (syntax: Syntax): readonly string[] => [...(Templates.member(syntax)?.slice(0, 1) ?? []), ...Templates.children(syntax).flatMap(([, child]) => imported(child))];
 
 const within = ([start, end]: Span, [from, to]: Span): boolean => from <= start && end <= to;
 
@@ -93,7 +104,7 @@ const imports = (sourceCode: SourceCode, site: ESTree.Node, replaced: Span, kept
     const target = missing.length === 0 ? undefined : (declarations.find((declaration) => declaration.source.value === 'effect' && listed(declaration).length > 0) ?? declarations[0]);
     const edits = declarations.flatMap((declaration): readonly Edit[] => {
         const specifiers = listed(declaration);
-        const isList = target === declaration && specifiers.length > 0;
+        const isList = target === declaration && declaration.source.value === 'effect' && specifiers.length > 0;
         const remaining = specifiers.filter((specifier) => !unused.has(specifier));
         const added = isList ? missing : [];
         const [first] = specifiers;
@@ -110,35 +121,38 @@ const imports = (sourceCode: SourceCode, site: ESTree.Node, replaced: Span, kept
     return isFree && (missing.length === 0 || target !== undefined) ? { edits, names } : undefined;
 };
 
+const render = (sourceCode: SourceCode, site: ESTree.Node, template: string, captures: Pieces, names: ReadonlyMap<string, string>): string => {
+    const scope = sourceCode.getScope(site);
+    const pieces = (node: Syntax, parent: Syntax | null, slot?: string): readonly { readonly start: number; readonly end: number; readonly text: string }[] => {
+        const captured = captures[template.slice(node.start, node.end)];
+        const held = captured === undefined ? undefined : fragment(sourceCode, captured);
+        const global = Templates.global(node);
+        const [module] = node.type === 'MemberExpression' ? (Templates.member(node) ?? []) : [];
+        const own = held === undefined ? undefined : { start: node.start, end: node.end, text: enclose(held.text, { ...captured, type: held.type, start: 0, end: 0 }, parent, slot) };
+        const native = global === undefined || node.type !== 'MemberExpression' || Scopes.binds(scope, global) ? undefined : { start: node.start, end: node.end, text: global };
+        const named = module === undefined ? undefined : { start: node.start, end: node.start + module.length, text: names.get(module) ?? module };
+        const piece = own ?? native ?? named;
+        return piece === undefined ? Templates.children(node).flatMap(([key, child]) => pieces(child, node, key)) : [piece];
+    };
+    return pieces(Templates.parse(template), null).reduceRight((text, { start, end, text: piece }) => text.slice(0, start) + piece + text.slice(end), template);
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Edits = {
-    render: (sourceCode: SourceCode, template: string, captures: Captures, names: ReadonlyMap<string, string>): string => {
-        const pieces = (node: Syntax, parent: Syntax | null, slot?: string): readonly { readonly start: number; readonly end: number; readonly text: string }[] => {
-            const label = node.type === 'Identifier' && 'name' in node ? String(node.name) : undefined;
-            const captured = label === undefined ? undefined : captures[label];
-            const module = Templates.member(node) === undefined || node.type !== 'MemberExpression' ? undefined : Templates.member(node)?.[0];
-            const { pipe } = captured === undefined ? { pipe: null } : stages(sourceCode, captured);
-            const text = captured === undefined || pipe === null ? undefined : `${sourceCode.text.slice(pipe.range[0], captured.range[1])})`;
-            const own = captured === undefined ? [] : [{ start: node.start, end: node.end, text: enclose(text ?? sourceCode.getText(captured), pipe ?? captured, parent, slot) }];
-            return [...own, ...(module === undefined ? Templates.children(node).flatMap(([key, child]) => pieces(child, node, key)) : [{ start: node.start, end: node.start + module.length, text: names.get(module) ?? module }])];
-        };
-        return pieces(Templates.parse(template), null).reduceRight((text, piece) => text.slice(0, piece.start) + piece.text + text.slice(piece.end), template);
-    },
     to:
-        (sourceCode: SourceCode, node: ESTree.Node, template: string, captures: Captures): FixFn =>
+        (sourceCode: SourceCode, node: ESTree.Node, template: string, captures: Pieces, wrap = (text: string): string => text): FixFn =>
         () => {
             const syntax = Templates.parse(template);
             const { first, next, pipe } = stages(sourceCode, node);
             const isMethod = pipe?.type === 'CallExpression' && !pipe.arguments.some((argument) => argument === first);
             const site = pipe !== null && (next === undefined || isMethod) ? pipe : node;
             const range: [number, number] = next === undefined || first === undefined ? [...site.range] : [first.range[0], isMethod ? next.range[0] : node.range[1]];
-            const modules = (pattern: Syntax): readonly string[] => [...(Templates.member(pattern)?.slice(0, 1) ?? []), ...Templates.children(pattern).flatMap(([, child]) => modules(child))];
-            const kept = Object.entries(captures).flatMap(([label, held]): readonly Span[] => (template.includes(label) ? [[stages(sourceCode, held).pipe?.range[0] ?? held.range[0], held.range[1]]] : []));
-            const plan = imports(sourceCode, node, range, kept, new Set(modules(syntax)));
+            const kept = Object.entries(captures).flatMap(([label, held]): readonly Span[] => (template.includes(label) ? [fragment(sourceCode, held).range] : []));
+            const plan = imports(sourceCode, node, range, kept, new Set(imported(syntax)));
             const captured = captures[template];
-            const root = captured ?? syntax;
-            const text = plan === undefined ? '' : Edits.render(sourceCode, template, captures, plan.names);
+            const root = captured === undefined ? syntax : { ...captured, type: fragment(sourceCode, captured).type, start: 0, end: 0 };
+            const text = plan === undefined ? '' : render(sourceCode, node, template, captures, plan.names);
             const parent = next === undefined ? site.parent : null;
             const placed = next === undefined ? enclose(text, root, parent, slotOf(parent, site)) : text;
             const continued = next !== undefined && isMethod ? `${enclose(text, root, { type: 'MemberExpression', start: 0, end: 0 }, 'object')}.pipe(` : placed;
@@ -146,9 +160,27 @@ const Edits = {
             const starts = Nodes.closest(site, Nodes.is('ExpressionStatement'))?.range[0] === range[0];
             const isAmbiguous = starts && ((before !== null && ![';', '{', '}'].includes(before.value) && CONTINUATIONS.test(continued)) || BLOCK_STARTS.test(continued));
             const losesComment = sourceCode.getCommentsInside(site).some((comment) => within(comment.range, range) && !kept.some((span) => within(comment.range, span)));
-            return plan === undefined || isAmbiguous || losesComment ? null : [...plan.edits, { range, text: continued }];
+            const losesType = Nodes.all(sourceCode, site, { matches: isTyped, enters: (child) => !kept.some((span) => within(child.range, span)) }).some(({ range: held }) => within(held, range));
+            return plan === undefined || isAmbiguous || losesComment || losesType ? null : [...plan.edits, { range, text: wrap(continued) }];
         },
-    rename: (sourceCode: SourceCode, variable: Variable, text: string): readonly Edit[] =>
+    rewrite: (sourceCode: SourceCode, node: ESTree.Node | undefined, rows: Readonly<Record<string, string>>): FixFn | undefined =>
+        node === undefined
+            ? undefined
+            : Object.entries(rows)
+                  .values()
+                  .flatMap(([from, to]) => {
+                      const captures = Templates.match(sourceCode, from, node);
+                      return captures === undefined ? [] : [Edits.to(sourceCode, node, to, captures)];
+                  })
+                  .take(1)
+                  .toArray()[0],
+    substitute: (sourceCode: SourceCode, node: ESTree.Node, replaced: readonly Ranged[], text: string): Fragment => ({
+        type: replaced.some((held) => held === node) ? 'Identifier' : node.type,
+        range: node.range,
+        text: replaced.toSorted((left, right) => right.range[0] - left.range[0]).reduce((held, { range: [start, end] }) => held.slice(0, start - node.range[0]) + text + held.slice(end - node.range[0]), sourceCode.getText(node)),
+    }),
+    remove: ({ text }: SourceCode, { range: [start, end] }: ESTree.Node): Edit => ({ range: [start, end + Number(text[end] === '\n')], text: '' }),
+    rename: (variable: Variable, text: string): readonly Edit[] =>
         [...new Set(Scopes.reads(variable))].map((read): Edit => {
             const property = read.parent?.type === 'Property' && read.parent.shorthand ? read.parent : undefined;
             const exported = read.parent?.type === 'ExportSpecifier' && read.parent.local.range[0] === read.parent.exported.range[0] ? `${text} as ${variable.name}` : text;
@@ -180,4 +212,4 @@ const Edits = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Edit, Edits };
+export { type Edit, Edits, type Fragment, type Pieces };

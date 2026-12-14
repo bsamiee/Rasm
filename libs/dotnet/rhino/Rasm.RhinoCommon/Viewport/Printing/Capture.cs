@@ -20,17 +20,15 @@ public static class ViewCaptures {
     // --- [SETTINGS]
 
     public static IO<ViewCaptureSettings> Settings(ViewportRef row, CaptureRequest request)
-        => from settings in Products.Of(() => row.View is RhinoPageView page && row.Viewport.ViewportType is ViewportType.PageViewMainViewport
-            ? new ViewCaptureSettings(page, request.Density)
-            : new ViewCaptureSettings(row.View, request.Media.IfNone(() => row.Viewport.Size), request.Density))
-           from bound in IO.lift(() => {
-               if (row.Viewport.ViewportType is ViewportType.DetailViewport || row.Viewport.ParentView is null)
-                   settings.SetViewport(row.Viewport);
-               if (row.Viewport.ParentView is null)
-                   settings.Document = row.View.Document;
-           })
-           from applied in Edits.Apply(Stage.InPlace<ViewCaptureSettings>(), settings, request.Steps)
-           select applied;
+        => Products.Transfer(() => row.View is RhinoPageView page && row.Viewport.ViewportType is ViewportType.PageViewMainViewport
+                ? new ViewCaptureSettings(page, request.Density)
+                : new ViewCaptureSettings(row.View, request.Media.IfNone(() => row.Viewport.Size), request.Density),
+            settings =>
+                from free in IO.lift(() => row.Viewport.ParentView is null)
+                from bound in when(free || row.Viewport.ViewportType is ViewportType.DetailViewport, IO.lift(() => settings.SetViewport(row.Viewport))).As()
+                from owned in when(free, IO.lift(() => { settings.Document = row.View.Document; })).As()
+                from applied in Edits.Apply(Stage.InPlace<ViewCaptureSettings>(), settings, request.Steps)
+                select applied);
 
     // --- [STEPS]
 

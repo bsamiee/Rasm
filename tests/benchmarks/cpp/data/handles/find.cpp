@@ -42,10 +42,8 @@ auto find_all(benchmark::State& state, const data::handles::Pool<std::uint64_t>&
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::aligned(128)]] auto find(benchmark::State& state, Order order_kind) -> void {
-    const auto count = static_cast<std::size_t>(state.range(0));
-    const auto [pool, issued] = pool_of(count);
-    const auto order = access_orders[std::to_underlying(order_kind)](count);
+[[gnu::aligned(128)]] auto find(benchmark::State& state, std::span<const std::size_t> order) -> void {
+    const auto [pool, issued] = pool_of(order.size());
     find_all(state, *pool, handles_at(issued, order), payload_sum(order), "pool find sum differs from the payloads its fixture issued");
 }
 

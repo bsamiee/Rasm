@@ -1,4 +1,5 @@
-import type { ESTree, SourceCode } from '@oxlint/plugins';
+import type { ESTree, FixFn, SourceCode } from '@oxlint/plugins';
+import { Edits } from '#/ast/edits';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
@@ -168,6 +169,31 @@ const writesIndex = (sourceCode: SourceCode, target: ESTree.Node | null): boolea
     );
 };
 
+const settled = (node: ESTree.Statement | undefined | null) => {
+    const only = node?.type === 'BlockStatement' && node.body.length === 1 ? node.body[0] : node;
+    const step = only?.type === 'ExpressionStatement' && only.expression.type === 'YieldExpression' && only.expression.delegate ? only.expression.argument : undefined;
+    const value = only?.type === 'ReturnStatement' ? only.argument : step;
+    return value === null || value === undefined || value.type === 'ConditionalExpression' ? undefined : { prefix: step === undefined ? 'return' : 'yield*', value };
+};
+
+const ternary = (sourceCode: SourceCode, node: ESTree.IfStatement): FixFn | undefined => {
+    const then = settled(node.consequent);
+    const { parent } = node;
+    const next = node.alternate === null && then?.prefix === 'return' && parent.type === 'BlockStatement' ? parent.body[parent.body.indexOf(node) + 1] : undefined;
+    const runner = Nodes.closest(node, Nodes.isCallable)?.parent;
+    const skips = node.alternate === null && then?.prefix === 'yield*' && Members.isCore(sourceCode, Nodes.head(runner), { Effect: ['fn', 'fnUntraced', 'gen'] });
+    const otherwise = settled(node.alternate ?? (next?.type === 'ReturnStatement' ? next : undefined));
+    const isWhole = next === undefined || (sourceCode.getCommentsBefore(next).length === 0 && sourceCode.getCommentsInside(next).length === 0);
+    const captures = { $test: node.test, ...(then !== undefined && { $then: then.value }), ...(otherwise !== undefined && { $else: otherwise.value }) };
+    const chosen = then === undefined || !isWhole || (!skips && otherwise?.prefix !== then.prefix) ? undefined : Edits.to(sourceCode, node, skips ? '$test ? $then : Effect.void' : '$test ? $then : $else', captures, (text) => `${then.prefix} ${text};`);
+    return chosen === undefined
+        ? undefined
+        : (fixer) => {
+              const edits = chosen(fixer);
+              return Array.isArray(edits) && next !== undefined ? [...edits, fixer.removeRange([node.range[1], next.range[1]])] : edits;
+          };
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const statements = Rule.family(import.meta.url, {
@@ -178,22 +204,18 @@ const statements = Rule.family(import.meta.url, {
             effect: 'This callback discards an unevaluated Effect. Compose the returned effects or sequence the work with `Effect.forEach`',
             value: 'This computation discards every branch value. Remove the unused projection and preserve any eager input evaluation',
         },
-        members: [
-            [
-                CALLBACKS,
-                (member, { sourceCode }) => {
-                    const step = Pipes.applied(sourceCode, member);
-                    const declared = Members.of(sourceCode, member);
-                    const dropped = step !== undefined && discarded(sourceCode, step.node);
-                    const tap = declared?.name === 'tap' || declared?.name === 'forEach';
-                    const handlers = declared?.name === 'match' ? BRANCHES.get(declared.module)?.map((name) => Scopes.property(sourceCode, step?.rest[0], name)) : [step?.rest[0]];
-                    const outputs = step?.rest.length === 1 && (dropped || tap) && Members.isCore(sourceCode, member, CALLBACKS) ? handlers?.map((arm) => outcome(sourceCode, arm)) : undefined;
-                    const effect = outputs?.includes('effect') === true ? 'effect' : undefined;
-                    const messageId = effect ?? (dropped && outputs?.every((each) => each === 'value') === true ? 'value' : undefined);
-                    return step !== undefined && messageId !== undefined ? [{ node: step.node, messageId }] : [];
-                },
-            ],
-        ],
+        uses: CALLBACKS,
+        member: (member, { sourceCode }) => {
+            const step = Pipes.applied(sourceCode, member);
+            const declared = Members.of(sourceCode, member);
+            const dropped = step !== undefined && discarded(sourceCode, step.node);
+            const tap = declared?.name === 'tap' || declared?.name === 'forEach';
+            const handlers = declared?.name === 'match' ? BRANCHES.get(declared.module)?.map((name) => Scopes.property(sourceCode, step?.rest[0], name)) : [step?.rest[0]];
+            const outputs = step?.rest.length === 1 && (dropped || tap) && Members.isCore(sourceCode, member, CALLBACKS) ? handlers?.map((arm) => outcome(sourceCode, arm)) : undefined;
+            const effect = outputs?.includes('effect') === true ? 'effect' : undefined;
+            const messageId = effect ?? (dropped && outputs?.every((each) => each === 'value') === true ? 'value' : undefined);
+            return step !== undefined && messageId !== undefined ? [{ node: step.node, messageId }] : [];
+        },
         check: {
             CallExpression: (node, { sourceCode }) => {
                 const {
@@ -207,7 +229,7 @@ const statements = Rule.family(import.meta.url, {
     'no-immediately-invoked-function': {
         type: 'suggestion',
         description: 'Report a function called where it is written',
-        messages: { invoked: 'The function runs where it is written, bind its steps in the enclosing body' },
+        messages: { invoked: { fix: 'The function runs where it is written, bind its steps in the enclosing body' } },
         check: {
             CallExpression: (node, { sourceCode }) => {
                 const called = Nodes.unwrap(node.callee);
@@ -240,7 +262,7 @@ const statements = Rule.family(import.meta.url, {
                         matches: (local) => local.type === 'CallExpression' && Scopes.isGlobal(sourceCode, local.callee, 'eval'),
                         enters: (child) => !Nodes.isCallable(child) && !Nodes.isClass(child),
                     });
-                return body !== undefined && !hasOwnScope && !ownsInvocation && !directEval && (substitute || canBind) ? [{ node, messageId: 'invoked' }] : [];
+                return body !== undefined && !hasOwnScope && !ownsInvocation && !directEval && (substitute || canBind) ? [{ node, messageId: 'invoked', to: substitute ? Edits.to(sourceCode, node, '$value', { $value: expression }) : undefined }] : [];
             },
         },
     },
@@ -250,10 +272,10 @@ const statements = Rule.family(import.meta.url, {
         messages: {
             binding: 'Bind with `const` from one expression, state carried across steps is a fold, `Array.mapAccum`, or a `Ref`',
             loop: 'Name the loop by the member doing it: an `Array` or `Iterator` traversal, `Array.mapAccum`, `Effect.forEach`, or a `Stream`',
-            value: 'Choose the value with a ternary, `Match`, or a table read by key, and continue a present or failed value with `Option` or `Result` combinators',
-            effect: 'Choose the effect with a ternary between two effects (`test ? run : Effect.void`), `Effect.when` for a condition that is itself an effect, or `Effect.filterOrFail`, and continue a present or failed value with `Option` or `Result` combinators',
+            value: { fix: 'Choose the value with a ternary, `Match`, or a table read by key, and continue a present or failed value with `Option` or `Result` combinators' },
+            effect: { fix: 'Choose the effect with a ternary between two effects (`test ? run : Effect.void`), `Effect.when` for a condition that is itself an effect, or `Effect.filterOrFail`, and continue a present or failed value with `Option` or `Result` combinators' },
             traversal: 'Select independent items with `filter` or `Array.filterMap`. When decisions depend on earlier writes, sequence them in an `Effect.forEach`',
-            host: 'A host procedure keeps one `if` with no `else` and no `return`, `throw`, `break`, `continue`, `await`, or `yield` in its body',
+            host: { fix: 'A host procedure keeps one `if` with no `else` and no `return`, `throw`, `break`, `continue`, `await`, or `yield` in its body' },
         },
         check: {
             VariableDeclaration: (node) => ((node.kind === 'let' || node.kind === 'var') && !isHeader(node.parent) && node.declare !== true && Nodes.closest(node, isNamespace)?.declare !== true ? [{ node, messageId: 'binding' }] : []),
@@ -288,7 +310,7 @@ const statements = Rule.family(import.meta.url, {
                     ).find(([held]) => held)?.[1] ?? 'value';
                 const isChained = node.parent.type === 'IfStatement' && node.parent.alternate === node;
                 const isExempt = isGuard || ((kind === 'host' || Nodes.isMainGuard(node)) && node.alternate === null && !Nodes.has(sourceCode, node.consequent, { matches: isTransfer, enters: isBody }));
-                return isChained || isExempt ? [] : [{ node, messageId: kind }];
+                return isChained || isExempt ? [] : [{ node, messageId: kind, to: kind === 'traversal' ? undefined : ternary(sourceCode, node) }];
             },
             SwitchStatement: (node) =>
                 node.cases.length > 1 && node.cases.some(({ test }) => test === null) && node.cases.every(({ test, consequent }) => (test === null || test.type === 'Literal') && (consequent.length === 0 || (consequent.length === 1 && consequent[0]?.type === 'ReturnStatement' && consequent[0].argument !== null)))

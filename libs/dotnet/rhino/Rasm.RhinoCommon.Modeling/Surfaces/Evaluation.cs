@@ -22,7 +22,7 @@ public abstract partial record CurvatureSource {
         => Switch(
             tolerances,
             onSurface: static (at, of) =>
-                (of.Surface is BrepFace ? IO.pure(of.At) : IO.lift(() => of.At.Traverse(uv => SurfaceEvaluation.InDomain(of.Surface, uv)).As()))
+                (of.Surface is BrepFace ? IO.pure(of.At) : IO.lift(() => SurfaceEvaluation.InDomain(of.Surface, of.At)))
                     .Bind(points => Sampled(() => points.Map(uv => Regular(of.Surface, uv, at.Absolute)))),
             onSubD: static (_, of) => Sampled(() => of.At.Map(parameter => of.SubD.EvaluateCurvature(parameter, of.Extraordinary, out SurfaceCurvature curvature) ? curvature : null)),
             onMesh: static (_, of) => iff(
@@ -51,13 +51,14 @@ public static class SurfaceEvaluation {
     // --- [SAMPLING]
 
     public static IO<SurfaceJet> Jet(Surface surface, Point2d uv, int order)
-        => IO.lift(() => InDomain(surface, uv).Bind(at =>
-            (Fault.Unless(surface.Evaluate(at.X, at.Y, order, out Point3d point, out Vector3d[] derivatives), RhinoReason.Declined, at).Map(_ => (Point: point, Partials: derivatives)),
-             surface.NormalAt(at.X, at.Y) switch { var normal => Fault.Unless(normal != Vector3d.Zero, RhinoReason.Invalid, normal).Map(_ => normal) })
-                .Apply((sampled, unitNormal) => new SurfaceJet(
-                    sampled.Point,
-                    unitNormal,
-                    toSeq(Range(1, order)).Map(k => toSeq(sampled.Partials.Skip((int)((k * (k + 1L) / 2) - 1)).Take(k + 1))).Strict())).As()));
+        => IO.lift(() =>
+            from held in InDomain(surface, Seq(uv))
+            let normal = surface.NormalAt(uv.X, uv.Y)
+            from jet in (
+                Fault.Unless(surface.Evaluate(uv.X, uv.Y, order, out Point3d point, out Vector3d[] partials), RhinoReason.Declined, uv),
+                Fault.Unless(normal != Vector3d.Zero, RhinoReason.Invalid, normal))
+                .Apply((_, _) => new SurfaceJet(point, normal, toSeq(Enumerable.Range(1, order).Select(k => toSeq(partials.AsSpan((k * (k + 1) / 2) - 1, k + 1).ToArray()))).Strict())).As()
+            select jet);
 
     // --- [CURVES]
 
@@ -76,8 +77,8 @@ public static class SurfaceEvaluation {
 
     // --- [DOMAIN]
 
-    internal static Fin<Point2d> InDomain(Surface surface, Point2d uv)
-        => (Conversions.Within(SurfaceDirection.U.Domain(surface), uv.X), Conversions.Within(SurfaceDirection.V.Domain(surface), uv.Y))
-            .Apply(static (u, v) => new Point2d(u, v))
-            .As();
+    internal static Fin<Seq<Point2d>> InDomain(Surface surface, Seq<Point2d> at) {
+        (Interval u, Interval v) = (SurfaceDirection.U.Domain(surface), SurfaceDirection.V.Domain(surface));
+        return at.Traverse(uv => (Conversions.Within(u, uv.X), Conversions.Within(v, uv.Y)).Apply((_, _) => uv).As()).As();
+    }
 }

@@ -23,7 +23,7 @@ use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt}
 
 use super::{text_source, untyped_kind};
 use crate::macros::{assertions, cargo_test_target};
-use crate::{Renderings, Shared, associated_trait, constructed, emit, expanded_externally, fn_item_value, impl_owner, in_test, is_error, is_text, parameter, path, paths, pointee, result_parts, signature};
+use crate::{Renderings, associated_trait, constructed, emit, expanded_externally, fn_item_value, impl_owner, in_test, is_error, is_text, parameter, path, paths, pointee, result_parts, signature};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -92,7 +92,10 @@ lint!(|tcx, shared| {
     renderings: Renderings = shared.renderings.clone(),
     assertions: FxHashSet<DefId> = assertions(tcx),
     test_target: bool = cargo_test_target(tcx),
-    calls: FxHashMap<DefId, (&'static [usize], ControlFlow<Sink>)> = calls.into_iter().flat_map(|(listed, positions, flow)| paths(tcx, PathNS::Value, listed).into_iter().map(move |callee| (callee, (positions, flow)))).collect(),
+    calls: FxHashMap<DefId, (&'static [usize], ControlFlow<Sink>)> = calls
+        .into_iter()
+        .flat_map(|(listed, positions, flow)| paths(tcx, PathNS::Value, listed).into_iter().map(move |callee| (callee, (positions, flow))))
+        .collect(),
     applied: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["core::option::Option::map", "core::result::Result::map", "core::result::Result::map_err"]),
     io_error: Option<DefId> = path(tcx, PathNS::Type, "std::io::Error"),
     uses: FxHashMap<LocalDefId, Uses<'tcx>> = FxHashMap::default(),

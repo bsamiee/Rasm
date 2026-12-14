@@ -14,38 +14,38 @@ public static class Points {
 
     public static IO<(PointCloud Above, PointCloud Below)> Split(PointCloud cloud, Plane plane)
         => from split in Products.Accepted(() => (cloud.Split(plane, out PointCloud? above, out PointCloud? below), (Above: above, Below: below)))
-           from above in Products.Of(() => split.Above)
-           from below in Products.Of(() => split.Below)
-           select (above, below);
+           from sides in Products.Each(Seq(Products.Of(() => split.Above), Products.Of(() => split.Below)))
+           select (sides[0], sides[1]);
 
     // --- [NORMALS]
 
     public static IO<PointCloud> Normals(PointCloud cloud, int neighbours)
-        => from estimated in IO.lift(() => Estimated(cloud, neighbours))
+        => from estimated in IO.lift(env => Estimated(cloud, neighbours, env.Token))
            from copy in Products.Copied(cloud)
            from written in IO.lift(() => estimated.ForEach((normal, index) => copy[index].Normal = normal))
            select copy;
 
-    private static Fin<Seq<Vector3d>> Estimated(PointCloud cloud, int neighbours) {
+    private static Fin<Seq<Vector3d>> Estimated(PointCloud cloud, int neighbours, CancellationToken token) {
         Point3d[] locations = cloud.GetPoints();
         IEnumerable<int[]> found = RTree.PointCloudKNeighbors(cloud, locations, neighbours);
         using IDisposable? search = found as IDisposable;
-        Seq<int[]> near = toSeq(found).Strict();
-        return Products.Each(near, (indices, at) => Fault.Unless(Plane.FitPlaneToPoints(indices.Select(index => locations[index]), out Plane plane) is PlaneFitResult.Success, RhinoReason.Declined, indices.Length, at)
-                .Map(_ => plane.ZAxis))
-            .Map(fitted => Oriented(fitted, near));
+        int[][] near = [.. found];
+        (PlaneFitResult Result, Vector3d Normal)[] fitted = [.. near.AsParallel().AsOrdered().WithCancellation(token)
+            .Select(indices => (Result: Plane.FitPlaneToPoints(indices.Select(index => locations[index]), out Plane plane), Normal: plane.ZAxis))];
+        return Products.Each(toSeq(fitted), (fit, at) => Fault.Unless(fit.Result is PlaneFitResult.Success, RhinoReason.Declined, fit.Result, at).Map(_ => fit.Normal))
+            .Map(normals => Oriented([.. normals], near));
     }
 
-    private static Seq<Vector3d> Oriented(Seq<Vector3d> fitted, Seq<int[]> near) {
-        Vector3d[] oriented = [.. fitted];
-        UndirectedDepthFirstSearchAlgorithm<int, SEquatableEdge<int>> walk = new(
-            near.SelectMany(static (indices, at) => indices.Where(index => index != at).Select(index => new SEquatableEdge<int>(Math.Min(at, index), Math.Max(at, index))))
+    private static Seq<Vector3d> Oriented(Vector3d[] normals, int[][] near) {
+        UndirectedDepthFirstSearchAlgorithm<int, STaggedUndirectedEdge<int, double>> walk = new(
+            near.SelectMany(static (indices, at) => indices.Where(index => index != at).Select(index => (Low: int.Min(at, index), High: int.Max(at, index))))
                 .Distinct()
-                .ToUndirectedGraph()
-                .MinimumSpanningTreeKruskal(edge => 1d - Math.Abs(fitted[edge.Source] * fitted[edge.Target]))
-                .ToUndirectedGraph());
-        walk.TreeEdge += (_, step) => oriented[step.Target] = oriented[step.Source] * fitted[step.Target] < 0d ? -fitted[step.Target] : fitted[step.Target];
+                .Select(pair => new STaggedUndirectedEdge<int, double>(pair.Low, pair.High, 1d - Math.Abs(normals[pair.Low] * normals[pair.High])))
+                .ToUndirectedGraph<int, STaggedUndirectedEdge<int, double>>()
+                .MinimumSpanningTreeKruskal(static edge => edge.Tag)
+                .ToUndirectedGraph<int, STaggedUndirectedEdge<int, double>>());
+        walk.TreeEdge += (_, step) => normals[step.Target] = normals[step.Source] * normals[step.Target] < 0d ? -normals[step.Target] : normals[step.Target];
         walk.Compute();
-        return toSeq(oriented);
+        return toSeq(normals);
     }
 }

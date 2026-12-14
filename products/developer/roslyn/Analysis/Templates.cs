@@ -42,7 +42,7 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
         => (Expression ? Whole(subject) : Run(subject, token)) is { } found && !Quoted(subject) && Binds(found.Held, subject)
             ? Edit.Report(Rule, found.Span, found.Span, FormattableStringFactory.Create(
                 string.Concat(Enumerable.Range(0, found.Parts.Length).Select(static index => $"{{{index}}}")), [.. found.Parts]),
-                Shown([subject.Syntax]), Shown(Rendered(found.Held)))
+                Shown(subject.Syntax), Shown(Call.ExpressionBody!))
             : null;
 
     private (Bindings Held, Location Span, ImmutableArray<object> Parts)? Whole(IOperation subject)
@@ -114,7 +114,10 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
             (IMemberReferenceOperation left, IMemberReferenceOperation right) => left.Kind == right.Kind && (left.Instance is null) == (right.Instance is null) && Unified(left.Member, right.Member, held) is { } typed
                 ? Pairs([.. Optional(left.Instance), .. Ordered((left as IPropertyReferenceOperation)?.Arguments ?? [])], [.. Optional(right.Instance), .. Ordered((right as IPropertyReferenceOperation)?.Arguments ?? [])], typed) : [],
             (IAnonymousFunctionOperation left, IAnonymousFunctionOperation right) => left.Symbol.Parameters.Length == right.Symbol.Parameters.Length
-                ? Sequence(Body(left.Body), Body(right.Body), held with { Locals = held.Locals.SetItems(left.Symbol.Parameters.Zip(right.Symbol.Parameters, static (from, to) => new KeyValuePair<ISymbol, ISymbol>(from, to))) }) : [],
+                ? (Sole(left.Body), held with { Locals = held.Locals.SetItems(left.Symbol.Parameters.Zip(right.Symbol.Parameters, static (from, to) => new KeyValuePair<ISymbol, ISymbol>(from, to))) }) switch {
+                    (IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } whole, var scoped) when Sole(right.Body) is null => Matches(whole, right.Body, scoped),
+                    (_, var scoped) => Sequence(Body(left.Body), Body(right.Body), scoped),
+                } : [],
             (IVariableDeclaratorOperation left, IVariableDeclaratorOperation right) => Unified(left.Symbol.Type, right.Symbol.Type, held) is { } typed
                 ? Pairs([.. left.ChildOperations], [.. right.ChildOperations], typed with { Locals = typed.Locals.SetItem(left.Symbol, right.Symbol) }) : [],
             (IBlockOperation left, _) => Sequence(Body(left), Stripped(subject) is IBlockOperation right ? Body(right) : [subject], held),
@@ -144,7 +147,7 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
     private IEnumerable<Bindings> Bound(IParameterSymbol parameter, ITypeSymbol type, IOperation subject, ImmutableArray<ISymbol> over, Bindings held)
         => (from step in Chain(subject, static held => held is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion ? conversion.Operand : null)
             from candidate in step is IInstanceReferenceOperation ? Bases(step.Type) : Enumerable.Repeat(step.Type, 1)
-            let unified = Unified(type, candidate, held)
+            let unified = type.SpecialType is SpecialType.System_Void ? held : Unified(type, candidate, held)
             where unified is not null
             select (Value: step, Typed: unified)).FirstOrDefault() is { Typed: { } typed, Value: var value }
             && Detachable(value)
@@ -206,6 +209,7 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
             (null, _) => [piece.AsToken().Text + string.Concat(piece.GetTrailingTrivia().Where(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia)))],
             (IdentifierNameSyntax, IParameterSymbol parameter) when parameter.ContainingSymbol is IMethodSymbol owner && Same(owner, Model.GetSymbolInfo(Call).Symbol) && match.Operands.TryGetValue(parameter.Ordinal, out Operand? operand) =>
                 [
+                    operand.Over.Any(static variable => variable is IParameterSymbol { ContainingSymbol: { IsStatic: true } }) ? "static " : "",
                     operand.Over switch {
                         [] => "",
                         [var only] => $"{only.Name} => ",
@@ -220,12 +224,7 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
             (var node, _) => node.ChildNodesAndTokens().SelectMany(child => Parts(child, match)),
         };
 
-    private static string Shown(ImmutableArray<object> parts)
-        => string.Concat(parts.Select(static part => part switch {
-            SyntaxNode node => string.Join(" ", node.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)),
-            ITypeSymbol type => type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            _ => part,
-        }));
+    private static string Shown(SyntaxNode code) => string.Join(" ", code.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Binds the call in place, so a name, conversion, or constraint it misses at the site refuses the finding.</summary>
     private bool Binds(Bindings match, IOperation subject)
@@ -273,7 +272,7 @@ internal static class Templates {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 /// <summary>Reports every hand-written form a template states, members indexed by symbol and operators by kind, type, and operand count.</summary>
-public sealed class TemplateRule() : RuleSource([.. TemplateRows.s_rows.Select(static row => row.Rule)]) {
+public abstract class TemplateSource() : RuleSource([.. TemplateRows.s_rows.Select(static row => row.Rule)]) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         ILookup<bool, Template> templates = Templates.For(compilation).ToLookup(static template => Target(template.Root) is not null);
         ILookup<(OperationKind, BinaryOperatorKind, SpecialType, int), Template> operators = templates[false].ToLookup(static template => Key(template.Root, template.Root.Type?.SpecialType ?? SpecialType.None));

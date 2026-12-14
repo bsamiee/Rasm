@@ -165,7 +165,7 @@ public static class SubDs {
                 from found in Boundary(Boundaries(subd), boundaryEdge)
                 from closed in Fault.Unless(found.Closed, RhinoReason.Invalid, boundaryEdge)
                 select found)
-            from filled in NativeAvailable
+            from filled in Morphs.NativeAvailable
                 ? new SubDEdit.Patch(boundary.Edges.Map(static edge => edge.Id), SubDPatchStyle.SingleFace, SubDEdgeTag.Smooth).RunStaged(subd).Map(unit)
                 : Products.Accepted(() => subd.Faces.Add(boundary.Edges) is not null)
             select subd);
@@ -179,17 +179,14 @@ public static class SubDs {
                 from apart in Fault.Unless(!ends.First.Edges.Exists(link => link.Id == edgeB), RhinoReason.Repeated, (edgeA, edgeB))
                 from even in Fault.Unless(ends.First.Edges.Count == ends.Second.Edges.Count, RhinoReason.Mismatched, (ends.First.Edges.Count, ends.Second.Edges.Count))
                 select (First: Rotated(ends.First, edgeA), Opposite: Rotated(ends.Second with { Edges = ends.Second.Edges.Rev() }, edgeB)))
-            from bridged in NativeAvailable
+            from bridged in Morphs.NativeAvailable
                 ? new SubDEdit.Bridge(Shaped(rails.First), Shaped(rails.Opposite.Map(static edge => (SubDEdge)edge.ReverseComponentDirection())), SubDEdgeTag.Smooth).RunStaged(subd).Map(unit)
                 : IO.lift(() => Products.Each(rails.First.Zip(rails.Opposite), (rail, index) =>
                     Quad(subd, rail.First, rail.Second).ToFin(Fault.Of(RhinoReason.Declined, nameof(SubD.Faces), index)))).Map(unit)
             select subd);
 
-    [SupportedOSPlatformGuard("macos")]
-    private static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
-
     private static SubDChain Shaped(Seq<SubDEdge> rows)
-        => new(rows.Map(static edge => (edge.Id, edge.ComponentDirection)), Closed: true, None, None);
+        => new(rows.Map(static edge => (edge.Id, edge.ComponentDirection)).Strict(), Closed: true, None, None);
 
     private static Fin<Seq<int>> Held(SubD subd, Seq<uint> edges) => subd.Within(ComponentIndexType.SubdEdge, edges.Map(static edge => (int)edge));
 
@@ -229,7 +226,7 @@ public static class SubDs {
             int start = index * (regions.Length / surfaces.Length);
             int count = regions[start + 1];
             return new SubDLimitPatch(unchecked((uint)regions[start]),
-                toSeq(regions.AsSpan(start + 2, count).ToArray().Select(static corner => (ushort)corner)), (NurbsSurface)surface);
+                toSeq(regions.Skip(start + 2).Take(count).Select(static corner => (ushort)corner)).Strict(), (NurbsSurface)surface);
         })).Strict();
 
     [SupportedOSPlatform("macos")]
@@ -257,9 +254,8 @@ public static class SubDs {
                 .Map(static chain => Seq(chain)));
 
     private static IO<SubDChain> Read(SubD subd, SubDEdge start, Action<SubDEdgeChain> extend)
-        => (from chain in use(() => new SubDEdgeChain(subd, start))
+        => use(() => new SubDEdgeChain(subd, start)).Bind(chain =>
             from extended in IO.lift(() => extend(chain))
-            from curve in Products.Maybe(chain.ToNurbsCurve)
-            from loft in Products.Maybe(chain.ToLoftCurve)
-            select new SubDChain(toSeq(chain.Edges).Map(static edge => (Edge: edge.Id, Reversed: edge.ComponentDirection)).Strict(), chain.IsClosedLoop, curve, loft)).Bracket();
+            from curves in Products.Each(Seq(Products.Maybe(chain.ToNurbsCurve), Products.Maybe(chain.ToLoftCurve)))
+            select new SubDChain(toSeq(chain.Edges).Map(static edge => (Edge: edge.Id, Reversed: edge.ComponentDirection)).Strict(), chain.IsClosedLoop, curves[0], curves[1])).Bracket();
 }

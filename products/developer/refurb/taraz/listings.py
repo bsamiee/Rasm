@@ -7,29 +7,11 @@ import pathlib
 from pathlib import Path
 from typing import override, Self
 
-from mypy.nodes import (
-    AssignmentStmt,
-    BreakStmt,
-    BytesExpr,
-    CallExpr,
-    Context,
-    Expression,
-    ForStmt,
-    GeneratorExpr,
-    IndexExpr,
-    IntExpr,
-    ListComprehension,
-    ListExpr,
-    MemberExpr,
-    ReturnStmt,
-    StarExpr,
-    StrExpr,
-    TupleExpr,
-    UnaryExpr,
-)
+from mypy.nodes import AssignmentStmt, BreakStmt, BytesExpr, CallExpr, Context, Expression, ForStmt, GeneratorExpr, IntExpr, ListComprehension, ListExpr, ReturnStmt, StarExpr, StrExpr, TupleExpr
 from refurb.checks.common import is_true_literal
 
-from .consumption import copied, firsts
+from .consumption import COPIES, firsts
+from .patterns import captured
 from .rules import File, Rule
 from .symbols import fullname, resolved
 
@@ -93,8 +75,8 @@ class ErrorUnorderedEntry(Rule):
         """Reports each listing read at an index, through `next` or `pop`, as the last item of an unpacking, or by a loop leaving at its first entry."""
         taken: Iterable[tuple[Context, Expression]] = chain(
             firsts(file),
-            ((found, found.base) for found in file.nodes(IndexExpr) if isinstance(found.index.expr if isinstance(found.index, UnaryExpr) and found.index.op == "-" else found.index, IntExpr)),
-            ((call, call.callee.expr) for call in file.named("pop") if isinstance(call.callee, MemberExpr) and len(call.args) <= 1),
+            ((found, held["source"]) for found, held in file.matches("source.pop()", "source.pop(index)")),
+            ((found, held["source"]) for found, held in file.matches("source[index]", "source[-index]") if isinstance(held["index"], IntExpr)),
             (
                 (found, found.rvalue)
                 for found in file.nodes(AssignmentStmt)
@@ -103,14 +85,9 @@ class ErrorUnorderedEntry(Rule):
             ),
         )
         looped = ((found, found.expr) for found in file.nodes(ForStmt) if found.else_body is None and any(isinstance(step, ReturnStmt | BreakStmt) for step in found.body.body))
-        listings = chain(((found, _listing(copied(source) or source)) for found, source in taken), ((found, _listing(source)) for found, source in looped))
+        listings = chain(((found, _listing(captured(source, *COPIES) or source)) for found, source in taken), ((found, _listing(source)) for found, source in looped))
         return (
             cls.at(found, f"Path taken from `{file.line(listing)}` depends on filesystem order, build the known path directly or `match` listed results against `case [<path>]`")
             for found, listing in dict.fromkeys(listings)
             if listing is not None
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorUnorderedEntry",)

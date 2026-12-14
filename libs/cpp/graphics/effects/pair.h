@@ -19,16 +19,6 @@ struct Pair_location {
     float2 to_extent;
 };
 
-template <typename From, typename To, typename Field>
-struct Pair_sources {
-    From from;
-    To to;
-    Field field;
-};
-
-template <typename From, typename To, typename Field>
-Pair_sources(From, To, Field) -> Pair_sources<From, To, Field>;
-
 struct Pair_pixel_format {
     uint encoding;
     uint alpha;
@@ -107,8 +97,8 @@ static inline auto pair_aspect_fill(const float2 uv, const float2 source, const 
 
 static inline auto pair_field_angle(const float2 local, const float angle) -> float { return metal::fract(metal::precise::atan2(local.y, local.x) / math_tau - angle / math_tau + 1.0F); }
 
-template <typename Field>
-static inline auto pair_map(const shader_paired_transition_uniforms uniforms, const float2 uv, const Field field) -> float {
+template <typename Sources>
+static inline auto pair_map(const shader_paired_transition_uniforms uniforms, const float2 uv, const Sources sources) -> float {
     const float2 origin = uniforms.timing.yz;
     const float count = metal::max(uniforms.timing.w, 1.0F);
     const auto line = [&]() __attribute__((always_inline)) {
@@ -121,7 +111,7 @@ static inline auto pair_map(const shader_paired_transition_uniforms uniforms, co
                         : uniforms.field == shader_paired_transition_field_blinds  ? metal::fract(line() * count)
                         : uniforms.field == shader_paired_transition_field_grid    ? 2.0F * metal::fast::length(metal::fract(uv * count) - 0.5F) * M_SQRT1_2_F
                         : uniforms.field == shader_paired_transition_field_noise   ? 0.5F + 0.5F * gradient_noise(2, float4(uv * count, 0.0F, 0.0F), uniforms.seed, gradient_shift(uniforms.seed))
-                                                                                   : field(uv).x;
+                                                                                   : sources.field(uv).x;
     return metal::saturate(uniforms.invert == 0U ? value : 1.0F - value);
 }
 
@@ -142,7 +132,7 @@ inline auto pair_linear_crossfade(const Pair_location location, const shader_pai
 
 template <typename Sources>
 inline auto pair_map_wipe(const Pair_location location, const shader_paired_transition_uniforms uniforms, const Sources sources) -> float4 {
-    const float value = pair_map(uniforms, location.uv, sources.field);
+    const float value = pair_map(uniforms, location.uv, sources);
     const float softness = metal::max(uniforms.parameters.x, 0.0F);
     const float edge = metal::max(uniforms.parameters.y, 0.0F);
     const float span = metal::max(softness, edge);
@@ -260,7 +250,7 @@ inline auto pair_tile_flip(const Pair_location location, const shader_paired_tra
     const float2 slot = metal::min(metal::floor(location.uv * count), count - 1.0F);
     const float2 center = (slot + 0.5F) / count;
     const float delay = uniforms.from_rect.w;
-    const float p = metal::saturate((uniforms.progress - delay * pair_map(uniforms, center, sources.field)) / metal::max(1.0F - delay, 1e-5F));
+    const float p = metal::saturate((uniforms.progress - delay * pair_map(uniforms, center, sources)) / metal::max(1.0F - delay, 1e-5F));
     const float2 direction = bearing(uniforms.parameters.z);
     const float2 local = (location.uv - center) * count;
     const float along = metal::dot(local, direction);

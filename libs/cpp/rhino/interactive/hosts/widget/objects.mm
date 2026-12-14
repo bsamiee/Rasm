@@ -162,7 +162,7 @@ auto publish_transforms(const std::shared_ptr<Object_binding>& binding) -> void 
 auto post_transforms(const std::shared_ptr<Object_binding>& binding) -> void {
     post([held = std::weak_ptr{binding}] {
         const auto ready = held.lock();
-        std::ranges::for_each(std::views::single(ready) | std::views::filter([](const auto& held) { return held && !held->delivering_transforms; }), publish_transforms);
+        std::ranges::for_each(std::views::single(ready) | std::views::filter([](const auto& waiting) { return waiting && !waiting->delivering_transforms; }), publish_transforms);
     });
 }
 

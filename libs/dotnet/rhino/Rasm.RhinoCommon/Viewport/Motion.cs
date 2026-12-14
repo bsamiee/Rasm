@@ -18,12 +18,12 @@ public sealed record CameraMove(ViewportSet Viewports, CameraPose To, NodaTime.D
 
     public IO<MotionHandle> Drive(RhinoDoc document, Func<Sink<NodaTime.Duration>, IO<Unit>>? frames = null)
         => from rows in Viewport.Viewports.Resolve(document, Viewports)
-           from motions in rows.TraverseM(static row => Cameras.Read(row.Viewport).Map(pose => new ViewportMotion(row, pose))).As()
+           from motions in rows.TraverseM(row => Cameras.Read(row.Viewport).Map(pose => new ViewportMotion(row, pose, pose.Toward(To)))).As()
            from pushed in IO.lift(() => rows.Filter(static row => row.Pending.IsNone).Iter(static row => row.Viewport.PushViewProjection()))
            from ticks in use(IO.lift(static () => Conduit.make(Buffer<NodaTime.Duration>.New)), static open => open.Complete())
            from motion in use(IO.lift(() => new Motion(
                document, this, frames ?? (sink => ScreenFrames(document, sink)), ticks,
-               Ref(new MotionState(motions, To, NodaTime.Duration.Zero, NodaTime.Duration.Zero, None, new Phase.Paused())))), static state => state.Halt())
+               Ref(new MotionState(motions, NodaTime.Duration.Zero, NodaTime.Duration.Zero, None, new Phase.Paused())))), static state => state.Halt())
            from consumer in use(
                motion.Ticks.Reduce(unit, (_, tick) => motion.Frame(tick)).Finally(motion.Halt()).Fork(),
                static fork => fork.Cancel)
@@ -38,8 +38,7 @@ public sealed record CameraMove(ViewportSet Viewports, CameraPose To, NodaTime.D
             select unit).OnUiThread();
 }
 
-internal sealed record ViewportMotion(ViewportRef Row, CameraPose Opening) {
-    public CameraPose From { get; init; } = Opening;
+internal sealed record ViewportMotion(ViewportRef Row, CameraPose Opening, Fin<Func<double, Fin<CameraPose>>> Path) {
     public CameraPose Shown { get; init; } = Opening;
     public uint Written { get; init; } = Row.Viewport.ChangeCounter;
 }
@@ -53,7 +52,7 @@ internal abstract partial record Phase {
     internal sealed record Stopped : Phase;
 }
 
-internal sealed record MotionState(Seq<ViewportMotion> Viewports, CameraPose To, NodaTime.Duration Start, NodaTime.Duration Clock, Option<NodaTime.Duration> Last, Phase Phase);
+internal sealed record MotionState(Seq<ViewportMotion> Viewports, NodaTime.Duration Start, NodaTime.Duration Clock, Option<NodaTime.Duration> Last, Phase Phase);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -97,11 +96,13 @@ internal sealed record Motion(RhinoDoc Document, CameraMove Move, Func<Sink<Noda
     private IO<Reduced<Unit>> Show(MotionState state, Reduced<double> sample)
         => from shown in Commits.WithinRedraw(Document, Move.Redraw, Uncommitted(
             state.Viewports.Filter(static leg => leg.Row.Viewport.ChangeCounter == leg.Written).TraverseM(leg =>
-                from pose in IO.lift(() => leg.From.Toward(state.To, sample.Value))
+                from pose in IO.lift(() => leg.Path.Bind(path => path(sample.Value)))
                 from written in Written(leg.Row, pose)
                 select leg with { Shown = pose, Written = leg.Row.Viewport.ChangeCounter }).As()))
-           from updated in Transition(held => held with { Viewports = shown })
-           select sample.Continue ? Reduced.Continue(unit) : Reduced.Done(unit);
+           from updated in Transition(held => held with {
+               Viewports = held.Viewports.Choose(leg => shown.Find(moved => ReferenceEquals(moved.Row, leg.Row)).Map(moved => moved with { Path = leg.Path })).Strict(),
+           })
+           select sample.Continue || updated.Next.Start != state.Start ? Reduced.Continue(unit) : Reduced.Done(unit);
 }
 
 public sealed class MotionHandle {
@@ -129,7 +130,7 @@ public sealed class MotionHandle {
     public IO<Unit> Retarget(CameraPose goal)
         => _motion.Transition(state => state.Phase is Phase.Stopped
                 ? state
-                : state with { To = goal, Start = state.Clock, Viewports = state.Viewports.Map(static leg => leg with { From = leg.Shown }).Strict() })
+                : state with { Start = state.Clock, Viewports = state.Viewports.Map(leg => leg with { Path = leg.Shown.Toward(goal) }).Strict() })
             .Bind(static moved => when(moved.Prior.Phase is Phase.Stopped, IO.fail<Unit>(Errors.Cancelled)).As());
 
     public IO<Unit> Stop() => _motion.Halt();

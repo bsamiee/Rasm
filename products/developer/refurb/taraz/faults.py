@@ -82,8 +82,3 @@ class ErrorUntypedFault(Rule):
             if isinstance(declaration, TypeAlias | FuncDef)
             for untyped in _faults(declaration)
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorUntypedFault",)

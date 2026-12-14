@@ -1,4 +1,5 @@
 import type { ESTree, SourceCode } from '@oxlint/plugins';
+import { Edits } from '#/ast/edits';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
@@ -8,6 +9,11 @@ import { Rule } from '#/rule';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FOLDS = new Set(['at', 'join', 'reduce']);
+const FOLDED = {
+    'Effect.map(Stream.runCollect($stream), ($items) => $items.length)': 'Stream.runCount($stream)',
+    'Effect.map(Stream.runCollect($stream), Array.head)': 'Stream.runHead($stream)',
+    'Effect.map(Stream.runCollect($stream), Array.last)': 'Stream.runLast($stream)',
+};
 const PRESERVES_COMPLETION = new Set(['as', 'drop', 'dropRight', 'filter', 'filterMap', 'map', 'rechunk', 'scan']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -47,40 +53,36 @@ const streams = Rule.family(import.meta.url, {
         type: 'problem',
         description: 'Report collection of a stream that cannot finish or whose elements do not need to be retained',
         messages: {
-            copied: '`Stream.runCollect` already returns an array, use it directly',
-            folded: 'Every element is held to compute one value, fold the stream with `Stream.mkString`, `runCount`, `runHead`, `runLast`, or `runFold`',
+            copied: { fix: '`Stream.runCollect` already returns an array, use it directly' },
+            folded: { fix: 'Every element is held to compute one value, fold the stream with `Stream.mkString`, `runCount`, `runHead`, `runLast`, or `runFold`' },
             unbounded: 'This stream has no terminating step before collection. Bound the stream or consume its elements with `Stream.runForEach`',
         },
-        members: [
-            [
-                { Stream: ['runCollect'] },
-                (member, { sourceCode }) => {
-                    const collected = Pipes.applied(sourceCode, member)?.node ?? member;
-                    const next = Pipes.next(sourceCode, collected);
-                    const fold = Members.is(sourceCode, next?.callee, { Effect: ['map'] }) ? next?.rest[0] : undefined;
-                    const read = Nodes.head(Nodes.returned(fold));
-                    const [parameter] = Nodes.isCallable(fold) ? fold.params : [];
-                    const key = Nodes.key(read);
-                    const isOwnFold = read?.type === 'MemberExpression' && (Nodes.call(read) === undefined ? key === '0' || key === 'length' : FOLDS.has(key ?? '')) && Scopes.reads(Scopes.declared(sourceCode, parameter)).includes(read.object);
-                    const steps = Pipes.steps(sourceCode, collected.parent);
-                    const at = steps.indexOf(collected);
-                    const argument = collected.type === 'CallExpression' ? collected.arguments.slice(0, 1) : [];
-                    const noEnd = completion(sourceCode, at > 0 ? steps.slice(0, at) : argument) === 'open' && !Pipes.canCancel(sourceCode, collected);
-                    const { parent } = Pipes.result(sourceCode, collected);
-                    const consumer = parent?.type === 'YieldExpression' ? parent.parent : null;
-                    const callee = consumer?.type === 'CallExpression' && consumer.arguments.length === 1 ? consumer.callee : undefined;
-                    const copy =
-                        (consumer?.type === 'SpreadElement' && consumer.parent.type === 'ArrayExpression' && consumer.parent.elements.length === 1) ||
-                        Members.is(sourceCode, callee, { Array: ['fromIterable'] }) ||
-                        (callee?.type === 'MemberExpression' && Nodes.key(callee) === 'from' && Scopes.isGlobal(sourceCode, callee.object, 'Array'));
-                    return [
-                        noEnd ? [{ node: collected, messageId: 'unbounded' }] : [],
-                        !noEnd && next !== undefined && (isOwnFold || Members.is(sourceCode, Nodes.head(fold), { Array: ['head', 'join', 'last', 'reduce'] })) ? [{ node: next.node, messageId: 'folded' }] : [],
-                        !noEnd && copy && consumer !== null ? [{ node: consumer, messageId: 'copied' }] : [],
-                    ];
-                },
-            ],
-        ],
+        uses: { Stream: ['runCollect'] },
+        member: (member, { sourceCode }) => {
+            const collected = Pipes.applied(sourceCode, member)?.node ?? member;
+            const next = Pipes.next(sourceCode, collected);
+            const fold = Members.is(sourceCode, next?.callee, { Effect: ['map'] }) ? next?.rest[0] : undefined;
+            const read = Nodes.head(Nodes.returned(fold));
+            const [parameter] = Nodes.isCallable(fold) ? fold.params : [];
+            const key = Nodes.key(read);
+            const isOwnFold = read?.type === 'MemberExpression' && (Nodes.call(read) === undefined ? key === '0' || key === 'length' : FOLDS.has(key ?? '')) && Scopes.reads(Scopes.declared(sourceCode, parameter)).includes(read.object);
+            const steps = Pipes.steps(sourceCode, collected.parent);
+            const at = steps.indexOf(collected);
+            const argument = collected.type === 'CallExpression' ? collected.arguments.slice(0, 1) : [];
+            const noEnd = completion(sourceCode, at > 0 ? steps.slice(0, at) : argument) === 'open' && !Pipes.canCancel(sourceCode, collected);
+            const { parent } = Pipes.result(sourceCode, collected);
+            const consumer = parent?.type === 'YieldExpression' ? parent.parent : null;
+            const callee = consumer?.type === 'CallExpression' && consumer.arguments.length === 1 ? consumer.callee : undefined;
+            const copy =
+                (consumer?.type === 'SpreadElement' && consumer.parent.type === 'ArrayExpression' && consumer.parent.elements.length === 1) ||
+                Members.is(sourceCode, callee, { Array: ['fromIterable'] }) ||
+                (callee?.type === 'MemberExpression' && Nodes.key(callee) === 'from' && Scopes.isGlobal(sourceCode, callee.object, 'Array'));
+            return [
+                noEnd ? [{ node: collected, messageId: 'unbounded' }] : [],
+                !noEnd && next !== undefined && (isOwnFold || Members.is(sourceCode, Nodes.head(fold), { Array: ['head', 'join', 'last', 'reduce'] })) ? [{ node: next.node, messageId: 'folded', to: Edits.rewrite(sourceCode, next.node, FOLDED) }] : [],
+                !noEnd && copy && consumer !== null && parent?.type === 'YieldExpression' ? [{ node: consumer, messageId: 'copied', captures: { $items: parent }, to: Edits.to(sourceCode, consumer.type === 'SpreadElement' ? consumer.parent : consumer, '$items', { $items: parent }) }] : [],
+            ];
+        },
     },
 });
 

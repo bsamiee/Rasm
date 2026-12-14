@@ -256,7 +256,7 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
                     }));
             static bool Unchanged(ILookup<ISymbol?, IOperation> used, IOperation value, IOperation passed, ISymbol? parameter)
                 => !used[parameter].Any(Mutated) && (passed.ConstantValue.HasValue
-                    || (passed.Syntax is IdentifierNameSyntax && Variable(passed) is { } held and not IParameterSymbol { RefKind: not RefKind.None } && !Root(passed).DescendantsAndSelf().Any(use => Same(Variable(use), held) && Mutated(use)))
+                    || (passed.Syntax is IdentifierNameSyntax && Variable(passed) is { } held and not IParameterSymbol { RefKind: not RefKind.None } && !References(passed, held).Any(Mutated))
                     || (used[parameter].Take(2).ToImmutableArray() is { Length: 1 } uses && !Deferred(uses[0].Syntax, value.Syntax) && Pure(passed) && Pure(value)));
             bool Passed(IOperation value, IOperation? instance, ImmutableArray<IArgumentOperation> arguments)
                 => value.DescendantsAndSelf().Where(static held => held is IParameterReferenceOperation or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance })

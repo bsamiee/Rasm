@@ -18,10 +18,10 @@ use rustc_hir::def_id::DefId;
 use rustc_hir::pat_util::EnumerateAndAdjustIterator as _;
 use rustc_hir::{Arm, BinOpKind, Expr, ExprKind, HirId, LetStmt, MatchSource, Pat, PatExpr, PatExprKind, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{AdtDef, Ty, TyCtxt, TypeckResults};
+use rustc_middle::ty::{AdtDef, Ty, TypeckResults};
 use rustc_span::{Span, Spanned, Symbol};
 
-use crate::{Shared, constructed, emit, expanded_externally, is_error, paths, pattern_fields, result_parts, workspace_def};
+use crate::{constructed, emit, expanded_externally, is_error, paths, pattern_fields, result_parts, workspace_def};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -34,7 +34,11 @@ enum Pattern<'tcx> {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
-    contains: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["slice::contains", "alloc::collections::VecDeque::contains", "std::collections::HashSet::contains", "alloc::collections::BTreeSet::contains"]),
+    contains: FxHashSet<DefId> = paths(
+        tcx,
+        PathNS::Value,
+        &["slice::contains", "alloc::collections::VecDeque::contains", "std::collections::HashSet::contains", "alloc::collections::BTreeSet::contains"],
+    ),
 }; WILDCARD_WORKSPACE_ENUM_MATCH_ARM: "`match` catch-all arms short of relaying an error unchanged, `if .. else` variant tests, \
     and `matches!` and `let .. else` patterns that send each workspace enum variant they leave unnamed to one branch");
 

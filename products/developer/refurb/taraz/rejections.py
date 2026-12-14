@@ -119,8 +119,3 @@ class ErrorSwallowedRejection(Rule):
             if all(_writing(statement) or _leaving(statement) for statement in found.body.body) and any(map(_swallowing, found.types, found.vars, found.handlers))
             for written in tuple(filter(_writing, found.body.body))[:1]
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorSwallowedRejection",)

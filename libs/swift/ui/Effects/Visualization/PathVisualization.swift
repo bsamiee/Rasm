@@ -119,12 +119,31 @@ public enum PathVisualization: Sendable {
             state.table.append(contentsOf: track.packed(with: SIMD2(state.offset, end)))
             state.offset = end
         }
-        let arguments: [String: Pass.Argument] = [
-            "paths": .buffer(try VisualizationStorage.shared(layout.table, on: target.device, label: "StrokeStyles")), "extent": .value(VisualizationStorage.extent(target)),
-            "vertices": .buffer(try VisualizationStorage.shared(active.flatMap(\.geometry.vertices), on: target.device, label: "StrokeVertices"))
-        ]
-        return Pass(
-            vertex: "path_strip_vertex", fragment: "stroke_draw", into: target, vertexCount: 4, primitive: .triangleStrip, instances: active.count, blend: .premultipliedAlpha, load: load,
-            library: .bundle(EffectLibrary.bundle), constants: [0: .bool(substrate != nil)], fragmentArguments: substrate?.arguments ?? [:], arguments)
+        let pieces = active.enumerated().reduce(into: (offset: UInt32(0), table: [SIMD2<UInt32>]())) { state, entry in
+            let end = state.offset + UInt32(entry.element.geometry.vertices.count)
+            let path = UInt32(entry.offset)
+            state.table.append(contentsOf: (state.offset..<max(state.offset + 1, end - 1)).map { vertex in SIMD2(path, vertex) } + [SIMD2(path, .max)])
+            state.offset = end
+        }
+        let paths = Pass.Argument.buffer(try VisualizationStorage.shared(layout.table, on: target.device, label: "StrokeStyles"))
+        let vertices = Pass.Argument.buffer(try VisualizationStorage.shared(active.flatMap(\.geometry.vertices), on: target.device, label: "StrokeVertices"))
+        let marks = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: target.width, height: target.height, mipmapped: false)
+        marks.storageMode = .memoryless
+        marks.usage = .renderTarget
+        let descriptor = MTL4RenderPassDescriptor()
+        descriptor.colorAttachments[0].texture = target
+        descriptor.colorAttachments[0].loadAction = load
+        descriptor.colorAttachments[0].storeAction = .store
+        descriptor.colorAttachments[1].texture = try VisualizationStorage.texture(marks, on: target.device, label: "StrokeMarks")
+        descriptor.colorAttachments[1].loadAction = .clear
+        descriptor.colorAttachments[1].storeAction = .dontCare
+        let draw = Pass.RenderCommand.draw(
+            .functions(vertex: "stroke_vertex", fragment: "stroke_draw", library: .bundle(EffectLibrary.bundle), constants: [0: .bool(substrate != nil)]),
+            .primitives(.triangleStrip, vertexCount: 4, instances: pieces.table.count),
+            vertexArguments: [
+                "paths": paths, "extent": .value(VisualizationStorage.extent(target)), "vertices": vertices,
+                "pieces": .buffer(try VisualizationStorage.shared(pieces.table, on: target.device, label: "StrokePieces"))
+            ], fragmentArguments: ["paths": paths, "vertices": vertices].merging(substrate?.arguments ?? [:], uniquingKeysWith: { first, _ in first }))
+        return .render(descriptor: descriptor, label: "Strokes", active.isEmpty ? [] : [draw])
     }
 }

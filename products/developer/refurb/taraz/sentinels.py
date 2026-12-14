@@ -4,28 +4,11 @@ from collections.abc import Iterable
 from itertools import chain
 from typing import override, Self
 
-from mypy.nodes import (
-    AssignmentStmt,
-    CallExpr,
-    Decorator,
-    EllipsisExpr,
-    Expression,
-    ExpressionStmt,
-    FuncDef,
-    ListExpr,
-    NameExpr,
-    OverloadedFuncDef,
-    PassStmt,
-    RefExpr,
-    Statement,
-    StrExpr,
-    TupleExpr,
-    TypeInfo,
-)
+from mypy.nodes import AssignmentStmt, CallExpr, Decorator, EllipsisExpr, Expression, ExpressionStmt, FuncDef, NameExpr, OverloadedFuncDef, PassStmt, RefExpr, Statement, StrExpr, TypeInfo
 from mypy.types import CallableType, get_proper_type, Instance, NoneType, TupleType, Type, UnionType
 
 from .rules import File, Rule
-from .traversal import bound, descended, walked
+from .traversal import bound, descended
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -84,11 +67,10 @@ class ErrorIdentitySentinel(Rule):
     @classmethod
     def found(cls, file: File, /) -> Iterable[Self]:
         """Reports each module or class binding whose value, or one branch of it, is a sentinel, less instances of a class the module declares optional."""
-        functions = file.nodes(FuncDef)
 
         def optional() -> frozenset[TypeInfo]:
             declared = (
-                *chain.from_iterable((*function.type.arg_types, function.type.ret_type) for function in functions if isinstance(function.type, CallableType)),
+                *chain.from_iterable((*function.type.arg_types, function.type.ret_type) for function in file.nodes(FuncDef) if isinstance(function.type, CallableType)),
                 *(found.type for found in file.nodes(AssignmentStmt) if found.type is not None),
             )
             return frozenset(
@@ -119,24 +101,8 @@ class ErrorIdentitySentinel(Rule):
                 case _:
                     return False
 
-        def binding(found: AssignmentStmt) -> tuple[tuple[Expression, tuple[Expression, ...]], ...]:
-            match found:
-                case AssignmentStmt(lvalues=[NameExpr() as target, *_], rvalue=value):
-                    return ((target, (value,)),)
-                case AssignmentStmt(lvalues=[(TupleExpr() | ListExpr()) as target], rvalue=TupleExpr(items=items) | ListExpr(items=items)):
-                    return ((target, tuple(items)),)
-                case _:
-                    return ()
-
-        marked = tuple((found, target) for found in file.nodes(AssignmentStmt) for target, values in binding(found) if any(map(sentinel, bound(values))))
-        local = frozenset(chain.from_iterable(walked(function.body, AssignmentStmt) for function in (functions if marked else ())))
         return (
             cls.at(found, f"`{file.line(target)}` is a sentinel that marks absence by identity, use `Option[<T>]` with `Nothing`, and `<T> | None` or `UnsetType = UNSET` on fields msgspec decodes")
-            for found, target in marked
-            if found not in local
+            for found, target, value in file.bindings
+            if value is not None and isinstance(target, NameExpr) and any(map(sentinel, bound((value,)))) and found not in file.local
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ("ErrorIdentitySentinel",)

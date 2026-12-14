@@ -17,12 +17,12 @@ use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Arm, Block, Expr, ExprKind, HirId, LetStmt, LocalSource, MatchSource, Node, Param, Pat, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
+use rustc_middle::ty::Ty;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
-use rustc_middle::ty::{Ty, TyCtxt};
 use rustc_span::{Span, Symbol};
 
 use super::{Cause, body_output, failure_cause, receiver_and_arguments, singular, unread, untyped_kind};
-use crate::{Shared, associated_trait, emit, expanded_externally, fn_item_value, is_error, path, paths, pointee, result_parts};
+use crate::{associated_trait, emit, expanded_externally, fn_item_value, is_error, path, paths, pointee, result_parts};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -102,7 +102,10 @@ lint!(|tcx, _| {
     ];
 } Pass {
     exit_code: Option<DefId> = path(tcx, PathNS::Type, "std::process::ExitCode"),
-    methods: FxHashMap<DefId, Option<(Discard, Gate)>> = methods.into_iter().flat_map(|(listed, classification)| paths(tcx, PathNS::Value, listed).into_iter().map(move |method| (method, classification))).collect(),
+    methods: FxHashMap<DefId, Option<(Discard, Gate)>> = methods
+        .into_iter()
+        .flat_map(|(listed, classification)| paths(tcx, PathNS::Value, listed).into_iter().map(move |method| (method, classification)))
+        .collect(),
     query_results: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["itertools::structs::ExactlyOneError", "itertools::structs::AllEqualValueError"]),
     inspect_err: Option<DefId> = path(tcx, PathNS::Value, "core::result::Result::inspect_err"),
     reply: Option<DefId> = path(tcx, PathNS::Type, "tokio::sync::oneshot::Sender"),

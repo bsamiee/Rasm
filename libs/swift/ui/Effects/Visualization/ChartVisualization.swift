@@ -77,7 +77,7 @@ public enum ChartVisualization: Sendable {
             try RenderingError.require(cells <= UInt64(limit), .capacity(Int(clamping: cells), limit: limit))
             try RenderingError.require(count >= 0 && count <= Int(UInt32.max) && count <= points.length / MemoryLayout<SIMD2<Float>>.stride, .parameters)
             let buffer = try VisualizationStorage.buffer(on: device, length: Int(cells) * stride, label: "DensityBins")
-            let clear = Pass("density_clear", ["bins": .buffer(buffer)], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(Int(cells))))
+            let clear = Pass.fill(buffer, range: 0..<buffer.length, value: 0)
             let deposit = Pass(
                 "density_accumulate", ["points": .buffer(points), "bins": .buffer(buffer), "grid": .value(packed), "extent": .value(dimensions)], library: .bundle(EffectLibrary.bundle),
                 grid: .threads(VisualizationStorage.grid(count)))
@@ -241,7 +241,7 @@ public enum ChartVisualization: Sendable {
         let render = Pass(
             vertex: "scatter_vertex", fragment: "scatter_marks", into: target, vertexCount: 4, primitive: .triangleStrip, instances: ordered.count, blend: .premultipliedAlpha, load: load,
             library: .bundle(EffectLibrary.bundle),
-            [
+            vertexArguments: [
                 "points": .buffer(try VisualizationStorage.shared(ordered.flatMap(\.packed), on: target.device, label: "ScatterMarks")),
                 "config": .buffer(try VisualizationStorage.shared(uniforms, on: target.device, label: "ScatterStyle")),
                 "palette": .buffer(try VisualizationStorage.shared(palette.stops, on: target.device, label: "ScatterPalette")), "bins": .buffer(reduced.bins), "extent": .value(grid.dimensions)

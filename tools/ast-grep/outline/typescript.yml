@@ -252,41 +252,24 @@ rewriters:
           EXTENDED: { rewrite: { source: $HERITAGE, rewriters: [object, shape, call, comment] } }
       fix: $DECORATED$ABSTRACTEDclass $NAME$GENERICS $EXTENDED
     - { id: body, rule: { kind: class_body, inside: { kind: class, field: body } }, fix: '{…}' }
-    - id: assigned
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, kind: class, matches: form } }] } }
+    - id: expressed
+      rule: { any: [{ kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, kind: class, matches: form } }] } }, { regex: '^default$', inside: { kind: export_statement, any: [{ has: { field: value, kind: class, matches: form } }, { has: { field: declaration, kind: abstract_class_declaration, matches: form } }] } }] }
       transform:
           DECORATED: { rewrite: { source: $FIRSTDECORATOR, rewriters: [decorators] } }
           ABSTRACTED: { replace: { source: $ABSTRACT, replace: $, by: ' ' } }
           EXTENDED: { rewrite: { source: $HERITAGE, rewriters: [object, shape, call, comment] } }
-      fix: $NAME$TYPE = $DECORATEDclass$GENERICS $EXTENDED
+      fix: $NAME$TYPE = $DECORATED$ABSTRACTEDclass$GENERICS $EXTENDED
     - id: wrapped
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, pattern: $VALUE } }] } }
+      rule: { any: [{ kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, pattern: $VALUE } }] } }, { regex: '^default$', inside: { kind: export_statement, has: { field: value, pattern: $VALUE } } }] }
       transform: { SHOWN: { rewrite: { source: $VALUE, rewriters: [body, object, shape, call, comment] } } }
       fix: $NAME$TYPE = $SHOWN
-    - id: default-class
-      rule: { regex: '^default$', inside: { kind: export_statement, has: { field: value, kind: class, matches: form } } }
-      transform:
-          DECORATED: { rewrite: { source: $FIRSTDECORATOR, rewriters: [decorators] } }
-          ABSTRACTED: { replace: { source: $ABSTRACT, replace: $, by: ' ' } }
-          EXTENDED: { rewrite: { source: $HERITAGE, rewriters: [object, shape, call, comment] } }
-      fix: export default $DECORATEDclass$GENERICS $EXTENDED
-    - id: default-abstract
-      rule: { regex: '^default$', inside: { kind: export_statement, has: { field: declaration, kind: abstract_class_declaration, matches: form } } }
-      transform:
-          DECORATED: { rewrite: { source: $FIRSTDECORATOR, rewriters: [decorators] } }
-          ABSTRACTED: { replace: { source: $ABSTRACT, replace: $, by: ' ' } }
-          EXTENDED: { rewrite: { source: $HERITAGE, rewriters: [object, shape, call, comment] } }
-      fix: export default $DECORATED$ABSTRACTEDclass$GENERICS $EXTENDED
-    - id: default-wrapped
-      rule: { regex: '^default$', inside: { kind: export_statement, has: { field: value, pattern: $VALUE } } }
-      transform: { SHOWN: { rewrite: { source: $VALUE, rewriters: [body, object, shape, call, comment] } } }
-      fix: export default $SHOWN
 transform:
     QUALIFIER: { rewrite: { source: $OWNER, rewriters: [lineage] } }
-    LINE: { replace: { source: $HEADER, replace: '[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*\n[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*', by: ' ' } }
+    HEADED: { replace: { source: $HEADER, replace: '^default = ', by: 'export default ' } }
+    LINE: { replace: { source: $HEADED, replace: '[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*\n[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*', by: ' ' } }
     SIGNATURE: { replace: { source: $LINE, replace: '[,;] *( \})|,? ([)\]])|, (>)|([(\[<]) |[ ;]+$|( ) +', by: $1$2$3$4$5 } }
     PREFIX: { replace: { source: $KIND, replace: $, by: ' ' } }
-    HEADER: { rewrite: { source: $NAME, rewriters: [declared, assigned, wrapped, default-class, default-abstract, default-wrapped] } }
+    HEADER: { rewrite: { source: $NAME, rewriters: [declared, expressed, wrapped] } }
 name: $QUALIFIER$NAME
 signature: $PREFIX$SIGNATURE
 isExported: { matches: exported }
@@ -341,13 +324,17 @@ utils:
             - any: [{ has: { field: type_parameters, pattern: $GENERICS } }, { regex: '' }]
             - any: [{ has: { field: parameters, pattern: $PARAMETERS } }, { has: { field: parameter, pattern: $PARAMETERS } }]
             - any: [{ has: { field: return_type, pattern: $RETURN } }, { regex: '' }]
+            - any: [{ has: { regex: '^function$', pattern: $$FUNCTION } }, { has: { regex: '^=>$', pattern: $$ARROW } }, { regex: '' }]
     after: { any: [{ has: { nthChild: { position: 2, ofRule: { not: { kind: comment } } }, pattern: $SECOND } }, { regex: '' }] }
     later:
         all:
             - { any: [{ has: { nthChild: { position: 3, ofRule: { not: { kind: comment } } }, pattern: $THIRD } }, { regex: '' }] }
             - { any: [{ has: { nthChild: { position: 4, ofRule: { not: { kind: comment } } }, pattern: $FOURTH } }, { regex: '' }] }
             - { any: [{ has: { nthChild: { position: 5, ofRule: { not: { kind: comment } } }, pattern: $FIFTH } }, { regex: '' }] }
-    called: { kind: call_expression, all: [{ has: { field: function, pattern: $CALLEE } }, { has: { field: arguments, all: [{ matches: after }, { matches: later }] } }] }
+    shaped:
+        any:
+            - { kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }
+            - { kind: call_expression, all: [{ has: { field: function, pattern: $CALLEE } }, { has: { field: arguments, any: [{ has: { matches: first, kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }, all: [{ matches: after }, { matches: later }] }, { has: { matches: first, pattern: $REFERENCE } }] } }] }
     owned-value:
         any:
             - { inside: { kind: 'variable_declarator, export_statement, extends_clause, public_field_definition, pair', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } }
@@ -406,57 +393,28 @@ rewriters:
       rule: { kind: identifier, inside: { kind: 'function_declaration, generator_function_declaration, function_signature', field: name, matches: parts } }
       transform:
           MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
       fix: $MODIFIERfunction$STAR $NAME$GENERICS$ARGUMENTS$RESULT
     - id: wrapped
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, pattern: $VALUE } }] } }
+      rule: { any: [{ kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, pattern: $VALUE } }] } }, { regex: '^default$', inside: { kind: export_statement, has: { field: value, pattern: $VALUE } } }] }
       transform:
           SHOWN: { rewrite: { source: $VALUE, rewriters: [step, opened, call, comment] } }
       fix: $NAME$TYPE = $SHOWN
-    - id: default-wrapped
-      rule: { regex: '^default$', inside: { kind: export_statement, has: { field: value, pattern: $VALUE } } }
-      transform:
-          SHOWN: { rewrite: { source: $VALUE, rewriters: [step, opened, call, comment] } }
-      fix: export default $SHOWN
-    - id: initializer
-      rule:
-          kind: 'required_parameter, optional_parameter'
-          all:
-              - { has: { field: value, regex: '' } }
-              - { has: { field: pattern, pattern: $BOUND } }
-              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
-              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
-              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
-              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
-      transform:
-          PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
-          POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
-          PREAD: { replace: { source: $PREADONLY, replace: $, by: ' ' } }
-          SHAPED: { rewrite: { source: $BOUND, rewriters: [nested, comment] } }
-      fix: $PACCESSED$POVERRIDDEN$PREAD$SHAPED$PTYPE = …
-    - { id: nested, rule: { kind: 'assignment_pattern, object_assignment_pattern', has: { field: left, pattern: $LEFT } }, transform: { LEFTED: { rewrite: { source: $LEFT, rewriters: [nested] } } }, fix: '$LEFTED = …' }
-    - id: lambda
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, kind: arrow_function, matches: parts } }] } }
+    - { id: equals, rule: { regex: '^=$', inside: { kind: 'required_parameter, optional_parameter, assignment_pattern, object_assignment_pattern' } }, fix: ' = ' }
+    - { id: initial, rule: { any: [{ inside: { kind: 'required_parameter, optional_parameter', field: value } }, { inside: { kind: 'assignment_pattern, object_assignment_pattern', field: right } }] }, fix: … }
+    - id: functional
+      rule: { any: [{ kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, matches: shaped } }] } }, { regex: '^default$', inside: { kind: export_statement, has: { field: value, matches: shaped } } }] }
       transform:
           MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-      fix: $NAME$TYPE = $MODIFIER$GENERICS$ARGUMENTS$RESULT => …
-    - id: expressed
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, kind: 'function_expression, generator_function', matches: parts } }] } }
-      transform:
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-      fix: $NAME$TYPE = $MODIFIERfunction$STAR $GENERICS$ARGUMENTS$RESULT {…}
-    - id: called-function
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, matches: called, has: { field: arguments, has: { kind: 'function_expression, generator_function', all: [{ matches: first }, { matches: parts }] } } } }] } }
-      transform:
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
+          GAP: { replace: { source: $FUNCTION, replace: .+, by: ' ' } }
+          BLOCK: { replace: { source: $FUNCTION, replace: .+, by: ' {…}' } }
+          YIELDED: { replace: { source: $ARROW, replace: .+, by: ' => …' } }
           CALLED: { rewrite: { source: $CALLEE, rewriters: [call, comment] } }
+          OPEN: { replace: { source: $CALLEE, replace: '(?s).+', by: ( } }
+          CLOSE: { replace: { source: $CALLEE, replace: '(?s).+', by: ) } }
           STEP2: { rewrite: { source: $SECOND, rewriters: [step, call, comment] } }
           STEP3: { rewrite: { source: $THIRD, rewriters: [step, call, comment] } }
           STEP4: { rewrite: { source: $FOURTH, rewriters: [step, call, comment] } }
@@ -464,56 +422,21 @@ rewriters:
           TRAIL3: { replace: { source: $STEP3, replace: '(?s)^(.+)$', by: ', $1' } }
           TRAIL4: { replace: { source: $STEP4, replace: '(?s)^(.+)$', by: ', $1' } }
           TRAIL5: { replace: { source: $FIFTH, replace: '(?s).+', by: ', …' } }
-      fix: $NAME$TYPE = $CALLED($MODIFIERfunction$STAR $GENERICS$ARGUMENTS$RESULT {…}$TRAIL2$TRAIL3$TRAIL4$TRAIL5)
-    - id: called-arrow
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, matches: called, has: { field: arguments, has: { kind: arrow_function, all: [{ matches: first }, { matches: parts }] } } } }] } }
-      transform:
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-          CALLED: { rewrite: { source: $CALLEE, rewriters: [call, comment] } }
-          STEP2: { rewrite: { source: $SECOND, rewriters: [step, call, comment] } }
-          STEP3: { rewrite: { source: $THIRD, rewriters: [step, call, comment] } }
-          STEP4: { rewrite: { source: $FOURTH, rewriters: [step, call, comment] } }
-          TRAIL2: { replace: { source: $STEP2, replace: '(?s)^(.+)$', by: ', $1' } }
-          TRAIL3: { replace: { source: $STEP3, replace: '(?s)^(.+)$', by: ', $1' } }
-          TRAIL4: { replace: { source: $STEP4, replace: '(?s)^(.+)$', by: ', $1' } }
-          TRAIL5: { replace: { source: $FIFTH, replace: '(?s).+', by: ', …' } }
-      fix: $NAME$TYPE = $CALLED($MODIFIER$GENERICS$ARGUMENTS$RESULT => …$TRAIL2$TRAIL3$TRAIL4$TRAIL5)
-    - id: called-reference
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, matches: called } }] } }
-      transform: { CALLED: { rewrite: { source: $CALLEE, rewriters: [call, comment] } } }
-      fix: $NAME$TYPE = $CALLED(…)
+          REFERRED: { replace: { source: $REFERENCE, replace: '(?s).+', by: … } }
+      fix: $NAME$TYPE = $CALLED$OPEN$MODIFIER$FUNCTION$STAR$GAP$GENERICS$ARGUMENTS$RESULT$BLOCK$YIELDED$REFERRED$TRAIL2$TRAIL3$TRAIL4$TRAIL5$CLOSE
     - id: step
       rule: { kind: arrow_function, matches: parts }
       transform:
           MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
       fix: $MODIFIER$GENERICS$ARGUMENTS$RESULT => …
     - { id: opened, rule: { kind: statement_block, inside: { kind: 'function_expression, generator_function', field: body } }, fix: '{…}' }
-    - id: default-function
-      rule: { regex: '^default$', inside: { kind: export_statement, has: { field: value, kind: 'function_expression, generator_function', matches: parts } } }
-      transform:
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-      fix: export default $MODIFIERfunction$STAR $GENERICS$ARGUMENTS$RESULT
-    - id: default-arrow
-      rule: { regex: '^default$', inside: { kind: export_statement, has: { field: value, kind: arrow_function, matches: parts } } }
-      transform:
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-      fix: export default $MODIFIER$GENERICS$ARGUMENTS$RESULT => …
-    - id: default-called
-      rule: { regex: '^default$', inside: { kind: export_statement, has: { field: value, matches: called } } }
-      transform: { CALLED: { rewrite: { source: $CALLEE, rewriters: [call, comment] } } }
-      fix: export default $CALLED(…)
 transform:
     QUALIFIER: { rewrite: { source: $OWNER, rewriters: [lineage] } }
-    HEADER: { rewrite: { source: $NAME, rewriters: [declared, lambda, expressed, called-function, called-arrow, called-reference, wrapped, default-function, default-arrow, default-called, default-wrapped] } }
-    LINE: { replace: { source: $HEADER, replace: '[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*\n[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*', by: ' ' } }
+    HEADER: { rewrite: { source: $NAME, rewriters: [declared, functional, wrapped] } }
+    HEADED: { replace: { source: $HEADER, replace: '^default = ', by: 'export default ' } }
+    LINE: { replace: { source: $HEADED, replace: '[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*\n[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*', by: ' ' } }
     SIGNATURE: { replace: { source: $LINE, replace: '[,;] *( \})|,? ([)\]])|, (>)|([(\[<]) |[ ;]+$|( ) +', by: $1$2$3$4$5 } }
     PREFIX: { replace: { source: $KIND, replace: $, by: ' ' } }
 name: $QUALIFIER$NAME
@@ -570,13 +493,17 @@ utils:
             - any: [{ has: { field: type_parameters, pattern: $GENERICS } }, { regex: '' }]
             - any: [{ has: { field: parameters, pattern: $PARAMETERS } }, { has: { field: parameter, pattern: $PARAMETERS } }]
             - any: [{ has: { field: return_type, pattern: $RETURN } }, { regex: '' }]
+            - any: [{ has: { regex: '^function$', pattern: $$FUNCTION } }, { has: { regex: '^=>$', pattern: $$ARROW } }, { regex: '' }]
     after: { any: [{ has: { nthChild: { position: 2, ofRule: { not: { kind: comment } } }, pattern: $SECOND } }, { regex: '' }] }
     later:
         all:
             - { any: [{ has: { nthChild: { position: 3, ofRule: { not: { kind: comment } } }, pattern: $THIRD } }, { regex: '' }] }
             - { any: [{ has: { nthChild: { position: 4, ofRule: { not: { kind: comment } } }, pattern: $FOURTH } }, { regex: '' }] }
             - { any: [{ has: { nthChild: { position: 5, ofRule: { not: { kind: comment } } }, pattern: $FIFTH } }, { regex: '' }] }
-    called: { kind: call_expression, all: [{ has: { field: function, pattern: $CALLEE } }, { has: { field: arguments, all: [{ matches: after }, { matches: later }] } }] }
+    shaped:
+        any:
+            - { kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }
+            - { kind: call_expression, all: [{ has: { field: function, pattern: $CALLEE } }, { has: { field: arguments, any: [{ has: { matches: first, kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }, all: [{ matches: after }, { matches: later }] }, { has: { matches: first, pattern: $REFERENCE } }] } }] }
 rule:
     any:
         - { kind: 'function_declaration, generator_function_declaration, function_signature', matches: top, has: { field: name, matches: named } }
@@ -612,57 +539,28 @@ rewriters:
       rule: { kind: identifier, inside: { kind: 'function_declaration, generator_function_declaration, function_signature', field: name, matches: parts } }
       transform:
           MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
       fix: $MODIFIERfunction$STAR $NAME$GENERICS$ARGUMENTS$RESULT
     - id: wrapped
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, pattern: $VALUE } }] } }
+      rule: { any: [{ kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, pattern: $VALUE } }] } }, { regex: '^default$', inside: { kind: export_statement, has: { field: value, pattern: $VALUE } } }] }
       transform:
           SHOWN: { rewrite: { source: $VALUE, rewriters: [step, opened, call, comment] } }
       fix: $NAME$TYPE = $SHOWN
-    - id: default-wrapped
-      rule: { regex: '^default$', inside: { kind: export_statement, has: { field: value, pattern: $VALUE } } }
-      transform:
-          SHOWN: { rewrite: { source: $VALUE, rewriters: [step, opened, call, comment] } }
-      fix: export default $SHOWN
-    - id: initializer
-      rule:
-          kind: 'required_parameter, optional_parameter'
-          all:
-              - { has: { field: value, regex: '' } }
-              - { has: { field: pattern, pattern: $BOUND } }
-              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
-              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
-              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
-              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
-      transform:
-          PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
-          POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
-          PREAD: { replace: { source: $PREADONLY, replace: $, by: ' ' } }
-          SHAPED: { rewrite: { source: $BOUND, rewriters: [nested, comment] } }
-      fix: $PACCESSED$POVERRIDDEN$PREAD$SHAPED$PTYPE = …
-    - { id: nested, rule: { kind: 'assignment_pattern, object_assignment_pattern', has: { field: left, pattern: $LEFT } }, transform: { LEFTED: { rewrite: { source: $LEFT, rewriters: [nested] } } }, fix: '$LEFTED = …' }
-    - id: lambda
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, kind: arrow_function, matches: parts } }] } }
+    - { id: equals, rule: { regex: '^=$', inside: { kind: 'required_parameter, optional_parameter, assignment_pattern, object_assignment_pattern' } }, fix: ' = ' }
+    - { id: initial, rule: { any: [{ inside: { kind: 'required_parameter, optional_parameter', field: value } }, { inside: { kind: 'assignment_pattern, object_assignment_pattern', field: right } }] }, fix: … }
+    - id: functional
+      rule: { any: [{ kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, matches: shaped } }] } }, { regex: '^default$', inside: { kind: export_statement, has: { field: value, matches: shaped } } }] }
       transform:
           MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-      fix: $NAME$TYPE = $MODIFIER$GENERICS$ARGUMENTS$RESULT => …
-    - id: expressed
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, kind: 'function_expression, generator_function', matches: parts } }] } }
-      transform:
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-      fix: $NAME$TYPE = $MODIFIERfunction$STAR $GENERICS$ARGUMENTS$RESULT {…}
-    - id: called-function
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, matches: called, has: { field: arguments, has: { kind: 'function_expression, generator_function', all: [{ matches: first }, { matches: parts }] } } } }] } }
-      transform:
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
+          GAP: { replace: { source: $FUNCTION, replace: .+, by: ' ' } }
+          BLOCK: { replace: { source: $FUNCTION, replace: .+, by: ' {…}' } }
+          YIELDED: { replace: { source: $ARROW, replace: .+, by: ' => …' } }
           CALLED: { rewrite: { source: $CALLEE, rewriters: [call, comment] } }
+          OPEN: { replace: { source: $CALLEE, replace: '(?s).+', by: ( } }
+          CLOSE: { replace: { source: $CALLEE, replace: '(?s).+', by: ) } }
           STEP2: { rewrite: { source: $SECOND, rewriters: [step, call, comment] } }
           STEP3: { rewrite: { source: $THIRD, rewriters: [step, call, comment] } }
           STEP4: { rewrite: { source: $FOURTH, rewriters: [step, call, comment] } }
@@ -670,56 +568,21 @@ rewriters:
           TRAIL3: { replace: { source: $STEP3, replace: '(?s)^(.+)$', by: ', $1' } }
           TRAIL4: { replace: { source: $STEP4, replace: '(?s)^(.+)$', by: ', $1' } }
           TRAIL5: { replace: { source: $FIFTH, replace: '(?s).+', by: ', …' } }
-      fix: $NAME$TYPE = $CALLED($MODIFIERfunction$STAR $GENERICS$ARGUMENTS$RESULT {…}$TRAIL2$TRAIL3$TRAIL4$TRAIL5)
-    - id: called-arrow
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, matches: called, has: { field: arguments, has: { kind: arrow_function, all: [{ matches: first }, { matches: parts }] } } } }] } }
-      transform:
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-          CALLED: { rewrite: { source: $CALLEE, rewriters: [call, comment] } }
-          STEP2: { rewrite: { source: $SECOND, rewriters: [step, call, comment] } }
-          STEP3: { rewrite: { source: $THIRD, rewriters: [step, call, comment] } }
-          STEP4: { rewrite: { source: $FOURTH, rewriters: [step, call, comment] } }
-          TRAIL2: { replace: { source: $STEP2, replace: '(?s)^(.+)$', by: ', $1' } }
-          TRAIL3: { replace: { source: $STEP3, replace: '(?s)^(.+)$', by: ', $1' } }
-          TRAIL4: { replace: { source: $STEP4, replace: '(?s)^(.+)$', by: ', $1' } }
-          TRAIL5: { replace: { source: $FIFTH, replace: '(?s).+', by: ', …' } }
-      fix: $NAME$TYPE = $CALLED($MODIFIER$GENERICS$ARGUMENTS$RESULT => …$TRAIL2$TRAIL3$TRAIL4$TRAIL5)
-    - id: called-reference
-      rule: { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, matches: called } }] } }
-      transform: { CALLED: { rewrite: { source: $CALLEE, rewriters: [call, comment] } } }
-      fix: $NAME$TYPE = $CALLED(…)
+          REFERRED: { replace: { source: $REFERENCE, replace: '(?s).+', by: … } }
+      fix: $NAME$TYPE = $CALLED$OPEN$MODIFIER$FUNCTION$STAR$GAP$GENERICS$ARGUMENTS$RESULT$BLOCK$YIELDED$REFERRED$TRAIL2$TRAIL3$TRAIL4$TRAIL5$CLOSE
     - id: step
       rule: { kind: arrow_function, matches: parts }
       transform:
           MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
       fix: $MODIFIER$GENERICS$ARGUMENTS$RESULT => …
     - { id: opened, rule: { kind: statement_block, inside: { kind: 'function_expression, generator_function', field: body } }, fix: '{…}' }
-    - id: default-function
-      rule: { regex: '^default$', inside: { kind: export_statement, has: { field: value, kind: 'function_expression, generator_function', matches: parts } } }
-      transform:
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-      fix: export default $MODIFIERfunction$STAR $GENERICS$ARGUMENTS$RESULT
-    - id: default-arrow
-      rule: { regex: '^default$', inside: { kind: export_statement, has: { field: value, kind: arrow_function, matches: parts } } }
-      transform:
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-      fix: export default $MODIFIER$GENERICS$ARGUMENTS$RESULT => …
-    - id: default-called
-      rule: { regex: '^default$', inside: { kind: export_statement, has: { field: value, matches: called } } }
-      transform: { CALLED: { rewrite: { source: $CALLEE, rewriters: [call, comment] } } }
-      fix: export default $CALLED(…)
 transform:
     QUALIFIER: { rewrite: { source: $OWNER, rewriters: [lineage] } }
-    HEADER: { rewrite: { source: $NAME, rewriters: [declared, lambda, expressed, called-function, called-arrow, called-reference, wrapped, default-function, default-arrow, default-called, default-wrapped] } }
-    LINE: { replace: { source: $HEADER, replace: '[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*\n[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*', by: ' ' } }
+    HEADER: { rewrite: { source: $NAME, rewriters: [declared, functional, wrapped] } }
+    HEADED: { replace: { source: $HEADER, replace: '^default = ', by: 'export default ' } }
+    LINE: { replace: { source: $HEADED, replace: '[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*\n[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*', by: ' ' } }
     SIGNATURE: { replace: { source: $LINE, replace: '[,;] *( \})|,? ([)\]])|, (>)|([(\[<]) |[ ;]+$|( ) +', by: $1$2$3$4$5 } }
     PREFIX: { replace: { source: $KIND, replace: $, by: ' ' } }
 name: $QUALIFIER$NAME
@@ -1113,23 +976,8 @@ rewriters:
     - { id: comment, rule: { kind: comment }, fix: '' }
     - { id: object, rule: { kind: object, has: { pattern: $_ } }, fix: '{…}' }
     - { id: shape, rule: { kind: object_type, regex: "\n" }, fix: '{…}' }
-    - id: initializer
-      rule:
-          kind: 'required_parameter, optional_parameter'
-          all:
-              - { has: { field: value, regex: '' } }
-              - { has: { field: pattern, pattern: $BOUND } }
-              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
-              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
-              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
-              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
-      transform:
-          PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
-          POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
-          PREAD: { replace: { source: $PREADONLY, replace: $, by: ' ' } }
-          SHAPED: { rewrite: { source: $BOUND, rewriters: [nested, comment] } }
-      fix: $PACCESSED$POVERRIDDEN$PREAD$SHAPED$PTYPE = …
-    - { id: nested, rule: { kind: 'assignment_pattern, object_assignment_pattern', has: { field: left, pattern: $LEFT } }, transform: { LEFTED: { rewrite: { source: $LEFT, rewriters: [nested] } } }, fix: '$LEFTED = …' }
+    - { id: equals, rule: { regex: '^=$', inside: { kind: 'required_parameter, optional_parameter, assignment_pattern, object_assignment_pattern' } }, fix: ' = ' }
+    - { id: initial, rule: { any: [{ inside: { kind: 'required_parameter, optional_parameter', field: value } }, { inside: { kind: 'assignment_pattern, object_assignment_pattern', field: right } }] }, fix: … }
     - { id: arguments, rule: { kind: arguments, has: { pattern: $_ } }, fix: (…) }
     - { id: array, rule: { kind: array, has: { pattern: $_ } }, fix: '[…]' }
     - { id: template, rule: { kind: template_string }, fix: '`…`' }
@@ -1143,7 +991,7 @@ rewriters:
               - any: [{ has: { field: return_type, pattern: $RETURN } }, { kind: arrow_function }]
       transform:
           MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          SHAPED: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          SHAPED: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
       fix: $MODIFIER$GENERICS$SHAPED$RESULT => …
     - { id: body, rule: { kind: 'statement_block, class_body', inside: { kind: 'function_expression, generator_function, class', field: body } }, fix: '{…}' }
@@ -1310,26 +1158,11 @@ rewriters:
       rule: { kind: identifier, inside: { kind: 'function_declaration, generator_function_declaration, function_signature', field: name, matches: parts } }
       transform:
           MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
       fix: $MODIFIERfunction$STAR $NAME$GENERICS$ARGUMENTS$RESULT
-    - id: initializer
-      rule:
-          kind: 'required_parameter, optional_parameter'
-          all:
-              - { has: { field: value, regex: '' } }
-              - { has: { field: pattern, pattern: $BOUND } }
-              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
-              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
-              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
-              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
-      transform:
-          PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
-          POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
-          PREAD: { replace: { source: $PREADONLY, replace: $, by: ' ' } }
-          SHAPED: { rewrite: { source: $BOUND, rewriters: [nested, comment] } }
-      fix: $PACCESSED$POVERRIDDEN$PREAD$SHAPED$PTYPE = …
-    - { id: nested, rule: { kind: 'assignment_pattern, object_assignment_pattern', has: { field: left, pattern: $LEFT } }, transform: { LEFTED: { rewrite: { source: $LEFT, rewriters: [nested] } } }, fix: '$LEFTED = …' }
+    - { id: equals, rule: { regex: '^=$', inside: { kind: 'required_parameter, optional_parameter, assignment_pattern, object_assignment_pattern' } }, fix: ' = ' }
+    - { id: initial, rule: { any: [{ inside: { kind: 'required_parameter, optional_parameter', field: value } }, { inside: { kind: 'assignment_pattern, object_assignment_pattern', field: right } }] }, fix: … }
     - { id: arguments, rule: { kind: arguments, inside: { kind: call_expression, field: arguments }, has: { pattern: $_ } }, fix: (…) }
     - id: suited
       rule: { kind: 'identifier, member_expression, call_expression', pattern: $SELF, inside: { kind: call_expression, field: function, has: { field: arguments, has: { matches: first, pattern: $TITLED } } } }
@@ -1414,13 +1247,17 @@ utils:
             - any: [{ has: { field: type_parameters, pattern: $GENERICS } }, { regex: '' }]
             - any: [{ has: { field: parameters, pattern: $PARAMETERS } }, { has: { field: parameter, pattern: $PARAMETERS } }]
             - any: [{ has: { field: return_type, pattern: $RETURN } }, { regex: '' }]
+            - any: [{ has: { regex: '^function$', pattern: $$FUNCTION } }, { has: { regex: '^=>$', pattern: $$ARROW } }, { regex: '' }]
     after: { any: [{ has: { nthChild: { position: 2, ofRule: { not: { kind: comment } } }, pattern: $SECOND } }, { regex: '' }] }
     later:
         all:
             - { any: [{ has: { nthChild: { position: 3, ofRule: { not: { kind: comment } } }, pattern: $THIRD } }, { regex: '' }] }
             - { any: [{ has: { nthChild: { position: 4, ofRule: { not: { kind: comment } } }, pattern: $FOURTH } }, { regex: '' }] }
             - { any: [{ has: { nthChild: { position: 5, ofRule: { not: { kind: comment } } }, pattern: $FIFTH } }, { regex: '' }] }
-    called: { kind: call_expression, all: [{ has: { field: function, pattern: $CALLEE } }, { has: { field: arguments, all: [{ matches: after }, { matches: later }] } }] }
+    shaped:
+        any:
+            - { kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }
+            - { kind: call_expression, all: [{ has: { field: function, pattern: $CALLEE } }, { has: { field: arguments, has: { matches: first, kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }, all: [{ matches: after }, { matches: later }] } }] }
     owned-value:
         any:
             - { inside: { kind: 'variable_declarator, export_statement, extends_clause, public_field_definition, pair', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } }
@@ -1552,28 +1389,13 @@ rewriters:
           ONE: { rewrite: { source: $DECORATOR, rewriters: [call, comment] } }
           REST: { rewrite: { source: $NEXT, rewriters: [decorators] } }
       fix: $ONE $REST
-    - id: initializer
-      rule:
-          kind: 'required_parameter, optional_parameter'
-          all:
-              - { has: { field: value, regex: '' } }
-              - { has: { field: pattern, pattern: $BOUND } }
-              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
-              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
-              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
-              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
-      transform:
-          PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
-          POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
-          PREAD: { replace: { source: $PREADONLY, replace: $, by: ' ' } }
-          SHAPED: { rewrite: { source: $BOUND, rewriters: [nested, comment] } }
-      fix: $PACCESSED$POVERRIDDEN$PREAD$SHAPED$PTYPE = …
-    - { id: nested, rule: { kind: 'assignment_pattern, object_assignment_pattern', has: { field: left, pattern: $LEFT } }, transform: { LEFTED: { rewrite: { source: $LEFT, rewriters: [nested] } } }, fix: '$LEFTED = …' }
+    - { id: equals, rule: { regex: '^=$', inside: { kind: 'required_parameter, optional_parameter, assignment_pattern, object_assignment_pattern' } }, fix: ' = ' }
+    - { id: initial, rule: { any: [{ inside: { kind: 'required_parameter, optional_parameter', field: value } }, { inside: { kind: 'assignment_pattern, object_assignment_pattern', field: right } }] }, fix: … }
     - id: step
       rule: { kind: arrow_function, matches: parts }
       transform:
           MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
       fix: $MODIFIER$GENERICS$ARGUMENTS$RESULT => …
     - { id: opened, rule: { kind: statement_block, inside: { kind: 'function_expression, generator_function', field: body } }, fix: '{…}' }
@@ -1612,11 +1434,11 @@ rewriters:
           ABSTRACTED: { replace: { source: $ABSTRACT, replace: $, by: ' ' } }
           OVERRIDDEN: { replace: { source: $OVERRIDE, replace: $, by: ' ' } }
           MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
       fix: $DECORATED$ACCESSED$STATICED$ABSTRACTED$OVERRIDDEN$MODIFIER$STAR$NAME$MARK$GENERICS$ARGUMENTS$RESULT
-    - id: lambda
-      rule: { kind: 'property_identifier, private_property_identifier, string, number, computed_property_name', all: [{ matches: held }, { inside: { kind: 'pair, public_field_definition', has: { field: value, kind: arrow_function, matches: parts } } }] }
+    - id: functional
+      rule: { kind: 'property_identifier, private_property_identifier, string, number, computed_property_name', all: [{ matches: held }, { inside: { kind: 'pair, public_field_definition', has: { field: value, matches: shaped } } }] }
       transform:
           DECORATED: { rewrite: { source: $FIRSTDECORATOR, rewriters: [decorators] } }
           ACCESSED: { replace: { source: $ACCESS, replace: $, by: ' ' } }
@@ -1628,43 +1450,14 @@ rewriters:
           ACCESSORED: { replace: { source: $ACCESSOR, replace: $, by: ' ' } }
           GAPPED: { replace: { source: $SEPARATOR, replace: '^=$', by: ' =' } }
           MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-      fix: $DECORATED$DECLARED$ACCESSED$STATICED$ABSTRACTED$OVERRIDDEN$READ$ACCESSORED$NAME$MARK$TYPE$GAPPED $MODIFIER$GENERICS$ARGUMENTS$RESULT => …
-    - id: expressed
-      rule: { kind: 'property_identifier, private_property_identifier, string, number, computed_property_name', all: [{ matches: held }, { inside: { kind: 'pair, public_field_definition', has: { field: value, kind: 'function_expression, generator_function', matches: parts } } }] }
-      transform:
-          DECORATED: { rewrite: { source: $FIRSTDECORATOR, rewriters: [decorators] } }
-          ACCESSED: { replace: { source: $ACCESS, replace: $, by: ' ' } }
-          STATICED: { replace: { source: $STATIC, replace: $, by: ' ' } }
-          ABSTRACTED: { replace: { source: $ABSTRACT, replace: $, by: ' ' } }
-          OVERRIDDEN: { replace: { source: $OVERRIDE, replace: $, by: ' ' } }
-          READ: { replace: { source: $READONLY, replace: $, by: ' ' } }
-          DECLARED: { replace: { source: $DECLARE, replace: $, by: ' ' } }
-          ACCESSORED: { replace: { source: $ACCESSOR, replace: $, by: ' ' } }
-          GAPPED: { replace: { source: $SEPARATOR, replace: '^=$', by: ' =' } }
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-      fix: $DECORATED$DECLARED$ACCESSED$STATICED$ABSTRACTED$OVERRIDDEN$READ$ACCESSORED$NAME$MARK$TYPE$GAPPED $MODIFIERfunction$STAR $GENERICS$ARGUMENTS$RESULT {…}
-    - id: called-function
-      rule:
-          kind: 'property_identifier, private_property_identifier, string, number, computed_property_name'
-          all: [{ matches: held }, { inside: { kind: 'pair, public_field_definition', has: { field: value, matches: called, has: { field: arguments, has: { kind: 'function_expression, generator_function', all: [{ matches: first }, { matches: parts }] } } } } }]
-      transform:
-          DECORATED: { rewrite: { source: $FIRSTDECORATOR, rewriters: [decorators] } }
-          ACCESSED: { replace: { source: $ACCESS, replace: $, by: ' ' } }
-          STATICED: { replace: { source: $STATIC, replace: $, by: ' ' } }
-          ABSTRACTED: { replace: { source: $ABSTRACT, replace: $, by: ' ' } }
-          OVERRIDDEN: { replace: { source: $OVERRIDE, replace: $, by: ' ' } }
-          READ: { replace: { source: $READONLY, replace: $, by: ' ' } }
-          DECLARED: { replace: { source: $DECLARE, replace: $, by: ' ' } }
-          ACCESSORED: { replace: { source: $ACCESSOR, replace: $, by: ' ' } }
-          GAPPED: { replace: { source: $SEPARATOR, replace: '^=$', by: ' =' } }
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
+          GAP: { replace: { source: $FUNCTION, replace: .+, by: ' ' } }
+          BLOCK: { replace: { source: $FUNCTION, replace: .+, by: ' {…}' } }
+          YIELDED: { replace: { source: $ARROW, replace: .+, by: ' => …' } }
           CALLED: { rewrite: { source: $CALLEE, rewriters: [call, comment] } }
+          OPEN: { replace: { source: $CALLEE, replace: '(?s).+', by: ( } }
+          CLOSE: { replace: { source: $CALLEE, replace: '(?s).+', by: ) } }
           STEP2: { rewrite: { source: $SECOND, rewriters: [step, call, comment] } }
           STEP3: { rewrite: { source: $THIRD, rewriters: [step, call, comment] } }
           STEP4: { rewrite: { source: $FOURTH, rewriters: [step, call, comment] } }
@@ -1672,33 +1465,7 @@ rewriters:
           TRAIL3: { replace: { source: $STEP3, replace: '(?s)^(.+)$', by: ', $1' } }
           TRAIL4: { replace: { source: $STEP4, replace: '(?s)^(.+)$', by: ', $1' } }
           TRAIL5: { replace: { source: $FIFTH, replace: '(?s).+', by: ', …' } }
-      fix: $DECORATED$DECLARED$ACCESSED$STATICED$ABSTRACTED$OVERRIDDEN$READ$ACCESSORED$NAME$MARK$TYPE$GAPPED $CALLED($MODIFIERfunction$STAR $GENERICS$ARGUMENTS$RESULT {…}$TRAIL2$TRAIL3$TRAIL4$TRAIL5)
-    - id: called-arrow
-      rule:
-          kind: 'property_identifier, private_property_identifier, string, number, computed_property_name'
-          all: [{ matches: held }, { inside: { kind: 'pair, public_field_definition', has: { field: value, matches: called, has: { field: arguments, has: { kind: arrow_function, all: [{ matches: first }, { matches: parts }] } } } } }]
-      transform:
-          DECORATED: { rewrite: { source: $FIRSTDECORATOR, rewriters: [decorators] } }
-          ACCESSED: { replace: { source: $ACCESS, replace: $, by: ' ' } }
-          STATICED: { replace: { source: $STATIC, replace: $, by: ' ' } }
-          ABSTRACTED: { replace: { source: $ABSTRACT, replace: $, by: ' ' } }
-          OVERRIDDEN: { replace: { source: $OVERRIDE, replace: $, by: ' ' } }
-          READ: { replace: { source: $READONLY, replace: $, by: ' ' } }
-          DECLARED: { replace: { source: $DECLARE, replace: $, by: ' ' } }
-          ACCESSORED: { replace: { source: $ACCESSOR, replace: $, by: ' ' } }
-          GAPPED: { replace: { source: $SEPARATOR, replace: '^=$', by: ' =' } }
-          MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
-          RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
-          CALLED: { rewrite: { source: $CALLEE, rewriters: [call, comment] } }
-          STEP2: { rewrite: { source: $SECOND, rewriters: [step, call, comment] } }
-          STEP3: { rewrite: { source: $THIRD, rewriters: [step, call, comment] } }
-          STEP4: { rewrite: { source: $FOURTH, rewriters: [step, call, comment] } }
-          TRAIL2: { replace: { source: $STEP2, replace: '(?s)^(.+)$', by: ', $1' } }
-          TRAIL3: { replace: { source: $STEP3, replace: '(?s)^(.+)$', by: ', $1' } }
-          TRAIL4: { replace: { source: $STEP4, replace: '(?s)^(.+)$', by: ', $1' } }
-          TRAIL5: { replace: { source: $FIFTH, replace: '(?s).+', by: ', …' } }
-      fix: $DECORATED$DECLARED$ACCESSED$STATICED$ABSTRACTED$OVERRIDDEN$READ$ACCESSORED$NAME$MARK$TYPE$GAPPED $CALLED($MODIFIER$GENERICS$ARGUMENTS$RESULT => …$TRAIL2$TRAIL3$TRAIL4$TRAIL5)
+      fix: $DECORATED$DECLARED$ACCESSED$STATICED$ABSTRACTED$OVERRIDDEN$READ$ACCESSORED$NAME$MARK$TYPE$GAPPED $CALLED$OPEN$MODIFIER$FUNCTION$STAR$GAP$GENERICS$ARGUMENTS$RESULT$BLOCK$YIELDED$TRAIL2$TRAIL3$TRAIL4$TRAIL5$CLOSE
     - id: wrapped
       rule: { kind: 'property_identifier, private_property_identifier, string, number, computed_property_name', all: [{ matches: held }, { inside: { kind: 'pair, public_field_definition', has: { field: value, pattern: $VALUE } } }] }
       transform:
@@ -1717,7 +1484,7 @@ rewriters:
       rule: { kind: call_signature, matches: parts }
       transform:
           MODIFIER: { replace: { source: $ASYNC, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $RETURN, rewriters: [comment] } }
       fix: $GENERICS$ARGUMENTS$RESULT
 transform:
@@ -1728,7 +1495,7 @@ transform:
     TITLE: { replace: { source: $FIRST, replace: '\n(?s:.*)', by: … } }
     CONTEXT: { rewrite: { source: $SUITE, rewriters: [suite-lineage] } }
     INVOKE: { replace: { source: $CALL, replace: '(?s).+', by: () } }
-    HEADER: { rewrite: { source: $ANCHOR, rewriters: [method, lambda, expressed, called-function, called-arrow, wrapped, signature, suited] } }
+    HEADER: { rewrite: { source: $ANCHOR, rewriters: [method, functional, wrapped, signature, suited] } }
 name: $QUALIFIER$CONTEXT$NAME$INVOKE$LABEL
 signature: $SIGNATURE$LAMBDASIGNATURE
 isPublic: { not: { any: [{ has: { kind: accessibility_modifier, regex: '^(?:private|protected)$' } }, { has: { field: name, kind: private_property_identifier } }] } }
@@ -1788,33 +1555,18 @@ rewriters:
           ABOVE: { rewrite: { source: $UP, rewriters: [lineage] } }
       fix: $ABOVE$LEVEL.
     - { id: comment, rule: { kind: comment }, fix: '' }
-    - id: initializer
-      rule:
-          kind: 'required_parameter, optional_parameter'
-          all:
-              - { has: { field: value, regex: '' } }
-              - { has: { field: pattern, pattern: $BOUND } }
-              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
-              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
-              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
-              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
-      transform:
-          PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
-          POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
-          PREAD: { replace: { source: $PREADONLY, replace: $, by: ' ' } }
-          SHAPED: { rewrite: { source: $BOUND, rewriters: [nested, comment] } }
-      fix: $PACCESSED$POVERRIDDEN$PREAD$SHAPED$PTYPE = …
-    - { id: nested, rule: { kind: 'assignment_pattern, object_assignment_pattern', has: { field: left, pattern: $LEFT } }, transform: { LEFTED: { rewrite: { source: $LEFT, rewriters: [nested] } } }, fix: '$LEFTED = …' }
+    - { id: equals, rule: { regex: '^=$', inside: { kind: 'required_parameter, optional_parameter, assignment_pattern, object_assignment_pattern' } }, fix: ' = ' }
+    - { id: initial, rule: { any: [{ inside: { kind: 'required_parameter, optional_parameter', field: value } }, { inside: { kind: 'assignment_pattern, object_assignment_pattern', field: right } }] }, fix: … }
     - id: built
       rule: { kind: property_identifier, inside: { kind: 'method_definition, method_signature, abstract_method_signature', field: name, all: [{ any: [{ has: { kind: accessibility_modifier, pattern: $ACCESS } }, { regex: '' }] }, { has: { field: parameters, pattern: $PARAMETERS } }] } }
       transform:
           ACCESSED: { replace: { source: $ACCESS, replace: $, by: ' ' } }
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
       fix: $ACCESSED$NAME$ARGUMENTS
     - id: construct
       rule: { kind: construct_signature, all: [{ any: [{ has: { field: type_parameters, pattern: $GENERICS } }, { regex: '' }] }, { has: { field: parameters, pattern: $PARAMETERS } }, { any: [{ has: { field: type, pattern: $CTYPE } }, { regex: '' }] }] }
       transform:
-          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [initializer, nested, comment] } }
+          ARGUMENTS: { rewrite: { source: $PARAMETERS, rewriters: [equals, initial, comment] } }
           RESULT: { rewrite: { source: $CTYPE, rewriters: [comment] } }
       fix: new$GENERICS$ARGUMENTS$RESULT
     - { id: static, rule: { kind: class_static_block }, fix: static }
@@ -1907,23 +1659,8 @@ rewriters:
           ONE: { rewrite: { source: $DECORATOR, rewriters: [call, comment] } }
           REST: { rewrite: { source: $NEXT, rewriters: [decorators] } }
       fix: $ONE $REST
-    - id: initializer
-      rule:
-          kind: 'required_parameter, optional_parameter'
-          all:
-              - { has: { field: value, regex: '' } }
-              - { has: { field: pattern, pattern: $BOUND } }
-              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
-              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
-              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
-              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
-      transform:
-          PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
-          POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
-          PREAD: { replace: { source: $PREADONLY, replace: $, by: ' ' } }
-          SHAPED: { rewrite: { source: $BOUND, rewriters: [nested, comment] } }
-      fix: $PACCESSED$POVERRIDDEN$PREAD$SHAPED$PTYPE = …
-    - { id: nested, rule: { kind: 'assignment_pattern, object_assignment_pattern', has: { field: left, pattern: $LEFT } }, transform: { LEFTED: { rewrite: { source: $LEFT, rewriters: [nested] } } }, fix: '$LEFTED = …' }
+    - { id: equals, rule: { regex: '^=$', inside: { kind: 'required_parameter, optional_parameter, assignment_pattern, object_assignment_pattern' } }, fix: ' = ' }
+    - { id: initial, rule: { any: [{ inside: { kind: 'required_parameter, optional_parameter', field: value } }, { inside: { kind: 'assignment_pattern, object_assignment_pattern', field: right } }] }, fix: … }
     - { id: arguments, rule: { kind: arguments, has: { pattern: $_ } }, fix: (…) }
     - { id: array, rule: { kind: array, has: { pattern: $_ } }, fix: '[…]' }
     - { id: template, rule: { kind: template_string }, fix: '`…`' }
@@ -1946,7 +1683,7 @@ transform:
     SIGNATURE: { replace: { source: $LINE, replace: '[,;] *( \})|,? ([)\]])|, (>)|([(\[<]) |[ ;]+$|( ) +', by: $1$2$3$4$5 } }
     VALUED: { rewrite: { source: $VALUE, rewriters: [arguments, object, array, template] } }
     VALUELINE: { replace: { source: $VALUED, replace: '[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*\n[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*', by: '' } }
-    HEADER: { rewrite: { source: $ANCHOR, rewriters: [fielded, initializer, nested, comment] } }
+    HEADER: { rewrite: { source: $ANCHOR, rewriters: [fielded, equals, initial, comment] } }
     INIT: { replace: { source: $VALUELINE, replace: '.+', by: ' = $0' } }
     OMITTED: { replace: { source: $ELIDED, replace: '^=$', by: ' = …' } }
 name: $QUALIFIER$NAME
