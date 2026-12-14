@@ -1,0 +1,7 @@
+id: bash-replacement-data
+language: bash
+rule:
+    matches: bash-string-expansion
+    any:
+        - &data { inside: { kind: expansion }, follows: { regex: '^/$' } }
+        - inside: { kind: concatenation, all: [*data] }

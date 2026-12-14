@@ -14,7 +14,10 @@ utils:
             - kind: if_statement
               not: { inside: { kind: if_statement, field: alternative } }
             - kind: conditional_expression
-              not: { inside: { kind: conditional_expression, field: alternative, stopBy: { not: { kind: parenthesized_expression } } } }
+              not:
+                  any:
+                      - inside: { kind: conditional_expression, field: alternative, stopBy: { not: { kind: parenthesized_expression } } }
+                      - has: { regex: '^(?:\[\]|null|default|(?:\S+\.)?(?:None|Empty))$' }
     scope: { any: [{ matches: control }, &closure { kind: 'lambda_expression, anonymous_method_expression, local_function_statement' }, &declaration { kind: 'method_declaration, constructor_declaration, destructor_declaration, operator_declaration, conversion_operator_declaration, accessor_declaration' }] }
     conditioned:
         any:

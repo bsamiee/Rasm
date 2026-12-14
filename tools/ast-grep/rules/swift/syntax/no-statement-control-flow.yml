@@ -55,7 +55,9 @@ rule:
           not: { has: { kind: await_expression } }
         - kind: switch_statement
           has: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
-          not: { matches: value-expression }
+          any:
+              - not: { matches: value-expression }
+              - has: { kind: switch_entry, has: { kind: statements, has: &empty { kind: tuple_expression, regex: '^\([\t-\r ]*\)$' } } }
         - kind: ternary_expression
-          has: { kind: tuple_expression, regex: '^\([\t-\r ]*\)$' }
+          has: *empty
 message: 'Use an expression to select a value, compose optional work with `map` or `flatMap`, or traverse with a named algorithm'

@@ -5,13 +5,9 @@ rule:
     any:
         - kind: alias_declaration
           not:
-              all:
-                  - has: { field: name, regex: '^(difference_type|value_type|iterator_concept|iterator_category|pointer|reference)$' }
-                  - inside:
-                        kind: field_declaration_list
-                        all:
-                            - has: { stopBy: &declarator { not: { kind: 'field_declaration, function_definition, reference_declarator, function_declarator' } }, kind: operator_name, regex: '^operator\s*\*\s*$' }
-                            - has: { stopBy: *declarator, kind: operator_name, regex: '^operator\s*\+\+\s*$' }
+              any:
+                  - { has: { field: name, regex: '^(?:difference_type|element_type|is_transparent|iterator_category|iterator_concept|pointer|promise_type|reference|result_type|value_type)$' }, inside: { kind: field_declaration_list } }
+                  - { has: { field: name, regex: '^type$' }, inside: { kind: field_declaration_list, inside: { kind: 'struct_specifier, class_specifier', has: { field: name, any: [{ kind: template_type }, { kind: qualified_identifier, has: { stopBy: end, kind: template_type } }] } } } }
         - kind: namespace_alias_definition
         - kind: declaration
           has: { field: type, regex: '^compatibility_alias$' }

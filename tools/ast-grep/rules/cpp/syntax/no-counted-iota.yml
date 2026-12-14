@@ -1,0 +1,6 @@
+language: cpp
+severity: error
+rule: { pattern: 'std::views::iota($ZERO, $COUNT)' }
+constraints: { ZERO: { regex: '^0[LUZluz]*$' } }
+message: '`std::views::iota` counts from `$ZERO`, whose type can differ from its bound, call `std::views::indices($COUNT)`, which counts in the type of its bound'
+fix: 'std::views::indices($COUNT)'

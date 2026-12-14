@@ -90,11 +90,21 @@ Rules failing a condition, each found by asking what an author does to silence i
 - Python syntax rules, as PEP 723 scripts outside each uv member reach no typed program
 - Bash quoting, and Bash embedded in YAML `run:` steps and JSON command strings, which `languageInjections` hand to Bash rules
 - Duplicate JSON keys, and rule files of `ast-grep` itself
+- Fourth nesting levels in C#, Java, and Python, a C# conditional with an empty arm (`[]`, `null`, `None`) opening none
+
+C++ statements stay where no expression replaces them, and every other branch, loop, or wrapped form is a finding:
+- `@available` tests, as Clang reads them in an `if` condition alone
+- `switch` without `default` that returns a value from each case, as `-Wswitch-enum` reports an enumerator it lacks and a `?:` chain hides it
+- Loop of one generic algorithm over a step its callers pass, worklists and retried system calls included
+- Objective-C `.m` files, as C has no `std::optional`, ranges, or visitor
+
+Allocator and lock callbacks select with `?:` and `||`, which allocate nothing, and `for_each` over `c ? std::optional{x} : std::nullopt` is a refused `if`.
 
 Checks reading types, symbols, or resolved names go to a rule API, as a syntax pattern misreads aliased imports, re-exports, and shadowed names:
 - Languages with an extended rule API (TypeScript, CSS, C#, Rust, Python) take new rules there, and `ast-grep` keeps what that API misses
 - Rules state one construct with a message naming the replacement, and shared matchers sit in `utilDirs` per language
 - `hk` passes every changed file to `ast-grep` with SARIF output, so `sgconfig.yml` languages pick each rule's files and rule ids reach diagnostics
+- `hk fix` writes rule fixes through `ast-grep scan --update-all`, so each `fix` holds in every file its rule reads, embedded Bash included
 - `outlineRules` catalogs serve `ast-grep outline` reads apart from checks, over grammars `sgconfig.yml` registers as custom languages
 
 ## [04]-[LANGUAGES]

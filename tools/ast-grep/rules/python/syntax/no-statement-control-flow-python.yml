@@ -20,8 +20,9 @@ utils:
                 has: { kind: return_statement, regex: '^return (Error\(|NOTHING$)' }
     host-procedure:
         kind: function_definition
-        all:
-            - has: { field: return_type, regex: '^None$' }
+        has: { field: return_type, regex: '^None$' }
+        any:
+            - has: { field: name, regex: '^pytest_' }
             - inside:
                   kind: decorated_definition
                   has: { kind: decorator, has: { any: [{ regex: '^(typing(_extensions)?\.)?override$' }, { kind: attribute, has: { field: attribute, regex: '^register$' } }] } }

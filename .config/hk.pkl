@@ -142,6 +142,10 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         effect = "read"
       }
       diagnostic_format = "sarif"
+      fix = new CommandSpec {
+        command = new Command { argv = List("ast-grep", "scan", "--update-all", "{{files}}") }
+        effect = "write"
+      }
     }
     ["check-case-conflict"] = Builtins.check_case_conflict
     ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
@@ -484,7 +488,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
           "MissingJavadoc",
           "RequireExplicitNullMarking",
           "UnnecessaryLambda",
-          "Var"
+          "Var",
         )
       local lint = "-path"
       check = new CommandSpec {

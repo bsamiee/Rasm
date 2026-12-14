@@ -1,18 +1,14 @@
+id: no-unquoted-replacement
 language: bash
 severity: error
-utils:
-    data: { any: [{ follows: { regex: '^/$' } }, { inside: { kind: concatenation, follows: { regex: '^/$' } } }] }
-rule:
-    kind: expansion
-    pattern: $SITE
-    all:
-        - has: { field: operator, regex: '^/' }
-        - has: { pattern: $DATA, follows: { regex: '^/$' }, any: [{ matches: bash-string-expansion }, { kind: concatenation, has: { matches: bash-string-expansion } }] }
-rewriters:
-    - { id: quoted, rule: { matches: bash-string-expansion, pattern: $EXPANSION, all: [{ matches: data }] }, fix: '"$EXPANSION"' }
-transform:
-    QUOTED: rewrite($SITE, rewriters=[quoted])
-labels:
-    DATA: { style: primary }
-message: 'Unquoted replacement data `$DATA` treats `&` as matched text under `patsub_replacement`, quote it and keep existing literal quoting'
-fix: $QUOTED
+ignores: ['**/*.json']
+rule: { matches: bash-replacement-data, pattern: $DATA }
+message: 'Unquoted replacement `$DATA` reads `&` in its value as the matched text under `patsub_replacement`, quote it'
+fix: '"$DATA"'
+---
+id: no-unquoted-replacement-json
+language: bash
+severity: error
+files: ['**/*.json']
+rule: { matches: bash-replacement-data, pattern: $DATA }
+message: 'Unquoted replacement `$DATA` reads `&` in its value as the matched text under `patsub_replacement`, move the command to a script quoting it'
