@@ -1,8 +1,7 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Loader;
-using Eto.Forms;
+using System.Windows.Interop;
+using System.Windows.Threading;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
@@ -42,33 +41,26 @@ internal static partial class RhinoPlatform {
 
     // --- [PUMP]
 
-    private const uint Infinite = uint.MaxValue;
-    private const uint AllInput = 0x04FF;
-    private const uint InputAvailable = 0x0004;
-    private const uint Completed = 0x0000;
-    private const uint Queued = Completed + 1u;
-    private const uint Drained = 0x0102;
-
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static partial void Pump(RhinoCore core, Task work, string hostKind) {
-        using WaitHandle completed = ((IAsyncResult)work).AsyncWaitHandle;
-        nint handle = completed.SafeWaitHandle.DangerousGetHandle();
-        IO<Next<uint, Unit>> idle = IO.lift(() => Next.Loop<uint, Unit>(core.DoIdle() ? 0u : Infinite));
-        _ = Monad.recur(0u, milliseconds =>
-            IO.lift(() => Wait(count: 1u, in handle, milliseconds, AllInput, InputAvailable)).Bind(signal => signal switch {
-                Completed => IO.pure(Next.Done<uint, Unit>(unit)),
-                Queued => IO.lift(() => {
-                    _ = core.DoEvents();
-                    Application.Instance?.RunIteration();
-                    return Next.Loop<uint, Unit>(0u);
-                }),
-                Drained => idle,
-                _ => throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Rhino could not wait on window messages and the {hostKind} run."),
-            })).As().Run();
+        DispatcherFrame frame = new();
+        work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => frame.Continue = false);
+        _ = use(() => {
+            EventHandler idle = (_, _) => _ = when(core.DoIdle(), Idled(core)).As().RunAsync(CancellationToken.None).AsTask();
+            ComponentDispatcher.ThreadIdle += idle;
+            return idle;
+        }, static idle => IO.lift(() => ComponentDispatcher.ThreadIdle -= idle))
+            .Bind(_ => IO.lift(() => Dispatcher.PushFrame(frame)))
+            .Bracket()
+            .Bind(_ => when(!work.IsCompleted, IO.fail<Unit>(Error.New(new InvalidOperationException($"The Rhino dispatcher shut down before the {hostKind} run completed.")))).As())
+            .Run();
     }
 
-    [LibraryImport("user32", EntryPoint = "MsgWaitForMultipleObjectsEx", SetLastError = true)]
-    private static partial uint Wait(uint count, in nint handles, uint milliseconds, uint wakeMask, uint flags);
+    private static IO<Unit> Idled(RhinoCore core)
+        => Monad.recur(unit, _ => IO.liftVAsync(async () => {
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            return core.DoIdle() ? Next.Loop<Unit, Unit>(unit) : Next.Done<Unit, Unit>(unit);
+        })).As();
 
     // --- [DOCUMENTS]
 

@@ -57,6 +57,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Test Host" Condition="'$(_RhinoBoot)' == 'windows'">
+        <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" /> <!-- Rhino's main thread on Windows runs the WPF dispatcher Eto installs, which the host pumps -->
         <Compile Remove="Darwin.cs" />
     </ItemGroup>
 

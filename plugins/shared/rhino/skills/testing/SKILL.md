@@ -161,8 +161,10 @@ Boot on macOS:
 Boot on Windows:
 - `Resolver.Initialize` takes the parent folder of `CoreDllPath`
 - Rhino.Inside resolves from `System`, `System\netcore`, and `Plug-ins\Grasshopper`, and the host from other .NET folders under `Plug-ins`
-- Main loop calls `RhinoCore.DoEvents()` and `Application.Instance.RunIteration()` of Eto
-- `DoEvents` dispatches messages while a Rhino window is active, so `NoWindow` runs complete Eto `InvokeAsync` through `RunIteration` alone
+- Main thread pushes one `DispatcherFrame` on the WPF dispatcher Eto installs, and the run's completion clears its `Continue` from any thread
+- `ComponentDispatcher.ThreadIdle` calls `RhinoCore.DoIdle()`, and `Dispatcher.Yield` at `ApplicationIdle` repeats it while idle work remains
+- `DoEvents` dispatches only while a Rhino window is active, and Eto `RunIteration` returns with a wake message still posted
+- Loops around `DoEvents` and `RunIteration` therefore never wait, skip `DoIdle`, and leave operations below `Background` unrun
 
 Headless Rhino for Mac behaves in ways tests meet:
 - Every document is headless, `RhinoDoc.Create` included, and headless documents raise no `RhinoDoc` events

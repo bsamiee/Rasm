@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
+using System.Windows.Interop;
+using System.Windows.Threading;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
@@ -31,10 +33,20 @@ public static partial class RhinoProcess {
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static partial void Pump(RhinoCore core, Task tests) {
-        while (!tests.Wait(TimeSpan.FromMilliseconds(10))) {
-            core.DoEvents();
-            Eto.Forms.Application.Instance?.RunIteration();
+        DispatcherFrame frame = new();
+        EventHandler idle = (_, _) => _ = IdleAsync(core);
+        tests.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => frame.Continue = false);
+        ComponentDispatcher.ThreadIdle += idle;
+        try {
+            Dispatcher.PushFrame(frame);
+        } finally {
+            ComponentDispatcher.ThreadIdle -= idle;
         }
+    }
+
+    private static async Task IdleAsync(RhinoCore core) {
+        while (core.DoIdle())
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
     }
 
     // --- [DOCUMENTS]
