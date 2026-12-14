@@ -8,13 +8,24 @@ description: Sets NX_BASE and NX_HEAD to the changes since the calling workflow 
 runs:
     using: composite
     steps:
-        - id: root
-          name: Find the first commit
-          shell: bash
-          run: |-
-              sha="$(git rev-list --max-parents=0 HEAD | tail -n 1)"
-              printf 'sha=%s\n' "${sha:?Missing repository root commit}" >> "${GITHUB_OUTPUT}"
         - name: Set the commits Nx compares
-          uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
-          with:
-              fallback-sha: ${{ steps.root.outputs.sha }}
+          shell: bash
+          env:
+              GH_TOKEN: ${{ github.token }}
+              BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          run: |-
+              set -euo pipefail
+              head=${GITHUB_SHA:?Missing GITHUB_SHA}
+              case ${GITHUB_EVENT_NAME} in
+                  pull_request)
+                      base=${BASE_SHA:?Missing pull request base SHA}
+                      base=$(git merge-base "${base}" "${head}" 2>/dev/null) || :
+                      ;;
+                  *)
+                      workflow=${GITHUB_WORKFLOW_REF%@*}
+                      workflow=${workflow##*/}
+                      base=$(gh run list --workflow "${workflow}" --branch "${GITHUB_REF_NAME}" --event push --status success --limit 1 --json headSha --jq '.[0].headSha // empty' 2>/dev/null) || base=""
+                      [[ -n ${base} ]] && git cat-file -e "${base}^{commit}" 2>/dev/null || base=$(git rev-list --max-parents=0 HEAD | tail -n 1)
+                      ;;
+              esac
+              printf 'NX_BASE=%s\nNX_HEAD=%s\n' "${base:?Missing comparison base}" "${head}" >> "${GITHUB_ENV}"

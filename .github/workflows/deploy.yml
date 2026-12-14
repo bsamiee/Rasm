@@ -16,6 +16,10 @@ on:
                 type: boolean
                 default: true
 
+concurrency:
+    group: deploy-infra
+    queue: max
+
 cache-mode: none
 
 permissions: {}
@@ -30,14 +34,49 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
+    plan:
+        name: Check deployable changes
+        if: ${{ github.ref == 'refs/heads/main' }}
+        runs-on: ubuntu-slim
+        timeout-minutes: 5
+        permissions:
+            contents: read
+            actions: read # finds the last successful Deploy run on main
+        outputs:
+            run: ${{ steps.gate.outputs.run }}
+            base: ${{ steps.gate.outputs.base }}
+            head: ${{ steps.gate.outputs.head }}
+        steps:
+            - name: Check out main with its history
+              if: ${{ github.event_name == 'push' }}
+              uses: actions/checkout@v7.0.1
+              with:
+                  fetch-depth: 0
+                  filter: blob:none
+                  persist-credentials: false
+            - name: Compare with the last successful deploy
+              if: ${{ github.event_name == 'push' }}
+              uses: $/.github/actions/compare-base
+            - id: gate
+              name: Decide whether deployable files changed
+              run: |-
+                  case ${GITHUB_EVENT_NAME} in
+                      push)
+                          printf 'base=%s\nhead=%s\n' "${NX_BASE}" "${NX_HEAD}" >> "${GITHUB_OUTPUT}"
+                          git diff --name-only "${NX_BASE}...${NX_HEAD}" |
+                              jq -Rr -s 'split("\n") | any(startswith("infra/") or startswith("products/apps/") or startswith("libs/typescript/") or IN("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "nx.json", "flake.lock", ".github/workflows/deploy.yml")) | "run=\(.)"' >> "${GITHUB_OUTPUT}"
+                          ;;
+                      *)
+                          printf 'run=true\n' >> "${GITHUB_OUTPUT}"
+                          ;;
+                  esac
+
     deploy:
         name: ${{ case(inputs.preview == true, 'Preview stacks', github.event_name == 'repository_dispatch', 'Redeploy apps', 'Apply stacks') }}
-        if: ${{ github.ref == 'refs/heads/main' }}
+        needs: plan
+        if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.run == 'true' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 45
-        concurrency:
-            group: deploy-infra
-            queue: max
         environment:
             name: deploy
             deployment: false
@@ -48,6 +87,8 @@ jobs:
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
             INFRA: '@rasm/infra'
+            NX_BASE: ${{ needs.plan.outputs.base }}
+            NX_HEAD: ${{ needs.plan.outputs.head }}
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN }}
             NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY: 'true'
@@ -74,9 +115,6 @@ jobs:
                   path: .cache/pnpm/store
                   key: pnpm-v5-x86_64-linux-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
                   restore-keys: pnpm-v5-x86_64-linux-
-            - name: Compare with the last successful deploy
-              if: ${{ github.event_name == 'push' }}
-              uses: $/.github/actions/compare-base
             - name: Set up Nix environment
               uses: $/.github/actions/nix-env
               with:

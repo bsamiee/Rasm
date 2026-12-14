@@ -111,6 +111,10 @@ def task_summary($title):
 def engines($affected):
     [.nodes[$affected[]].data.metadata.engines[]?] | unique | select(. != []) | "engines=\(tojson)";
 
+def engines_from_files:
+    [.[] | (.EngineAssociation, .EngineVersion) | strings | capture("^(?:UE_)?(?<release>[0-9]+\\.[0-9]+)").release]
+    | unique | select(. != []) | "engines=\(tojson)";
+
 # --- [CACHES] ---------------------------------------------------------------------------
 
 def cache_summary:

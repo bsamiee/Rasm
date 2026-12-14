@@ -50,7 +50,7 @@ jobs:
     version:
         name: ${{ case(inputs.dry-run, 'Preview versions', 'Version and tag') }}
         if: ${{ github.ref == 'refs/heads/main' }}
-        runs-on: &darwin ${{ fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner }}
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner }}
         timeout-minutes: 30
         environment: &release
             name: release
@@ -76,6 +76,22 @@ jobs:
               run: |-
                   commit="$(git log --first-parent --grep="^Actions-Run: ${GITHUB_RUN_ID}$" --format=%H -n 1 "origin/${GITHUB_REF_NAME}")"
                   git checkout --detach "${commit:-${GITHUB_SHA}}"
+            - id: pnpm
+              name: Restore pnpm store
+              if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: &bucket
+                  RUNS_ON_S3_BUCKET_CACHE: ${{ vars.RUNS_ON_S3_BUCKET_CACHE }}
+                  RUNS_ON_S3_BUCKET_ENDPOINT: ${{ vars.RUNS_ON_S3_BUCKET_ENDPOINT }}
+                  RUNS_ON_S3_FORCE_PATH_STYLE: ${{ vars.RUNS_ON_S3_FORCE_PATH_STYLE }}
+                  AWS_REGION: ${{ vars.AWS_REGION }}
+                  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+                  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+              with:
+                  path: .cache/pnpm/store
+                  key: pnpm-v5-aarch64-darwin-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  restore-keys: pnpm-v5-aarch64-darwin-
             - name: Select the newest Xcode
               uses: $/.github/actions/apple-toolchain
             - &setup-release
@@ -84,8 +100,8 @@ jobs:
               timeout-minutes: *net-timeout
               with:
                   dev-shell: ci-release
-            - &prepare-release
-              name: Prepare the release workspace
+            - wait: [pnpm]
+            - name: Prepare the release workspace
               run: dev-setup vcpkg pnpm
             - name: Configure Xcode CMake presets
               uses: $/.github/actions/nx-run
@@ -152,11 +168,32 @@ jobs:
                   fetch-tags: true
                   filter: blob:none
                   persist-credentials: false
+            - id: pnpm
+              name: Restore pnpm store
+              if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with:
+                  path: .cache/pnpm/store
+                  key: pnpm-v5-x86_64-linux-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  restore-keys: pnpm-v5-x86_64-linux-
+            - id: playwright
+              name: Restore Playwright browsers
+              if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with:
+                  path: .cache/playwright/browsers
+                  key: playwright-v1-x86_64-linux-${{ hashFiles('pnpm-lock.yaml') }}
+                  restore-keys: playwright-v1-x86_64-linux-
             - name: Set up Nix environment
               uses: $/.github/actions/nix-env
               timeout-minutes: *net-timeout
               with:
                   dev-shell: ci-browser
+            - wait: [pnpm, playwright]
             - name: Prepare browser release dependencies
               run: dev-setup playwright
             - &attach
@@ -198,7 +235,7 @@ jobs:
         name: Publish packages and apps
         needs: version
         if: ${{ needs.version.outputs.packages != '' }}
-        runs-on: *darwin
+        runs-on: ${{ case(fromJSON(needs.version.outputs.packages).darwin, fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner, fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner) }}
         timeout-minutes: 120
         environment: *release
         permissions:
@@ -217,10 +254,29 @@ jobs:
             - &matchers
               name: Annotate compiler errors
               run: echo '::add-matcher::.github/matchers/compilers.json'
+            - id: pnpm
+              name: Restore pnpm store
+              if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with:
+                  path: .cache/pnpm/store
+                  key: pnpm-v5-${{ case(fromJSON(needs.version.outputs.packages).darwin, 'aarch64-darwin', 'x86_64-linux') }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  restore-keys: pnpm-v5-${{ case(fromJSON(needs.version.outputs.packages).darwin, 'aarch64-darwin', 'x86_64-linux') }}-
             - name: Select the newest Xcode
+              if: ${{ fromJSON(needs.version.outputs.packages).darwin }}
               uses: $/.github/actions/apple-toolchain
             - *setup-release
-            - *prepare-release
+            - wait: [pnpm]
+            - name: Prepare the release workspace
+              env:
+                  CMAKE: ${{ fromJSON(needs.version.outputs.packages).cmake }}
+              run: |-
+                  case ${CMAKE} in
+                      true) dev-setup vcpkg pnpm ;;
+                      *) dev-setup pnpm ;;
+                  esac
             - name: Configure Xcode CMake presets
               if: ${{ fromJSON(needs.version.outputs.packages).cmake }}
               uses: $/.github/actions/nx-run

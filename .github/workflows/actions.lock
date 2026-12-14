@@ -11,7 +11,6 @@ workflows:
         - 'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951'
         - 'bsamiee/parametric_forge@c124941db176b8987e62f377768ea59935c5869e'
         - 'mcneel/setup-rhino3d@v4.0.0'
-        - 'nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'runs-on/cache@v5.0.7'
         - 'themrmilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8'
@@ -19,7 +18,6 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'bsamiee/parametric_forge@c124941db176b8987e62f377768ea59935c5869e'
         - 'google-github-actions/auth@v3.0.0'
-        - 'nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c'
         - 'runs-on/cache@v5.0.7'
     '.github/workflows/release.yml':
         - 'actions/attest@v4.2.2'
@@ -30,6 +28,7 @@ workflows:
         - 'bsamiee/parametric_forge@c124941db176b8987e62f377768ea59935c5869e'
         - 'google-github-actions/auth@v3.0.0'
         - 'nuget/login@v1.2.0'
+        - 'runs-on/cache@v5.0.7'
         - 'rust-lang/crates-io-auth-action@v1.0.6'
 dependencies:
     'actions/attest@v4.2.2':
@@ -100,11 +99,6 @@ dependencies:
         commit: 'sha1-a327cb1833c3e1477682d112e58a40b219d22b78'
         owner_id: 487568
         repo_id: 1140751168
-    'nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c':
-        ref: 'v5.1.0'
-        commit: 'sha1-e602fada7ad5987b0f7b1905e7a99ea1c661514c'
-        owner_id: 23692104
-        repo_id: 378106907
     'nuget/login@v1.2.0':
         ref: 'v1.2.0'
         commit: 'sha1-8d196754b4036150537f80ac539e15c2f1028841'

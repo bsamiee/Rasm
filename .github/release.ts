@@ -183,6 +183,9 @@ const selectJobs = (graph: ProjectGraph, notes: readonly Note[]) => {
                 retained: { ...projectsByTarget(retained), projects: retained.map(Struct.get('project')).join(','), outputs: retainedOutputs, notarize: retained.some(Struct.get('notarize')) },
                 cmake: declaredPlanned.some((declared) => declared?.executor?.endsWith(':cmake') === true || declared?.dependsOn?.some((dep) => dep === 'configure' || (Predicate.isObject(dep) && 'target' in dep && dep.target === 'configure')) === true),
                 codesign: declaredPlanned.some((declared) => hasInput(declared, 'xcode')),
+                darwin:
+                    declaredPlanned.some((declared) => hasInput(declared, 'xcode') || declared?.executor?.endsWith(':cmake') === true || declared?.dependsOn?.some((dep) => dep === 'configure' || (Predicate.isObject(dep) && 'target' in dep && dep.target === 'configure')) === true) ||
+                    scheduled.some(({ metadata }) => Array.isArray(metadata?.['platforms']) && metadata['platforms'].includes('darwin') && !metadata['platforms'].includes('linux')),
                 oidc: { nuget: credentials.includes('NUGET_API_KEY'), crates: credentials.includes('CARGO_REGISTRY_TOKEN') },
                 credentials,
             },

@@ -55,7 +55,7 @@ jobs:
                       system: x86_64-linux
                       env: ci-browser
                       deps: playwright
-                      caches: [pnpm, plugins]
+                      caches: [pnpm, playwright, plugins]
                       nx_plugins: [chrome, typescript, vite, vitest, playwright, docker]
                       tasks: { targets: [test, build, pack], require: { technologies: [playwright, webdriverio, webdriver] } }
                     - id: blender-linux
@@ -124,6 +124,16 @@ jobs:
                   path: &uv-cache .cache/uv/cache
                   key: uv-v5-${{ matrix.system }}-${{ hashFiles('uv.lock', 'libs/python/blender/uv.lock', 'pyproject.toml', '.python-version') }}
                   restore-keys: uv-v5-${{ matrix.system }}-
+            - id: playwright
+              name: Restore Playwright browsers
+              if: ${{ contains(matrix.caches, 'playwright') && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with:
+                  path: &playwright-cache .cache/playwright/browsers
+                  key: playwright-v1-${{ matrix.system }}-${{ hashFiles('pnpm-lock.yaml') }}
+                  restore-keys: playwright-v1-${{ matrix.system }}-
             - id: plugins
               name: Restore Nx plugin graph state
               if: ${{ contains(matrix.caches, 'plugins') && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
@@ -145,35 +155,11 @@ jobs:
                   install: ${{ case(runner.environment == 'self-hosted', 'skip', 'auto') }}
                   dev-shell: ${{ matrix.env }}
                   publish: ${{ case(github.event_name == 'push', 'true', 'false') }}
-            - wait: [pnpm, uv, plugins]
+            - wait: [pnpm, uv, playwright, plugins]
             - name: Prepare workspace dependencies
               env:
                   DEPS: ${{ matrix.deps }}
               run: read -ra deps <<< "${DEPS}" && dev-setup "${deps[@]}"
-            - &pnpm-prune
-              name: Prune pnpm store before saving
-              if: &pnpm-writer ${{ github.event_name == 'push' && contains(matrix.caches, 'pnpm') && steps.pnpm.outputs.cache-hit != 'true' && steps.pnpm.outputs.cache-primary-key != '' }}
-              run: pnpm store prune
-            - &pnpm-save
-              name: Save pnpm store
-              if: *pnpm-writer
-              uses: runs-on/cache/save@v5.0.7
-              env: *bucket
-              with:
-                  path: *pnpm-store
-                  key: ${{ steps.pnpm.outputs.cache-primary-key }}
-            - name: Prune stale uv ABI caches
-              if: &uv-writer ${{ github.event_name == 'push' && contains(matrix.caches, 'uv') && steps.uv.outputs.cache-hit != 'true' && steps.uv.outputs.cache-primary-key != '' }}
-              run: |-
-                  [[ "${UV_CACHE_DIR}" != */.cache/uv/cache/* ]] || find .cache/uv/cache -mindepth 1 -maxdepth 1 -type d ! -name "${UV_CACHE_DIR##*/}" -exec rm -rf -- {} +
-                  uv cache prune --ci
-            - name: Save uv cache
-              if: *uv-writer
-              uses: runs-on/cache/save@v5.0.7
-              env: *bucket
-              with:
-                  path: *uv-cache
-                  key: ${{ steps.uv.outputs.cache-primary-key }}
             - &remote-cache
               name: Check the Nx remote cache
               uses: $/.github/actions/nx-remote-cache
@@ -195,6 +181,37 @@ jobs:
               with: &affected-runs
                   runs: ${{ steps.affected.outputs.runs }}
                   keep-going: 'true'
+            - &pnpm-prune
+              name: Prune pnpm store before saving
+              if: &pnpm-writer ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'pnpm') && steps.pnpm.outputs.cache-hit != 'true' && steps.pnpm.outputs.cache-primary-key != '' }}
+              run: pnpm store prune
+            - &pnpm-save
+              name: Save pnpm store
+              if: *pnpm-writer
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
+              with:
+                  path: *pnpm-store
+                  key: ${{ steps.pnpm.outputs.cache-primary-key }}
+            - name: Prune stale uv ABI caches
+              if: &uv-writer ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'uv') && steps.uv.outputs.cache-hit != 'true' && steps.uv.outputs.cache-primary-key != '' }}
+              run: |-
+                  [[ "${UV_CACHE_DIR}" != */.cache/uv/cache/* ]] || find .cache/uv/cache -mindepth 1 -maxdepth 1 -type d ! -name "${UV_CACHE_DIR##*/}" -exec rm -rf -- {} +
+                  uv cache prune --ci
+            - name: Save uv cache
+              if: *uv-writer
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
+              with:
+                  path: *uv-cache
+                  key: ${{ steps.uv.outputs.cache-primary-key }}
+            - name: Save Playwright browsers
+              if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'playwright') && steps.playwright.outputs.cache-hit != 'true' && steps.playwright.outputs.cache-primary-key != '' }}
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
+              with:
+                  path: *playwright-cache
+                  key: ${{ steps.playwright.outputs.cache-primary-key }}
             - name: Save Nx plugin graph state
               if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'plugins') && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.plugins.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@v5.0.7
@@ -261,7 +278,7 @@ jobs:
                     - id: rhino-windows
                       name: Rhino · Windows
                       system: x86_64-windows
-                      caches: [pnpm, nuget, roslyn, plugins, clangsharp]
+                      caches: [pnpm, nuget, roslyn, plugins, clangsharp, win-toolchain]
                       nx_plugins: [dotnet]
                       tasks: { targets: [test-host], configuration: headless, require: { host: [rhino] } }
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
@@ -277,16 +294,18 @@ jobs:
         steps:
             - *checkout
             - *compare-base
-            # Windows restores synchronously before windows-toolchain so pnpm install and ClangSharp see warm stores
+            # Restore all 6 R2 caches in parallel before windows-toolchain so pnpm, LLVM/CMake, and ClangSharp see warm stores
             - id: pnpm
               name: Restore pnpm store
               if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
               with: *pnpm-restore-with
             - id: nuget
               name: Restore NuGet packages
               if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
               with:
@@ -296,6 +315,7 @@ jobs:
             - id: roslyn
               name: Restore Roslyn and MsbuildAnalyzer caches
               if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
               with:
@@ -308,6 +328,7 @@ jobs:
             - id: plugins
               name: Restore Nx plugin graph state
               if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
               with:
@@ -319,25 +340,27 @@ jobs:
             - id: clangsharp
               name: Restore Windows ClangSharp generator
               if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
               with:
                   path: &clangsharp-cache .cache/clangsharp
                   key: clangsharp-v1-${{ matrix.system }}-${{ hashFiles('flake.lock') }}
+            - id: win-toolchain
+              name: Restore Windows native toolchain
+              if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
+              with:
+                  path: &win-toolchain-cache .cache/win-toolchain
+                  key: win-toolchain-v1-${{ matrix.system }}-${{ hashFiles('flake.lock', '.github/actions/windows-toolchain/install.ps1') }}
+            - wait: [pnpm, nuget, roslyn, plugins, clangsharp, win-toolchain]
             - name: Install the Windows toolchain
               uses: $/.github/actions/windows-toolchain
               with:
                   dotnet: 'true'
                   versions: ${{ needs.windows-versions.outputs.versions }}
-            - *pnpm-prune
-            - *pnpm-save
-            - name: Save Windows ClangSharp generator
-              if: ${{ github.event_name == 'push' && contains(matrix.caches, 'clangsharp') && steps.clangsharp.outputs.cache-hit != 'true' && steps.clangsharp.outputs.cache-primary-key != '' }}
-              uses: runs-on/cache/save@v5.0.7
-              env: *bucket
-              with:
-                  path: *clangsharp-cache
-                  key: ${{ steps.clangsharp.outputs.cache-primary-key }}
             - *remote-cache
             - *affected
             - name: Skip Rhino host tests when core-hour token is absent
@@ -369,6 +392,22 @@ jobs:
                   RHINO_TOKEN: ${{ secrets.RHINO_TOKEN }}
               uses: $/.github/actions/nx-run
               with: *affected-runs
+            - *pnpm-prune
+            - *pnpm-save
+            - name: Save Windows ClangSharp generator
+              if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'clangsharp') && steps.clangsharp.outputs.cache-hit != 'true' && steps.clangsharp.outputs.cache-primary-key != '' }}
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
+              with:
+                  path: *clangsharp-cache
+                  key: ${{ steps.clangsharp.outputs.cache-primary-key }}
+            - name: Save Windows native toolchain
+              if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'win-toolchain') && steps.win-toolchain.outputs.cache-hit != 'true' && steps.win-toolchain.outputs.cache-primary-key != '' }}
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
+              with:
+                  path: *win-toolchain-cache
+                  key: ${{ steps.win-toolchain.outputs.cache-primary-key }}
             - name: Save Nx plugin graph state
               if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'plugins') && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.plugins.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@v5.0.7
@@ -401,11 +440,9 @@ jobs:
     engines:
         name: Read Unreal Engine versions
         if: ${{ github.ref == 'refs/heads/main' }}
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
-        timeout-minutes: 15
+        runs-on: ubuntu-slim
+        timeout-minutes: 5
         permissions: *read-contents
-        env:
-            NX_PLUGINS: &unreal-plugins '["unreal"]'
         outputs:
             base: ${{ steps.engines.outputs.base }}
             head: ${{ steps.engines.outputs.head }}
@@ -413,20 +450,16 @@ jobs:
         steps:
             - *checkout
             - *compare-base
-            - name: Set up Nix environment
-              uses: $/.github/actions/nix-env
-              with:
-                  dev-shell: ci-unreal
-            - name: Install JavaScript packages
-              run: dev-setup pnpm
             - id: engines
               name: Read engines of affected Unreal projects
               run: |-
-                  NX_DISABLE_PLUGINS="$(jq -bnr -L .github 'include "ci"; disable_for($ENV.NX_PLUGINS | fromjson)')"
-                  export NX_DISABLE_PLUGINS
+                  shopt -s globstar nullglob
                   printf 'base=%s\nhead=%s\n' "${NX_BASE}" "${NX_HEAD}" >> "${GITHUB_OUTPUT}"
-                  nx show projects --affected --json > "${RUNNER_TEMP}/affected.json"
-                  jq -br -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" 'include "ci"; engines($affected[0])' .nx/workspace-data/project-graph.json >> "${GITHUB_OUTPUT}"
+                  descriptors=(**/*.uproject **/*.uplugin)
+                  (( ${#descriptors[@]} > 0 )) || exit 0
+                  git diff --name-only "${NX_BASE}...${NX_HEAD}" |
+                      jq --raw-output0 -Rs --args 'split("\n") as $changed | $ARGS.positional | map(select(. as $file | ($file | sub("/[^/]+$"; "/")) as $dir | any($changed[]; startswith($dir) or startswith("products/developer/nx/unreal/") or IN("nx.json", "flake.lock", "pnpm-lock.yaml")))) | .[]' -- "${descriptors[@]}" |
+                      xargs -0 -r jq -s -r -L .github 'include "ci"; engines_from_files' >> "${GITHUB_OUTPUT}"
 
     unreal:
         name: Unreal Engine
@@ -455,7 +488,7 @@ jobs:
             NX_BASE: ${{ needs.engines.outputs.base }}
             NX_HEAD: ${{ needs.engines.outputs.head }}
             NX_PLAN: '{"targets": ["test", "build"], "require": {"technologies": ["unreal"]}}'
-            NX_PLUGINS: *unreal-plugins
+            NX_PLUGINS: '["unreal"]'
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: *nx-token
             ENGINE: ${{ matrix.engine }}
             NIX_REMOTE: daemon
