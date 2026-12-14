@@ -1,8 +1,7 @@
 import { ExtensionError } from '@rasm/web-extension/errors';
 import { Encoder } from '@rasm/web-media/ingest/encoder';
 import { Rendition } from '@rasm/web-media/rendition';
-import { Array, Effect, FiberMap, Layer, Option, Predicate, Result } from 'effect';
-import { RateLimiter } from 'effect/persistence';
+import { Array, Effect, FiberMap, Option, Predicate, Result, Semaphore, Struct } from 'effect';
 import { delMany, get, keys, set } from 'idb-keyval';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -20,26 +19,33 @@ const storeThumb = Effect.fnUntraced(function* (url: string, copy: Blob, tabs: r
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Capture = {
-    make: Effect.gen(function* () {
+    make: Effect.fnUntraced(function* (capturable: (url: string | undefined) => boolean) {
+        const scope = yield* Effect.scope;
         const fibers = yield* FiberMap.make<number>();
-        const schedule = ({ id, windowId, status }: chrome.tabs.Tab) =>
-            id === undefined || status !== 'complete'
+        const quota = yield* Semaphore.make(browser.tabs.MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND);
+        const schedule = ({ id, windowId, status, url }: chrome.tabs.Tab) =>
+            id === undefined || status !== 'complete' || !capturable(url)
                 ? Effect.void
                 : FiberMap.run(
                       fibers,
                       id,
                       Effect.gen(function* () {
-                          yield* RateLimiter.sleep(yield* RateLimiter.RateLimiter, { key: 'capture-visible-tab', limit: browser.tabs.MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND, window: '1 second', algorithm: 'token-bucket' });
-                          const [copy, win, tabs, pages] = yield* read('tab capture', () => {
-                              const shot = browser.tabs
-                                  .captureVisibleTab(windowId, { format: 'jpeg', quality: 80 })
-                                  .then(fetch)
-                                  .then((r) => r.blob());
-                              return Promise.all([shot, browser.windows.get(windowId), browser.tabs.query({}), browser.runtime.getContexts({ contextTypes: [browser.runtime.ContextType.TAB], windowIds: [windowId] })]);
-                          });
+                          const [copy, win, tabs, pages] = yield* Effect.uninterruptibleMask((restore) =>
+                              restore(quota.take(1)).pipe(
+                                  Effect.andThen(
+                                      read('tab capture', () => {
+                                          const shot = browser.tabs
+                                              .captureVisibleTab(windowId, { format: 'jpeg', quality: 80 })
+                                              .then(fetch)
+                                              .then((r) => r.blob());
+                                          return Promise.all([shot, browser.windows.get(windowId), browser.tabs.query({}), browser.runtime.getContexts({ contextTypes: [browser.runtime.ContextType.TAB], windowIds: [windowId] })]);
+                                      }).pipe(Effect.ensuring(quota.release(1).pipe(Effect.delay('1 second'), Effect.forkIn(scope)))),
+                                  ),
+                              ),
+                          );
                           yield* Array.findFirst(tabs, (tab) => tab.active && tab.windowId === windowId && tab.status === 'complete' && win.state !== 'minimized' && !pages.some((p) => p.tabId === tab.id)).pipe(
-                              Option.flatMapNullishOr(({ url }) => url),
-                              Option.map((url) => storeThumb(url, copy, tabs)),
+                              Option.flatMapNullishOr(Struct.get('url')),
+                              Option.map((href) => storeThumb(href, copy, tabs)),
                               Effect.transposeOption,
                           );
                       }).pipe(Effect.ignoreCause({ log: 'Warn' })),
@@ -51,7 +57,6 @@ const Capture = {
                 Effect.forEach(Array.dedupe(urls.filter((u) => u.length > 0)), (url) => read('thumbnail read', () => get<Blob>(url)).pipe(Effect.flatMap((blob) => (blob instanceof Blob ? send(url, blob) : Effect.void))), { concurrency: 4, discard: true }),
         } as const;
     }),
-    limiterLayer: RateLimiter.layer.pipe(Layer.provide(RateLimiter.layerStoreMemory)),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

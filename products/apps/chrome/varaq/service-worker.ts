@@ -7,7 +7,6 @@ import { Scripting } from '@rasm/web-extension/scripting';
 import { Storage } from '@rasm/web-extension/storage';
 import { Array, Clock, Data, Duration, Effect, FiberHandle, Function, MutableRef, Number, Option, Record, Result, Schema, Stream, SynchronizedRef, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import type { RateLimiter } from 'effect/persistence';
 import { Capture } from '#/capture';
 import { Defaults } from '#/defaults';
 import type manifest from '#/manifest.json';
@@ -66,11 +65,11 @@ const openMissingShortcuts = ExtensionError.call('extension commands', () => bro
 const main = Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const injectRelease = (tabId: number, key: string) => Scripting.inject({ tabId, allFrames: true }, { kind: 'injection', func: release, args: [key] }).pipe(Effect.ignoreCause, Effect.forkIn(scope), Effect.asVoid);
-    const fork = Effect.runForkWith(yield* Effect.context<RateLimiter.RateLimiter>());
-    const capture = yield* Capture.make;
+    const fork = Effect.runForkWith(yield* Effect.context<never>());
     const active = yield* SynchronizedRef.make(Option.none<Session>());
     const materialRef = yield* SynchronizedRef.make(Option.none<string>());
     const fileAllowedRef = MutableRef.make(false);
+    const capture = yield* Capture.make((url) => Tabs.isInjectableUrl(url, MutableRef.get(fileAllowedRef)));
 
     const modifySession = <E = never>(pred: (s: Session) => boolean, upd: (s: Session) => readonly [Effect.Effect<void, E>, Option.Option<Session>]): Effect.Effect<void, E> =>
         active.pipe(
@@ -309,6 +308,6 @@ const main = Effect.gen(function* () {
     yield* ExtensionEvents.handle(browser.runtime.onExtensionLoaded, ({ reason }) => Effect.all([syncMaterial, syncAllPopups, capture.survey({ windowType: 'normal' }), reason === 'install' ? openMissingShortcuts : Effect.void], UNBOUNDED));
     yield* syncAllPopups;
     return yield* Effect.never;
-}).pipe(Effect.provide(Capture.limiterLayer), Effect.scoped, Effect.ignoreCause({ log: 'Warn' }));
+}).pipe(Effect.scoped, Effect.ignoreCause({ log: 'Warn' }));
 
 Effect.runFork(main);
