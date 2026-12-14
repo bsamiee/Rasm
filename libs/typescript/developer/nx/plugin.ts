@@ -684,8 +684,8 @@ const Plugin = Object.assign(
             const { workspaceRoot } = context;
             const evaluated = yield* evaluate({ worker, reply, task, ...(fresh !== undefined && { fresh }), source: { workspaceRoot, file } });
             const deps = imports({ workspaceRoot, file, files: evaluated.loaded, specifiers, ...(generated !== undefined && { generated }) });
-            const configInputs = configInputs({ workspaceRoot, root, input: context.input(root), loaded: evaluated.loaded, packages: deps.packages, folders: folders ?? [root], ...(codegen !== undefined && { codegen }) });
-            return { root, evaluated, ...deps, ...configInputs, sources: Array.dedupe([...evaluated.loaded, ...configInputs.tsconfigs, ...extraSources].map(escapeGlob)) };
+            const inputs = configInputs({ workspaceRoot, root, input: context.input(root), loaded: evaluated.loaded, packages: deps.packages, folders: folders ?? [root], ...(codegen !== undefined && { codegen }) });
+            return { root, evaluated, ...deps, ...inputs, sources: Array.dedupe([...evaluated.loaded, ...inputs.tsconfigs, ...extraSources].map(escapeGlob)) };
         }),
         bench: (
             context: Pick<PluginContext<{ readonly baselinesPath?: string; readonly ledgerPath?: string }>, 'executor' | 'options' | 'resolveOutput'>,
