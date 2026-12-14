@@ -33,7 +33,7 @@ const plugin = Plugin({
     options: Schema.Struct({}),
     nodes: (_missed, context) => {
         const { workspaceRoot, isProject, input, targetName, readProjectName, glob, unregistered } = context;
-        const jsonCache: NonNullable<Parameters<typeof NxWorkspace.readTsconfigEmit>[2]> = new Map();
+        const jsonCache: NonNullable<Parameters<typeof Plugin.readTsconfigEmit>[2]> = new Map();
         const build = targetName('build');
         const codegen = targetName('codegen');
         const runs = (spec: {
@@ -62,7 +62,7 @@ const plugin = Plugin({
             const realSdks = UndefinedOr.map(sdksRoot, real);
             const inSdks = (at: string) => realSdks !== undefined && NxWorkspace.isContained(relative(realSdks, at));
             const traced = existsSync(join(workspaceRoot, entry))
-                ? NxWorkspace.imports({
+                ? Plugin.imports({
                       workspaceRoot,
                       file: entry,
                       specifiers: seeds,
@@ -78,7 +78,7 @@ const plugin = Plugin({
                 (rel) => (rel.endsWith('/**/*') ? Result.succeed(NxWorkspace.normalizeRoot(rel.slice(0, -5))) : Result.fail(rel)),
             );
             const loaded = Array.dedupe(concrete.filter(NxWorkspace.isWorkspacePath));
-            const config = NxWorkspace.configInputs({ workspaceRoot, root, input: input(root), loaded, packages: traced?.packages ?? [], jsonCache });
+            const config = Plugin.configInputs({ workspaceRoot, root, input: input(root), loaded, packages: traced?.packages ?? [], jsonCache });
             return { needsSelfBuild: traced === undefined || fallbacks.includes(root), needsDepBuild: fallbacks.some((dir) => dir !== root), loaded, config, installed: traced?.installed ?? [] };
         };
         const buildNode = Effect.fnUntraced(function* (file: string, root: string) {
@@ -144,7 +144,7 @@ const plugin = Plugin({
                                 entry,
                                 stacks: `the ${projectName} Pulumi stacks`,
                                 flags: [],
-                                inputs: NxWorkspace.joinInputs([...programFiles, ...inspected.config.inputs]),
+                                inputs: Plugin.joinInputs([...programFiles, ...inspected.config.inputs]),
                                 before: [...(hasPackages ? [codegen] : []), ...(inspected.needsSelfBuild ? [build] : []), ...(inspected.needsDepBuild ? [`^${build}`] : [])],
                                 after: (verb) => [`^${targetName(verb)}`],
                                 ordered: [],
@@ -159,7 +159,7 @@ const plugin = Plugin({
                                 entry,
                                 stacks: `the ${readProjectName(host.root)} hosting stack of ${projectName}`,
                                 flags: [`--app-config=${appConfig}`],
-                                inputs: NxWorkspace.joinInputs([
+                                inputs: Plugin.joinInputs([
                                     ...[host.file, host.configFile, ...host.loaded].map((at) => NxWorkspace.fileset(at)),
                                     ...host.config.inputs,
                                     ...programFiles,

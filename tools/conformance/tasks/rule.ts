@@ -130,6 +130,10 @@ const rule = createConformanceRule({
             const plans = new HashPlanInspector(allWorkspaceFiles, projectFiles, root).inspectInputs(new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)).getPlansReference(cacheable.map(Struct.get('id')), graph));
             const inspected = yield* Effect.forEach(cacheable, (task) => Effect.map(Effect.fromNullishOr(plans[task.id]), ({ files, environment, runtime }) => ({ task, files, environment, runtime })));
             const owners = new Map(new Set(inspected.flatMap(({ files }) => files)).values().map((file) => [file, findProjectForPath(file, roots)] as const));
+            const filesByDir = Array.groupBy(
+                [...owners.keys()].flatMap((file) => NxWorkspace.ancestors(file).map((dir) => ({ dir, file }))),
+                Struct.get('dir'),
+            );
             const overlaps = Array.dedupeWith(
                 outputFolders
                     .filter(({ base }) => NxWorkspace.isContained(base))
@@ -140,7 +144,7 @@ const rule = createConformanceRule({
                             .filter((outer) => {
                                 const left = (outputsByLabel.get(outer.label) ?? []).map((path) => (path === '.' ? '**' : path));
                                 const right = outputsByLabel.get(inner.label) ?? [];
-                                const candidates = [inner.base, ...owners.keys().filter((file) => NxWorkspace.isContained(posix.relative(inner.base, file)))];
+                                const candidates = [inner.base, ...(filesByDir[inner.base] ?? []).map(Struct.get('file'))];
                                 const captured = matchOutputPaths(left, candidates);
                                 return matchOutputPaths(right, candidates).some((matches, index) => matches && captured[index] === true);
                             })

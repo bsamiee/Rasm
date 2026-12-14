@@ -103,7 +103,7 @@ const plugin = Plugin({
                 const dir = join(context.workspaceRoot, root);
                 const declared = needsEngine ? context.readDeclaredTargets(root) : {};
                 const targets: readonly Plugin['TargetRow'][] = [
-                    ...(needsEngine && (testTarget in declared || NxWorkspace.hasConfig(dir, 'vitest') || NxWorkspace.hasConfig(dir, 'playwright')) ? [{ verb: 'test', technology: null, target: { dependsOn: ['...', serveDep] } }] : []),
+                    ...(needsEngine && (testTarget in declared || Plugin.hasConfig(dir, 'vitest') || Plugin.hasConfig(dir, 'playwright')) ? [{ verb: 'test', technology: null, target: { dependsOn: ['...', serveDep] } }] : []),
                     ...(needsEngine && (installTarget in declared || existsSync(join(dir, 'Pulumi.json'))) ? [{ verb: 'install', technology: null, target: { dependsOn: ['...', serveDep] } }] : []),
                     ...(images ? [upgradeRow({ manifest, dockerfiles: dockerfilesByRoot[root] ?? [] })] : []),
                 ];

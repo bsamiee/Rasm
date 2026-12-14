@@ -9,6 +9,7 @@ import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { evaluate } from '@rasm/nx/evaluate';
 import { executor } from '@rasm/nx/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
+import { Plugin } from '@rasm/nx/plugin';
 import { Release } from '@rasm/nx/release';
 import { Runtime } from '@rasm/nx/runtime';
 import { versionActions } from '@rasm/nx/version-actions';
@@ -223,7 +224,7 @@ describe('worker evaluate pool', () => {
             'extra/helper.ts': 'export const h = 1;\n',
         });
 
-        const plan = NxWorkspace.configInputs({
+        const plan = Plugin.configInputs({
             workspaceRoot: workspace.root,
             root: 'app',
             input: 'default',

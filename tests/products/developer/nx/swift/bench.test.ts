@@ -143,6 +143,7 @@ describe('Swift benchmark package inference and gate configurations', () => {
         const task = (configuration?: string, project = 'CoreBenchmarks') => ({ graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
         const samples = join(workspace.root, '.artifacts/swift/CoreBenchmarks/samples');
+        const cas = join(workspace.root, '.cache/xcode/CAS');
         await workspace.execute(bench, task(), { dryRun: true, outputDir: '.artifacts/swift/CoreBenchmarks' });
         await workspace.execute(bench, task('paired'), { dryRun: true, baseRef: 'main' });
         await workspace.execute(bench, task('smoke'), { dryRun: true, __unparsed__: ['--filter', 'blur'] });
@@ -154,19 +155,22 @@ describe('Swift benchmark package inference and gate configurations', () => {
             .map((line) =>
                 line
                     .replace(/--scratch-path \S+\/tests\/benchmarks\/swift\/\.build(?<trait>\S*) /u, '--scratch-path <scratch>$<trait> ')
+                    .replaceAll(`--enable-build-caching --build-cache-path ${cas} --build-cache-size-limit 4G --enable-build-cache-prefix-mapping `, '<cas> ')
                     .replaceAll(samples, '<samples>')
                     .replace(/--path \/\S+/u, '--path <temporary>'),
             );
         log.mockRestore();
         const exported = '--format histogramSamples --time-units nanoseconds --no-progress --quiet';
+        const { buildCachePath } = await Workspace.targetOptions(bench.options, { graph, project: 'CoreBenchmarks', target: 'bench' });
+        const cached = buildCachePath === undefined ? '' : '<cas> ';
 
         expect(planned).toStrictEqual([
-            `would run: BENCHMARK_MODE=instructions swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark ${exported} --path <samples>/instructions --target CoreBenchmarks`,
-            `would run: BENCHMARK_MODE=counted swift package --traits AllocationCounting --disable-sandbox --scratch-path <scratch>-AllocationCounting --force-resolved-versions benchmark ${exported} --path <samples>/counted --target CoreBenchmarks`,
+            `would run: BENCHMARK_MODE=instructions swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions ${cached}benchmark ${exported} --path <samples>/instructions --target CoreBenchmarks`,
+            `would run: BENCHMARK_MODE=counted swift package --traits AllocationCounting --disable-sandbox --scratch-path <scratch>-AllocationCounting --force-resolved-versions ${cached}benchmark ${exported} --path <samples>/counted --target CoreBenchmarks`,
             'would compare Swift timing at HEAD and its merge base with main',
-            `would run: BENCHMARK_MODE=smoke swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark ${exported} --path <temporary> --target CoreBenchmarks --filter blur`,
-            'would run: BENCHMARK_MODE=counted swift package --traits AllocationCounting --disable-sandbox --scratch-path <scratch>-AllocationCounting --force-resolved-versions benchmark --allocation-stacks --target EncodingBenchmarks',
-            'would run: swift run --scratch-path <scratch> --force-resolved-versions -c release SmoothnessHost',
+            `would run: BENCHMARK_MODE=smoke swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions ${cached}benchmark ${exported} --path <temporary> --target CoreBenchmarks --filter blur`,
+            `would run: BENCHMARK_MODE=counted swift package --traits AllocationCounting --disable-sandbox --scratch-path <scratch>-AllocationCounting --force-resolved-versions ${cached}benchmark --allocation-stacks --target EncodingBenchmarks`,
+            `would run: swift run --scratch-path <scratch> --force-resolved-versions ${cached}-c release SmoothnessHost`,
         ]);
     });
 });
@@ -300,6 +304,7 @@ describe('@rasm/nx-swift:bench executor', () => {
                 .split('\n')
                 .at(-1)
                 ?.replace(/--scratch-path \S+ /u, '--scratch-path <scratch> ')
+                .replace(/--enable-build-caching --build-cache-path \S+ --build-cache-size-limit \S+ --enable-build-cache-prefix-mapping /u, '')
                 .endsWith(`/${PACKAGE}|run --scratch-path <scratch> --force-resolved-versions -c release SmoothnessHost`),
             ledgerRecordedRejection: ledger.includes('\trevert\tmedian-regression') && ledger.includes('\trevert\tzero-tolerance'),
             baselineUntouched: readFileSync(baselinePath, 'utf-8') === recorded,

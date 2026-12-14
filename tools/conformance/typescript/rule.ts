@@ -377,17 +377,7 @@ const rule = createConformanceRule<Options>({
                                                 onNone: () => serverFS.useOS,
                                                 onSome: (rel) => (rel !== '' && tree.isFile(rel) ? (tree.read(rel, 'utf-8') ?? undefined) : undefined),
                                             }),
-                                        getAccessibleEntries: (abs) =>
-                                            Option.match(workspaceRel(abs), {
-                                                onNone: () => serverFS.useOS,
-                                                onSome: (rel) => {
-                                                    const [files, directories] = Array.partition(tree.children(rel), (name) => {
-                                                        const child = rel === '' ? name : joinPathFragments(rel, name);
-                                                        return tree.isFile(child) ? Result.succeed(name) : Result.fail(name);
-                                                    });
-                                                    return { files: [...files], directories: [...directories], symlinks: undefined };
-                                                },
-                                            }),
+                                        getAccessibleEntries: (abs) => (Option.isSome(workspaceRel(abs)) ? { files: [], directories: [], symlinks: undefined } : serverFS.useOS),
                                         realpath: (abs) => (Option.isSome(workspaceRel(abs)) ? serverFS.identity : serverFS.useOS),
                                         stat: (abs) => (Option.isSome(workspaceRel(abs)) ? serverFS.fakeStat : serverFS.useOS),
                                         writeFile: serverFS.noop,
@@ -477,7 +467,7 @@ const rule = createConformanceRule<Options>({
                             uniqueParentKeys,
                             (key) =>
                                 Effect.tryPromise({
-                                    try: () => api.parseJsonConfigFileContent({ extends: key.split('\0') }, { configDirectory: tree.root }),
+                                    try: () => api.parseJsonConfigFileContent({ extends: key.split('\0'), files: [] }, { configDirectory: tree.root }),
                                     catch: Function.constVoid,
                                 }).pipe(
                                     Effect.map((base) => [key, decodeCompilerOptions(base.options)] as const),

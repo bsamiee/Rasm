@@ -399,7 +399,7 @@ const plugin = Plugin({
                                         runTarget('swift', 'build', {
                                             inputs: buildInputs,
                                             options: { runs: [buildCmd], outputs: listOutputs(debugProducts) },
-                                            configurations: { release: { runs: [releaseCmd], outputs: listOutputs(releaseProducts) } },
+                                            configurations: { debug: { runs: [buildCmd], outputs: listOutputs(debugProducts) }, release: { runs: [releaseCmd], outputs: listOutputs(releaseProducts) } },
                                             ...(Array.isReadonlyArrayNonEmpty(shipped) && { defaultConfiguration: 'release' }),
                                             metadata: { description: `Builds ${title}, caching its products where every one is an executable and no target holds resources`, help: Plugin.help('swift build --help', '--product', products[0]?.name ?? title) },
                                         }),
@@ -491,7 +491,7 @@ const plugin = Plugin({
                                                 name: target.name,
                                                 technology: 'swift',
                                                 inputs: suiteInputs,
-                                                options: { packagePath: folder, target: target.name, ...(outputDir !== undefined && { outputDir }) },
+                                                options: { packagePath: folder, target: target.name, ...(reader.buildCaching && { buildCachePath: casPath }), ...(outputDir !== undefined && { outputDir }) },
                                                 configurations: { paired: { mode: 'paired' }, smoke: { mode: 'smoke' }, stacks: { mode: 'stacks' } },
                                                 description: `Runs Release benchmark target ${target.name} of ${title} via ordo-one/benchmark, gating it against its committed baseline`,
                                                 help: 'swift package benchmark --help',
@@ -503,7 +503,7 @@ const plugin = Plugin({
                                                     executor: executor('bench'),
                                                     parallelism: false,
                                                     inputs: suiteInputs,
-                                                    options: { packagePath: folder, mode: 'executable', executable: target.name, ...(outputDir !== undefined && { outputDir }) },
+                                                    options: { packagePath: folder, mode: 'executable', executable: target.name, ...(reader.buildCaching && { buildCachePath: casPath }), ...(outputDir !== undefined && { outputDir }) },
                                                     metadata: { description: `Runs companion executable ${target.name} of ${title} in release`, help: Plugin.help('swift run --help') },
                                                 },
                                             };

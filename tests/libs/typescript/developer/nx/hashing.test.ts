@@ -551,7 +551,7 @@ describe('inferred projects', () => {
         );
     });
 
-    it('skips import type and .d.ts edges in NxWorkspace.imports while preserving runtime imports', ({ workspace }) => {
+    it('skips import type and .d.ts edges in Plugin.imports while preserving runtime imports', ({ workspace }) => {
         workspace.write({
             'package.json': '{ "name": "repo", "private": true }',
             'app/entry.ts': "import type { OnlyType } from './types.ts';\nimport { type AlsoType } from './inline-type.ts';\nimport './ambient.d.ts';\nimport { live } from './runtime.ts';\nexport const out = (value: OnlyType & AlsoType) => [live, value];\n",
@@ -561,7 +561,7 @@ describe('inferred projects', () => {
             'app/runtime.ts': 'export const live = 1;\n',
         });
 
-        const walked = NxWorkspace.imports({ workspaceRoot: workspace.root, file: 'app/entry.ts', follow: true });
+        const walked = Plugin.imports({ workspaceRoot: workspace.root, file: 'app/entry.ts', follow: true });
 
         expect(walked.files.map((at) => NxWorkspace.relativize(workspace.root, at)).toSorted()).toStrictEqual(['app/entry.ts', 'app/runtime.ts']);
     });

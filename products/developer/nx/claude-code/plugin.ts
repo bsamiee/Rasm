@@ -21,7 +21,7 @@ const plugin = Plugin({
             const projectName = readProjectName(root, name);
             const archive = `${name}.zip`;
             const built = [targetName('build')];
-            const bundled = NxWorkspace.hasConfig(join(workspaceRoot, root), 'vite');
+            const bundled = Plugin.hasConfig(join(workspaceRoot, root), 'vite');
             const registered = isProject(root);
             return {
                 projects: {

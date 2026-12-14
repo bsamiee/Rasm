@@ -33,7 +33,7 @@ const plugin = Plugin({
     options: Options,
     nodes: (_missed, context) => {
         const { options, workspaceRoot, exec, targetName, isProject, input, relativize, resolveOutput, unregistered } = context;
-        const tsconfigCache: NonNullable<Parameters<typeof NxWorkspace.readTsconfigEmit>[2]> = new Map();
+        const tsconfigCache: NonNullable<Parameters<typeof Plugin.readTsconfigEmit>[2]> = new Map();
         const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
         return (file: string) => {
             const root = NxWorkspace.normalizeRoot(posix.dirname(file));
@@ -41,7 +41,7 @@ const plugin = Plugin({
                 ? Effect.gen(function* () {
                       const outDir = UndefinedOr.map(options.outputPath, (template) => posix.relative(root, resolveOutput(template, root)) || '.');
                       const { evaluated, ...loaded } = yield* Plugin.config({ context, file, worker: import.meta.resolve('#/worker'), reply: Reply, specifiers: ['vite'], task: { ...(outDir !== undefined && { outDir }) }, codegen: targetName('codegen') });
-                      const tsEmit = NxWorkspace.readTsconfigEmit(workspaceRoot, root, tsconfigCache);
+                      const tsEmit = Plugin.readTsconfigEmit(workspaceRoot, root, tsconfigCache);
                       const build = targetName('build');
                       const folders = Array.dedupe(evaluated.written.map(relativize));
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];

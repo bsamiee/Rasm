@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { escapeGlob, normalizePath, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, isRelativePath } from '@nx/devkit/internal';
+import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Match, Option, type Record, Result, Schema, Struct, UndefinedOr } from 'effect';
@@ -212,7 +213,7 @@ const Tsconfig = {
                                 ),
                             );
                             const specifiers = Array.dedupe(local.flatMap(Struct.get('extendsSpecifiers')));
-                            const installedFromExtends = specifiers.length > 0 ? NxWorkspace.imports({ workspaceRoot, file: config, specifiers }).installed : [];
+                            const installedFromExtends = specifiers.length > 0 ? Plugin.imports({ workspaceRoot, file: config, specifiers }).installed : [];
                             const commands = (checked.length > 0 ? checked : holding).map(({ file, references }): Array.NonEmptyReadonlyArray<string> => {
                                 const named = normalizePath(relative(home, file));
                                 const built = references.length > 0;
@@ -224,7 +225,7 @@ const Tsconfig = {
                                 outputs: Array.dedupe(placed.flatMap(Struct.get('emitted'))),
                                 informed: Array.dedupe(placed.flatMap(Struct.get('informed'))),
                                 cleared: Array.dedupe(placed.flatMap(Struct.get('cleared'))),
-                                inputs: NxWorkspace.joinInputs([
+                                inputs: Plugin.joinInputs([
                                     'manifest' in namedInputs ? 'manifest' : NxWorkspace.fileset(posix.join(owner, 'package.json')),
                                     ...workspaceConfigs.map((at) => NxWorkspace.fileset(at)),
                                     ...trackedFiles.flatMap(Struct.get('inputs')),

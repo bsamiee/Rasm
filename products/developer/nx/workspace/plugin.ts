@@ -123,7 +123,7 @@ const plugin = Plugin({
                                                     target: {
                                                         cache: true,
                                                         command: `${exec()} nx conformance:check`,
-                                                        inputs: NxWorkspace.joinInputs([
+                                                        inputs: Plugin.joinInputs([
                                                             ...BASE_CONFORMANCE_INPUTS,
                                                             ...ecosystemInputs,
                                                             ...(Array.isReadonlyArrayNonEmpty(conformanceProjects)

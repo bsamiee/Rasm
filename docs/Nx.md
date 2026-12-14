@@ -21,7 +21,8 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - Plugin globs match only project marker files, and plugins read side files inside `createNodes` and hash them into their cache key
 - Inferred targets hold one configuration on every machine of a platform, as Nx hashes every target of a project into each of its tasks
 - Changed files matching a `createNodes` glob reconfigure their owner (`rasm` if unowned); deleted or renamed matches select every task
-- `NxWorkspace.readTsconfigEmit` of `@rasm/nx/workspace` walks `extends` and local `references` for every plugin reading TypeScript emit
+- `Plugin.readTsconfigEmit` of `@rasm/nx/plugin` walks `extends` and local `references` for every plugin reading TypeScript emit
+- `@rasm/nx/plugin` and `@rasm/nx/evaluate` hold graph-time code (import tracing, tsconfig walks, input joins, config evaluation), and `@rasm/nx/workspace` holds the paths, files, and data executors read
 - Graph plugins parse project metadata in pure TypeScript where possible (`@rasm/nx-typescript` `Tsconfig`, `@rasm/nx-rust` `CargoConfig`, `@rasm/nx-swift` `XcodeProject`, `@rasm/nx-rhino` MSBuild XML) to avoid spawning language toolchains during graph construction
 - `@rasm/nx-metal` infers macOS Metal static analysis (`check--metal`) and shader benchmarks from `metal.cfg` and `Package.swift` manifests
 - `@rasm/nx-rhino` infers Rhino `.rhp`/`.gha` packaging and Yak publishing directly from `.csproj` XML and `Directory.Build.props` without spawning MSBuild
@@ -49,6 +50,7 @@ Task hash contents:
 - Dependency and executor projects whose inputs a task hashes add their root, tags, named inputs, and targets to its hash
 - Filesets hash matched files rather than patterns, so graph-dependent targets use `{ input, projects }`
 - Nx auto-hashes executors only for `@nx/` and `@nrwl/`; `Plugin` traces and adds loaded executor modules to inputs
+- Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
 - Target `dependsOn` and inputs stay out of other tasks' hashes, and task hashes include configuration names and overrides
 - Runtime inputs hash command stdout and stderr regardless of exit code, so unavailable host probes hash their refusal
 - `{ fileset, includeIgnored: true }` hashes gitignored or symlinked paths on disk and affects `nx affected` only where it overlaps declared outputs
@@ -64,11 +66,13 @@ How `nx affected` reaches tasks:
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
 - Edits to `nx.json` or a root marker (`package.json`, `pnpm-lock.yaml`, `uv.lock`, `Cargo.toml`, `Workspace.slnx`, `CMakePresets.json`) select `rasm`
 - Selected `rasm` tasks restore from cache unless their own inputs changed
+- Edits to `@rasm/nx` runtime modules select every task whose executor loads them, and edits to graph-time modules select only `@rasm/nx` dependents
 
 ## [04]-[EXECUTION]
 
 Task scheduling:
 - Nx enables its daemon locally (`useDaemonProcess: true`) with `.config/patches/pnpm/nx@*.patch` truncating `daemon.log` in place at 1 MiB, disables it in CI (`NX_DAEMON=false`), and loads plugins in-process (`NX_ISOLATE_PLUGINS=false`)
+- In-process plugins share one config evaluation pool of up to 8 workers, and a `fresh` evaluation runs in a worker of its own
 - On macOS, the patched Nx local cache restores plain task outputs via APFS `COPYFILE_FICLONE` rather than byte copies
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end

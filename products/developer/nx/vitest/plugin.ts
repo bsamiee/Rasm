@@ -65,7 +65,7 @@ const plugin = Plugin({
                               });
                               const grouped = Array.groupBy(projects, Struct.get('root'));
                               const providerFile = ({ benchmark }: (typeof projects)[number]) => Array.fromNullishOr(benchmark.provider).flatMap((at) => Option.toArray(Option.liftPredicate(relativize(at), NxWorkspace.isContained)));
-                              const providerImports = new Map(Array.dedupe(projects.flatMap(providerFile)).map((provider) => [provider, NxWorkspace.imports({ workspaceRoot, file: provider }).workspace]));
+                              const providerImports = new Map(Array.dedupe(projects.flatMap(providerFile)).map((provider) => [provider, Plugin.imports({ workspaceRoot, file: provider }).workspace]));
                               const triggers = suite.triggers.flatMap((trigger) => Option.toArray(Option.liftPredicate(isAbsolute(trigger) ? relativize(trigger) : normalizePath(trigger), NxWorkspace.isContained)));
                               const roots = new Map(Array.difference(Record.keys(grouped), NxWorkspace.ancestors(file)).map((root) => [root, root]));
                               const toPatterns = (project: string, home: string, filePatterns: typeof FilePatterns.Type) => {
@@ -108,12 +108,12 @@ const plugin = Plugin({
                                   const written = Array.dedupe([...Array.fromNullishOr(attachmentsDir), ...[...group.flatMap(Struct.get('written')), ...(Record.size(grouped) === 1 ? [...(attachmentsDir === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [])].map(relativize)]).filter(
                                       NxWorkspace.isContained,
                                   );
-                                  const configInput = NxWorkspace.configInputs({
+                                  const configInput = Plugin.configInputs({
                                       workspaceRoot,
                                       root,
                                       input: input(root),
                                       loaded: loadedConfigFiles,
-                                      packages: NxWorkspace.imports({ workspaceRoot, file, files: loadedConfigFiles.filter((at) => existsSync(join(workspaceRoot, at))), specifiers: ['vitest'] }).packages,
+                                      packages: Plugin.imports({ workspaceRoot, file, files: loadedConfigFiles.filter((at) => existsSync(join(workspaceRoot, at))), specifiers: ['vitest'] }).packages,
                                       folders: [root, ...setup.map(posix.dirname)],
                                       codegen,
                                       jsonCache: sharedJsonCache,
@@ -142,7 +142,7 @@ const plugin = Plugin({
                                           ? [
                                                 {
                                                     verb: 'test',
-                                                    ...(NxWorkspace.hasConfig(join(workspaceRoot, root), 'playwright') && { tool: 'vitest' }),
+                                                    ...(Plugin.hasConfig(join(workspaceRoot, root), 'playwright') && { tool: 'vitest' }),
                                                     technology: 'vitest',
                                                     target: {
                                                         executor: executor(providers.length > 0 ? 'browser' : 'test'),
