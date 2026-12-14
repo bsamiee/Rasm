@@ -1,16 +1,16 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
-name: Windows SDK
-description: Set up the workspace JavaScript and native SDKs on the Win64 runner
+name: Windows toolchain
+description: Installs the Node, pnpm, uv, MSVC, CMake, and LLVM releases flake.lock pins, and .NET on request, where Nix cannot run
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
     dotnet:
-        description: Provision .NET SDKs, ClangSharp generator, and icon tools
+        description: Install .NET SDKs, the ClangSharp generator, and icon tools
         default: 'false'
     versions:
-        description: Flake outputs windows-toolchain and windows-ci as one JSON object
+        description: Releases to install, as JSON merged from flake outputs windows-toolchain and windows-ci
         required: true
 
 # --- [RUNS] -----------------------------------------------------------------------------
@@ -18,13 +18,6 @@ inputs:
 runs:
     using: composite
     steps:
-        - id: sdk
-          name: Expand SDK version lists
-          if: ${{ inputs.dotnet == 'true' }}
-          shell: pwsh
-          env:
-              VERSIONS: ${{ inputs.versions }}
-          run: Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value (@('dotnet<<END') + ($env:VERSIONS | ConvertFrom-Json).dotnet + @('END'))
         - name: Set up Node.js
           uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
           with:
@@ -46,10 +39,10 @@ runs:
           if: ${{ inputs.dotnet == 'true' }}
           uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
           with:
-              dotnet-version: ${{ steps.sdk.outputs.dotnet }}
+              dotnet-version: ${{ join(fromJSON(inputs.versions).dotnet, fromJSON('"\n"')) }}
               check-latest: false
               skip-lts-prepass: true
-        - name: Install native SDKs and workspace packages
+        - name: Install native tools and workspace packages
           shell: pwsh
           env:
               USE_DOTNET: ${{ inputs.dotnet }}

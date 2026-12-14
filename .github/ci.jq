@@ -28,7 +28,7 @@ def graph_nodes: .graph.nodes // .nodes;
 
 # --- [PLAN]
 
-def select_jobs($changed; $full; $runners):
+def select_jobs($changed; $full; $runners; $main_push):
     map(
         . as {$id, $system, $nx_plugins}
         | [$filters::filters[0][$id][] | literal_prefix] as $paths
@@ -40,15 +40,17 @@ def select_jobs($changed; $full; $runners):
             runner: $runners[$system].runner,
             timeout: $runners[$system].timeout,
             disable_plugins: disable_for($nx_plugins),
-            projects: selection($id)
+            projects: selection($id),
+            save_caches: (.save_caches // [] | select($main_push) // [])
         }
     );
 
 def plan($changed; $runners; $ref; $event):
     ($event == "workflow_dispatch" or ($changed | length == 0) or any($changed[]; test(full_pattern))) as $full
     | ($ref == "refs/heads/main" and $event != "pull_request") as $main
+    | ($main and $event == "push") as $main_push
     | {changed: ($changed | length), $full}
-    + ($matrix::matrix[0] | .unreal |= map(select($main)) | map_values(select_jobs($changed; $full; $runners)));
+    + ($matrix::matrix[0] | .unreal |= map(select($main)) | map_values(select_jobs($changed; $full; $runners; $main_push)));
 
 def plan_outputs($base; $head):
     "base=\($base)",
@@ -122,6 +124,11 @@ def engines($affected): "engines=\([graph_nodes[$affected[]].data.metadata.engin
 
 # --- [SUMMARY]
 
+def remote_cache_state:
+    if $ENV.NX_REMOTE_STATE == "disabled" then "unavailable"
+    elif $ENV.NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY == "true" then "read-only"
+    else "read-write" end;
+
 def job_summary($affected; $caches; $rows):
     "### \($ENV.JOB_NAME)",
     "",
@@ -129,7 +136,7 @@ def job_summary($affected; $caches; $rows):
     "| :--- | :--- |",
     "| System | `\($ENV.JOB_SYSTEM)` (`\($ENV.RUNNER_ENVIRONMENT)`) |",
     "| Affected tasks | `\($affected | length)` |",
-    "| Nx remote cache | `\((select($ENV.NX_REMOTE_STATE == "disabled") | "disabled (fallback)") // (select($ENV.NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY == "true") | "read-only") // "read-write")` |",
+    "| Nx remote cache | `\(remote_cache_state)` |",
     ($rows | to_entries[] | "| \(.key) | `\(.value)` |"),
     ($caches | to_entries[] | "| Cache `\(.key)` | `\(.value)` |");
 
@@ -138,6 +145,14 @@ def job_summary($affected; $caches; $rows):
 def deploy_disable_plugins: disable_for(["pulumi", "typescript", "vite"]);
 
 def stacks($infra): "projects=\(join(","))", "infra=\(any(. == $infra))", "apps=\(map(select(. != $infra)) | join(","))";
+
+def deploy_summary($affected):
+    "### Cloud stacks",
+    "",
+    "- Commit: `\($ENV.GITHUB_SHA)`",
+    "- Selection: \(if $affected then "stacks changed since the last successful Deploy" else "every stack" end)",
+    (.[] | "- Stack: `\(.)`"),
+    (select(length == 0) | "- No stack changed");
 
 # --- [RELEASES]
 

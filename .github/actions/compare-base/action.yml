@@ -1,7 +1,7 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
-name: Compare base
-description: Derive NX_BASE and NX_HEAD from the calling workflow's last successful run with the repository root commit as fallback
+name: Nx comparison base
+description: Sets NX_BASE and NX_HEAD to the changes since the calling workflow last passed, or since a pull request left its base branch
 
 # --- [STEPS] ----------------------------------------------------------------------------
 
@@ -9,12 +9,12 @@ runs:
     using: composite
     steps:
         - id: root
-          name: Resolve root commit fallback
+          name: Find the first commit
           shell: bash
           run: |-
               sha="$(git rev-list --max-parents=0 HEAD | tail -n 1)"
               printf 'sha=%s\n' "${sha:?Missing repository root commit}" >> "${GITHUB_OUTPUT}"
-        - name: Derive the comparison base
+        - name: Set the commits Nx compares
           uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
           with:
-              fallback-sha: ${{ case(github.event_name == 'push' && github.event.before != '' && github.event.before != '0000000000000000000000000000000000000000', github.event.before, steps.root.outputs.sha) }}
+              fallback-sha: ${{ case(github.event.before != '' && !startsWith(github.event.before, '0000000'), github.event.before, steps.root.outputs.sha) }}

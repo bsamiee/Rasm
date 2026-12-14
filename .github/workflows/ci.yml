@@ -11,11 +11,11 @@ on:
     workflow_dispatch:
         inputs:
             uncached:
-                description: Bypass the Nx task cache in every job
+                description: Run every task without the Nx task cache
                 type: boolean
                 default: false
             profile:
-                description: Upload an Nx execution trace for each job
+                description: Upload an Nx timing trace from each job
                 type: boolean
                 default: false
 
@@ -44,7 +44,7 @@ jobs:
     # --- [PLAN]
 
     plan:
-        name: Plan CI
+        name: Select jobs
         runs-on: ubuntu-slim
         timeout-minutes: 5
         permissions:
@@ -64,10 +64,10 @@ jobs:
                   fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
-            - name: Derive the comparison base
+            - name: ${{ case(github.event_name == 'pull_request', 'Compare with the base branch', 'Compare with the last passing run') }}
               uses: $/.github/actions/compare-base
             - id: select
-              name: Select CI jobs
+              name: Select jobs whose files changed
               env:
                   CI_RUNNERS: ${{ vars.CI_RUNNERS }}
               run: |-
@@ -101,7 +101,9 @@ jobs:
             NX_HEAD: ${{ needs.plan.outputs.head }}
             NX_PLAN: ${{ toJSON(matrix.projects) }}
             NX_DISABLE_PLUGINS: ${{ matrix.disable_plugins }}
-            NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: &nx-token ${{ case(needs.plan.outputs.main == 'true', secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN, secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN) }}
+            NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: &nx-token >-
+                ${{ case(needs.plan.outputs.main == 'true', secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN,
+                secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN) }}
             NX_BATCH_MODE: ${{ matrix.batch }}
             BLENDER_TEST_ARTIFACTS: .artifacts/blender
         steps:
@@ -171,7 +173,7 @@ jobs:
               run: read -ra deps <<< "${DEPS}" && dev-setup "${deps[@]}"
             - &pnpm-prune
               name: Prune pnpm store before saving
-              if: &packages-writer ${{ contains(matrix.save_caches, 'pnpm') && needs.plan.outputs.main == 'true' && steps.packages.outputs.cache-hit != 'true' && steps.packages.outputs.cache-primary-key != '' }}
+              if: &packages-writer ${{ contains(matrix.save_caches, 'pnpm') && steps.packages.outputs.cache-hit != 'true' && steps.packages.outputs.cache-primary-key != '' }}
               run: pnpm store prune
             - &pnpm-save
               name: Save pnpm store
@@ -182,7 +184,7 @@ jobs:
                   path: *pnpm-store
                   key: ${{ steps.packages.outputs.cache-primary-key }}
             - name: Prune stale uv ABI caches
-              if: &uv-writer ${{ contains(matrix.save_caches, 'uv') && needs.plan.outputs.main == 'true' && steps.uv.outputs.cache-hit != 'true' && steps.uv.outputs.cache-primary-key != '' }}
+              if: &uv-writer ${{ contains(matrix.save_caches, 'uv') && steps.uv.outputs.cache-hit != 'true' && steps.uv.outputs.cache-primary-key != '' }}
               run: |-
                   [[ "${UV_CACHE_DIR}" != */.cache/uv/cache/* ]] || find .cache/uv/cache -mindepth 1 -maxdepth 1 -type d ! -name "${UV_CACHE_DIR##*/}" -exec rm -rf -- {} +
                   uv cache prune --ci
@@ -194,7 +196,7 @@ jobs:
                   path: *uv-cache
                   key: ${{ steps.uv.outputs.cache-primary-key }}
             - &remote-cache
-              name: Check Nx remote cache health
+              name: Check the Nx remote cache
               uses: $/.github/actions/nx-remote-cache
             - &tasks
               id: tasks
@@ -205,7 +207,7 @@ jobs:
                       include "ci"; runs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted)
                   ' .nx/workspace-data/project-graph.json | xargs -r -L 1 env
             - name: Save Nx plugin graph state
-              if: ${{ !cancelled() && contains(matrix.save_caches, 'plugins') && needs.plan.outputs.main == 'true' && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.plugins.outputs.cache-hit != 'true' }}
+              if: ${{ !cancelled() && contains(matrix.save_caches, 'plugins') && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.plugins.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
@@ -221,8 +223,10 @@ jobs:
                   SUMMARY_ROWS: ${{ env.JOB_SUMMARY_ROWS || '{}' }}
               run: |-
                   affected=$([[ -s "${RUNNER_TEMP}/affected.json" ]] && jq -c '.affected | keys_unsorted' "${RUNNER_TEMP}/affected.json" || printf '[]')
-                  caches=$([[ -d .cache ]] && find .cache -mindepth 1 -maxdepth 1 -exec du -sh {} + 2> /dev/null | jq -Rsc 'split("\n") - [""] | map(split("\t") | {(.[1]): .[0]}) | add // {}' || printf '{}')
-                  jq -nr -L .github --argjson affected "${affected}" --argjson caches "${caches}" --argjson rows "${SUMMARY_ROWS}" 'include "ci"; job_summary($affected; $caches; $rows)' >> "${GITHUB_STEP_SUMMARY}"
+                  caches=$([[ -d .cache ]] && find .cache -mindepth 1 -maxdepth 1 -exec du -sh {} + 2> /dev/null |
+                      jq -Rsc 'split("\n") - [""] | map(split("\t") | {(.[1]): .[0]}) | add // {}' || printf '{}')
+                  jq -nr -L .github --argjson affected "${affected}" --argjson caches "${caches}" --argjson rows "${SUMMARY_ROWS}" \
+                      'include "ci"; job_summary($affected; $caches; $rows)' >> "${GITHUB_STEP_SUMMARY}"
             - &reports
               name: Upload job reports
               if: ${{ !cancelled() && (failure() || inputs.profile) }}
@@ -244,7 +248,7 @@ jobs:
     # --- [WINDOWS]
 
     windows-versions:
-        name: Resolve Windows SDK versions
+        name: Read Windows tool versions
         needs: plan
         if: ${{ needs.plan.outputs.windows != '' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-linux'].runner }}
@@ -261,12 +265,11 @@ jobs:
             - name: Set up Nix environment
               uses: $/.github/actions/nix-env
             - id: versions
-              name: Evaluate Windows toolchain flake outputs
+              name: Evaluate pinned releases from the flake
               run: |-
                   system="$(nix config show system)"
                   { printf versions=; nix eval --json --apply 'p: p.windows-toolchain // p.windows-ci' ".#legacyPackages.${system}"; } >> "${GITHUB_OUTPUT}"
 
-    # Graph-gated headless Rhino 9.2 suites on hosted Windows Server
     windows:
         name: ${{ matrix.name }}
         needs: [plan, windows-versions]
@@ -325,7 +328,9 @@ jobs:
               env: *bucket
               with:
                   path: *plugin-state
-                  key: &windows-plugin-key nx-plugins-v3-${{ matrix.system }}-${{ matrix.id }}-${{ hashFiles('nx.json', 'pnpm-lock.yaml', 'Directory.Build.props', 'Directory.Packages.props', 'global.json', 'flake.lock') }}
+                  key: &windows-plugin-key >-
+                      nx-plugins-v3-${{ matrix.system }}-${{ matrix.id }}-${{ hashFiles('nx.json', 'pnpm-lock.yaml',
+                      'Directory.Build.props', 'Directory.Packages.props', 'global.json', 'flake.lock') }}
                   restore-keys: nx-plugins-v3-${{ matrix.system }}-${{ matrix.id }}-
             - id: clangsharp
               name: Restore Windows ClangSharp generator
@@ -335,7 +340,7 @@ jobs:
               with:
                   path: &clangsharp-cache .cache/clangsharp
                   key: clangsharp-v1-${{ matrix.system }}-${{ hashFiles('flake.lock') }}
-            - name: Set up Windows environment
+            - name: Install the Windows toolchain
               uses: $/.github/actions/windows-toolchain
               with:
                   dotnet: ${{ matrix.toolchains.dotnet }}
@@ -343,7 +348,7 @@ jobs:
             - *pnpm-prune
             - *pnpm-save
             - name: Save Windows ClangSharp generator
-              if: ${{ contains(matrix.save_caches, 'clangsharp') && needs.plan.outputs.main == 'true' && steps.clangsharp.outputs.cache-hit != 'true' && steps.clangsharp.outputs.cache-primary-key != '' }}
+              if: ${{ contains(matrix.save_caches, 'clangsharp') && steps.clangsharp.outputs.cache-hit != 'true' && steps.clangsharp.outputs.cache-primary-key != '' }}
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
@@ -369,7 +374,8 @@ jobs:
                   RHINO_EMAIL: ${{ secrets.RHINO_EMAIL }}
               run: |-
                   major="$(dotnet msbuild Directory.Build.props -getProperty:RhinoSdkMajor -nologo | tr -d '\r\n')"
-                  url="$(curl -fsS -o /dev/null -w '%{redirect_url}' --get --data-urlencode "slug=rhino-for-windows/${major}/rc" --data-urlencode "email=${RHINO_EMAIL}" https://www.rhino3d.com/www-api/download/direct || true)"
+                  url="$(curl -fsS -o /dev/null -w '%{redirect_url}' --get \
+                      --data-urlencode "slug=rhino-for-windows/${major}/rc" --data-urlencode "email=${RHINO_EMAIL}" https://www.rhino3d.com/www-api/download/direct || true)"
                   digest="$(printf '%s' "${url}" | sha256sum | cut -c 1-16)"
                   printf 'ready=true\nmajor=%s\nurl=%s\n' "${major:?Missing RhinoSdkMajor}" "${url}" >> "${GITHUB_OUTPUT}"
                   printf 'JOB_SUMMARY_ROWS={"Rhino installer":"v%s (%s)"}\n' "${major}" "${digest}" >> "${GITHUB_ENV}"
@@ -387,21 +393,21 @@ jobs:
                   RHINO_TOKEN: ${{ secrets.RHINO_TOKEN }}
               run: xargs -r -L 1 env < "${RUNNER_TEMP}/runs.sh"
             - name: Save Nx plugin graph state
-              if: ${{ !cancelled() && contains(matrix.save_caches, 'plugins') && needs.plan.outputs.main == 'true' && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.plugins.outputs.cache-hit != 'true' }}
+              if: ${{ !cancelled() && contains(matrix.save_caches, 'plugins') && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.plugins.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
                   path: *plugin-state
                   key: *windows-plugin-key
             - name: Save NuGet packages
-              if: ${{ !cancelled() && contains(matrix.save_caches, 'nuget') && needs.plan.outputs.main == 'true' && steps.nuget.outputs.cache-hit != 'true' && steps.nuget.outputs.cache-primary-key != '' }}
+              if: ${{ !cancelled() && contains(matrix.save_caches, 'nuget') && steps.nuget.outputs.cache-hit != 'true' && steps.nuget.outputs.cache-primary-key != '' }}
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
                   path: *nuget-store
                   key: ${{ steps.nuget.outputs.cache-primary-key }}
             - name: Save Roslyn and MsbuildAnalyzer caches
-              if: ${{ !cancelled() && contains(matrix.save_caches, 'roslyn') && needs.plan.outputs.main == 'true' && steps.roslyn.outputs.cache-hit != 'true' && steps.roslyn.outputs.cache-primary-key != '' }}
+              if: ${{ !cancelled() && contains(matrix.save_caches, 'roslyn') && steps.roslyn.outputs.cache-hit != 'true' && steps.roslyn.outputs.cache-primary-key != '' }}
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
@@ -416,7 +422,7 @@ jobs:
     # --- [UNREAL]
 
     engines:
-        name: Select Unreal Engine versions
+        name: Read Unreal Engine versions
         needs: plan
         if: ${{ needs.plan.outputs.unreal != '' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}

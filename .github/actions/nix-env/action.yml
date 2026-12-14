@@ -1,37 +1,37 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Nix environment
-description: Enter a fleet Nix environment pinned to the Parametric_Forge platform revision
+description: Installs Nix where the runner lacks it, connects the binary cache, and adds a development shell to later steps
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
     install:
-        description: auto installs the fleet release, skip uses the host's managed daemon
+        description: Use auto to install Nix, or skip on a runner whose host already runs its daemon
         default: auto
     strict-eval:
-        description: Enable the fleet evaluator policy
+        description: Apply Parametric_Forge's strict evaluation settings
         default: 'false'
     cache-access-key:
-        description: R2 access key id that writes to the private cache on default-branch jobs
+        description: R2 access key ID that uploads to the binary cache, set on main pushes alone
     cache-secret-key:
         description: R2 secret access key paired with cache-access-key
     cache-signing-key:
-        description: Nix signing key that signs paths published to the private cache
+        description: Nix key that signs uploaded store paths
     dev-shell:
-        description: Local flake shell whose exports and PATH extend later steps
+        description: Flake shell that supplies variables and PATH to later steps
     publish:
-        description: Publish the entered shell from a default-branch push when missing from the read cache
+        description: Upload the shell on a main push when the binary cache lacks it
         default: 'false'
 
 # --- [OUTPUTS] --------------------------------------------------------------------------
 
 outputs:
     cache:
-        description: Public HTTP/3 cache read URL configured for this job
+        description: Binary cache URL the job reads
         value: ${{ steps.nix.outputs.cache }}
     publish-store:
-        description: Store URL that signs and uploads to the private cache, empty without default-branch write credentials
+        description: Store URL the job uploads to, empty without write credentials
         value: ${{ steps.nix.outputs.publish-store }}
 
 # --- [STEPS] ----------------------------------------------------------------------------
@@ -40,7 +40,7 @@ runs:
     using: composite
     steps:
         - id: nix
-          name: Set up fleet Nix environment
+          name: Set up Nix and the development shell
           uses: bsamiee/Parametric_Forge/.github/actions/nix-env@8e25d440be33e27930ce2cd20bf8a6ac7db52056 # main
           with:
               install: ${{ inputs.install }}

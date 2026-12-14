@@ -12,7 +12,7 @@ on:
     workflow_dispatch:
         inputs:
             preview:
-                description: Preview cloud changes for the selected main revision
+                description: Show planned cloud changes without applying them
                 type: boolean
                 default: true
 
@@ -31,7 +31,7 @@ defaults:
 
 jobs:
     deploy:
-        name: ${{ case(inputs.preview == true, 'Preview cloud stack', 'Apply cloud stack') }}
+        name: ${{ case(inputs.preview == true, 'Preview stacks', github.event_name == 'repository_dispatch', 'Redeploy apps', 'Apply stacks') }}
         if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 45
@@ -74,7 +74,7 @@ jobs:
                   path: .cache/pnpm/store
                   key: pnpm-v5-x86_64-linux-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
                   restore-keys: pnpm-v5-x86_64-linux-
-            - name: Derive the last deployed revision
+            - name: Compare with the last successful deploy
               if: ${{ github.event_name == 'push' }}
               uses: $/.github/actions/compare-base
             - name: Set up Nix environment
@@ -84,18 +84,18 @@ jobs:
             - wait: [packages]
             - name: Install JavaScript packages
               run: dev-setup pnpm
-            - name: Check Nx remote cache health
+            - name: Check the Nx remote cache
               uses: $/.github/actions/nx-remote-cache
             - id: cloud
-              name: Select cloud stacks, affected ones on push and every one otherwise
+              name: ${{ case(github.event_name == 'push', 'Select affected stacks', 'Select every stack') }}
               env:
                   AFFECTED: ${{ github.event_name == 'push' }}
               run: |-
                   disabled="$(jq -rn -L .github 'include "ci"; deploy_disable_plugins')"
                   printf 'NX_DISABLE_PLUGINS=%s\n' "${disabled}" >> "${GITHUB_ENV}"
-                  NX_DISABLE_PLUGINS="${disabled}" nx show projects -t deploy --json --affected="${AFFECTED}" | jq -r -L .github 'include "ci"; stacks($ENV.INFRA)' > "${RUNNER_TEMP}/stacks.out"
-                  cat "${RUNNER_TEMP}/stacks.out" >> "${GITHUB_OUTPUT}"
-                  { jq -nr --arg sha "${GITHUB_SHA}" --arg affected "${AFFECTED}" '"### Cloud deploy plan", "", "- Commit: `\($sha)`", "- Affected only: `\($affected)`"'; sed 's/^/- /' "${RUNNER_TEMP}/stacks.out"; } >> "${GITHUB_STEP_SUMMARY}"
+                  NX_DISABLE_PLUGINS="${disabled}" nx show projects -t deploy --json --affected="${AFFECTED}" > "${RUNNER_TEMP}/stacks.json"
+                  jq -r -L .github 'include "ci"; stacks($ENV.INFRA)' "${RUNNER_TEMP}/stacks.json" >> "${GITHUB_OUTPUT}"
+                  jq -r -L .github --argjson affected "${AFFECTED}" 'include "ci"; deploy_summary($affected)' "${RUNNER_TEMP}/stacks.json" >> "${GITHUB_STEP_SUMMARY}"
             - name: Authenticate to Google Cloud
               if: ${{ steps.cloud.outputs.projects != '' }}
               uses: google-github-actions/auth@v3.0.0

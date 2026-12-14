@@ -1,27 +1,27 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
 name: Release
-description: Versions projects with nx release, then packs, publishes, and attests every tag it cut
+description: Versions projects with nx release, then packs, publishes, and attests each released project
 run-name: ${{ format('Release{0}{1}{2}{3}', case(inputs.projects != '', format(' {0}', inputs.projects), ''), case(inputs.specifier != '', format(' as {0}', inputs.specifier), ''), case(inputs.preid != '', format(' ({0})', inputs.preid), ''), case(inputs.dry-run, ' (dry run)', '')) }}
 
 on:
     workflow_dispatch:
         inputs:
             specifier:
-                description: Exact version or semver keyword (e.g. patch, minor, prerelease); empty bumps by conventional commits
+                description: Exact version or bump (patch, minor, major, prerelease), empty bumps by conventional commits
                 type: string
             preid:
-                description: Prerelease identifier for alpha/beta/rc bumps (e.g. alpha)
+                description: Prerelease label a prerelease bump takes (alpha, beta, rc)
                 type: string
             projects:
                 description: Project names or patterns in nx release --projects form, empty selects every project tagged release
                 type: string
             first-release:
-                description: Allow releasing 0.x projects that have no prior release tag
+                description: Release projects that have no release tag yet
                 type: boolean
                 default: false
             dry-run:
-                description: Preview changes and release notes without publishing
+                description: Show versions and release notes without tagging or publishing
                 type: boolean
                 default: true
 
@@ -48,7 +48,7 @@ jobs:
 
     # Versions, tags ({projectName}@{version}), and creates draft GitHub Releases, then selects the publish jobs from declared targets
     version:
-        name: Version
+        name: ${{ case(inputs.dry-run, 'Preview versions', 'Version and tag') }}
         if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: &darwin ${{ fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner }}
         timeout-minutes: 30
@@ -76,7 +76,7 @@ jobs:
               run: |-
                   commit="$(git log --first-parent --grep="^Actions-Run: ${GITHUB_RUN_ID}$" --format=%H -n 1 "origin/${GITHUB_REF_NAME}")"
                   git checkout --detach "${commit:-${GITHUB_SHA}}"
-            - name: Select newest Xcode
+            - name: Select the newest Xcode
               uses: $/.github/actions/apple-toolchain
             - &setup-release
               name: Set up Nix environment
@@ -90,7 +90,7 @@ jobs:
             - name: Configure Xcode CMake presets
               run: nx run-many --targets=configure --configuration=xcode
             - id: release
-              name: Version, tag, and select publish jobs
+              name: ${{ case(inputs.dry-run, 'Preview versions and release notes', 'Version, tag, and select publish jobs') }}
               env:
                   GH_TOKEN: ${{ github.token }}
                   GIT_AUTHOR_NAME: &bot-name github-actions[bot]
@@ -121,9 +121,8 @@ jobs:
 
     # --- [BROWSER]
 
-    # Packs, attaches, and publishes browser extensions
     browser:
-        name: Browser
+        name: Publish Chrome extensions
         needs: version
         if: ${{ needs.version.outputs.browser != '' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
@@ -170,7 +169,7 @@ jobs:
                   access_token_scopes: https://www.googleapis.com/auth/chromewebstore
                   create_credentials_file: false
                   export_environment_variables: false
-            - name: Publish Chrome extensions
+            - name: Publish to the Chrome Web Store
               if: ${{ env.PUBLISH != '' }}
               env:
                   CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
@@ -180,9 +179,9 @@ jobs:
 
     # --- [PACKAGES]
 
-    # Packs, attaches release archives, and publishes packages/feeds from macOS
+    # Retained packages survive a failed attempt, so a rerun publishes the files that attempt built
     packages:
-        name: Publish packages
+        name: Publish packages and apps
         needs: version
         if: ${{ needs.version.outputs.packages != '' }}
         runs-on: *darwin
@@ -204,7 +203,7 @@ jobs:
             - &matchers
               name: Annotate compiler errors
               run: echo '::add-matcher::.github/matchers/compilers.json'
-            - name: Verify the selected Apple SDK and Metal
+            - name: Select the newest Xcode
               uses: $/.github/actions/apple-toolchain
             - *setup-release
             - *prepare-release
@@ -216,7 +215,9 @@ jobs:
               if: ${{ env.RETAINED_PACK != '' && github.run_attempt > 1 }}
               env:
                   GH_TOKEN: ${{ github.token }}
-              run: gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${RETAINED_ARCHIVE}" | jq -er -L .github 'include "ci"; retained_packages($ENV.RETAINED_ARCHIVE)' >> "${GITHUB_OUTPUT}"
+              run: |-
+                  gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${RETAINED_ARCHIVE}" |
+                      jq -er -L .github 'include "ci"; retained_packages($ENV.RETAINED_ARCHIVE)' >> "${GITHUB_OUTPUT}"
             - name: Recover retained packages
               if: ${{ steps.retained.outputs.status == 'found' }}
               uses: actions/download-artifact@v8.0.2
@@ -230,7 +231,9 @@ jobs:
               run: tar -xf "${RUNNER_TEMP}/${RETAINED_ARCHIVE}"
             - id: development
               name: Import Apple Development certificate
-              if: &needs-signing ${{ fromJSON(needs.version.outputs.packages).codesign && (env.ATTACH != '' || env.PUBLISH != '' || (steps.retained.outputs.status != 'found' && fromJSON(needs.version.outputs.packages).retained.notarize)) }}
+              if: &needs-signing >-
+                  ${{ fromJSON(needs.version.outputs.packages).codesign && (env.ATTACH != '' || env.PUBLISH != ''
+                  || (steps.retained.outputs.status != 'found' && fromJSON(needs.version.outputs.packages).retained.notarize)) }}
               uses: apple-actions/import-codesign-certs@v7.2.0
               with:
                   p12-file-base64: ${{ secrets.APPLE_DEVELOPMENT_P12 }}
@@ -309,9 +312,8 @@ jobs:
 
     # --- [UNREAL]
 
-    # Attaches Unreal Engine plugin builds per engine version in Epic's container
     unreal:
-        name: Unreal Engine ${{ matrix.engine }}
+        name: Publish Unreal Engine ${{ matrix.engine }} plugins
         needs: version
         if: ${{ needs.version.outputs.unreal != '' }}
         strategy:
@@ -364,7 +366,6 @@ jobs:
 
     # --- [FINALIZE]
 
-    # Attests attached assets and publishes the draft GitHub releases
     finalize:
         name: Attest and publish release drafts
         needs: [version, browser, packages, unreal]
@@ -384,7 +385,9 @@ jobs:
             - id: checksums
               name: Collect release asset checksums
               run: |-
-                  jq -r '.[]' <<< "${TAGS}" | xargs -r -I{} gh release view {} --json assets --jq '.assets[] | select(.digest | strings | startswith("sha256:")) | "\(.digest | ltrimstr("sha256:"))  \(.name)"' > "${RUNNER_TEMP}/checksums.txt"
+                  jq -r '.[]' <<< "${TAGS}" | xargs -r -I{} gh release view {} --json assets --jq '
+                      .assets[] | select(.digest | strings | startswith("sha256:")) | "\(.digest | ltrimstr("sha256:"))  \(.name)"
+                  ' > "${RUNNER_TEMP}/checksums.txt"
                   [[ ! -s "${RUNNER_TEMP}/checksums.txt" ]] || printf 'has_assets=true\n' >> "${GITHUB_OUTPUT}"
             - name: Attest release build provenance
               if: ${{ steps.checksums.outputs.has_assets == 'true' }}
@@ -395,4 +398,6 @@ jobs:
               run: |-
                   jq -r '.[]' <<< "${TAGS}" | xargs -r -I{} gh release edit {} --draft=false
                   assets=$(wc -l < "${RUNNER_TEMP}/checksums.txt")
-                  jq -nr --arg assets "${assets// /}" --argjson tags "${TAGS}" '"### Published releases", "", "- Attested assets: `\($assets)`", ($tags[] | "- `\(.)`")' >> "${GITHUB_STEP_SUMMARY}"
+                  jq -nr --arg assets "${assets// /}" --argjson tags "${TAGS}" '
+                      "### Published releases", "", "- Attested assets: `\($assets)`", ($tags[] | "- `\(.)`")
+                  ' >> "${GITHUB_STEP_SUMMARY}"

@@ -1,13 +1,13 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Apple toolchain
-description: Resolve the newest Xcode, clear CommandLineTools SDKROOT, report its SDK, and provision the Metal toolchain
+description: Selects the newest installed Xcode for the job, records its SDK build for Nx, and installs the Metal toolchain
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
     metal:
-        description: Provision the Metal toolchain in this step, false where the caller runs it beside other setup
+        description: Install the Metal toolchain when Xcode lacks it
         default: 'true'
 
 # --- [RUNS] -----------------------------------------------------------------------------
@@ -15,10 +15,8 @@ inputs:
 runs:
     using: composite
     steps:
-        - name: Select the newest Xcode, report its SDK, and provision Metal
+        - name: Select the newest Xcode
           shell: bash
-          env:
-              METAL: ${{ inputs.metal }}
           run: |-
               set -euo pipefail
               shopt -s nullglob
@@ -30,5 +28,9 @@ runs:
               export DEVELOPER_DIR="${developer_dir:?No Xcode installation found}"
               xcode="$(xcodebuild -version | awk '/^Build version / { print $3 }')"
               sdk="$(xcrun --sdk macosx --show-sdk-build-version)"
-              printf 'DEVELOPER_DIR=%s\nXCODE_SDK_BUILD=%s-%s\n' "${developer_dir}" "${xcode:?Missing Xcode build version}" "${sdk:?Missing macOS SDK build version}" >> "${GITHUB_ENV}"
-              [[ "${METAL}" == false ]] || xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }
+              printf 'DEVELOPER_DIR=%s\nXCODE_SDK_BUILD=%s-%s\n' \
+                  "${developer_dir}" "${xcode:?Missing Xcode build version}" "${sdk:?Missing macOS SDK build version}" >> "${GITHUB_ENV}"
+        - name: Install the Metal toolchain
+          if: ${{ inputs.metal == 'true' }}
+          shell: bash
+          run: xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }

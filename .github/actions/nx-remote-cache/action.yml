@@ -1,18 +1,18 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
-name: Nx remote cache check
-description: Probe the self-hosted Nx remote cache health endpoint and fall back to local execution when unavailable
+name: Nx remote cache
+description: Turns off the remote task cache for the job when its server does not answer, so tasks run locally
 
 # --- [STEPS] ----------------------------------------------------------------------------
 
 runs:
     using: composite
     steps:
-        - name: Verify Nx remote cache availability
+        - name: Check the cache server
+          if: ${{ env.NX_SELF_HOSTED_REMOTE_CACHE_SERVER != '' }}
           shell: bash
           run: |-
-              [[ -n "${NX_SELF_HOSTED_REMOTE_CACHE_SERVER:-}" ]] || exit 0
               curl --fail --silent --max-time 10 --output /dev/null "${NX_SELF_HOSTED_REMOTE_CACHE_SERVER}/health" || {
-                  echo '::warning title=Nx remote cache::Health check failed; falling back to local execution'
+                  echo '::warning title=Nx remote cache::Server did not answer, so every task in this job runs without the remote cache'
                   printf 'NX_DISABLE_REMOTE_CACHE=true\nNX_REMOTE_STATE=disabled\n' >> "${GITHUB_ENV}"
               }
