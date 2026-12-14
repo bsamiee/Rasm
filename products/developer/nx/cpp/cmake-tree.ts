@@ -526,9 +526,12 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
                 return { language, launcher, config: Option.map(Option.liftPredicate(rawConfig, Predicate.isString), (at) => NxWorkspace.relativize(workspaceRoot, resolve(located.folder, at))), fixesDir: Option.getOrUndefined(variable(`CMAKE_${language}_CLANG_TIDY_EXPORT_FIXES_DIR`)) };
             }),
         ),
-        cachePatterns: Option.toArray(variable('VCPKG_INSTALL_OPTIONS'))
-            .flatMap(String.split(';'))
-            .flatMap((f) => Array.fromNullishOr(/^--x-(?:buildtrees|packages)-root=(?<dir>.+)$/u.exec(f)?.groups?.['dir']))
+        cachePatterns: [
+            ...Option.toArray(variable('VCPKG_INSTALL_OPTIONS'))
+                .flatMap(String.split(';'))
+                .flatMap((f) => Array.fromNullishOr(/^--x-(?:buildtrees|packages)-root=(?<dir>.+)$/u.exec(f)?.groups?.['dir'])),
+            ...Option.toArray(variable('TOOLCHAIN_LTO_CACHE_DIR')),
+        ]
             .map(source)
             .filter(NxWorkspace.isContained),
         manifest: Option.map(stated, ({ manifest, installed }) => ({ manifest: source(join(manifest, 'vcpkg.json')), configuration: join(manifest, 'vcpkg-configuration.json'), status: join(installed, 'vcpkg', 'status'), installed: source(installed) })),

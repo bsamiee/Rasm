@@ -47,8 +47,9 @@ Generated paths, which Git ignores:
 |  [07]   | `.artifacts/crashes/`                            | Crash inputs of fuzzers                           |
 |  [08]   | `.cache/vcpkg/{archives,downloads,registries}/`  | Binary cache, sources, and registries of vcpkg    |
 |  [09]   | `.cache/vcpkg/<preset>/{buildtrees,packages}/`   | Port staging of one preset                        |
-|  [10]   | `.nx/workspace-data/cpp/`                        | Configure records and tree lock of `@rasm/nx-cpp` |
-|  [11]   | `CMakeUserPresets.json`                          | Local presets one machine adds                    |
+|  [10]   | `.cache/llvm/lto/`                               | ThinLTO cache of `release` and `xcode` links      |
+|  [11]   | `.nx/workspace-data/cpp/`                        | Configure records and tree lock of `@rasm/nx-cpp` |
+|  [12]   | `CMakeUserPresets.json`                          | Local presets one machine adds                    |
 
 Layout rules:
 - Each folder with a `project()` call that declares a target is one Nx project, named by that call
@@ -89,6 +90,7 @@ Environment variables the flake sets:
 - `VCPKG_FORCE_SYSTEM_BINARIES` makes vcpkg run the flake's CMake and Ninja in place of downloading its own
 - `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes store paths of `native-build`, `cpp-llvm`, and `cpp`, the deployment target, and the macOS SDK path and release
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
+- `VCPKG_ABI_ENVIRONMENT_ID` hashes store paths of the `cpp-llvm` and `cpp` compiler and sysroot packages alone, so CMake, Ninja, and vcpkg releases keep port archives
 - `CLANG_NO_DEFAULT_CONFIG` keeps clang configuration files from adding search paths to every call
 - `RHINO_SDK_CPP_ROOT` is the one path `Findrhino_sdk_cpp.cmake` searches, and Rhino members configure on macOS inside the shell alone
 
@@ -216,8 +218,8 @@ Member options from `package.cmake`:
 Triplets:
 - `llvm` is the base triplet: static ports on a dynamic CRT, built Release alone outside Windows, and every other triplet includes it
 - System name, `CMAKE_CROSSCOMPILING=OFF`, and `CMAKE_SYSTEM_PROCESSOR` keep vcpkg from building a port as a cross build
-- `VCPKG_ENV_PASSTHROUGH` hashes `MACOSX_DEPLOYMENT_TARGET`, `SDKROOT`, and `CMAKE_SYSTEM_ENVIRONMENT_ID` into ABIs, and `PATH` passes unhashed
-- `VCPKG_HASH_ADDITIONAL_FILES` hashes `clang.cmake` and each triplet a derived triplet includes, and `unreal` the engine's `Build.version`
+- `VCPKG_ENV_PASSTHROUGH` hashes `MACOSX_DEPLOYMENT_TARGET`, `SDKROOT`, and `VCPKG_ABI_ENVIRONMENT_ID` into ABIs, and `PATH` passes unhashed
+- `VCPKG_HASH_ADDITIONAL_FILES` hashes `clang.cmake`, each triplet a derived triplet includes, the `SystemVersion.plist` of the SDK `xcrun --show-sdk-path` names on macOS, and `unreal` the engine's `Build.version`
 
 Clang tooling:
 - `Checks` omits `custom-*`, which preset `tidy` adds through `--checks`

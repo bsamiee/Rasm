@@ -8,8 +8,7 @@ set(VCPKG_OSX_ARCHITECTURES "${processor}")
 # --- [TOOLCHAIN]
 
 list(
-    APPEND
-    VCPKG_HASH_ADDITIONAL_FILES
+    APPEND VCPKG_HASH_ADDITIONAL_FILES
     "${CMAKE_CURRENT_LIST_DIR}/llvm.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/../toolchains/llvm.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/../toolchains/macos/__config_site"
