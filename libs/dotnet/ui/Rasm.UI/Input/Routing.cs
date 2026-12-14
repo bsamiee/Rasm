@@ -53,7 +53,7 @@ internal sealed record Routing {
 
     internal Option<Seq<Key>> Pressed => Capture.Map(static capture => capture.Hit);
 
-    internal Option<PointerCapture.Part> Part => Capture.Bind(static capture => Optional(capture as PointerCapture.Part));
+    internal Option<PointerCapture.Part> Part => Capture.Bind(static capture => capture.Switch(part: static part => Some(part), handle: static _ => Option<PointerCapture.Part>.None));
 
     internal Option<Track> ActiveTrack => Part.Map(static part => part.Track);
 
@@ -97,7 +97,7 @@ internal sealed record Routing {
         float gap = float.Max(0f, float.Max(entry.Top - exit.Bottom, exit.Top - entry.Bottom));
         return entry.Left >= exit.Right || (entry.Left >= exit.Left && entry.Right > exit.Right && aligned > 0f)
             ? Some(float.Hypot(float.Max(0f, entry.Left - exit.Right), gap)
-                + ((gap + (aligned > 0f ? 0f : exit.Height / 2f)) * toward.Along.Map(horizontal: HorizontalOrthogonalWeight, vertical: VerticalOrthogonalWeight))
+                + (gap + (aligned > 0f ? 0f : exit.Height / 2f)) * toward.Along.Map(horizontal: HorizontalOrthogonalWeight, vertical: VerticalOrthogonalWeight)
                 - (aligned > 0f ? AlignWeight * float.Min(aligned / exit.Height, 1f) : 0f)
                 - (overlap > 0f && aligned > 0f ? MathF.Sqrt(overlap * aligned) : 0f))
             : None;

@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using CommunityToolkit.HighPerformance.Buffers;
 using MathNet.Numerics;
+using MathNet.Numerics.Statistics;
 using Rasm.UI.Automation;
 using Rasm.UI.Controls.Primitives;
 using Rasm.UI.Input;
@@ -18,43 +19,62 @@ namespace Rasm.UI.Plotting;
 
 public sealed record Plotted(Key Key, string Label, Figure Figure) {
     private const double Deviations = 9d;
+    private const double Tail = 3d;
+
+    public Plotted(string label, Figure figure) : this(new Key.Named(label), label, figure) { }
 
     public Option<StyleRole> Role { get; init; }
     public Option<ColorValue> Color { get; init; }
     public Option<double> Value { get; init; }
     public Option<Vector2> LabelAt { get; init; }
 
+    public static Fin<Plotted> Histogram(Key key, string label, Samples samples)
+        => Fault.Unless(samples.Extent.IsSome, UIReason.Missing, samples.Values.Length)
+            .Bind(_ => Histogram(key, label, samples, samples.Reach.Cuts(1f / (float)(Math.Log2(samples.Values.Length) + 1d))));
+
     public static Fin<Plotted> Histogram(Key key, string label, Samples samples, Seq<float> edges) {
         float[] cuts = [.. edges];
-        return Fault.Unless(cuts.Length > 1 && cuts.Zip(cuts.Skip(1)).All(static bin => bin.First < bin.Second), UIReason.Order, edges)
+        return Fault.Unless(cuts.Length > 1 && cuts.All(float.IsFinite) && cuts.Zip(cuts.Skip(1)).All(static bin => bin.First < bin.Second), UIReason.Order, edges)
             .Bind(_ => Binned(samples, cuts))
             .Map(figure => new Plotted(key, label, figure));
     }
 
-    public static Fin<Plotted> Density(Key key, string label, Samples samples, Factor bandwidth, AxisRange domain, int count)
-        => (Fault.Unless(count > 1, UIReason.Range, count), Fault.Unless(samples.Extent.IsSome, UIReason.Missing, samples.Values.Length)).Apply((_, _) => {
-            double[] ordered = Ordered(samples);
-            return new Plotted(key, label, new Figure.Curve(domain, new Samples(Generate.LinearSpacedMap(count, domain.From, domain.To, at => (float)Estimated(ordered, at, (float)bandwidth)))) {
-                Fill = new Floor.Baseline(0f),
-                Interpolation = Interpolation.Monotone,
-            });
-        }).As();
+    public static Fin<Plotted> Density(Key key, string label, Samples samples, Option<Factor> bandwidth = default, Option<AxisRange> domain = default, int count = 256)
+        => from _ in (Fault.Unless(count > 1, UIReason.Range, count), Fault.Unless(samples.Extent.IsSome, UIReason.Missing, samples.Values.Length)).Apply(static (_, _) => unit).As()
+           let ordered = Ordered(samples)
+           from smoothing in bandwidth.Match(Some: static held => Pure(held), None: () => Factor.Validated((float)Smoothing(ordered)))
+           from across in domain.Match(Some: static held => Pure(held), None: () => AxisRange.Validated((float)(ordered[0] - Tail * (float)smoothing), (float)(ordered[^1] + Tail * (float)smoothing)))
+           select new Plotted(key, label, new Figure.Curve(across, new Samples(Generate.LinearSpacedMap(count, across.From, across.To, at => (float)Estimated(ordered, at, (float)smoothing)))) {
+               Fill = new Floor.Baseline(0f),
+               Interpolation = Interpolation.Monotone,
+           });
 
     public static Fin<Plotted> Regression(Key key, string label, Seq<Vector2> points, int order) {
-        (double[] across, double[] up) = ([.. points.Map(static point => (double)point.X)], [.. points.Map(static point => (double)point.Y)]);
-        return Fault.Unless(order >= 0 && order < points.Count, UIReason.Range, (order, points.Count))
-            .Bind(_ => AxisRange.Validated((float)TensorPrimitives.Min(across), (float)TensorPrimitives.Max(across)))
-            .Map(domain => Fit.PolynomialFunc(across, up, order) switch { var fit => new Plotted(key, label, new Figure.Graph(domain, at => (float)fit(at))) });
+        Seq<Vector2> placed = points.Filter(static point => float.IsFinite(point.X) && float.IsFinite(point.Y)).Strict();
+        float[] across = [.. placed.Map(static point => point.X)];
+        return from _ in Fault.Unless(order >= 0 && order < across.Distinct().Count(), UIReason.Range, (order, points.Count))
+               from domain in Reach.Of(across).Range.ToFin(Fault.Of(UIReason.Missing, points.Count))
+               let fit = Fit.PolynomialFunc([.. across.Select(x => Centered(domain, x))], [.. placed.Map(static point => (double)point.Y)], order)
+               select new Plotted(key, label, new Figure.Graph(domain, at => (float)fit(Centered(domain, at))));
     }
 
     public static Plotted Arranged(Arranged arranged, string label) => new(arranged.Key, label, arranged.Figure) { Value = (double)arranged.Weight, LabelAt = arranged.At };
 
+    private static double Centered(AxisRange domain, float at) => 2d * ((double)at - domain.Mid) / domain.Span;
+
     private static double[] Ordered(Samples samples) => [.. samples.Finite.Order()];
+
+    private static double Smoothing(double[] ordered) {
+        double deviation = ArrayStatistics.StandardDeviation(ordered);
+        double quartiles = SortedArrayStatistics.InterquartileRange(ordered) / 1.34d;
+        double spread = Seq(double.MinNumber(deviation, quartiles), deviation, Math.Abs(ordered[0]), 1d).Find(static held => held > 0d).IfNone(1d);
+        return 0.9d * spread * Math.Pow(ordered.Length, -0.2d);
+    }
 
     private static int Rank(double[] ordered, double highest) => ~System.Array.BinarySearch(ordered, Math.BitIncrement((float)highest));
 
     private static double Estimated(double[] ordered, double at, double bandwidth) {
-        ReadOnlySpan<double> near = ordered.AsSpan(Rank(ordered, at - (Deviations * bandwidth))..Rank(ordered, at + (Deviations * bandwidth)));
+        ReadOnlySpan<double> near = ordered.AsSpan(Rank(ordered, at - Deviations * bandwidth)..Rank(ordered, at + Deviations * bandwidth));
         using SpanOwner<double> weights = SpanOwner<double>.Allocate(near.Length);
         TensorPrimitives.Subtract(near, at, weights.Span);
         TensorPrimitives.Multiply(weights.Span, weights.Span, weights.Span);
@@ -68,9 +88,9 @@ public sealed record Plotted(Key Key, string Label, Figure Figure) {
         int[] ranks = [Rank(ordered, MathF.BitDecrement(edges[0])), .. edges.Skip(1).Select(edge => Rank(ordered, edge))];
         float[] counts = [.. ranks.Window(2, static pair => (float)(pair[1] - pair[0]))];
         float width = edges[1] - edges[0];
-        float center = edges[0] + (width / 2f);
+        float center = edges[0] + width / 2f;
         return edges.Zip(edges.Skip(1)).All(bin => Precision.AlmostEqualRelative(bin.Second - bin.First, width))
-            ? AxisRange.Validated(center, center + (width * int.Max(1, counts.Length - 1))).Map(domain => (Figure)new Figure.Bars(domain, new Samples(counts)))
+            ? AxisRange.Validated(center, center + width * int.Max(1, counts.Length - 1)).Map(domain => (Figure)new Figure.Bars(domain, new Samples(counts)))
             : new Figure.Path([
                 new Vector2(edges[0], 0f),
                 .. counts.SelectMany((count, bin) => (Vector2[])[new(edges[bin], count), new(edges[bin + 1], count)]),
@@ -82,36 +102,42 @@ public sealed record Plotted(Key Key, string Label, Figure Figure) {
 [SmartEnum]
 public sealed partial class Stacking {
     public static readonly Stacking Overlap = new(static (series, _) => series);
-    public static readonly Stacking Stacked = new(static (series, _) => Summed(series, identity));
+    public static readonly Stacking Stacked = new(static (series, _) => Summed(series, static _ => 1f));
     public static readonly Stacking Grouped = new(Dodged);
-    public static readonly Stacking Normalized = new(static (series, _) => Summed(series, static sums => {
-        float[] totals = System.Array.ConvertAll(sums[^1], static total => total is 0f ? 1f : total);
-        sums.Iter(sum => TensorPrimitives.Divide(sum, totals, sum));
-        return sums;
-    }));
+    public static readonly Stacking Normalized = new(static (series, _) => Summed(series, static total => total is 0f ? 1f : total));
 
     [UseDelegateFromConstructor]
     internal partial Fin<Seq<Plotted>> Arranged(Seq<Plotted> series, PlotPlane plane);
 
-    private static Fin<Seq<Plotted>> Summed(Seq<Plotted> series, Func<Seq<float[]>, Seq<float[]>> transform)
+    private static Fin<Seq<Plotted>> Summed(Seq<Plotted> series, Func<float, float> whole)
         => from layers in series.Traverse(static plotted => plotted.Figure.SwitchPartially<Key, Fin<(AxisRange Domain, ReadOnlyMemory<float> Values, Func<Samples, Samples, Figure> Rebuilt)>>(
             plotted.Key,
             @default: static (key, _) => Fault.Of(UIReason.Range, key),
             curve: static (_, curve) => Pure((curve.Domain, curve.Samples.Values, fun((Samples baseline, Samples upper) => (Figure)(curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)new Floor.Lower(baseline)) })))),
             bars: static (_, bars) => Pure((bars.Domain, bars.Values.Values, fun((Samples baseline, Samples upper) => (Figure)(bars with { Values = upper, Floor = new Floor.Lower(baseline) })))))).As()
            from aligned in Fault.Unless(layers.ForAll(layer => layer.Domain == layers[0].Domain && layer.Values.Length == layers[0].Values.Length), UIReason.Range, layers.Map(static layer => (layer.Domain, layer.Values.Length)))
-           let values = layers.Map(static layer => layer.Values)
-           let bounds = transform(values.Scan(new float[values.Head.Map(static held => held.Length).IfNone(0)], static (sum, held) => {
-               float[] next = held.ToArray();
-               TensorPrimitives.Add(sum, next, next);
-               return next;
-           }).Strict())
-           select series.Map((plotted, index) => plotted with { Figure = layers[index].Rebuilt(new Samples(bounds[index]), new Samples(bounds[index + 1])) });
+           let empty = new float[layers.Head.Map(static layer => layer.Values.Length).IfNone(0)]
+           let sums = layers.Fold((Above: empty, Below: empty, Bounds: Seq<(float[] Lower, float[] Upper)>()), static (held, layer) => {
+               float[] lower = [.. held.Above.Zip(held.Below, layer.Values.ToArray()).Select(static at => at.Third < 0f ? at.Second : at.First)];
+               float[] upper = new float[lower.Length];
+               TensorPrimitives.Add(lower, layer.Values.Span, upper);
+               return (Settled(held.Above, upper, float.Max), Settled(held.Below, upper, float.Min), held.Bounds.Add((lower, upper)));
+           })
+           let wholes = (float[])[.. sums.Above.Zip(sums.Below, (above, below) => whole(above - below))]
+           select series.Map((plotted, index) => plotted with { Figure = layers[index].Rebuilt(Shared(sums.Bounds[index].Lower, wholes), Shared(sums.Bounds[index].Upper, wholes)) });
+
+    private static float[] Settled(float[] sums, float[] next, Func<float, float, float> farther) => [.. sums.Zip(next, (sum, to) => float.IsFinite(to) ? farther(sum, to) : sum)];
+
+    private static Samples Shared(float[] bounds, float[] wholes) {
+        float[] shares = new float[bounds.Length];
+        TensorPrimitives.Divide(bounds, wholes, shares);
+        return new Samples(shares);
+    }
 
     private static Fin<Seq<Plotted>> Dodged(Seq<Plotted> series, PlotPlane plane)
         => series.Map(static (plotted, index) => (Plotted: plotted, Index: index)).Traverse(held => held.Plotted.Figure is Figure.Bars bars
             ? from width in Fraction.Validated((float)bars.Width / series.Count)
-              let offset = (((held.Index + 0.5f) / series.Count) - 0.5f) * (float)bars.Width * plane.Bandwidth * bars.Values.Slot(bars.Domain)
+              let offset = ((held.Index + 0.5f) / series.Count - 0.5f) * (float)bars.Width * plane.Bandwidth * (float)bars.Values.Slot(bars.Domain)
               from domain in AxisRange.Validated(bars.Domain.From + offset, bars.Domain.To + offset)
               select held.Plotted with { Figure = bars with { Domain = domain, Width = width } }
             : Fault.Of(UIReason.Range, held.Plotted.Key, held.Index)).As();
@@ -166,7 +192,7 @@ public abstract partial record Legend {
     private static readonly Figure s_area = new Figure.Region();
 
     internal static View.Mark Strip { get; } =
-        new(new Figure.Field(Marks.Steps, 1, new Samples(Generate.LinearSpacedMap(Marks.Steps, 0.5d / Marks.Steps, 1d - (0.5d / Marks.Steps), static at => (float)at)))) { Role = StyleRole.Well };
+        new(new Figure.Field(Marks.Steps, 1, new Samples(Generate.LinearSpacedMap(Marks.Steps, 0.5d / Marks.Steps, 1d - 0.5d / Marks.Steps, static at => (float)at)))) { Role = StyleRole.Well };
 
     public abstract View Drawn { get; }
 
@@ -225,8 +251,20 @@ public abstract partial record Legend {
     }
 }
 
-public sealed record Chart(PlotPlane Plane, Seq<Plotted> Series) {
-    public Seq<Guide> Guides { get; init; }
+public sealed record Chart(Seq<Plotted> Series) {
+    private static readonly Func<Reach, Fin<Axis>> s_fitted = static reach => new Axis.Linear(reach.Rounded);
+
+    private readonly Option<Seq<Guide>> _guides;
+
+    public Chart(PlotPlane plane, Seq<Plotted> series) : this(series) => Plane = plane;
+
+    public Option<PlotPlane> Plane { get; init; }
+    public Func<Reach, Fin<Axis>> X { get; init; } = s_fitted;
+    public Func<Reach, Fin<Axis>> Y { get; init; } = s_fitted;
+    public Seq<Guide> Guides {
+        get => _guides.IfNone(() => Plane.Map(static plane => plane.Dimensions.Map(static held => held.Along)).IfNone(toSeq(PhysicalAxis.Items)).Map(static along => new Guide(along)));
+        init => _guides = value;
+    }
     public Stacking Stacking { get; init; } = Stacking.Overlap;
     public Option<ColorAxis> Color { get; init; }
     public UnitPoint LegendAlign { get; init; } = new(Fraction.MaxValue, Fraction.MinValue);
@@ -238,24 +276,40 @@ public sealed record Chart(PlotPlane Plane, Seq<Plotted> Series) {
     public Selection Selection { get; init; } = Selection.Unselected;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
 
+    public Fin<PlotPlane> Fitted => Laid.Map(static laid => laid.Plane);
+
+    private Legend.Swatches Swatches => new(Series) { Shown = Shown, Toggled = Toggled };
+
+    private Fin<(PlotPlane Plane, Seq<Plotted> Arranged)> Laid
+        => Plane.Match(
+            Some: plane => Stacking.Arranged(Series, plane).Map(arranged => (plane, arranged)),
+            None: () => from x in X(Reached(Series, PhysicalAxis.Horizontal))
+                        from arranged in Stacking.Arranged(Series, new PlotPlane.Track(PhysicalAxis.Horizontal, x))
+                        from y in Y(Reached(arranged, PhysicalAxis.Vertical))
+                        select ((PlotPlane)new PlotPlane.Cartesian(x, y), arranged));
+
+    private Reach Reached(Seq<Plotted> series, PhysicalAxis along)
+        => Swatches.Visible switch { var visible => series.Filter(plotted => visible.Holds(plotted.Key)).Fold(Reach.Empty, (held, plotted) => held.Joined(plotted.Figure.Reached(along))) };
+
     public Fin<View> Drawn(CultureInfo culture)
-        => Stacking.Arranged(Series, Plane).Map(arranged => {
-            Legend.Swatches swatches = new(Series) { Shown = Shown, Toggled = Toggled };
+        => Laid.Map(laid => {
+            (PlotPlane plane, Seq<Plotted> arranged) = laid;
+            Legend.Swatches swatches = Swatches;
             Selection visible = swatches.Visible;
             string title = culture.TextInfo.Listed(Series.Map(static plotted => plotted.Label));
             Seq<View> marks = arranged.Map((plotted, index) => Marked(plotted, index, visible.Holds(plotted.Key))).Strict();
             HashMap<Key, Plotted> keyed = toHashMap(arranged.Map(static plotted => (plotted.Key, plotted)));
             Seq<View> layered = Selected.Match(
-                Some: selected => Seq(new Part.Choice(arranged.Map(static plotted => plotted.Key), Selection, selected).Drawn(marks, members => new View.Plot(Plane, members).Grown)),
+                Some: selected => Seq(new Part.Choice(arranged.Map(static plotted => plotted.Key), Selection, selected).Drawn(marks, members => new View.Plot(plane, members).Grown)),
                 None: () => marks);
-            View plot = new View.Plot(Plane, layered + arranged.Choose(Pinned) + Brush.Map(brush => brush.Drawn(Plane)).ToSeq()) {
+            View plot = new View.Plot(plane, layered + arranged.Choose(Pinned) + Brush.Map(brush => brush.Drawn(plane)).ToSeq()) {
                 Role = StyleRole.Well,
                 Width = Sizing.Grow.Unit,
                 Guides = Guides,
                 Pointed = Pointed,
-                Crosshair = Some<Func<Nearest, View>>(nearest => Crossed(nearest, keyed, culture)),
+                Crosshair = Some<Func<Nearest, View>>(nearest => Crossed(plane, nearest, keyed, culture)),
                 Part = Navigation.Map(static viewport => (Part)viewport),
-                Accessible = new Accessible { Role = AccessRole.Image, Label = title, Chart = Described(arranged, title) },
+                Accessible = new Accessible { Role = AccessRole.Image, Label = title, Chart = Described(plane, arranged, title) },
                 Sheet = ColorAxis.Sheet(Color),
             };
             return Legend.Of(Color, Some(swatches).Filter(_ => Series.Count > 1 || Toggled.IsSome)).Match(
@@ -271,22 +325,22 @@ public sealed record Chart(PlotPlane Plane, Seq<Plotted> Series) {
     private static Option<View> Pinned(Plotted plotted)
         => plotted.LabelAt.Map(at => (View)new View.Pin(at, new View.Text([plotted.Label]) { Role = StyleRole.Label }) { Align = UnitPoint.Center });
 
-    private View Crossed(Nearest nearest, HashMap<Key, Plotted> keyed, CultureInfo culture) {
-        AxisRange across = Plane.Dimension(PhysicalAxis.Vertical).Map(static axis => axis.Domain).IfNone(AxisRange.Unit);
+    private static View Crossed(PlotPlane plane, Nearest nearest, HashMap<Key, Plotted> keyed, CultureInfo culture) {
+        AxisRange across = plane.Ruler(PhysicalAxis.Vertical).Domain;
         Seq<(Plotted Plotted, Datum Datum)> read = toSeq<(Key Key, Datum Value)>(nearest.Data).Choose(held => keyed.Find(held.Key).Map(plotted => (plotted, held.Value))).Strict();
-        return new View.Plot(Plane,
+        return new View.Plot(plane,
             read.Map(static held => held.Datum.Value.X).Distinct().Map(at => (View)new View.Mark(new Figure.Path([new Vector2(at, across.From), new Vector2(at, across.To)])) { Role = StyleRole.Crosshair })
             + read.Head.Map(first => (View)new View.Pin(first.Datum.Value, new View.Flex(PhysicalAxis.Vertical, read.Map(held => (View)new View.Flex(PhysicalAxis.Horizontal, [
                 new View.Text([held.Plotted.Label]) { Role = StyleRole.Label },
-                new View.Text([Plane.Spoken(held.Datum.Value, culture)]),
+                new View.Text([plane.Spoken(held.Datum.Value, culture)]),
             ]))) { Role = StyleRole.Readout })).ToSeq()).Grown;
     }
 
-    private ChartDescription Described(Seq<Plotted> arranged, string title) {
+    private ChartDescription Described(PlotPlane plane, Seq<Plotted> arranged, string title) {
         HashMap<PhysicalAxis, string> titles = toHashMap(Guides.Choose(static guide => guide.Title.Map(text => (guide.Along, text))));
         return new ChartDescription(
             title,
-            Plane.Dimensions.Map(held => new AxisDescription(titles.Find(held.Along), held.Axis)),
+            plane.Dimensions.Map(held => new AxisDescription(titles.Find(held.Along), held.Axis)),
             arranged.Map(static plotted => new SeriesDescription(plotted.Label, plotted.Figure)));
     }
 }

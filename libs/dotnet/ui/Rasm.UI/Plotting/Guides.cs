@@ -17,6 +17,8 @@ public sealed record Guide(PhysicalAxis Along) {
     internal Seq<Vector2> Anchors(PlotPlane plane, Seq<float> values) => Along.Cross.With(Vector2.Zero, plane.Value(Along.Cross, (float)Edge)) switch { var edge => values.Map(value => Along.With(edge, value)) };
 }
 
+internal sealed record PlacedLabel(LayoutNode Layout, SKRect Frame, SKRect Reach);
+
 internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
     // --- [GUTTERS]
@@ -39,15 +41,15 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
     // --- [PLOTS]
 
     private sealed record Marked(Guide Guide, float Spacing, Seq<(float Value, LayoutNode Layout)> Labels, Option<LayoutNode> Title) {
-        internal Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> Placements(PlotFrame frame, SKRect data, float gap) {
+        internal Seq<PlacedLabel> Placements(PlotFrame frame, SKRect data, float gap) {
             PhysicalAxis cross = Guide.Along.Cross;
             float outward = frame.Sign(cross) * MathF.CopySign(1f, (float)Guide.Edge - (float)Fraction.Half);
             float edge = outward switch { < 0f => cross.Of(data.Location), _ => cross.End(data) };
             Seq<(LayoutNode Layout, SKSize Turned, float Along, float Clear)> labels = Labels.Zip(frame.Points(Guide.Anchors(frame.Plane, Labels.Map(static label => label.Value))), (label, at) => (label.Layout, Turned(label.Layout), Guide.Along.Of(at), gap)).Strict();
             float clear = gap + labels.Map(label => cross.Of(label.Turned)).Max(0f) + gap;
             return (labels + Title.Map(title => (Layout: title, Turned: Turned(title), Along: Guide.Along.Of(new Vector2(data.MidX, data.MidY)), Clear: clear)).ToSeq()).Map(text => {
-                Vector2 center = Guide.Along.With(cross.With(Vector2.Zero, edge + (outward * text.Clear) + (outward * cross.Of(text.Turned) / 2f)), text.Along);
-                return (text.Layout, Centered(center, text.Layout.Intrinsic), Centered(center, text.Turned));
+                Vector2 center = Guide.Along.With(cross.With(Vector2.Zero, edge + outward * text.Clear + outward * cross.Of(text.Turned) / 2f), text.Along);
+                return new PlacedLabel(text.Layout, Centered(center, text.Layout.Intrinsic), Centered(center, text.Turned));
             });
         }
     }
@@ -66,7 +68,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                     SKRect box = pass.Reached.Inside(held.Content);
                     PlotFrame boxed = held.Plot.Plane.In(box);
                     Seq<Marked> marked = Marks(held.Room, held.Plot.Guides, boxed, tick, overlap, pass.Earlier);
-                    Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> placements = marked.Bind(mark => mark.Placements(boxed, box, gap)).Strict();
+                    Seq<PlacedLabel> placements = marked.Bind(mark => mark.Placements(boxed, box, gap)).Strict();
                     return (pass.Reached.Max(Outside(box, placements.Fold(box, static (reach, placed) => SKRect.Union(reach, placed.Reach)))), marked, pass.Earlier + Pathed(placements.Map(static placed => placed.Layout)));
                 });
                 SKRect data = reached.Inside(held.Content);
@@ -127,7 +129,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
     private static SKSize Turned(LayoutNode text) => text.View.Transform.Map(turn => ((SKMatrix44)turn).Matrix.MapRect(SKRect.Create(text.Intrinsic)).Size).IfNone(text.Intrinsic);
 
-    private static SKRect Centered(Vector2 center, SKSize size) => SKRect.Create(center.X - (size.Width / 2f), center.Y - (size.Height / 2f), size.Width, size.Height);
+    private static SKRect Centered(Vector2 center, SKSize size) => SKRect.Create(center.X - size.Width / 2f, center.Y - size.Height / 2f, size.Width, size.Height);
 
     private static HashMap<Seq<Key>, LayoutNode> Pathed(Seq<LayoutNode> layouts) => toHashMap(layouts.Map(static layout => (layout.Path, layout)));
 

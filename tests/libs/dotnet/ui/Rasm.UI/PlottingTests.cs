@@ -73,7 +73,7 @@ public sealed class PlottingTests {
             new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()) { Exponent = Factor.Validated(0.5f).ThrowIfFail() },
             new Axis.SymLog(AxisRange.Validated(-100f, 100f).ThrowIfFail()) { Constant = Factor.Validated(2f).ThrowIfFail() },
             Axis.Log.Validated(logRange, 10f).ThrowIfFail(),
-            new Axis.Time(timeRange, dstSpring, ny),
+            Axis.Time.Validated(timeRange, dstSpring, ny).ThrowIfFail(),
             Axis.Band.Validated(["A", "B", "C", "D"], Fraction.Validated(0.2f).ThrowIfFail()).ThrowIfFail(),
             new Axis.Scale(AxisRange.Validated(0f, 10f).ThrowIfFail(), static x => x * x, MathF.Sqrt),
             new Axis.Periodic(periodicRange, Grid: 12, Snap: 24),
@@ -90,7 +90,7 @@ public sealed class PlottingTests {
         Assert.Equal(-20f, periodic.Delta(10f, 350f), precision: 3);
         Assert.Equal(2, periodic.Spans(350f, 20f).Length);
 
-        Axis.Time timeAxis = new(timeRange, dstSpring, ny);
+        Axis.Time timeAxis = Axis.Time.Validated(timeRange, dstSpring, ny).ThrowIfFail();
         Assert.NotEmpty(timeAxis.Ticks(0.1f));
         Assert.False(string.IsNullOrEmpty(timeAxis.Formatted(3600f, CultureInfo.InvariantCulture)));
     }

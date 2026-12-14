@@ -110,7 +110,7 @@ public sealed class MotionTests {
         const double Delta = 1e-3d;
         double velBefore = ((float)initial.At(cut + NodaTime.Duration.FromSeconds(Delta)) - (float)initial.At(cut - NodaTime.Duration.FromSeconds(Delta))) / (2d * Delta);
 
-        Morph<Fraction> retargeted = initial.Retargeted(Fraction.MinValue, cut, curve, static (from, to) => (float)to - (float)from);
+        Morph<Fraction> retargeted = initial.Retargeted(Fraction.MinValue, cut, curve);
         float posAfter = (float)retargeted.At(cut);
         double velAfter = ((float)retargeted.At(cut + NodaTime.Duration.FromSeconds(Delta)) - posAfter) / Delta;
 

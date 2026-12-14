@@ -14,7 +14,15 @@ namespace Rasm.UI.Input;
 internal abstract partial record Gesture {
     internal KeyModifiers Modifiers { get; init; } = KeyModifiers.Unmodified;
 
-    internal virtual Option<Gesture> Accumulated(Gesture increment) => None;
+    internal Option<Scroll> Scrolling => SwitchPartially(@default: static _ => Option<Scroll>.None, scroll: static scroll => Some(scroll));
+
+    internal Option<Gesture> Accumulated(Gesture increment)
+        => (this, increment) switch {
+            (Scroll held, Scroll next) => next with { Delta = held.Delta + next.Delta },
+            (Magnify held, Magnify next) => next with { Magnification = (1f + held.Magnification) * (1f + next.Magnification) - 1f },
+            (Rotate held, Rotate next) => next with { Rotation = held.Rotation + next.Rotation },
+            _ => None,
+        };
 
     internal sealed record Press(SKPoint From, Option<SKPoint> Dragged, int Clicks) : Gesture {
         internal SKPoint At => Dragged.IfNone(From);
@@ -36,17 +44,11 @@ internal abstract partial record Gesture {
             => plane.Dimension(along).Bind(_ => AxisRange.Validated(along.Of(start), along.Of(end)).ToOption());
     }
 
-    internal sealed record Scroll(SKPoint At, Vector2 Delta) : Gesture {
-        internal override Option<Gesture> Accumulated(Gesture increment) => Optional(increment as Scroll).Map(next => (Gesture)(next with { Delta = Delta + next.Delta }));
-    }
+    internal sealed record Scroll(SKPoint At, Vector2 Delta) : Gesture;
 
-    internal sealed record Magnify(SKPoint About, float Magnification) : Gesture {
-        internal override Option<Gesture> Accumulated(Gesture increment) => Optional(increment as Magnify).Map(next => (Gesture)(next with { Magnification = ((1f + Magnification) * (1f + next.Magnification)) - 1f }));
-    }
+    internal sealed record Magnify(SKPoint About, float Magnification) : Gesture;
 
-    internal sealed record Rotate(SKPoint About, float Rotation) : Gesture {
-        internal override Option<Gesture> Accumulated(Gesture increment) => Optional(increment as Rotate).Map(next => (Gesture)(next with { Rotation = Rotation + next.Rotation }));
-    }
+    internal sealed record Rotate(SKPoint About, float Rotation) : Gesture;
 
     internal sealed record Perform(Act Act) : Gesture;
 }

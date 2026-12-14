@@ -37,7 +37,7 @@ public sealed partial class Easing {
             : None;
     }
 
-    private static Polynomial Cubic(double first, double second) => new(0d, 3d * first, 3d * (second - (2d * first)), 1d + (3d * (first - second)));
+    private static Polynomial Cubic(double first, double second) => new(0d, 3d * first, 3d * (second - 2d * first), 1d + 3d * (first - second));
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -64,8 +64,8 @@ public abstract partial record TimingCurve {
             },
             _ => double.Exp(-phase) switch { var decay => (decay, phase * decay) },
         };
-        double remaining = even + ((damping - start) * odd);
-        double rate = (start * even) + ((1d - (damping * start)) * odd);
+        double remaining = even + (damping - start) * odd;
+        double rate = start * even + (1d - damping * start) * odd;
         double left = double.Max(double.Abs(remaining), double.Abs(rate));
         return double.IsFinite(left) && left >= (float)rest ? Some((1d - remaining, rate)) : None;
     }

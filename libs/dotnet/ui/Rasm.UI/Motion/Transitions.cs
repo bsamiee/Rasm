@@ -12,22 +12,31 @@ namespace Rasm.UI.Motion;
 
 internal interface IInterpolated<TSelf> where TSelf : IInterpolated<TSelf> {
     public Option<TSelf> Toward(TSelf to, float progress);
+
+    public float Distance(TSelf to);
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Morph<T>(T From, T To, NodaTime.Duration Start, TimingCurve Curve) where T : IInterpolated<T> {
+    private const double Probe = 1d / 256d;
+
     internal T At(NodaTime.Duration now) => Curve.At(now - Start).Bind(at => From.Toward(To, (float)at.Progress)).IfNone(To);
 
     internal bool Settled(NodaTime.Duration now) => Curve.Settled(now - Start);
 
-    internal Morph<T> Retargeted(T to, NodaTime.Duration now, TimingCurve curve, Func<T, T, float> distance)
-        => To.Equals(to) ? this : At(now) switch {
-            var at => new(at, to, now, curve.WithVelocity(distance(at, to) switch {
-                0f => 0d,
-                var remaining => Curve.At(now - Start).Map(static held => held.Rate).IfNone(0d) * distance(From, To) / remaining,
-            })),
-        };
+    internal Morph<T> Retargeted(T to, NodaTime.Duration now, TimingCurve curve)
+        => To.Equals(to) ? this : new(At(now), to, now, curve.WithVelocity(Closing(to, now)));
+
+    private double Closing(T to, NodaTime.Duration now)
+        => (from held in Curve.At(now - Start)
+            let step = held.Progress > 0.5d ? -Probe : Probe
+            from here in From.Toward(To, (float)held.Progress)
+            from ahead in From.Toward(To, (float)(held.Progress + step))
+            let remaining = here.Distance(to)
+            let closing = held.Rate * (remaining - ahead.Distance(to)) / (step * remaining)
+            where double.IsFinite(closing)
+            select closing).IfNone(0d);
 }
 
 internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpolated<Tween> {
@@ -42,7 +51,7 @@ internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpola
 
     internal static Tween Of(LayoutNode layout) => new(layout.Frame, layout.View.Opacity);
 
-    internal static float Distance(Tween from, Tween to) => float.Hypot(Vector4.Distance(from.Edges, to.Edges), (float)to.Alpha - (float)from.Alpha);
+    public float Distance(Tween to) => float.Hypot(Vector4.Distance(Edges, to.Edges), Alpha.Distance(to.Alpha));
 }
 
 internal readonly record struct Decomposition(Vector3 Scale, Quaternion Rotation, Vector3 Translation) : IInterpolated<Decomposition> {
@@ -50,6 +59,9 @@ internal readonly record struct Decomposition(Vector3 Scale, Quaternion Rotation
 
     public Option<Decomposition> Toward(Decomposition to, float progress)
         => new Decomposition(Vector3.Lerp(Scale, to.Scale, progress), Quaternion.Slerp(Rotation, to.Rotation, progress), Vector3.Lerp(Translation, to.Translation, progress));
+
+    public float Distance(Decomposition to)
+        => float.Hypot(float.Hypot(Vector3.Distance(Scale, to.Scale), Vector3.Distance(Translation, to.Translation)), 2f * MathF.Acos(float.Clamp(MathF.Abs(Quaternion.Dot(Rotation, to.Rotation)), 0f, 1f)));
 }
 
 internal sealed record ExitTransition(LayoutNode Last, Place Place, Morph<Fraction> Opacity) {
@@ -81,7 +93,6 @@ internal sealed record Animations {
     };
     private static readonly Func<LayoutNode, Option<PlotPlane>> s_plotted = static layout => layout.View.Plotted;
     private static readonly Func<LayoutNode, Option<Figure>> s_traced = static layout => layout.View.Traced;
-    private static readonly Func<Fraction, Fraction, float> s_signed = static (from, to) => (float)to - (float)from;
 
     // --- [DERIVED]
 
@@ -117,12 +128,12 @@ internal sealed record Animations {
 
     internal Animations Started(Scene prior, Scene next, NodaTime.Duration now)
         => this with {
-            Transitions = toHashMap(next.Order.Filter(static layout => layout.View.Key.IsSome && layout.Style.Transition.Animates).Choose(layout => Transited(prior, next, layout, now).Map(transition => (layout.Path, transition)))),
+            Transitions = toHashMap(next.Transiting.Filter(static layout => layout.View.Key.IsSome).Choose(layout => Transited(prior, next, layout, now).Map(transition => (layout.Path, transition)))),
             Transforms = Morphs(prior, next, Transforms, now, s_turned),
             Planes = Morphs(prior, next, Planes, now, s_plotted),
             Figures = Morphs(prior, next, Figures, now, s_traced),
-            Exiting = Exiting.Filter((path, _) => !next.Index.ContainsKey(path)).AddOrUpdateRange(prior.Order
-                .Filter(layout => layout.View.Key.IsSome && layout.Style.Transition.Animates && !next.Index.ContainsKey(layout.Path) && next.Index.ContainsKey(layout.Path.Init))
+            Exiting = Exiting.Filter((path, _) => !next.Index.ContainsKey(path)).AddOrUpdateRange(prior.Transiting
+                .Filter(layout => layout.View.Key.IsSome && !next.Index.ContainsKey(layout.Path) && next.Index.ContainsKey(layout.Path.Init))
                 .Choose(layout => prior.Places.Find(layout.Path).Map(place => (layout.Path, new ExitTransition(layout, place,
                     new Morph<Fraction>(Transitions.Find(layout.Path).Map(transition => transition.At(now).Alpha).IfNone(layout.View.Opacity), Fraction.MinValue, now, layout.Style.Transition)))))),
             Departing = Departed(prior, next, now),
@@ -149,7 +160,7 @@ internal sealed record Animations {
         Option<Morph<Tween>> Moved(Morph<Tween> open) {
             Tween target = Tween.Of(layout);
             Tween Aligned(Tween held) => Reduced(next) ? held with { Frame = target.Frame } : held;
-            return Some((open with { From = Aligned(open.From), To = Aligned(open.To) }).Retargeted(target, now, layout.Style.Transition, Tween.Distance)).Filter(static moved => moved.From != moved.To);
+            return Some((open with { From = Aligned(open.From), To = Aligned(open.To) }).Retargeted(target, now, layout.Style.Transition)).Filter(static moved => moved.From != moved.To);
         }
 
         Morph<Tween> Rested(Tween from) => new(from, from, now, new TimingCurve.Instant());
@@ -167,7 +178,7 @@ internal sealed record Animations {
             => layout.View.Key.IsSome && layout.Style.Transition.Animates
                 ? prior.Index.Find(layout.Path).Filter(was => !ReferenceEquals(was, layout) && was.Style.States != layout.Style.States)
                 : None;
-        return Departing.Filter((path, _) => next.Index.ContainsKey(path)).AddOrUpdateRange(next.Order.Choose(layout =>
+        return Departing.Filter((path, _) => next.Index.ContainsKey(path)).AddOrUpdateRange(next.Transiting.Choose(layout =>
             from was in Restyled(layout)
             where !layout.Path.Inits.Init.Exists(above => next.Index.Find(above).Bind(Restyled).IsSome)
             from place in prior.Places.Find(layout.Path)
@@ -175,14 +186,14 @@ internal sealed record Animations {
     }
 
     private static HashMap<Seq<Key>, Morph<T>> Morphs<T>(Scene prior, Scene next, HashMap<Seq<Key>, Morph<T>> open, NodaTime.Duration now, Func<LayoutNode, Option<T>> value) where T : IInterpolated<T>
-        => Reduced(next) ? [] : toHashMap(next.Order.Filter(static layout => layout.Style.Transition.Animates).Choose(layout =>
+        => Reduced(next) ? [] : toHashMap(next.Transiting.Choose(layout =>
             from before in prior.Index.Find(layout.Path)
             let held = open.Find(layout.Path)
             where held.IsSome || !ReferenceEquals(before, layout)
             from to in value(layout)
             from was in value(before)
-            from morph in held.Filter(running => running.To.Equals(to))
-                || Some(held.Map(running => running.At(now)).IfNone(was)).Filter(start => !start.Equals(to) && start.Toward(to, 0f).IsSome).Map(start => new Morph<T>(start, to, now, layout.Style.Transition))
+            let morph = held.IfNone(() => new Morph<T>(was, was, now, new TimingCurve.Instant())).Retargeted(to, now, layout.Style.Transition)
+            where !morph.From.Equals(morph.To) && morph.From.Toward(morph.To, 0f).IsSome
             select (layout.Path, morph)));
 
     private static HashMap<Seq<Key>, Morph<T>> Kept<T>(HashMap<Seq<Key>, Morph<T>> open, Scene scene, Func<LayoutNode, Option<T>> value) where T : IInterpolated<T>
@@ -202,7 +213,7 @@ internal sealed record Animations {
     private static HashMap<InteractionState, Morph<Fraction>> Faded(Scene scene, HashMap<InteractionState, Morph<Fraction>> fades, InteractionState key, HashSet<InteractionState> active, NodaTime.Duration now) {
         TimingCurve curve = Bounds(scene, key).Map(static held => held.Transition).IfNone(new TimingCurve.Instant());
         Fraction target = active.Contains(key) ? Fraction.MaxValue : Fraction.MinValue;
-        Morph<Fraction> fade = fades.Find(key).Map(open => open.Retargeted(target, now, curve, s_signed)).IfNone(new Morph<Fraction>(target.Complement, target, now, curve));
+        Morph<Fraction> fade = fades.Find(key).Map(open => open.Retargeted(target, now, curve)).IfNone(new Morph<Fraction>(target.Complement, target, now, curve));
         return fade.Settled(now) ? fades.Remove(key) : fades.AddOrUpdate(key, fade);
     }
 

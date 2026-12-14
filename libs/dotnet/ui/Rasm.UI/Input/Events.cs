@@ -134,7 +134,7 @@ public abstract partial record InputEvent {
             cancel: static held => Some<InputEvent>(held.Pointer));
 
     public static Option<InputEvent> Keyed(Option<Mount> mount, Shortcut stroke)
-        => (mount.Bind(held => AutomationElement.Flattened(held.Tree).Find(element => element.Accessible.Shortcut == Some(stroke))).Map(static element => new Perform(Act.Press, new Target.Element(element.Id)))
+        => (mount.Bind(held => AutomationElement.Bound(held.Scene, stroke)).Map(static element => new Perform(Act.Press, new Target.Element(element)))
             || (stroke switch {
                 (ConsoleKey.Tab, { Shift: true }) => Act.Previous,
                 (ConsoleKey.Tab, _) => Act.Next,
