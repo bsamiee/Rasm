@@ -18,7 +18,7 @@ inputs:
 runs:
     using: composite
     steps:
-        # Nx overwrites .nx/cache/run.json on every command, and its live output prints inside the command's fold
+        # Matchers read each command's live output alone, as its task rows print failed output again, and a failed command's task graph names tasks Nx never started
         - name: Run Nx commands
           shell: bash
           env:
@@ -26,22 +26,37 @@ runs:
               NX_RUNS: ${{ inputs.runs }}
               NX_SKIP_LOG_GROUPING: 'true'
           run: |-
-              code=0 report="${RUNNER_TEMP}/nx-report.txt" record="${RUNNER_TEMP}/nx-record.json" links="${RUNNER_TEMP}/nx-links.tsv"
-              [[ -f "${links}" ]] || git ls-files -s | awk '$1 == "120000" { print $4 }' | while IFS= read -r path; do target="$(git cat-file -p "HEAD:${path}")" && printf '%s\t%s\n' "${path}" "${target}"; done > "${links}"
+              shopt -s lastpipe nullglob
+              links="${RUNNER_TEMP}/nx-links.tsv" run="${RUNNER_TEMP}/nx-run.json" graph="${RUNNER_TEMP}/nx-graph.json" record="${RUNNER_TEMP}/nx-record.json"
+              matchers=(.github/matchers/*.json)
+              git ls-files -s | awk -F '\t' '$1 ~ /^120000 / { split($1, entry, " "); print entry[2], $2 }' | git cat-file --batch='%(rest)' | paste - - > "${links}"
+              code=0
               while IFS= read -r line; do
-                  [[ -n "${line}" && "${line}" != *--projects= ]] || continue
+                  [[ -n ${line} && ${line} != *--projects= ]] || continue
                   eval "set -- ${line}"
-                  jq -bnr --arg title "$1" -L .github 'include "ci"; heading($title)' || printf '%s\n' "$1"
+                  jq -bnr --arg title "$1" -L .github 'include "ci"; heading($title)'
                   printf '::group::%s\n' "${*:2}"
-                  rm -f .nx/cache/run.json && status=0
-                  env -u GITHUB_STEP_SUMMARY "${@:2}" < /dev/null 2>&1 | tee "${report}" || status=$?
+                  printf '::add-matcher::%s\n' "${matchers[@]}"
+                  rm -f .nx/cache/run.json "${run}"
+                  status=0
+                  env -u GITHUB_STEP_SUMMARY "${@:2}" < /dev/null 2>&1 || status=$?
+                  jq -br '.problemMatcher[] | "::remove-matcher owner=\(.owner)::"' "${matchers[@]}"
                   printf '::endgroup::\n'
-                  [[ "${status}" == 0 ]] || code="${status}"
-                  files=() && [[ ! -f .nx/cache/run.json ]] || outputs="$(jq -br -L .github 'include "ci"; output_files' .nx/cache/run.json)" && while IFS= read -r file; do [[ ! -f "${file}" ]] || files+=("${file}"); done <<< "${outputs}"
-                  { [[ -f .nx/cache/run.json ]] && jq -bcnR -L .github --slurpfile run .nx/cache/run.json --arg title "$1" --rawfile report "${report}" --rawfile links "${links}" 'include "ci"; record($run[0]; $title; $report; $links)' "${files[@]}" < /dev/null > "${record}" &&
-                      tee -a "${RUNNER_TEMP}/nx-records.jsonl" < "${record}" > /dev/null &&
-                      jq -bnrR -L .github --slurpfile record "${record}" 'include "ci"; $record[0] | command_log' "${files[@]}" < /dev/null; } ||
+                  [[ ! -f .nx/cache/run.json ]] || mv .nx/cache/run.json "${run}"
+                  if [[ -f ${run} ]]; then
+                      case ${status} in
+                          0) printf 'null\n' > "${graph}" ;;
+                          *) env -u GITHUB_STEP_SUMMARY "${@:2}" --graph="${graph}" < /dev/null > /dev/null ;;
+                      esac
+                      jq -br -L .github 'include "ci"; output_files($ARGS.positional)' "${run}" --args .nx/cache/terminalOutputs/* | mapfile -t outputs
+                      jq -bcnR -L .github --slurpfile run "${run}" --slurpfile graph "${graph}" --arg title "$1" --rawfile links "${links}" \
+                          'include "ci"; record($run[0]; $title; $graph[0]; $links)' "${outputs[@]}" < /dev/null > "${record}"
+                      cat "${record}" >> "${RUNNER_TEMP}/nx-records.jsonl"
+                      jq -bnrR -L .github --slurpfile record "${record}" 'include "ci"; $record[0] | command_log' "${outputs[@]}" < /dev/null
+                  else
                       jq -bnr --arg title "$1" --argjson status "${status}" -L .github 'include "ci"; command_failure($title; $status)'
-                  [[ "${code}" == 0 || "${KEEP_GOING}" == true ]] || break
+                  fi
+                  (( status == 0 )) || code=${status}
+                  [[ ${code} == 0 || ${KEEP_GOING} == true ]] || break
               done <<< "${NX_RUNS}"
               exit "${code}"

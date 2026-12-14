@@ -1,42 +1,40 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Nx comparison base
-description: Sets NX_BASE and NX_HEAD to the changes since a job last passed on a push, a pull request's merge base, or the first commit
-
-# --- [INPUTS] ---------------------------------------------------------------------------
-
-inputs:
-    job:
-        description: Check name whose last pass sets the base, matching matrix rows, the calling job's own name when empty
-        default: ''
+description: Sets NX_BASE and NX_HEAD to the changes since the calling job last passed before this commit, a pull request's merge base, or the first commit
 
 # --- [RUNS] -----------------------------------------------------------------------------
 
 runs:
     using: composite
     steps:
-        - id: base
-          name: Find base commit
+        # Each history page names the newest earlier commit where a non-pull-request run of this workflow passed this exact job, else the next page
+        - name: Find base commit
           shell: bash
           env:
               BASE_SHA: ${{ github.event.pull_request.base.sha }}
               CHECK_RUN_ID: ${{ job.check_run_id }}
               GH_TOKEN: ${{ github.token }}
-              JOB: ${{ inputs.job }}
           run: |-
-              set -euo pipefail
+              shopt -s inherit_errexit
+              pass() {
+                  local page
+                  page=$(gh api graphql -F query="@${GITHUB_ACTION_PATH}/passes.graphql" -f owner="${GITHUB_REPOSITORY_OWNER}" -f name="${GITHUB_REPOSITORY#*/}" \
+                      -f head="${GITHUB_SHA}" -f job="${job}" ${1:+-f "cursor=$1"} --jq '
+                          .data.repository.object.history
+                          | first(
+                              (.nodes[] | select(.oid != $ENV.GITHUB_SHA and any(.checkSuites.nodes[]; .checkRuns.totalCount > 0 and .workflowRun.event != "pull_request" and .workflowRun.workflow.name == $ENV.GITHUB_WORKFLOW)) | .oid),
+                              (.pageInfo | select(.hasNextPage) | "after=\(.endCursor)"))')
+                  case ${page} in
+                      after=*) pass "${page#after=}" ;;
+                      *) printf '%s' "${page}" ;;
+                  esac
+              }
               case ${GITHUB_EVENT_NAME} in
-                  pull_request) base=$(git merge-base "${BASE_SHA:?Missing pull request base}" "${GITHUB_SHA}") ;;
+                  pull_request) base=$(git merge-base "${BASE_SHA}" "${GITHUB_SHA}") ;;
                   *)
-                      job=${JOB:-$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${CHECK_RUN_ID}" --jq .name)}
-                      base=$(gh api graphql -f owner="${GITHUB_REPOSITORY_OWNER}" -f name="${GITHUB_REPOSITORY#*/}" -f head="${GITHUB_SHA}" -F query="@${GITHUB_ACTION_PATH}/passes.graphql" |
-                          jq -br --arg job "${job}" -L "${GITHUB_WORKSPACE}/.github" 'include "ci"; last_pass($job)')
-                      [[ ${base} =~ ^[[:xdigit:]]{40}$ ]] || base=$(git rev-list --max-parents=0 HEAD | tail -n 1)
+                      job=$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${CHECK_RUN_ID}" --jq .name)
+                      base=$(pass)
                       ;;
               esac
-              printf 'sha=%s\n' "${base:?Missing comparison base}" >> "${GITHUB_OUTPUT}"
-        - name: Set Nx comparison
-          shell: bash
-          env:
-              BASE: ${{ steps.base.outputs.sha }}
-          run: printf 'NX_BASE=%s\nNX_HEAD=%s\n' "${BASE}" "${GITHUB_SHA}" >> "${GITHUB_ENV}"
+              printf 'NX_BASE=%s\nNX_HEAD=%s\n' "${base:-$(git rev-list --max-parents=0 HEAD | tail -n 1)}" "${GITHUB_SHA}" >> "${GITHUB_ENV}"

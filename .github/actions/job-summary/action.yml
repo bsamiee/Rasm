@@ -42,10 +42,9 @@ runs:
               find .cache -mindepth 1 -maxdepth 1 -exec du -sk {} + > "${sizes}"
               { [[ -z "${NX_BASE:-}" ]] || git log --format='%H%x09%s' "${NX_BASE}..${NX_HEAD}"; } > "${commits}"
               [[ -s "${explanation}" ]] || printf '{}\n' > "${explanation}"
-              nx="$(jq -br .version node_modules/nx/package.json 2>/dev/null)" || nx=""
-              node="$(node --version 2>/dev/null)" || node=""
-              sha="$(git rev-parse HEAD)"
-              SOURCE_SHA="${sha}" jq -bnr -L .github --arg nx "${nx}" --arg node "${node}" \
+              [[ ! -f node_modules/nx/package.json ]] || nx=$(jq -br .version node_modules/nx/package.json)
+              ! type -P node > /dev/null || node=$(node --version)
+              SOURCE_SHA=$(git rev-parse HEAD) jq -bnr -L .github --arg nx "${nx-}" --arg node "${node-}" \
                   --slurpfile records "${records}" --rawfile sizes "${sizes}" --rawfile commits "${commits}" --slurpfile explanation "${explanation}" '
                       include "ci"; job_summary($records; $sizes; {Nx: $nx, "Node.js": $node}; $commits; $explanation[0]; $ENV.IDLE; $ENV.SUBJECTS | split(",") - [""])
                   ' >> "${GITHUB_STEP_SUMMARY}"

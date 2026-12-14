@@ -78,22 +78,6 @@ jobs:
               run: |-
                   commit="$(git log --first-parent --grep="^Actions-Run: ${GITHUB_RUN_ID}$" --format=%H -n 1 "origin/${GITHUB_REF_NAME}")"
                   git checkout --detach "${commit:-${GITHUB_SHA}}"
-            - id: pnpm
-              name: Restore pnpm store
-              if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
-              background: true
-              uses: runs-on/cache/restore@v5.0.7
-              env: &bucket
-                  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-                  AWS_REGION: ${{ vars.AWS_REGION }}
-                  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-                  RUNS_ON_S3_BUCKET_CACHE: ${{ vars.RUNS_ON_S3_BUCKET_CACHE }}
-                  RUNS_ON_S3_BUCKET_ENDPOINT: ${{ vars.RUNS_ON_S3_BUCKET_ENDPOINT }}
-                  RUNS_ON_S3_FORCE_PATH_STYLE: ${{ vars.RUNS_ON_S3_FORCE_PATH_STYLE }}
-              with:
-                  key: pnpm-v5-aarch64-darwin-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-                  path: .cache/pnpm/store
-                  restore-keys: pnpm-v5-aarch64-darwin-
             - name: Select newest Xcode
               uses: $/.github/actions/apple-toolchain
             - &setup-release
@@ -102,8 +86,6 @@ jobs:
               uses: $/.github/actions/nix-env
               with:
                   dev-shell: ci-release
-            - name: Wait for the pnpm store
-              wait: [pnpm]
             - name: Install workspace dependencies
               run: dev-setup vcpkg pnpm
             - name: Configure Xcode CMake presets
@@ -185,13 +167,20 @@ jobs:
                   filter: blob:none
                   persist-credentials: false
                   ref: ${{ needs.version.outputs.commit }}
+            # CI pushes save the Linux pnpm store alone, so Linux jobs restore it
             - id: pnpm
               name: Restore pnpm store
               if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
               background: true
               uses: runs-on/cache/restore@v5.0.7
-              env: *bucket
-              with:
+              env: &bucket
+                  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+                  AWS_REGION: ${{ vars.AWS_REGION }}
+                  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+                  RUNS_ON_S3_BUCKET_CACHE: ${{ vars.RUNS_ON_S3_BUCKET_CACHE }}
+                  RUNS_ON_S3_BUCKET_ENDPOINT: ${{ vars.RUNS_ON_S3_BUCKET_ENDPOINT }}
+                  RUNS_ON_S3_FORCE_PATH_STYLE: ${{ vars.RUNS_ON_S3_FORCE_PATH_STYLE }}
+              with: &pnpm-restore
                   key: pnpm-v5-x86_64-linux-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
                   path: .cache/pnpm/store
                   restore-keys: pnpm-v5-x86_64-linux-
@@ -283,19 +272,13 @@ jobs:
             # --- [SETUP]
 
             - *checkout
-            - &matchers
-              name: Annotate compiler errors
-              run: echo '::add-matcher::.github/matchers/compilers.json'
             - id: pnpm
               name: Restore pnpm store
-              if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' && !fromJSON(needs.version.outputs.packages).darwin }}
               background: true
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
-              with:
-                  key: pnpm-v5-${{ case(fromJSON(needs.version.outputs.packages).darwin, 'aarch64-darwin', 'x86_64-linux') }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-                  path: .cache/pnpm/store
-                  restore-keys: pnpm-v5-${{ case(fromJSON(needs.version.outputs.packages).darwin, 'aarch64-darwin', 'x86_64-linux') }}-
+              with: *pnpm-restore
             - name: Select newest Xcode
               if: ${{ fromJSON(needs.version.outputs.packages).darwin }}
               uses: $/.github/actions/apple-toolchain
@@ -466,7 +449,6 @@ jobs:
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'
         steps:
             - *checkout
-            - *matchers
             - name: Set up Nix
               timeout-minutes: *net-timeout
               uses: $/.github/actions/nix-env

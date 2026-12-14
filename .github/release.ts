@@ -175,17 +175,17 @@ const selectJobs = (graph: ProjectGraph, notes: readonly Note[]) => {
         unreal.flatMap(({ metadata, project }) => readNames(metadata?.['engines']).map((engine) => ({ engine, project }))),
         Struct.get('engine'),
     );
+    const cmake = declaredPlanned.some((declared) => declared?.executor?.endsWith(':cmake') === true || declared?.dependsOn?.some((dep) => dep === 'configure' || (Predicate.isObject(dep) && 'target' in dep && dep.target === 'configure')) === true);
+    const codesign = declaredPlanned.some((declared) => hasInput(declared, 'xcode'));
     return {
         ...(browser.length > 0 && { browser: projectsByTarget(browser) }),
         ...(scheduled.length > 0 && {
             packages: {
                 ...projectsByTarget(regular),
                 retained: { ...projectsByTarget(retained), projects: retained.map(Struct.get('project')).join(','), outputs: retainedOutputs, notarize: retained.some(Struct.get('notarize')) },
-                cmake: declaredPlanned.some((declared) => declared?.executor?.endsWith(':cmake') === true || declared?.dependsOn?.some((dep) => dep === 'configure' || (Predicate.isObject(dep) && 'target' in dep && dep.target === 'configure')) === true),
-                codesign: declaredPlanned.some((declared) => hasInput(declared, 'xcode')),
-                darwin:
-                    declaredPlanned.some((declared) => hasInput(declared, 'xcode') || declared?.executor?.endsWith(':cmake') === true || declared?.dependsOn?.some((dep) => dep === 'configure' || (Predicate.isObject(dep) && 'target' in dep && dep.target === 'configure')) === true) ||
-                    scheduled.some(({ metadata }) => Array.isArray(metadata?.['platforms']) && metadata['platforms'].includes('darwin') && !metadata['platforms'].includes('linux')),
+                cmake,
+                codesign,
+                darwin: cmake || codesign || scheduled.some(({ metadata }) => Array.isArray(metadata?.['platforms']) && metadata['platforms'].includes('darwin') && !metadata['platforms'].includes('linux')),
                 oidc: { nuget: credentials.includes('NUGET_API_KEY'), crates: credentials.includes('CARGO_REGISTRY_TOKEN') },
                 credentials,
             },

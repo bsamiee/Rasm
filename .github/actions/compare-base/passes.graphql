@@ -1,19 +1,24 @@
-query ($owner: String!, $name: String!, $head: String!) {
+query ($owner: String!, $name: String!, $head: String!, $job: String!, $cursor: String) {
     repository(owner: $owner, name: $name) {
         object(expression: $head) {
             ... on Commit {
-                history(first: 100) {
+                history(first: 100, after: $cursor) {
+                    pageInfo {
+                        hasNextPage
+                        endCursor
+                    }
                     nodes {
                         oid
-                        checkSuites(first: 10, filterBy: { appId: 15368 }) {
+                        checkSuites(first: 10, filterBy: { appId: 15368, checkName: $job }) {
                             nodes {
                                 workflowRun {
                                     event
-                                }
-                                checkRuns(first: 100, filterBy: { conclusions: [SUCCESS] }) {
-                                    nodes {
+                                    workflow {
                                         name
                                     }
+                                }
+                                checkRuns(first: 1, filterBy: { checkName: $job, conclusions: [SUCCESS] }) {
+                                    totalCount
                                 }
                             }
                         }

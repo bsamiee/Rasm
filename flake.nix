@@ -106,8 +106,6 @@
                   HK_CACHE_DIR = "@root@/.cache/hk";
                   HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/hypothesis";
                   NODE_COMPILE_CACHE = "@root@/.cache/node";
-                  PNPM_CONFIG_STORE_DIR = "@root@/.cache/pnpm/store";
-                  RUFF_CACHE_DIR = "@root@/.cache/ruff";
                   RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
                   RYL_SCHEMA_CACHE_DIR = "@root@/.cache/ryl/schemas";
                   SE_CACHE_PATH = "@root@/.cache/selenium";
@@ -340,8 +338,8 @@
                 variables.BLENDER_BUILD_HASH =
                   {
                     true.command = ''
-                      binary=$(command -v "''${BLENDER_BIN:-blender}") || binary=/Applications/Blender.app/Contents/MacOS/Blender
-                      [[ -x "$binary" ]] && version=$("$binary" --version 2>/dev/null) && [[ "$version" =~ build[[:space:]]+hash:[[:space:]]*([[:alnum:]]+) ]] && printf '%s' "''${BASH_REMATCH[1]}" || true
+                      binary=$(type -P "''${BLENDER_BIN:-blender}") || binary=/Applications/Blender.app/Contents/MacOS/Blender
+                      [[ -x ''${binary} && $("''${binary}" --version 2>/dev/null) =~ build[[:space:]]+hash:[[:space:]]*([[:alnum:]]+) ]] && printf '%s' "''${BASH_REMATCH[1]}"
                     '';
                   }
                   .${lib.boolToString isDarwin} or (pkgs.local.blender-daily-linux.buildHash or null);
@@ -376,7 +374,7 @@
                   PLAYWRIGHT_TRANSFORM_CACHE_DIR = "@root@/.cache/playwright/transform";
                 };
                 setup = {
-                  browsers = "pnpm exec playwright install";
+                  browsers = "pnpm exec playwright install chromium firefox";
                   playwright = [
                     "pnpm"
                     "browsers"
@@ -390,14 +388,16 @@
                   "pulumi"
                 ];
                 packages = [
-                  # @rasm/shell codegen reads completions from carapace
-                  pkgs.carapace
                   pkgs.local.mq
-                  pkgs.claude-code
                   pkgs.local.docker-client
                   pkgs.regctl
                   pkgs.openssh
                   pkgs.zsh
+                ]
+                ++ lib.optionals isLinux [
+                  # @rasm/shell codegen reads completions from carapace, which macOS takes from Forge's system profile beside its self-updating Claude Code
+                  pkgs.local.carapace
+                  pkgs.claude-code
                 ];
               };
               deploy = {
@@ -433,7 +433,6 @@
                 ];
                 packages = [
                   pkgs.local.rclone
-                  pkgs.claude-code
                 ]
                 ++ lib.optional isDarwin pkgs.local.sparkle-tools;
               };
@@ -485,11 +484,13 @@
             legacyPackages = {
               windows-toolchain = {
                 inherit (versions)
+                  cmake
                   llvm
                   node
                   pnpm
                   resvg
                   svg_to_ico
+                  uv
                   ;
                 clangsharp = versions.ClangSharpPInvokeGenerator;
                 dotnet = lib.tail versions.dotnet;

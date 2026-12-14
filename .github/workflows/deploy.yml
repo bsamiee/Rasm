@@ -34,50 +34,9 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
-    plan:
-        name: Deployable changes
-        if: ${{ github.ref == 'refs/heads/main' }}
-        runs-on: ubuntu-slim
-        timeout-minutes: 5
-        permissions:
-            contents: read # checks out main with its history
-            actions: read # reads the workflow run of each check suite for the comparison base
-            checks: read # finds the last push where the deploy job passed
-        outputs:
-            base: ${{ steps.gate.outputs.base }}
-            head: ${{ steps.gate.outputs.head }}
-            run: ${{ steps.gate.outputs.run }}
-        steps:
-            - name: Check out main with its history
-              if: ${{ github.event_name == 'push' }}
-              uses: actions/checkout@v7.0.1
-              with:
-                  fetch-depth: 0
-                  filter: blob:none
-                  persist-credentials: false
-            - name: Find comparison base
-              if: ${{ github.event_name == 'push' }}
-              uses: $/.github/actions/compare-base
-              with:
-                  job: Apply stacks
-            - id: gate
-              name: Check for deployable files
-              run: |-
-                  case ${GITHUB_EVENT_NAME} in
-                      push)
-                          printf 'base=%s\nhead=%s\n' "${NX_BASE}" "${NX_HEAD}" >> "${GITHUB_OUTPUT}"
-                          git diff --name-only "${NX_BASE}...${NX_HEAD}" |
-                              jq -Rr -s 'split("\n") | any(startswith("infra/") or startswith("products/apps/") or startswith("libs/typescript/") or IN("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "nx.json", "flake.lock", ".github/workflows/deploy.yml")) | "run=\(.)"' >> "${GITHUB_OUTPUT}"
-                          ;;
-                      *)
-                          printf 'run=true\n' >> "${GITHUB_OUTPUT}"
-                          ;;
-                  esac
-
     deploy:
         name: ${{ case(inputs.preview == true, 'Preview stacks', github.event_name == 'repository_dispatch', 'Redeploy apps', 'Apply stacks') }}
-        needs: plan
-        if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.run == 'true' }}
+        if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 45
         environment:
@@ -85,12 +44,12 @@ jobs:
             deployment: false
         permissions:
             contents: read # checks out main with its history
+            actions: read # reads the workflow run of each check suite for the comparison base
+            checks: read # finds the last push where this job passed
             id-token: write # authenticates with Google Cloud
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
             INFRA: '@rasm/infra'
-            NX_BASE: ${{ needs.plan.outputs.base }}
-            NX_HEAD: ${{ needs.plan.outputs.head }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN }}
             NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY: 'true'
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
@@ -103,6 +62,9 @@ jobs:
                   fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
+            - name: Find comparison base
+              if: ${{ github.event_name == 'push' }}
+              uses: $/.github/actions/compare-base
             - id: pnpm
               name: Restore pnpm store
               if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}

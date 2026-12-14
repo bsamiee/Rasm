@@ -97,8 +97,6 @@ jobs:
             - &compare-base
               name: Find comparison base
               uses: $/.github/actions/compare-base
-            - name: Annotate pytest failures
-              run: echo '::add-matcher::.github/matchers/pytest.json'
             # Caches restore from R2 ci-cache, and main pushes alone save updated stores through the cache environment
             - id: pnpm
               name: Restore pnpm store
@@ -221,7 +219,7 @@ jobs:
                   key: ${{ steps.playwright.outputs.cache-primary-key }}
                   path: *playwright-cache
             - name: Save Nx plugin state
-              if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'plugins') && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.plugins.outputs.cache-hit != 'true' }}
+              if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'plugins') && steps.plugins.outputs.cache-hit != 'true' && steps.plugins.outputs.cache-primary-key != '' }}
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
@@ -253,7 +251,6 @@ jobs:
               if: ${{ always() }}
               uses: $/.github/actions/job-summary
               with:
-                  idle: ${{ case(env.RHINO_LICENSED == 'false' && steps.affected.outputs.runs != '', 'Rhino suites skipped without RHINO_TOKEN', 'No affected tasks') }}
                   job-id: ${{ job.check_run_id }}
                   job-status: ${{ job.status }}
                   steps: ${{ toJSON(steps) }}
@@ -275,11 +272,12 @@ jobs:
                   persist-credentials: false
             - name: Set up Nix
               uses: $/.github/actions/nix-env
+            # The hash of the merged releases keys the build tools cache
             - id: versions
               name: Read pinned releases
               run: |-
                   system="$(nix config show system)"
-                  { printf versions=; nix eval --json --apply 'p: p.windows-toolchain // p.windows-ci' ".#legacyPackages.${system}"; } >> "${GITHUB_OUTPUT}"
+                  { printf versions=; nix eval --json --apply 'p: let releases = p.windows-toolchain // p.windows-ci; in releases // { hash = builtins.hashString "sha256" (builtins.toJSON releases); }' ".#legacyPackages.${system}"; } >> "${GITHUB_OUTPUT}"
 
     windows:
         name: ${{ matrix.name }}
@@ -291,7 +289,7 @@ jobs:
                     - id: rhino-windows
                       name: Rhino · Windows
                       system: x86_64-windows
-                      caches: [pnpm, nuget, roslyn, plugins, clangsharp, win-toolchain]
+                      caches: [pnpm, nuget, roslyn, plugins, build-tools]
                       nx_plugins: [dotnet]
                       tasks: { targets: [test-host], configuration: headless, require: { host: [rhino] } }
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
@@ -369,50 +367,41 @@ jobs:
 
             - *remote-cache
             - *affected
-            - name: Note skipped Rhino suites
-              if: ${{ steps.affected.outputs.runs != '' && env.RHINO_LICENSED != 'true' }}
-              run: echo '::notice title=Rhino suites::Skipped, as RHINO_TOKEN is unavailable to this trigger'
-            # Build tools install after selection, as Nx hashes their versions even when every task restores from cache
-            - id: clangsharp
-              name: Restore ClangSharp generator
-              if: &tasks-run ${{ steps.affected.outputs.runs != '' && env.RHINO_LICENSED == 'true' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
-              background: true
-              uses: runs-on/cache/restore@v5.0.7
-              env: *bucket
-              with:
-                  key: clangsharp-v1-${{ matrix.system }}-${{ hashFiles('flake.lock') }}
-                  path: &clangsharp-cache .cache/clangsharp
-            - id: win-toolchain
-              name: Restore build tools
-              if: *tasks-run
-              background: true
-              uses: runs-on/cache/restore@v5.0.7
-              env: *bucket
-              with:
-                  key: win-toolchain-v1-${{ matrix.system }}-${{ hashFiles('flake.lock', '.github/actions/windows-build-tools/install.ps1') }}
-                  path: &win-toolchain-cache .cache/win-toolchain
+            # Rhino and build tools install after selection, as Nx hashes their versions even when every task restores from cache
             - id: rhino
-              name: Find Rhino installer
-              if: ${{ steps.affected.outputs.runs != '' && env.RHINO_LICENSED == 'true' }}
+              name: Read Rhino major version
+              if: &tasks-run ${{ steps.affected.outputs.runs != '' && env.RHINO_LICENSED == 'true' }}
               run: |-
-                  build="$(dotnet msbuild Directory.Build.props -getProperty:RhinoSdkBuild -nologo | tr -d '\r\n')"
-                  printf 'RHINO_BUILD=%s\n' "${build:?Missing RhinoSdkBuild}" >> "${GITHUB_ENV}"
-                  jq -bnr --arg build "${build}" -L .github 'include "ci"; "url=\($build | rhino_installer)"' >> "${GITHUB_OUTPUT}"
-            - name: Wait for build tool caches
-              wait: [clangsharp, win-toolchain]
-            - name: Install build tools
-              if: ${{ steps.rhino.outputs.url != '' }}
-              uses: $/.github/actions/windows-build-tools
+                  major="$(dotnet msbuild Directory.Build.props -getProperty:RhinoSdkMajor -nologo | tr -d '\r\n')"
+                  printf 'major=%s\n' "${major:?Missing RhinoSdkMajor}" >> "${GITHUB_OUTPUT}"
+                  printf 'RHINO_RELEASE=%s release candidate\n' "${major}" >> "${GITHUB_ENV}"
+            - id: build-tools
+              name: Restore build tools
+              if: ${{ steps.affected.outputs.runs != '' && env.RHINO_LICENSED == 'true' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: *bucket
               with:
-                  versions: ${{ needs.windows-versions.outputs.versions }}
+                  key: build-tools-v1-${{ matrix.system }}-${{ fromJSON(needs.windows-versions.outputs.versions).hash }}-${{ hashFiles('.github/actions/windows-build-tools/install.ps1') }}
+                  path: &build-tools .cache/windows-build-tools
             - name: Install Rhino
-              if: ${{ steps.rhino.outputs.url != '' }}
+              if: *tasks-run
               uses: mcneel/setup-rhino3d@v4.0.0
               with:
-                  download-url: ${{ steps.rhino.outputs.url }}
                   email-address: ${{ secrets.RHINO_EMAIL }}
+                  major-version: ${{ steps.rhino.outputs.major }}
+                  release-version: rc
+            - name: Wait for build tools
+              wait: [build-tools]
+            - name: Install build tools
+              if: *tasks-run
+              uses: $/.github/actions/windows-build-tools
+              with:
+                  restored: ${{ steps.build-tools.outputs.cache-hit }}
+                  root: *build-tools
+                  versions: ${{ needs.windows-versions.outputs.versions }}
             - name: ${{ steps.affected.outputs.title || 'Run affected tasks' }}
-              if: ${{ steps.affected.outputs.runs == '' || steps.rhino.outputs.url != '' }}
+              if: *tasks-run
               uses: $/.github/actions/nx-run
               env:
                   RHINO_TOKEN: ${{ secrets.RHINO_TOKEN }}
@@ -422,22 +411,15 @@ jobs:
 
             - *pnpm-prune
             - *pnpm-save
-            - name: Save ClangSharp generator
-              if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'clangsharp') && steps.clangsharp.outputs.cache-hit != 'true' && steps.clangsharp.outputs.cache-primary-key != '' }}
-              uses: runs-on/cache/save@v5.0.7
-              env: *bucket
-              with:
-                  key: ${{ steps.clangsharp.outputs.cache-primary-key }}
-                  path: *clangsharp-cache
             - name: Save build tools
-              if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'win-toolchain') && steps.win-toolchain.outputs.cache-hit != 'true' && steps.win-toolchain.outputs.cache-primary-key != '' }}
+              if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'build-tools') && steps.build-tools.outputs.cache-hit != 'true' && steps.build-tools.outputs.cache-primary-key != '' }}
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
-                  key: ${{ steps.win-toolchain.outputs.cache-primary-key }}
-                  path: *win-toolchain-cache
+                  key: ${{ steps.build-tools.outputs.cache-primary-key }}
+                  path: *build-tools
             - name: Save Nx plugin state
-              if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'plugins') && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.plugins.outputs.cache-hit != 'true' }}
+              if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'plugins') && steps.plugins.outputs.cache-hit != 'true' && steps.plugins.outputs.cache-primary-key != '' }}
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
@@ -468,36 +450,45 @@ jobs:
                   dotnet tool install dotnet-dump --version "${DOTNET_DUMP}" --tool-path "${RUNNER_TEMP}/dotnet-dump"
                   find .artifacts/dotnet -type f -name '*.dmp' -exec sh -c '"$0" analyze "$1" -c clrthreads -c "clrstack -all" -c exit > "$1.txt" 2>&1' "${RUNNER_TEMP}/dotnet-dump/dotnet-dump" {} \;
             - *reports
-            - *summary
+            - name: Write job summary
+              if: ${{ always() }}
+              uses: $/.github/actions/job-summary
+              with:
+                  idle: ${{ case(steps.affected.outputs.runs != '' && env.RHINO_LICENSED != 'true', 'Rhino suites skipped without RHINO_TOKEN', 'No affected tasks') }}
+                  job-id: ${{ job.check_run_id }}
+                  job-status: ${{ job.status }}
+                  steps: ${{ toJSON(steps) }}
 
     # --- [UNREAL]
 
+    # Each engine row compares with its own last pass, so every engine a project declares starts, and Nx selects its tasks
     engines:
         name: Unreal versions
         if: ${{ github.ref == 'refs/heads/main' }}
-        runs-on: ubuntu-slim
-        timeout-minutes: 5
-        permissions: *read-contents
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
+        timeout-minutes: 15
+        permissions:
+            contents: read # checks out the repository
+        env:
+            NX_PLUGINS: &unreal-plugins '["unreal"]'
         outputs:
-            base: ${{ steps.engines.outputs.base }}
             engines: ${{ steps.engines.outputs.engines }}
-            head: ${{ steps.engines.outputs.head }}
         steps:
-            - *checkout
-            - name: Find comparison base
-              uses: $/.github/actions/compare-base
+            - name: Check out repository
+              uses: actions/checkout@v7.0.1
               with:
-                  job: Unreal Engine
+                  persist-credentials: false
+            - name: Set up Nix
+              uses: $/.github/actions/nix-env
+              with:
+                  dev-shell: ci-unreal
+            - name: Install JavaScript packages
+              run: dev-setup pnpm
             - id: engines
-              name: Read engines of changed Unreal projects
+              name: Read declared engines
               run: |-
-                  shopt -s globstar nullglob
-                  printf 'base=%s\nhead=%s\n' "${NX_BASE}" "${NX_HEAD}" >> "${GITHUB_OUTPUT}"
-                  descriptors=(**/*.uproject **/*.uplugin)
-                  (( ${#descriptors[@]} > 0 )) || exit 0
-                  git diff --name-only "${NX_BASE}...${NX_HEAD}" |
-                      jq --raw-output0 -Rs --args 'split("\n") as $changed | $ARGS.positional | map(select(. as $file | ($file | sub("/[^/]+$"; "/")) as $dir | any($changed[]; startswith($dir) or startswith("products/developer/nx/unreal/") or IN("nx.json", "flake.lock", "pnpm-lock.yaml")))) | .[]' -- "${descriptors[@]}" |
-                      xargs -0 -r jq -s -r -L .github 'include "ci"; engines_from_files' >> "${GITHUB_OUTPUT}"
+                  NX_DISABLE_PLUGINS="$(jq -nr -L .github 'include "ci"; disable_for($ENV.NX_PLUGINS | fromjson)')" nx show projects > /dev/null
+                  jq -r -L .github 'include "ci"; engines' .nx/workspace-data/project-graph.json >> "${GITHUB_OUTPUT}"
 
     unreal:
         name: Unreal Engine ${{ matrix.engine }}
@@ -526,23 +517,20 @@ jobs:
             HOME: /home/ue4
             JOB_PLATFORM: linux
             NIX_REMOTE: daemon
-            NX_BASE: ${{ needs.engines.outputs.base }}
-            NX_HEAD: ${{ needs.engines.outputs.head }}
             NX_PLAN: '{"targets": ["test", "build"], "require": {"technologies": ["unreal"]}}'
-            NX_PLUGINS: '["unreal"]'
+            NX_PLUGINS: *unreal-plugins
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: *nx-token
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'
         steps:
             # --- [SETUP]
 
             - *checkout
-            - name: Annotate compiler errors
-              run: echo '::add-matcher::.github/matchers/compilers.json'
             - name: Set up Nix
               uses: $/.github/actions/nix-env
               with:
                   dev-shell: ci-unreal
                   install: skip
+            - *compare-base
             - name: Install JavaScript packages
               run: dev-setup pnpm
 

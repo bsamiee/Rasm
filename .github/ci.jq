@@ -1,4 +1,6 @@
 import "nx" as $nx {search: "./.."};
+import "matchers/compilers" as $compilers {search: "./"};
+import "matchers/pytest" as $pytest {search: "./"};
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -104,25 +106,15 @@ def affected_outputs($selection; $affected):
       "RUNS",
       "title=\({"0": "No affected tasks"}[length | tostring] // "Run \(length | count("affected task"))")";
 
-def engines_from_files: [.[] | (.EngineAssociation, .EngineVersion) | strings | scan("^(?:UE_)?([0-9]+\\.[0-9]+)")[]] | unique | select(. != []) | "engines=\(tojson)";
-
-def rhino_installer:
-    . as $build | split(".")[2]
-    | ("20\(.[:2])-01-01T00:00:00Z" | fromdate) + (.[2:] | tonumber - 1) * 86400
-    | "https://files.mcneel.com/dujour/exe/\(strftime("%Y%m%d"))/rhino_\($build).exe";
+def engines: [.nodes[].data.metadata.engines[]?] | unique | select(. != []) | "engines=\(tojson)";
 
 def stacks($infra; $operation): "projects=\(join(","))", "infra=\(any(. == $infra))", "apps=\(. - [$infra] | join(","))", "title=\($operation) \(length | count("stack"))";
-
-def last_pass($job):
-    first(.data.repository.object.history.nodes[]
-        | select(any(.checkSuites.nodes[]; .workflowRun.event == "push" and any(.checkRuns.nodes[].name; . == $job or startswith($job + " "))))
-        | .oid);
 
 # --- [RECORDS]
 
 def outputs: reduce inputs as $line ({}; (.[input_filename | split("/") | last] | .[length]) = $line);
 
-def output_files: [.tasks[] | select(.cacheStatus == "cache-miss") | ".nx/cache/terminalOutputs/\(.hash)"] | unique[];
+def output_files($present): [.tasks[] | select(.cacheStatus == "cache-miss") | ".nx/cache/terminalOutputs/\(.hash)"] as $ran | $present - ($present - $ran) | .[];
 
 def task_id: {id: .} + capture("^(?<project>[^:]+):(?<target>.+)$");
 
@@ -154,7 +146,7 @@ def stack_facts:
         counts: [.[].text | capture("^\\s+[-+~]?\\s*(?:\\d+ changes?\\. )?(?<n>\\d+) (?<what>to create|to update|to delete|to replace|created|updated|deleted|replaced|unchanged|errored)$") | .n |= tonumber]
     };
 
-def record($run; $title; $report; $links):
+def record($run; $title; $graph; $links):
     outputs as $outputs
     | tracked($links) as $links
     | $run.run
@@ -165,8 +157,7 @@ def record($run; $title; $report; $links):
         tasks: [$run.tasks[] | ($outputs[.hash] // []) as $output
             | select(.status != 0) |= . + {failure: {message: ($output | message), location: ($output | location($links))}}
             | .stacks = [$output | stack_facts]],
-        skipped: [$report | split("\n") | map(unstyled) | .[(map(startswith("Tasks not run because")) | index(true) // empty) + 1:] | .[:(map(test(":$")) | index(true))][]
-            | capture("^- (?<id>\\S+)$").id]
+        skipped: [$graph.tasks.tasks // {} | keys[]] - [$run.tasks[].taskId]
       };
 
 def elapsed: (.endTime | seconds) - (.startTime | seconds);
@@ -330,7 +321,7 @@ def tool_section($tools):
         ($ENV.NIX_GCROOT | values | {Tool: "Nix shell", Version: "`\(split("/") | last | sub("^[a-z0-9]{32}-"; "") | sub("-env$"; ""))`"}),
         ($ENV.XCODE_SDK_BUILD | values | {Tool: "Xcode and SDK", Version: .}),
         ($ENV.ENGINE | values | {Tool: "Unreal Engine", Version: .}),
-        ($ENV.RHINO_BUILD | values | {Tool: "Rhino", Version: .}),
+        ($ENV.RHINO_RELEASE | values | {Tool: "Rhino", Version: .}),
         ($tools | to_entries[] | select(.value != "") | {Tool: .key, Version: .value})
     ]
     | fold("Tools"; .[:3] | map("\(.Tool) \(.Version | gsub("`"; "") | html_code)") | join(" · "); false; table([]; .[]));
@@ -422,6 +413,9 @@ def credentials: [$ENV.CREDENTIALS | fromjson | .[] | select($ENV[.] | length ==
 
 def property: gsub("(?<c>[%\r\n:,])"; {"%": "%25", "\r": "%0D", "\n": "%0A", ":": "%3A", ",": "%2C"}[.c]);
 
+# Output a tool or problem matcher already annotated takes no second annotation
+def annotated: any(.[]; unstyled as $line | ($line | test("^\\s*::(error|warning|notice)\\b")) or any($compilers[0], $pytest[0] | .problemMatcher[].pattern[0].regexp; . as $pattern | $line | test($pattern)));
+
 def annotation:
     .failure as {$message, $location}
     | "::error \([($location | values | "file=\(.file | property),line=\(.line)"), "title=\("\(.id) failed" | property)"] | join(","))::\($message // "Task failed with no error line" | gsub("%"; "%25"))";
@@ -439,7 +433,7 @@ def command_log:
     | (map(.project | length) | max) as $width
     | (map(.target | length) | max) as $span
     | def line($detail): .state as $state | "\($state | pad(9) | ansi($state))\(.project | pad($width))  \(.target | pad($span))  \((.elapsed | select(. > 0) | duration) // "" | " " * (7 - length) + .)  \($detail)";
-    (broken[] | line((.failure.location | values | place) // ""), (select(.state == "failed") | annotation, (.output | relevant))),
+    (broken[] | line((.failure.location | values | place) // ""), (select(.state == "failed") | (select(.output | annotated | not) | annotation), (.output | relevant))),
     (map(select(.state == "passed")) | sort_by(-.elapsed)[]
         | line(.stacks | map("\(.stack): \(.counts | map("\(.n) \(.what)") | join(", "))") | join(" · ")) as $title
         | (.output | map(select(workflow_command | not))) as $output
