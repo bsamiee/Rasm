@@ -1,1 +1,0 @@
-.graph |= (pick(.nodes) | .nodes[] |= (pick(.name, (.data | .name, .root, .tags, .metadata, .targets)) | (.data.targets | objects[]) |= (pick(.executor, .options.tree, .metadata.lineage, .configurations) | (.configurations | objects[]) |= pick(.presets))))

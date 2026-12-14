@@ -341,7 +341,7 @@ Add a dependency:
 2. Add a `packageSourceMapping` pattern in `NuGet.config` when the package comes from a feed other than nuget.org
 3. Add `PackageReference` to each project naming its types, under the same label
 4. Add a `Using` row keyed on the reference to root targets `Package Usings` when projects import its namespaces
-5. Run the forced restore of each consuming project, or of `Workspace.slnx`
+5. Run the forced restore of `Workspace.slnx` after any package or project reference edit, as one project's restore skips projects referencing it
 
 Change a setting:
 1. Find its owner in `[01]-[LAYOUT]`, and widen it to the narrowest folder props reaching every project that needs it
@@ -365,7 +365,7 @@ Add a benchmark suite:
 ## [09]-[TRAPS]
 
 Cases that cost sessions time:
-- Locked restore fails `NU1004` after an SDK move or catalog edit -> run the forced restore of the project
+- Locked restore fails `NU1004` after an SDK move or catalog edit -> run the forced restore of `Workspace.slnx`
 - Editor and build disagree -> compare the diagnostic ID, project, target framework, and restored references. `nx check <project>` uses the build compiler. `dotnet format` uses the SDK’s Roslyn, and the editor can also report on unsaved buffers.
 - Catalog edit reruns no task -> put properties in root props, as task hashes skip `Directory.Packages.props`
 - Second version of one package needed -> change the catalog row, never `VersionOverride` or `PackageVersion Update` in a project file
