@@ -47,7 +47,7 @@ dependencies:
         commit: 'sha1-9000827ccba6bdab643e8b6fd33ac0654aef8333'
         owner_id: 44036562
         repo_id: 192626254
-    'actions/github-script@v9.0.0':
+    'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3':
         ref: 'v9.0.0'
         commit: 'sha1-3a2844b7e9c422d3c10d287c895573f7108da1b3'
         owner_id: 44036562
@@ -83,7 +83,7 @@ dependencies:
         owner_id: 155845508
         repo_id: 1044457900
         uses:
-            - 'actions/github-script@v9.0.0'
+            - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
             - 'nixos/nix-installer-action@525a109640dd0e2661aece85cabc342927c86c4e'
     'google-github-actions/auth@v3.0.0':
         ref: 'v3.0.0'
