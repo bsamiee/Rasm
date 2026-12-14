@@ -189,9 +189,13 @@
           "Microsoft.Build": "[18.12.2, )",
           "Microsoft.Build.Framework": "[18.12.2, )",
           "Microsoft.Build.Locator": "[1.11.2, )",
+          "Microsoft.Extensions.DependencyModel": "[11.0.1, )",
+          "NuGet.Common": "[8.0.1, )",
           "NuGet.Configuration": "[8.0.1, )",
+          "NuGet.Frameworks": "[8.0.1, )",
           "NuGet.Packaging": "[8.0.1, )",
           "NuGet.ProjectModel": "[8.0.1, )",
+          "NuGet.Protocol": "[8.0.1, )",
           "NuGet.Versioning": "[8.0.1, )"
         }
       },
@@ -234,6 +238,12 @@
         "requested": "[0.2.750501, )",
         "resolved": "0.2.750501",
         "contentHash": "XVOWyjoikpjTecPv8fYWspgNGhXtOeMX3K3wq9kXftU9U04V6IwCY4NQuVrY/BIBwmui6lF8z7pNP64cwFvUNQ=="
+      },
+      "Microsoft.Extensions.DependencyModel": {
+        "type": "CentralTransitive",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "EsXvk6+c5Z1eINVrzV0mbKmyat6yt23K6m5jWpspmAQGOfR3iGk8MvJR5zZokt4hin4JBUXjcoVRevIXcucATg=="
       },
       "Microsoft.Testing.Extensions.Telemetry": {
         "type": "CentralTransitive",
