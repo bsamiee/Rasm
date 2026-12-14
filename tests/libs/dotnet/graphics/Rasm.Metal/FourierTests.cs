@@ -97,10 +97,12 @@ public sealed class FourierTests {
             ? x >= 0 && x < width && y >= 0 && y < height ? image[y * width + x] : Vector4.Zero
             : image[WrapCoord(y, height, border) * width + WrapCoord(x, width, border)];
 
-    private static int WrapCoord(int coord, int size, WrapMode border)
-        => border.Map(
+    private static int WrapCoord(int coord, int size, WrapMode border) {
+        int folded = (coord % (2 * size) + 2 * size) % (2 * size);
+        return border.Map(
             black: coord,
             clamp: int.Clamp(coord, 0, size - 1),
-            periodic: (coord % size + size) % size,
-            mirror: ((coord % (2 * size) + 2 * size) % (2 * size)) switch { var t => int.Min(t, 2 * size - 1 - t) });
+            periodic: folded % size,
+            mirror: int.Min(folded, 2 * size - 1 - folded));
+    }
 }

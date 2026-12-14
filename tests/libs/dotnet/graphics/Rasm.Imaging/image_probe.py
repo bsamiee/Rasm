@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from contextlib import closing, ExitStack
 from importlib import import_module
 import io
-from itertools import accumulate, product
+from itertools import accumulate, product, starmap
 from math import prod
 import sys
 from types import TracebackType
@@ -81,9 +81,9 @@ class _Sample(msgspec.Struct, frozen=True, rename="camel"):
     name: str
     gamut: str
     transfer: str
-    associated: bool
     pixels: tuple[tuple[float, ...], ...]
     tolerance: float = 1e-6
+    associated: bool = False
 
 
 type _ProbeRequest = _ReadExrRequest | _WriteExrRequest | _ReadImageRequest | _ReadIccRequest | _WriteSamplesRequest
@@ -224,13 +224,21 @@ def _named(text: str, /) -> dict[bytes, bytes]:
 
 def _p3_profile() -> bytes:
     curve = b"curv" + bytes(4) + (1).to_bytes(4, "big") + (2 * 256).to_bytes(2, "big")
-    return _profile(b"mntr", b"RGB ", b"XYZ ", _named("P3 gamma 2") | {
-        b"wtpt": b"XYZ " + bytes(4) + _fixed(0.9642, 1.0, 0.8249),
-        b"rXYZ": b"XYZ " + bytes(4) + _fixed(0.51512, 0.2412, -0.00105),
-        b"gXYZ": b"XYZ " + bytes(4) + _fixed(0.29198, 0.69225, 0.04189),
-        b"bXYZ": b"XYZ " + bytes(4) + _fixed(0.1571, 0.06657, 0.78407),
-        b"rTRC": curve, b"gTRC": curve, b"bTRC": curve,
-    })
+    return _profile(
+        b"mntr",
+        b"RGB ",
+        b"XYZ ",
+        _named("P3 gamma 2")
+        | {
+            b"wtpt": b"XYZ " + bytes(4) + _fixed(0.9642, 1.0, 0.8249),
+            b"rXYZ": b"XYZ " + bytes(4) + _fixed(0.51512, 0.2412, -0.00105),
+            b"gXYZ": b"XYZ " + bytes(4) + _fixed(0.29198, 0.69225, 0.04189),
+            b"bXYZ": b"XYZ " + bytes(4) + _fixed(0.1571, 0.06657, 0.78407),
+            b"rTRC": curve,
+            b"gTRC": curve,
+            b"bTRC": curve,
+        },
+    )
 
 
 def _press_profile() -> bytes:
@@ -258,7 +266,9 @@ def _write_samples(request: _WriteSamplesRequest, /) -> dict[str, object]:
     inked = numpy.full((8, 8, 4), (255, 0, 255, 0), dtype=numpy.uint8)
     solid = numpy.full((8, 8, 3), (200, 100, 50), dtype=numpy.uint8)
     press = _press_profile()
-    proofed = ImageCms.profileToProfile(Image.fromarray(inked, "CMYK"), ImageCms.ImageCmsProfile(io.BytesIO(press)), ImageCms.createProfile("sRGB"), renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC, outputMode="RGB")
+    proofed = ImageCms.profileToProfile(
+        Image.fromarray(inked, "CMYK"), ImageCms.ImageCmsProfile(io.BytesIO(press)), ImageCms.createProfile("sRGB"), renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC, outputMode="RGB"
+    )
     assert proofed is not None
     printed = _coded(numpy.asarray(proofed), 255)
     floats = numpy.array([[[0.25, 0.5, 0.75, 1.0], [0.125, 0.0625, 0.5, 0.5]]], dtype=numpy.float32)
@@ -269,15 +279,16 @@ def _write_samples(request: _WriteSamplesRequest, /) -> dict[str, object]:
 
     def png(name: str, pixels: numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.uint8]], chunks: Mapping[bytes, bytes], /, **options: object) -> None:
         info = PngImagePlugin.PngInfo()
-        deque((info.add(kind, data) for kind, data in chunks.items()), maxlen=0)
+        deque(starmap(info.add, chunks.items()), maxlen=0)
         Image.fromarray(pixels).save(path(name), pnginfo=info, **options)
 
     def tiff(name: str, pixels: numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.generic]], kind: object, attributes: Mapping[str, object], /) -> None:
         spec = OpenImageIO.ImageSpec(pixels.shape[1], pixels.shape[0], pixels.shape[2], kind)
-        deque((spec.attribute(key, value) for key, value in attributes.items()), maxlen=0)
+        deque(starmap(spec.attribute, attributes.items()), maxlen=0)
         output = OpenImageIO.ImageOutput.create(path(name))
-        assert output is not None and output.open(path(name), spec), OpenImageIO.geterror()
+        assert output is not None, OpenImageIO.geterror()
         with closing(output):
+            assert output.open(path(name), spec), output.geterror()
             assert output.write_image(pixels), output.geterror()
 
     def exr(name: str, header: Mapping[str, object], /) -> None:
@@ -303,20 +314,20 @@ def _write_samples(request: _WriteSamplesRequest, /) -> dict[str, object]:
 
     scene = _coded(floats, 1)
     samples = (
-        _Sample("plain.png", *srgb, False, _coded(rgba, 255)),
-        _Sample("linear.png", "standard-rgb", "linear", False, _coded(rgba, 255)),
-        _Sample("pq.png", "rec2020", "pq:203", False, _coded(rgb, 255)),
-        _Sample("video.png", "display-p3", "srgb", False, ((0.0, 110 / 219, 1.0, 1.0), (1.0, 0.0, 44 / 219, 1.0))),
-        _Sample("p3.png", "display-p3", "gamma:2", False, _coded(rgb, 255)),
-        _Sample("wide.png", *srgb, False, _coded(rgba, 255)),
-        _Sample("plain.jpg", *srgb, False, _coded(solid, 255), 1.5 / 255),
-        _Sample("press.jpg", *srgb, False, printed, 2 / 255),
-        _Sample("press.tif", *srgb, False, printed, 2 / 255),
-        _Sample("big.tif", "display-p3", "gamma:2", False, _coded(rgb, 255)),
-        _Sample("float.tif", "standard-rgb", "linear", False, scene),
-        _Sample("acescg.exr", "acescg", "linear", True, scene),
-        _Sample("archive.exr", "aces20651", "linear", True, scene),
-        _Sample("named.exr", "standard-rgb", "linear", True, scene),
+        _Sample("plain.png", *srgb, _coded(rgba, 255)),
+        _Sample("linear.png", "standard-rgb", "linear", _coded(rgba, 255)),
+        _Sample("pq.png", "rec2020", "pq:203", _coded(rgb, 255)),
+        _Sample("video.png", "display-p3", "srgb", ((0.0, 110 / 219, 1.0, 1.0), (1.0, 0.0, 44 / 219, 1.0))),
+        _Sample("p3.png", "display-p3", "gamma:2", _coded(rgb, 255)),
+        _Sample("wide.png", *srgb, _coded(rgba, 255)),
+        _Sample("plain.jpg", *srgb, _coded(solid, 255), tolerance=1.5 / 255),
+        _Sample("press.jpg", *srgb, printed, tolerance=2 / 255),
+        _Sample("press.tif", *srgb, printed, tolerance=2 / 255),
+        _Sample("big.tif", "display-p3", "gamma:2", _coded(rgb, 255)),
+        _Sample("float.tif", "standard-rgb", "linear", scene),
+        _Sample("acescg.exr", "acescg", "linear", scene, associated=True),
+        _Sample("archive.exr", "aces20651", "linear", scene, associated=True),
+        _Sample("named.exr", "standard-rgb", "linear", scene, associated=True),
     )
     return {"samples": samples}
 

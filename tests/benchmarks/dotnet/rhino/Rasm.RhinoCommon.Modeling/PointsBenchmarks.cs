@@ -7,25 +7,25 @@ namespace Rasm.RhinoCommon.Modeling.Benchmarks;
 
 [BenchmarkCategory("Points")]
 public class PointsBenchmarks : IDisposable {
-    private PointCloud? _cloud;
+    private readonly PointCloud _cloud = [];
 
     [Params(32, 128)]
     public int Side { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
-        _cloud = new PointCloud(from x in Range(0, Side)
-                                from y in Range(0, Side)
-                                select new Point3d(x, y, 2d * Math.Sin(x * 0.31) + Math.Cos(y * 0.17)));
+        _cloud.AddRange(from x in Range(0, Side)
+                        from y in Range(0, Side)
+                        select new Point3d(x, y, 2d * Math.Sin(x * 0.31) + Math.Cos(y * 0.17)));
         Validate();
     }
 
     [Benchmark]
-    public (int Count, bool HasNormals) Normals() => RhinoBenchHost.Run(Points.Normals(ProceduralFixtures.Required(_cloud), 12)
+    public (int Count, bool HasNormals) Normals() => RhinoBenchHost.Run(Points.Normals(_cloud, 12)
         .Map(static cloud => (cloud.Count, cloud.ContainsNormals)).Bracket());
 
     [Benchmark]
-    public (int Above, int Below) Split() => RhinoBenchHost.Run(Points.Split(ProceduralFixtures.Required(_cloud), Plane.WorldXY)
+    public (int Above, int Below) Split() => RhinoBenchHost.Run(Points.Split(_cloud, Plane.WorldXY)
         .Map(static clouds => (clouds.Above.Count, clouds.Below.Count)).Bracket());
 
     [GlobalCleanup]
@@ -42,7 +42,7 @@ public class PointsBenchmarks : IDisposable {
         GC.SuppressFinalize(this);
     }
 
-    protected virtual void Dispose(bool disposing) => Interlocked.Exchange(ref _cloud, value: null)?.Dispose();
+    protected virtual void Dispose(bool disposing) => _cloud.Dispose();
 
     private void Validate() {
         (int above, int below) = Split();

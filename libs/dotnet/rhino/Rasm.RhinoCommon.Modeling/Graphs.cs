@@ -63,7 +63,7 @@ public abstract partial record TopologySource {
                 dual: static brep => (
                     Enumerable.Range(0, brep.Faces.Count),
                     brep.Edges.SelectMany(static edge => TopologyGraph.Across(edge.EdgeIndex, edge.AdjacentFaces())))),
-            adjacency.Switch<Brep, Func<TaggedUndirectedEdge<int, int>, double>>(
+            adjacency.Switch(
                 brep,
                 primal: static brep => edge => Passable(brep.Edges[edge.Tag]),
                 dual: static brep => Across(face => Centroid(brep.Faces[face]), edge => brep.Edges[edge].PointAt(brep.Edges[edge].Domain.Mid))));
@@ -78,7 +78,7 @@ public abstract partial record TopologySource {
                 dual: static mesh => (
                     Enumerable.Range(0, mesh.Faces.Count),
                     Enumerable.Range(0, mesh.TopologyEdges.Count).SelectMany(edge => TopologyGraph.Across(edge, mesh.TopologyEdges.GetConnectedFaces(edge))))),
-            adjacency.Switch<Mesh, Func<TaggedUndirectedEdge<int, int>, double>>(
+            adjacency.Switch(
                 mesh,
                 primal: static mesh => edge => mesh.TopologyEdges.EdgeLine(edge.Tag).Length,
                 dual: static mesh => Across(face => Some(mesh.Faces.GetFaceCenter(face)), edge => mesh.TopologyEdges.EdgeLine(edge).PointAt(0.5))));
@@ -93,7 +93,7 @@ public abstract partial record TopologySource {
                 dual: static subd => (
                     subd.Faces.Select(static face => (int)face.Id),
                     subd.Edges.Where(static edge => edge.FaceCount is 2).Select(static edge => TopologyGraph.Edge((int)edge.FaceAt(0).Id, (int)edge.FaceAt(1).Id, (int)edge.Id)))),
-            adjacency.Switch<SubD, Func<TaggedUndirectedEdge<int, int>, double>>(
+            adjacency.Switch(
                 subd,
                 primal: static subd => edge => subd.Edges.Find((uint)edge.Tag).ControlNetLine.Length,
                 dual: static subd => Across(face => Some(subd.Faces.Find((uint)face).ControlNetCenterPoint), edge => subd.Edges.Find((uint)edge).ControlNetLine.PointAt(0.5))));

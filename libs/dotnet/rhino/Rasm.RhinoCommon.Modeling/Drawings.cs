@@ -55,7 +55,7 @@ public static class Drawings {
             SubD subd => use(static () => SubDToBrepOptions.Default).Bind(options => Products.Acquired(Products.Of<GeometryBase>(() => subd.ToBrep(options)))).Map(static brep => Seq(brep)),
             TextDot dot => use(GeometryBase () => new Point(dot.Point)).Map(static point => Seq(point)),
             TextEntity text => Products.Acquired(Products.Many<GeometryBase>(text.Explode)),
-            Dimension dimension => Products.Acquired(Products.Many(dimension.Explode)).Bind(pieces => pieces.TraverseM(piece => Lowered(piece, index)).As()).Map(static pieces => pieces.Flatten()),
+            Dimension dimension => Products.Acquired(Products.Many(dimension.Explode)).Bind(pieces => Products.Each(pieces.Map(piece => Lowered(piece, index)))).Map(static pieces => pieces.Flatten()),
             AnnotationBase annotation => IO.fail<Seq<GeometryBase>>(Fault.Of(RhinoReason.Unsupported, annotation.ObjectType, index)),
             _ => IO.pure(Seq(geometry)),
         };

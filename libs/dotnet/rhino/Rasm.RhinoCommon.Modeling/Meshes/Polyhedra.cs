@@ -31,10 +31,7 @@ public sealed partial class PointGroup {
             where components.Find(static component => component is not 0d).Exists(static component => component > 0d)
             select new Quaternion(components[0], components[1], components[2], components[3]))
         .Distinct()
-        .Map(static root => {
-            root.GetRotation(out Transform rotation);
-            return rotation;
-        }).Strict();
+        .Map(static root => Decomposition.Turned(root).ThrowIfFail()).Strict();
 
     private static Seq<Transform> Reflected(Seq<Transform> rotations, Vector3d normal) {
         Transform reflection = Transform.Mirror(Point3d.Origin, normal);

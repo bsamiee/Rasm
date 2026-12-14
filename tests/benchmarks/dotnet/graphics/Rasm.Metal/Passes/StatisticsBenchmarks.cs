@@ -56,10 +56,10 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
         => Optional(_measurement).Iter(_ => DigestValidator.Require(Case.Name, Measure() is MeasuredValue.Statistic { Value.X: > 0f and < float.PositiveInfinity }
             or MeasuredValue.Comparison { Psnr: > 30d and < 45d, Nrmse.IsSome: true }));
 
-    private static bool Compared(FrameTextures frame, Vector4[] strip)
-        => (strip[(int)(frame.Read.Width * frame.Read.Height)], 3d * frame.Read.Width * frame.Read.Height) switch {
-            var (totals, count) => double.Sqrt(totals.X / count) is > 0.099d and < 0.101d and var rmse
-                && double.Sqrt(totals.X / totals.Y) is > 0.01d and < 0.5d
-                && 10d * double.Log10(double.Max(1d, totals.Z) * double.Max(1d, totals.Z) / (rmse * rmse)) is > 30d and < 45d,
-        };
+    private static bool Compared(FrameTextures frame, Vector4[] strip) {
+        Vector4 totals = strip[(int)(frame.Read.Width * frame.Read.Height)];
+        double mean = totals.X / (3d * frame.Read.Width * frame.Read.Height);
+        double peak = double.Max(1d, totals.Z);
+        return double.Sqrt(mean) is > 0.099d and < 0.101d && double.Sqrt(totals.X / totals.Y) is > 0.01d and < 0.5d && 10d * double.Log10(peak * peak / mean) is > 30d and < 45d;
+    }
 }

@@ -42,9 +42,7 @@ public class BooleansBenchmarks {
         _blocks = toSeq(blocks);
         _operation = Case.Operation == SetOperation.Union
             ? new Boolean<Brep>(SetOperation.Union, _blocks, [])
-            : toSeq(blocks.Index()).Partition(static block => int.IsEvenInteger(block.Index)) switch {
-                var (left, right) => new Boolean<Brep>(Case.Operation, left.Map(static block => block.Item), right.Map(static block => block.Item)),
-            };
+            : new Boolean<Brep>(Case.Operation, toSeq(blocks.Where(static (_, index) => int.IsEvenInteger(index))).Strict(), toSeq(blocks.Where(static (_, index) => int.IsOddInteger(index))).Strict());
         _expected = DigestValidator.RequireNonZeroDigest(Case.Name, Digest(Solid()));
     }
 

@@ -199,13 +199,16 @@ public abstract class CacheBenchmarks : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class MetalFixtures {
+    private static readonly FrozenDictionary<Resolution, PixelExtent> s_extents =
+        Enum.GetValues<Resolution>().ToFrozenDictionary(static size => size, static size => PixelExtent.Validated(1_920 << (int)size, 1_080 << (int)size).ThrowIfFail());
+
     internal static PixelExtent Texel { get; } = PixelExtent.Validated(1, 1).ThrowIfFail();
 
     internal static IMTLDevice Device
         => Optional(MTLDevice.SystemDefault).ToFin(Error.New("Metal cases need an Apple silicon Metal device.")).ThrowIfFail();
 
     extension(Resolution size) {
-        internal PixelExtent Extent => PixelExtent.Validated(1_920 << (int)size, 1_080 << (int)size).ThrowIfFail();
+        internal PixelExtent Extent => s_extents[size];
     }
 
     // --- [FRAMES]

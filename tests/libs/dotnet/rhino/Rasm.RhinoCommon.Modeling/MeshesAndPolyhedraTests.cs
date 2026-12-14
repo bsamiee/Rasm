@@ -121,11 +121,10 @@ public sealed class MeshesAndPolyhedraTests {
     [Theory]
     [InlineData(-1)]
     [InlineData(3)]
-    public void HullRejectsFacetNamingAVertexOutsidePointTable(int index)
-        => Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)),
-            Hull.Validated([new(0, 0, 0), new(2, 0, 0), new(0, 3, 0)], [Seq(0, 1, 2), Seq(0, 1, index)]).RequireFailure().Single<Fault<RhinoReason>>() switch {
-                var fault => (fault.Reason, fault.Index),
-            });
+    public void HullRejectsFacetNamingAVertexOutsidePointTable(int index) {
+        Fault<RhinoReason> fault = Hull.Validated([new(0, 0, 0), new(2, 0, 0), new(0, 3, 0)], [Seq(0, 1, 2), Seq(0, 1, index)]).RequireFailure().Single<Fault<RhinoReason>>();
+        Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
+    }
 
     // --- [PATCHES]
 

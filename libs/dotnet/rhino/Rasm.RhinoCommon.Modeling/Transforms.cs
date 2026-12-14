@@ -60,7 +60,7 @@ public abstract partial record Decomposition {
     private static Quaternion Nearer(Quaternion start, Quaternion end)
         => start.A * end.A + start.B * end.B + start.C * end.C + start.D * end.D < 0d ? end * -1d : end;
 
-    private static Fin<Transform> Turned(Quaternion turn) => Fault.Unless(turn.GetRotation(out Transform rotation), RhinoReason.Invalid, turn).Map(_ => rotation);
+    internal static Fin<Transform> Turned(Quaternion turn) => Fault.Unless(turn.GetRotation(out Transform rotation), RhinoReason.Invalid, turn).Map(_ => rotation);
 
     private static Transform Placed(Vector3d translation, Transform linear) => linear with { M03 = translation.X, M13 = translation.Y, M23 = translation.Z };
 

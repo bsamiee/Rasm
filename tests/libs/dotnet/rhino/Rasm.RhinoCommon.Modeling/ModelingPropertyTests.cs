@@ -1,7 +1,5 @@
 using CsCheck;
-using Rasm.Geometry;
 using Rasm.RhinoCommon.Modeling.Curves;
-using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Xunit;
 
@@ -47,7 +45,7 @@ public sealed class ModelingPropertyTests {
                     (EdgeAt(pieces, new Point3d(8d, 3d, 0d), skip: 0), EdgeAt(pieces, new Point3d(8d, 3d, 0d), skip: 1)),
                     (EdgeAt(pieces, new Point3d(0d, 3d, 0d), skip: 0), EdgeAt(pieces, new Point3d(16d, 3d, 0d), skip: 0)),
                 ]).Run(pieces)));
-        Seq<(string Name, Fin<Unit> Answer)> answers = await operations.TraverseM(static operation => IO.liftAsync(async _ => (operation.Name, Answer: await RhinoHost.RunSafeAsync(operation.Operation)))).As()
+        Seq<(string Name, Fin<Unit> Answer)> answers = await Products.Each(operations.Map(static operation => IO.liftAsync(async _ => (operation.Name, Answer: await RhinoHost.RunSafeAsync(operation.Operation)))))
             .RunAsync(TestContext.Current.CancellationToken);
         Assert.Empty(answers.Filter(static answer => answer.Answer.IsSucc).Map(static answer => answer.Name));
     }
@@ -102,7 +100,8 @@ public sealed class ModelingPropertyTests {
                 double radius = Math.Sqrt(1d - height * height);
                 return placement.PointAt(9d * radius * cos, 7d * radius * sin, 6d * height);
             })];
-            using PointCloud cloud = new(scan);
+            using PointCloud cloud = new();
+            cloud.AddRange(scan);
             using PointCloud oriented = await RhinoHost.RunAsync(Points.Normals(cloud, 12));
             Assert.All(oriented, item => Assert.True(item.Normal * (item.Location - placement.Origin) > 0d));
         }, iter: 10);

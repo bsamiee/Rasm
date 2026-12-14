@@ -94,8 +94,8 @@ public static class SolidAssembly {
             from pathed in Products.Accepted(() => made.SetPathAndUp(plane.PointAt(0d, 0d, Math.Min(height, 0d)), plane.PointAt(0d, 0d, Math.Max(height, 0d)), plane.YAxis))
             let toProfilePlane = Transform.PlaneToPlane(plane, Plane.WorldXY)
             from bounded in use(Edits.Transformed(outerProfile, toProfilePlane)).Bind(profile => Products.Accepted(() => made.SetOuterProfile(profile, cap))).Bracket()
-            from added in innerProfiles.TraverseM(inner => use(Edits.Transformed(inner, toProfilePlane))
-                .Bind(profile => Products.Accepted(() => made.AddInnerProfile(profile))).Bracket()).As()
+            from added in Products.Each(innerProfiles.Map(inner => use(Edits.Transformed(inner, toProfilePlane))
+                .Bind(profile => Products.Accepted(() => made.AddInnerProfile(profile))).Bracket()))
             from valid in IO.lift(Fault.Unless(made.IsValidWithLog(out string log), RhinoReason.Invalid, log))
             select made).BracketFail();
 }

@@ -67,10 +67,8 @@ public static class Diagnostics {
            let edges = new Lazy<ILookup<int, int>>(() => Enumerable.Range(0, mesh.TopologyEdges.Count).ToLookup(edge => mesh.TopologyEdges.GetConnectedFaces(edge).Length))
            select (checkedMesh.Logs, Located<T, Mesh>([
             (DefectKind.Invalid, invalid, static () => [], []),
-            (DefectKind.ZeroAreaFaces, counts.DegenerateFaceCount, () => {
-                mesh.Faces.GetZeroAreaFaces(out int[] whole, out int[] partial);
-                return Components(ComponentIndexType.MeshFace, toSeq(whole) + toSeq(partial));
-            }, [Step.Count<Mesh>(static held => {
+            (DefectKind.ZeroAreaFaces, counts.DegenerateFaceCount,
+                () => mesh.Faces.GetZeroAreaFaces(out int[] whole, out int[] partial) ? Components(ComponentIndexType.MeshFace, toSeq(whole) + toSeq(partial)) : [], [Step.Count<Mesh>(static held => {
                 int repaired = 0;
                 return held.Faces.RemoveZeroAreaFaces(ref repaired) + repaired;
             }, static count => count >= 0)]),

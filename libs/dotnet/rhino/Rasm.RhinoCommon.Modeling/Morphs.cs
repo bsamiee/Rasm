@@ -135,19 +135,19 @@ public static class Morphs {
         => Made(kind, tolerances).Bind(morph => Moved(morph, targets, Settings(tolerances, preserveStructure, quickPreview))).Bracket();
 
     private static IO<Seq<T>> Moved<T>(Either<MorphControl, SpaceMorph> morph, Seq<T> targets, rasm_rhino_morph_settings settings) where T : GeometryBase
-        => (from staged in targets.Map((target, index) => Staged(target, index, settings)).TraverseM(static stage => stage).As()
+        => (from staged in Products.Each(targets.Map((target, index) => Staged(target, index, settings)))
             from applied in morph.Match(
                 Left: control => Controlled(control, settings, staged),
                 Right: space => IO.lift(() => NativeAvailable && NativeGeometryMorph.CanBorrow(space)
                     ? NativeApply(space, staged, settings)
                     : Products.Each(staged, (geometry, index) => PointSpaceMorph.Apply(space, settings, configured => configured.Morph(geometry), geometry.ObjectType, index)).Map(static _ => unit)))
-            from moved in staged.Map((geometry, index) =>
+            from moved in Products.Each(staged.Map((geometry, index) =>
                 from valid in IO.lift(() => geometry.IsValidWithLog(out string log) ? Fin.Succ(unit) : Fault.Of(RhinoReason.Invalid, geometry.ObjectType, index, Error.New(log)))
                 from result in targets[index] is Surface and not Extrusion && geometry is Brep brep
                     ? Superseded(brep, Products.Acquired(Products.Of<GeometryBase>(brep.Faces[0].DuplicateSurface)))
                     : IO.pure(geometry)
                 from typed in IO.lift(Conversions.Cast<T>(result, result.ObjectType))
-                select typed).TraverseM(static move => move).As()
+                select typed))
             select moved).BracketFail();
 
     private static IO<GeometryBase> Staged(GeometryBase target, int index, rasm_rhino_morph_settings settings)
@@ -306,7 +306,7 @@ public static class Morphs {
 
     [SupportedOSPlatform("macos")]
     private static unsafe IO<Either<MorphControl, SpaceMorph>> NativeSequence(Seq<SpaceMorph> parts)
-        => from held in parts.TraverseM(static part => use(() => new NativeGeometryMorph.Borrowed(part))).As()
+        => from held in Products.Each(parts.Map(static part => use(() => new NativeGeometryMorph.Borrowed(part))))
            from sequence in NativeGeometryMorph.Create(parts.Count, (_, made) => {
                nint[] handles = [.. held.Map(static part => part.Address)];
                fixed (nint* first = handles) {
