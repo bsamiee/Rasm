@@ -150,7 +150,7 @@ auto kinked_surface(double deviation) -> ON_NurbsSurface {
         const auto& [index, knot] = indexed;
         REQUIRE(surface.SetKnot(0, index, knot));
     });
-    std::ranges::for_each(std::views::iota(0, 10), [&surface, deviation](int index) {
+    std::ranges::for_each(std::views::indices(10), [&surface, deviation](int index) {
         const int u_index = index / 2;
         const int v_index = index % 2;
         REQUIRE(surface.SetCV(u_index, v_index, ON_3dPoint{static_cast<double>(u_index), 3.0 * v_index, u_index == 3 ? deviation : 0.0}));
@@ -197,13 +197,13 @@ auto prism_mesh() -> ON_Mesh {
     ON_Mesh mesh;
     constexpr auto ring_size = static_cast<int>(prism_ring.size());
     constexpr int vertex_count = static_cast<int>(prism_elevations.size()) * ring_size;
-    std::ranges::for_each(std::views::iota(0, vertex_count), [&mesh](int vertex_index) {
+    std::ranges::for_each(std::views::indices(vertex_count), [&mesh](int vertex_index) {
         const auto row = static_cast<std::size_t>(vertex_index / ring_size);
         const auto column = static_cast<std::size_t>(vertex_index % ring_size);
         const auto& point = prism_ring[column];
         REQUIRE(mesh.SetVertex(vertex_index, ON_3dPoint{point.x, point.y, point.z + prism_elevations[row]}));
     });
-    std::ranges::for_each(std::views::iota(0, 8), [&mesh](int index) {
+    std::ranges::for_each(std::views::indices(8), [&mesh](int index) {
         const int next = ((index / 4) * 4) + ((index + 1) % 4);
         REQUIRE(mesh.SetQuad(index, index, next, next + 4, index + 4));
     });
@@ -506,7 +506,7 @@ TEST_CASE("topology combine welds marked coincident vertices and edges and requi
         auto vertex_marks = std::views::iota(1, split->m_V.Count() + 1) | std::ranges::to<std::vector>();
         auto edge_marks = std::views::iota(1, split->m_E.Count() + 1) | std::ranges::to<std::vector>();
         const auto seam_vertices =
-            std::views::iota(0, split->m_V.Count()) | std::views::filter([&split](int index) { return std::abs(split->m_V[index].Point().x - 2.0) <= tolerance; }) | std::ranges::to<std::vector>();
+            std::views::indices(split->m_V.Count()) | std::views::filter([&split](int index) { return std::abs(split->m_V[index].Point().x - 2.0) <= tolerance; }) | std::ranges::to<std::vector>();
         REQUIRE(seam_vertices.size() == 4U);
         const auto low_pair = seam_vertices | std::views::filter([&split](int index) { return std::abs(split->m_V[index].Point().y) <= tolerance; }) | std::ranges::to<std::vector>();
         const auto high_pair = seam_vertices | std::views::filter([&split](int index) { return std::abs(split->m_V[index].Point().y - 3.0) <= tolerance; }) | std::ranges::to<std::vector>();
@@ -514,7 +514,7 @@ TEST_CASE("topology combine welds marked coincident vertices and edges and requi
         REQUIRE(high_pair.size() == 2U);
         vertex_marks[static_cast<std::size_t>(low_pair[1])] = vertex_marks[static_cast<std::size_t>(low_pair[0])];
         vertex_marks[static_cast<std::size_t>(high_pair[1])] = vertex_marks[static_cast<std::size_t>(high_pair[0])];
-        const auto seam_edges = std::views::iota(0, split->m_E.Count()) | std::views::filter([&split](int index) {
+        const auto seam_edges = std::views::indices(split->m_E.Count()) | std::views::filter([&split](int index) {
             return std::abs(split->m_E[index].PointAtStart().x - 2.0) <= tolerance && std::abs(split->m_E[index].PointAtEnd().x - 2.0) <= tolerance;
         }) | std::ranges::to<std::vector>();
         REQUIRE(seam_edges.size() == 2U);
@@ -532,7 +532,7 @@ TEST_CASE("topology combine welds marked coincident vertices and edges and requi
         REQUIRE(topology_valid);
         CHECK(combined->m_V.Count() == 6);
         CHECK(combined->m_E.Count() == 7);
-        const auto shared_edges = std::ranges::count_if(std::views::iota(0, combined->m_E.Count()), [combined](int index) { return combined->m_E[index].m_ti.Count() == 2; });
+        const auto shared_edges = std::ranges::count_if(std::views::indices(combined->m_E.Count()), [combined](int index) { return combined->m_E[index].m_ti.Count() == 2; });
         CHECK(shared_edges == 1);
         CHECK(split->m_V.Count() == 8);
         CHECK(split->m_E.Count() == 8);
@@ -615,7 +615,7 @@ TEST_CASE("SubD edge slider detaches from source geometry, measures opposite pic
     REQUIRE(subd != nullptr);
     REQUIRE(subd->IsValid());
     const auto edges = subd->EdgeArray();
-    const auto selected = std::views::iota(0U, edges.EdgeCount()) | std::views::filter([&edges](unsigned int index) {
+    const auto selected = std::views::indices(edges.EdgeCount()) | std::views::filter([&edges](unsigned int index) {
         const ON_SubDEdge* const edge = edges[index];
         return edge != nullptr && edge->Vertex(0)->ControlNetPoint().z == 2.0 && edge->Vertex(1)->ControlNetPoint().z == 2.0;
     }) | std::views::transform([&edges](unsigned int index) {
@@ -711,7 +711,7 @@ TEST_CASE("a coplanar cage preserves the degenerate axis through construction an
     CHECK(std::ranges::all_of(points, [](const ON_3dPoint& point) { return point.z == 3.0; }));
 }
 
-TEMPLATE_TEST_CASE("cage read preserves a nonsymmetric rational control lattice and all eight corners", "[modeling][cages]", ON_NurbsCage, ON_MorphControl) {
+TEMPLATE_LIST_TEST_CASE("cage read preserves a nonsymmetric rational control lattice and all eight corners", "[modeling][cages]", decltype(std::tuple<ON_NurbsCage, ON_MorphControl>{})) {
     const auto corners = std::bit_cast<std::array<ON_3dPoint, 8>>(box.box_corners);
     TestType geometry;
     auto& cage = editable_cage(geometry);

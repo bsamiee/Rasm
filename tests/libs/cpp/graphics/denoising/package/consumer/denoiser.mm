@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <print>
 #include <string_view>
@@ -60,7 +61,7 @@ auto validate(id<MTLCommandQueue> queue) -> int {
 
 auto main(int argc, char* argv[]) -> int {
     @autoreleasepool {
-        const std::string_view scenario = argc == 2 ? argv[1] : "";
+        const std::string_view scenario = argc == 2 ? *std::next(argv) : "";
         const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         const id<MTLCommandQueue> queue = [device newCommandQueue];
         return queue == nil                                            ? fail("No Metal command queue")

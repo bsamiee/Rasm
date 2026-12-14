@@ -8,9 +8,6 @@ project(rasm SPDX_LICENSE MIT HOMEPAGE_URL "https://github.com/bsamiee/Rasm" LAN
 
 set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
 set(CMAKE_LINK_WARNING_AS_ERROR ON)
-if(APPLE)
-    set(CMAKE_CXX_LINK_OPTIONS_WARNING_AS_ERROR "LINKER:-fatal_warnings")
-endif()
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,7 +28,7 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 # --- [SEARCH_PATHS] ---------------------------------------------------------------------
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake")
-set(CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake/package.cmake")
+list(APPEND CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake/package.cmake")
 
 # --- [OVERLAYS] -------------------------------------------------------------------------
 

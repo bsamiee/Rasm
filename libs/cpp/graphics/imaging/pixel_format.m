@@ -107,7 +107,8 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
                              : combined && options == MTLBlitOptionDepthFromDepthStencil   ? MTLPixelFormatDepth32Float
                              : combined && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8
                                                                                            : MTLPixelFormatInvalid;
-    return plane < sizeof(layouts) / sizeof(*layouts) ? layouts[plane] : layouts[MTLPixelFormatInvalid];
+    constexpr NSUInteger formats = sizeof(layouts) / sizeof(*layouts);
+    return layouts[(plane < formats ? plane : MTLPixelFormatInvalid) % formats];
 }
 
 size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, pixel_block block) {

@@ -7,6 +7,7 @@ cmake_policy(VERSION 4.5)
 
 set(llvm_standard_archives libc++experimental.a)
 set(llvm_system_libraries -lc++ -lc++abi)
+string(APPEND CMAKE_CXX_FLAGS_INIT " \"-isystem${CMAKE_CURRENT_LIST_DIR}/macos\"")
 
 # --- [ASSERTION_SEMANTIC]
 

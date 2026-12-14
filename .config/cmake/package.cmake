@@ -111,6 +111,7 @@ function(set_member_options)
             endif()
         endif()
         if(dsymutil AND type STREQUAL SHARED_LIBRARY)
+            target_link_options(${target} PRIVATE "$<$<CONFIG:Release>:LINKER:-object_path_lto,${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.dir/lto>")
             add_custom_command(
                 TARGET ${target}
                 POST_BUILD
