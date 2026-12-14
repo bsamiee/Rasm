@@ -19,6 +19,7 @@ public static class Fields {
     // --- [PLACES]
 
     private static readonly Plane s_screen = Plane.WorldXY;
+
     private const double Inset = 8d;
 
     private static Place Middle(CellSize cell, Scalar from, Scalar to) => new((from + to) * 0.5d, cell.Height * 0.5d, 0d);
@@ -361,7 +362,7 @@ public static class Fields {
         return new(new Primitive.Ruler(new Rail(along, shown.Low, shown.High) { Scale = shown.Scale }, component.Format is ValueFormat.Angle { Display: var display }
             ? Graduation.Angular(display)
             : Graduation.Number(
-                shown.Decimals.IfNone(() => shown.Stepped(shown.Low, 1d) - shown.Low is > 0d and var step ? int.Max(0, (int)Math.Ceiling(-Math.Log10(step))) : 0),
+                shown.Decimals.IfNone(() => shown.Stepped(shown.Low, 1d) - shown.Low is > 0d and var step ? int.Max(0, int.CreateSaturating(Math.Ceiling(-Math.Log10(step)))) : 0),
                 shown.High - shown.Low,
                 component.Format)) { Spacing = 40d, Major = 5d, Medium = 4d, Minor = 3d, Side = side }) { Role = WidgetRole.Tick };
     }

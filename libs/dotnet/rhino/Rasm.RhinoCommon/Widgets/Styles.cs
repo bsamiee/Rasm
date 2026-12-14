@@ -397,12 +397,12 @@ internal sealed record StyleEnvironment(HashMap<ThemeKey, Unicolour> Palette, Un
 
     public StyleEnvironment Next(HashMap<(double Blur, double Alpha, double Corner), rasm_rhino_handle> shadows) => this with { Colors = [], Earlier = Colors, Shadows = shadows };
 
-    public Fin<rasm_rhino_color> Color(ColorBinding binding, Unicolour on, double floor, bool opaque)
-        => Colors.TryGetValue((binding, on, floor, opaque), out Fin<rasm_rhino_color>? held) ? held
-        : Colors[(binding, on, floor, opaque)] = Earlier.TryGetValue((binding, on, floor, opaque), out Fin<rasm_rhino_color>? earlier) ? earlier
-        : from color in RhinoTheme.Resolved(binding, Palette, on, floor)
-          let shown = opaque ? on.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color
-          select new rasm_rhino_color { argb = unchecked((uint) RhinoTheme.ToColor(shown).ToArgb()) };
+    public Fin<rasm_rhino_color> Color(ColorBinding binding, Unicolour ground, double floor, bool opaque)
+        => Colors.TryGetValue((binding, ground, floor, opaque), out Fin<rasm_rhino_color>? held) ? held
+        : Colors[(binding, ground, floor, opaque)] = Earlier.TryGetValue((binding, ground, floor, opaque), out Fin<rasm_rhino_color>? earlier) ? earlier
+        : from color in RhinoTheme.Resolved(binding, Palette, ground, floor)
+          let shown = opaque ? ground.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color
+          select new rasm_rhino_color { argb = unchecked((uint)RhinoTheme.ToColor(shown).ToArgb()) };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

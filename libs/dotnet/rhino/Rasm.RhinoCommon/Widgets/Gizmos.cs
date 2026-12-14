@@ -309,7 +309,9 @@ public static class Gizmos {
     private static readonly Seq<(Axes Axis, Axes Across)> s_arms = [(Axes.X, Axes.YZ), (Axes.Y, Axes.ZX), (Axes.Z, Axes.XY)];
 
     private static readonly WidgetStyle s_lined = new() { Fade = new Interval(0.02d, 0.10d) };
+
     private static readonly WidgetStyle s_planar = new() { Fade = new Interval(0.25d, 0.40d) };
+
     private static readonly PartFrame s_sized = new PartFrame.Sized(Plane.WorldXY);
 
     public static Widget Triad(Property<Plane> frame) {
