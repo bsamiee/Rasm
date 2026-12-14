@@ -77,7 +77,7 @@
 
     <ItemGroup Label="Native Library">
         <NativeLibrary Include="$(_NativeLibrary)" />
-        <NativeLibrary Include="rasm-oidn;rasm-oidn_core;rasm-oidn_device_metal" Port="oidn" />
+        <NativeLibrary Include="oidn-metal;oidn-metal_core;oidn-metal_device_metal" Port="oidn" />
         <BindingHeader Include="$(RepositoryRoot)$(NativeMember)denoiser.h" Namespace="$(RootNamespace).Pipelines" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(MetalIncludeRoot)" />
     </ItemGroup>
 

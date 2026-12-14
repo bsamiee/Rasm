@@ -33,7 +33,9 @@ internal abstract partial record Work {
     public sealed record Filtered(PixelPass.Filtered Pass, Seq<PixelPass> Lights) : Work;
     public sealed record Measured(PixelPass Input, Measurement Measurement) : Work;
     public sealed record Convolved(PixelPass.Convolved Pass) : Work;
-    public sealed record Spectrum(PixelPass.Generated Pass) : Work;
+    public sealed record Speckled(ProceduralField.Spectral Field, PixelExtent Extent) : Work;
+    public sealed record Veiled(ProceduralField.Spread Field, PointSpread.Veiling Function, PixelExtent Extent) : Work;
+    public sealed record Diffracted(PointSpread.Diffraction Function, PixelExtent Extent) : Work;
     public sealed record Sorted(PixelPass.Sorted Pass) : Work;
     public sealed record Palettized(PixelPass Input, QuantizationScheme.Palette Palette, Option<KernelDispatch> Dither) : Work;
     public sealed record Glyphs(ProceduralField.Glyphs Field) : Work;
@@ -53,7 +55,7 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content) {
 
     // --- [DIGESTS]
 
-    private readonly Dictionary<PixelPass, UInt128> _digests = [];
+    private readonly Dictionary<PixelPass, UInt128> _digests = [with(ReferenceEqualityComparer.Instance)];
     private readonly OrderedDictionary<UInt128, Node> _lowered = [];
 
     internal Fin<UInt128> Digest(PixelPass pass)
@@ -90,7 +92,7 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content) {
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashDispatch((XxHash128 Digest, Seq<UInt128> Edges) held, KernelDispatch dispatch)
         => dispatch.Parameters.Bindings.FoldM(
-            (Digest: held.Digest.Text(dispatch.Library.GetName().FullName).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.AsSpan())
+            (Digest: held.Digest.Integer(StructuralHash.Library(dispatch.Library)).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.AsSpan())
                 .Integer(dispatch.WorkUnits).Flag(dispatch.Wavefront.IsSome).Integer(dispatch.Wavefront.IfNone(0)).Integer(dispatch.Parameters.Bindings.Count), held.Edges),
             (written, binding) => binding.Source.Switch<(PassGraph Graph, XxHash128 Digest, Seq<UInt128> Edges), Fin<(XxHash128 Digest, Seq<UInt128> Edges)>>(
                 (Graph: this, Digest: written.Digest.Integer(binding.Offset), written.Edges),
@@ -219,6 +221,8 @@ internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, Fin<UInt12
     private static readonly Func<Type, Shape> s_shapes = memoUnsafe<Type, Shape>(static type => new Shape(type));
     private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_settled = [];
 
+    internal static readonly Func<Assembly, UInt128> Library = memoUnsafe<Assembly, UInt128>(static library => new XxHash128().Text(library.GetName().FullName).GetCurrentHashAsUInt128());
+
     internal Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Appended((XxHash128 Digest, Seq<UInt128> Edges) held, object? value)
         => value is null
             ? (held.Digest.Integer((byte)0), held.Edges)
@@ -229,9 +233,12 @@ internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, Fin<UInt12
             PixelPass pass when !ReferenceEquals(pass, Self) => Pass(pass).Map(edge => (digest.Integer(edge), edges.Add(edge))),
             PixelPass => Fields((digest, edges), value, shape),
             ImageSource source => Content(source).Map(identified => (digest.Integer(identified), edges)),
-            Assembly library => (digest.Text(library.GetName().FullName), edges),
+            Assembly library => (digest.Integer(Library(library)), edges),
             string text => (digest.Text(text), edges),
-            bool or byte or sbyte or short or ushort or char or int or uint or long or ulong or nint or nuint or Enum => (digest.Integer(Convert.ToInt64(value, CultureInfo.InvariantCulture)), edges),
+            nint number => (digest.Integer((long)number), edges),
+            nuint number => (digest.Integer((ulong)number), edges),
+            ulong or Enum when Type.GetTypeCode(value.GetType()) is TypeCode.UInt64 => (digest.Integer(Convert.ToUInt64(value, CultureInfo.InvariantCulture)), edges),
+            bool or byte or sbyte or short or ushort or char or int or uint or long or Enum => (digest.Integer(Convert.ToInt64(value, CultureInfo.InvariantCulture)), edges),
             Half number => (digest.Integer(BitConverter.HalfToUInt16Bits(number)), edges),
             float number => (digest.Integer(BitConverter.SingleToUInt32Bits(number)), edges),
             double number => (digest.Integer(BitConverter.DoubleToUInt64Bits(number)), edges),

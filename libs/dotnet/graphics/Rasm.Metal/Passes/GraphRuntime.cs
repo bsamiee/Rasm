@@ -20,16 +20,24 @@ internal sealed record TensorImage(PixelExtent Extent, int Channels) {
 }
 
 internal abstract record GraphPass {
+    private const long OperationsPerTexel = 1L << 4;
+
     internal abstract Seq<TensorImage> Feeds { get; }
     internal abstract Seq<TensorImage> Targets { get; }
+
+    internal long WorkUnits => OperationsPerTexel * (Feeds + Targets).Fold(0L, static (texels, image) => texels + ((long)image.Extent.Width * image.Extent.Height));
 
     internal abstract Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds);
 }
 
-internal sealed class Executable(MPSGraphExecutable compiled, Seq<int> feeds, Seq<int> targets) : IDisposable {
-    internal MPSGraphExecutable Compiled { get; } = compiled;
-    internal Seq<int> Feeds { get; } = feeds;
-    internal Seq<int> Targets { get; } = targets;
+internal sealed record Executable(MPSGraphExecutable Compiled, Seq<TensorImage> Feeds, Seq<int> FeedOrder, Seq<TensorImage> Targets, Seq<int> TargetOrder, long WorkUnits) : IDisposable {
+    internal Fin<(Seq<MPSImage> Feeds, Seq<MPSImage> Targets)> Bound(Seq<MPSImage> feeds, Seq<MPSImage> targets)
+        => (Ordered(Feeds, FeedOrder, feeds), Ordered(Targets, TargetOrder, targets)).Apply(static (read, written) => (read, written)).As();
+
+    private static Fin<Seq<MPSImage>> Ordered(Seq<TensorImage> stated, Seq<int> order, Seq<MPSImage> images)
+        => from counted in Fault.Unless(stated.Count == images.Count, MetalReason.Mismatch, (stated.Count, images.Count))
+           from held in stated.Zip(images).Traverse(static entry => Fault.Unless(entry.First.Holds(entry.Second), MetalReason.Mismatch, (entry.First, entry.Second.PixelFormat, entry.Second.Width, entry.Second.Height))).As()
+           select order.Map(at => images[at]).Strict();
 
     public void Dispose() => Compiled.Dispose();
 }
@@ -47,27 +55,26 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
 
     // --- [CACHE]
 
-    internal Fin<Lifetime<Executable>> Cached(GraphPass pass) => PipelineCache.Cached(_cache, pass, () => Compile(pass));
+    internal Fin<Lifetime<Executable>> Cached(GraphPass pass) => PipelineCache.Cached(_cache, pass, Compile);
 
     // --- [COMPILATION]
 
     private Fin<Executable> Compile(GraphPass pass) {
         using NSAutoreleasePool pool = new();
         using MPSGraph graph = MPSGraph.Create();
-        Seq<TensorImage> inputs = pass.Feeds.Strict();
+        (Seq<TensorImage> inputs, Seq<TensorImage> outputs) = (pass.Feeds.Strict(), pass.Targets.Strict());
         Seq<MPSGraphTensor> feeds = inputs.Map(feed => graph.Placeholder(feed.Shape, MPSDataType.Float32, name: null)).Strict();
         Seq<MPSGraphTensor> targets = pass.Build(graph, feeds).Strict();
-        return inputs.TraverseM(static feed => IO.lift(() => new MPSGraphShapedType(feed.Shape, MPSDataType.Float32)).Owned()).As()
-            .Map(types => {
-                using NSDictionary<MPSGraphTensor, MPSGraphShapedType> shapes = NSDictionary<MPSGraphTensor, MPSGraphShapedType>.FromObjectsAndKeys([.. types], [.. feeds]);
-                using MPSGraphCompilationDescriptor descriptor = new() { OptimizationLevel = MPSGraphOptimization.Level1, WaitForCompilationCompletion = true };
-                return graph.Compile(_target, shapes, [.. targets], targetOperations: null, descriptor);
-            }).Bracket().RunSafe().Bind(compiled => Try.lift(() => (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
-            .Apply((feedOrder, targetOrder) => new Executable(compiled, feedOrder, targetOrder)).As()
+        using NSDictionary<MPSGraphTensor, MPSGraphShapedType> shapes = NSDictionary<MPSGraphTensor, MPSGraphShapedType>.FromObjectsAndKeys(
+            [.. inputs.Map(static feed => new MPSGraphShapedType(feed.Shape, MPSDataType.Float32))], [.. feeds]);
+        using MPSGraphCompilationDescriptor descriptor = new() { OptimizationLevel = MPSGraphOptimization.Level1, WaitForCompilationCompletion = true };
+        MPSGraphExecutable compiled = graph.Compile(_target, shapes, [.. targets], targetOperations: null, descriptor);
+        return Try.lift(() => (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
+            .Apply((feedOrder, targetOrder) => new Executable(compiled, inputs, feedOrder, outputs, targetOrder, pass.WorkUnits)).As()
             .ToFin(Fault.Of(MetalReason.Refused, pass))).Run().MapFail(error => {
                 compiled.Dispose();
                 return error;
-            }));
+            });
     }
 
     internal static Option<Seq<int>> Ordered(MPSGraphTensor[]? compiled, Seq<MPSGraphTensor> stated)
@@ -93,34 +100,22 @@ internal static class Tensors {
         // --- [ENCODING]
 
         internal IO<Unit> Execute(GraphPass pass, Seq<MPSImage> feeds, Seq<MPSImage> targets)
-            => (from executable in use(IO.lift(() => {
-                Seq<TensorImage> expectedFeeds = pass.Feeds;
-                Seq<TensorImage> expectedTargets = pass.Targets;
-                return Fault.Unless((expectedFeeds.Count, expectedTargets.Count) == (feeds.Count, targets.Count), MetalReason.Mismatch,
-                        (expectedFeeds.Count, feeds.Count, expectedTargets.Count, targets.Count))
-                    .Bind(_ => (expectedFeeds.Zip(feeds) + expectedTargets.Zip(targets))
-                        .Traverse(static entry => Fault.Unless(entry.First.Holds(entry.Second), MetalReason.Mismatch, (entry.First, entry.Second.PixelFormat, entry.Second.Width, entry.Second.Height))).As())
-                    .Bind(_ => scope.Encoder.Graphs.Cached(pass));
-            }))
-                from inputs in Data(executable.Value.Feeds.Map(at => feeds[at]))
-                from outputs in Data(executable.Value.Targets.Map(at => targets[at]))
-                from flushed in IO.lift(() => {
+            => (from executable in use(IO.lift(() => scope.Encoder.Graphs.Cached(pass)))
+                from bound in IO.lift(() => executable.Value.Bound(feeds, targets))
+                from inputs in Data(bound.Feeds)
+                from outputs in Data(bound.Targets)
+                from encoded in IO.lift(() => {
                     using NSAutoreleasePool pool = new();
-                    MPSGraphTensorData[] results = executable.Value.Compiled.Encode(scope.Buffer, [.. inputs], [.. outputs], executionDescriptor: null);
-                    try {
-                        scope.Buffer.CommitAndContinue();
-                        return unit;
-                    } finally {
-                        Iterable(results.Except<MPSGraphTensorData>(inputs + outputs, ReferenceEqualityComparer.Instance)).Iter(static result => result.Dispose());
-                    }
+                    scope.Buffer.Spent(executable.Value.WorkUnits);
+                    toSeq(executable.Value.Compiled.Encode(scope.Buffer, [.. inputs], [.. outputs], executionDescriptor: null))
+                        .Filter(result => !outputs.Exists(output => ReferenceEquals(output, result))).Iter(static result => result.Dispose());
                 })
                 select unit).Bracket();
     }
 
     private static IO<Seq<MPSGraphTensorData>> Data(Seq<MPSImage> images)
         => images.TraverseM(static image =>
-            from view in image.Texture.Wrap()
-            from batch in use(() => NSArray<MPSImage>.FromNSObjects(view))
+            from batch in image.Texture.Wrap().Bind(static view => use(() => NSArray<MPSImage>.FromNSObjects(view)))
             from data in use(() => new MPSGraphTensorData(batch))
             select data).As();
 

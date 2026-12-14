@@ -78,13 +78,13 @@ internal static class CoreImagePasses {
     private static IO<Unit> Iterated(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means)
         => from moments in IO.lift(PixelExtent.Validated(count, 2))
            from labels in scope.Scratch(extent)
-           from settled in toSeq(Enumerable.Range(0, ClusterPasses)).Fold(IO.pure(seeds), (prior, _) =>
+           from settled in toSeq(Range(0, ClusterPasses)).Fold(IO.pure(seeds), (prior, _) =>
                from current in prior
                from next in scope.Scratch(moments)
                from labelled in scope.Dispatch("palette_labels", labels, [colors, current], count)
                from gathered in scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next])
                select (MPSImage)next)
-           from copied in scope.Copy(settled, means, new Rectangle(0, 0, count, 1), Point.Empty)
+           from copied in scope.Copy(means, [(settled, new Rectangle(0, 0, count, 1), Point.Empty, 0)])
            select copied;
 
     // --- [GLYPHS]

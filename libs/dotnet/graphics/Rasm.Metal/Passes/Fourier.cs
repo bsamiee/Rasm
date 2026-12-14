@@ -1,4 +1,3 @@
-using System.Drawing;
 using System.Numerics;
 using Foundation;
 using Metal;
@@ -71,6 +70,7 @@ internal sealed record PupilEnergy(int Grid) : GraphPass {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Fourier {
+    private static readonly TextureBinding.Texels s_rule = new([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))], Iris.Quadrature.Length);
 
     // --- [LAYOUT]
 
@@ -90,74 +90,33 @@ internal static class Fourier {
         => (from extent in input.Colored
             from blocks in spread.Colored
             let logical = pass.Spread is PixelPass.Generated generated ? generated.Extent : blocks
-            from layers in spread.FeatureChannels is 4
-                ? IO.pure(Seq(spread))
-                : toSeq(Range(0, (int)spread.FeatureChannels / 4)).TraverseM(slice =>
-                    use(IO.lift(() => Optional(spread.Texture.CreateTextureView(spread.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
-                        .ToFin(Fault.Of(MetalReason.Refused, (spread.FeatureChannels, slice)))))
-                       .Bind(static view => view.Wrap())).As()
+            from layers in Slices(spread)
             from convolved in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), input.Cons(layers), [destination])
             select convolved).Bracket();
 
     // --- [SPECTRA]
 
-    internal static IO<Unit> Generated(CommandScope scope, PixelPass.Generated pass, MPSImage destination)
-        => pass.Field.Switch((Scope: scope, pass.Extent, Destination: destination),
-            fog: static (_, fog) => Unsupported(fog),
-            starfield: static (_, starfield) => Unsupported(starfield),
-            cellMeans: static (_, means) => Unsupported(means),
-            mosaicCells: static (_, mosaic) => Unsupported(mosaic),
-            mosaicSites: static (_, mosaic) => Unsupported(mosaic),
-            halftone: static (_, halftone) => Unsupported(halftone),
-            glyphTiles: static (_, tiles) => Unsupported(tiles),
-            depthMeters: static (_, depth) => Unsupported(depth),
-            unitNormals: static (_, normals) => Unsupported(normals),
-            referenceScene: static (_, scene) => Unsupported(scene),
-            flare: static (_, flare) => Unsupported(flare),
-            rays: static (_, rays) => Unsupported(rays),
-            normals: static (_, normals) => Unsupported(normals),
-            tiled: static (_, tiled) => Unsupported(tiled),
-            spectral: static (state, spectral) => Speckled(state.Scope, spectral, state.Extent, state.Destination),
-            distance: static (_, distance) => Unsupported(distance),
-            focus: static (_, focus) => Unsupported(focus),
-            spread: static (state, spread) => spread.Function.Switch((state.Scope, state.Extent, state.Destination, Spread: spread),
-                veiling: static (held, veiling) => Blocked(
-                    held.Scope, held.Extent, held.Destination,
-                    block => Parameters.Of(new Spread_veiling_parameters { degrees_per_pixel = (float)veiling.DegreesPerPixel, block = block }).Called(ShaderCalls.Named(held.Spread, veiling)), []),
-                diffraction: static (held, diffraction) => Diffracted(held.Scope, diffraction, held.Extent, held.Destination),
-                bokeh: static (held, _) => Unsupported(held.Spread)),
-            surface: static (_, surface) => Unsupported(surface),
-            glyphs: static (_, glyphs) => Unsupported(glyphs),
-            noise: static (_, noise) => Unsupported(noise),
-            stMap: static (_, stMap) => Unsupported(stMap),
-            noiseLayer: static (_, layer) => Unsupported(layer),
-            particles: static (_, particles) => Unsupported(particles),
-            filmDamage: static (_, damage) => Unsupported(damage),
-            flicker: static (_, flicker) => Unsupported(flicker),
-            rampGradient: static (_, gradient) => Unsupported(gradient),
-            stripes: static (_, stripes) => Unsupported(stripes),
-            cornerColors: static (_, corners) => Unsupported(corners),
-            grid: static (_, grid) => Unsupported(grid),
-            shapeLayer: static (_, shape) => Unsupported(shape),
-            bolt: static (_, bolt) => Unsupported(bolt),
-            glitchOffsets: static (_, offsets) => Unsupported(offsets),
-            glitchCorruption: static (_, corruption) => Unsupported(corruption),
-            videoSync: static (_, sync) => Unsupported(sync));
+    internal static IO<Unit> Veiled(CommandScope scope, Work.Veiled veiled, MPSImage destination)
+        => Blocked(
+            scope, veiled.Extent, destination,
+            block => Parameters.Of(new Spread_veiling_parameters { degrees_per_pixel = (float)veiled.Function.DegreesPerPixel, block = block }).Called(ShaderCalls.Named(veiled.Field, veiled.Function)), [])
+            .Bracket();
 
-    private static IO<Unit> Unsupported(ProceduralField field) => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, ShaderCalls.Named(field)));
-
-    private static IO<Unit> Speckled(CommandScope scope, ProceduralField.Spectral spectral, PixelExtent extent, MPSImage destination)
-        => (from grid in IO.lift(PixelExtent.Validated(Length(int.Max(2, extent.Width)), Length(int.Max(2, extent.Height))))
+    internal static IO<Unit> Speckled(CommandScope scope, Work.Speckled speckled, MPSImage destination)
+        => (from grid in IO.lift(PixelExtent.Validated(Length(int.Max(2, speckled.Extent.Width)), Length(int.Max(2, speckled.Extent.Height))))
             from half in IO.lift(PixelExtent.Validated((grid.Width / 2) + 1, grid.Height))
             from draws in scope.Scratch(grid)
             from gains in scope.Scratch(half)
-            from drawn in scope.Dispatch(ShaderCalls.NormalDispatch(new ProceduralField.Normals(spectral.Seed, None)), draws, [])
+            from drawn in scope.Dispatch(ShaderCalls.NormalDispatch(new ProceduralField.Normals(speckled.Field.Seed, None)), draws, [])
             from shaped in scope.Dispatch(
-                new Spectral_gain { width = grid.Width, exponent = (float)spectral.Exponent, knee = 1f / (float)spectral.Scale, coverage = (float)spectral.Density }, gains, [])
-            from speckled in scope.Execute(new SpectralNoise(extent, grid), [draws, gains], [destination])
-            select speckled).Bracket();
+                new Spectral_gain {
+                    width = grid.Width, exponent = (float)speckled.Field.Exponent, knee = 1f / (float)speckled.Field.Scale, coverage = (float)speckled.Field.Density,
+                }, gains, [])
+            from ranked in scope.Execute(new SpectralNoise(speckled.Extent, grid), [draws, gains], [destination])
+            select ranked).Bracket();
 
-    private static IO<Unit> Diffracted(CommandScope scope, PointSpread.Diffraction diffraction, PixelExtent extent, MPSImage destination) {
+    internal static IO<Unit> Diffracted(CommandScope scope, Work.Diffracted diffracted, MPSImage destination) {
+        (PointSpread.Diffraction diffraction, PixelExtent extent) = (diffracted.Function, diffracted.Extent);
         Arr<(float Wavelength, Vector3 Matching)> rows = StandardObserver.Matching(diffraction.Working);
         Vector3 total = rows.Fold(Vector3.Zero, static (sum, row) => sum + row.Matching);
         double scale = 550d * 1.22d * diffraction.Pupil.Circumradius / diffraction.Airy;
@@ -166,11 +125,8 @@ internal static class Fourier {
             var framed when framed <= TexturePool.MaximumExtent => framed,
             _ => 2 * Length((int)double.Min(double.Ceiling(reach) + 2d, int.MaxValue / 4)),
         };
-        Parameters Lines(Spread_block block)
-            => Parameters.Of(bind => new Diffraction_lines {
-                block = block,
-                matching = bind(new TextureBinding.Texels([.. rows.Map(row => new Vector4(row.Matching / total, (float)scale / row.Wavelength))], rows.Count)),
-            });
+        TextureBinding.Texels matching = new([.. rows.Map(row => new Vector4(row.Matching / total, (float)scale / row.Wavelength))], rows.Count);
+        Parameters Lines(Spread_block block) => Parameters.Of(bind => new Diffraction_lines { block = block, matching = bind(matching) });
         return (
             from grid in IO.lift(PixelExtent.Validated(side, side))
             from half in IO.lift(PixelExtent.Validated((side / 2) + 1, side))
@@ -182,7 +138,7 @@ internal static class Fourier {
             from sums in scope.Scratch(row, 1)
             from opened in scope.Dispatch(
                 Parameters.Of(bind => new Diffraction_iris_parameters {
-                    iris = diffraction.Pupil.Parameters, rule = bind(new TextureBinding.Texels([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))], Iris.Quadrature.Length)),
+                    iris = diffraction.Pupil.Parameters, rule = bind(s_rule),
                 }).Called(ShaderCalls.Named(diffraction, diffraction.Pupil)),
                 pupil, [])
             from transformed in scope.Execute(new PupilEnergy(side), [pupil], [energy])
@@ -191,27 +147,30 @@ internal static class Fourier {
                     WorkUnits = (long)extent.Width * ((extent.Height + strip.Height - 1) / strip.Height),
                 },
                 swept, [energy])
-            from summed in scope.Encode(scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageReduceColumnSum(d)), swept, sums)
+            from summed in scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageReduceColumnSum(d), swept, sums)
             from spread in Blocked(scope, extent, destination, block => Lines(block).Called(ShaderCalls.Named(diffraction)) with { WorkUnits = rows.Count }, [energy, sums])
             select spread).Bracket();
     }
 
     private static IO<Unit> Blocked(CommandScope scope, PixelExtent spread, MPSImage destination, Func<Spread_block, KernelDispatch> dispatch, Seq<MPSImage> inputs) {
         TensorImage layout = Layout(spread);
-        int layers = layout.Channels / 4;
         int across = (spread.Width + layout.Extent.Width - 1) / layout.Extent.Width;
-        Spread_block Placed(int index)
-            => new() { width = spread.Width, height = spread.Height, left = index % across * layout.Extent.Width, top = index / across * layout.Extent.Height };
-        return ((int)destination.Texture.ArrayLength >= layers, layers) switch {
-            (false, _) => IO.fail<Unit>(Fault.Of(MetalReason.Mismatch, (destination.Texture.ArrayLength, layers))),
-            (true, 1) => scope.Dispatch(dispatch(Placed(0)), destination, inputs),
-            (true, _) => toSeq(Range(0, layers)).TraverseM(index =>
-                (from block in scope.Scratch(layout.Extent)
-                 from drawn in scope.Dispatch(dispatch(Placed(index)), block, inputs)
-                 from placed in scope.Copy(block, destination, new Rectangle(Point.Empty, new Size(layout.Extent.Width, layout.Extent.Height)), Point.Empty, index)
-                 select placed).Bracket()).As().Map(static _ => unit),
-        };
+        return from blocks in Slices(destination)
+               from held in IO.lift(Fault.Unless(blocks.Count == layout.Channels / 4, MetalReason.Mismatch, (blocks.Count, layout.Channels / 4)))
+               from drawn in blocks.Map(static (block, index) => (Block: block, Index: index)).TraverseM(placed => scope.Dispatch(
+                   dispatch(new Spread_block {
+                       width = spread.Width, height = spread.Height, left = placed.Index % across * layout.Extent.Width, top = placed.Index / across * layout.Extent.Height,
+                   }), placed.Block, inputs)).As()
+               select unit;
     }
+
+    private static IO<Seq<MPSImage>> Slices(MPSImage image)
+        => image.FeatureChannels is 4
+            ? IO.pure(Seq(image))
+            : toSeq(Range(0, (int)image.FeatureChannels / 4)).TraverseM(slice =>
+                use(IO.lift(() => Optional(image.Texture.CreateTextureView(image.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
+                    .ToFin(Fault.Of(MetalReason.Refused, (image.FeatureChannels, slice)))))
+                   .Bind(static view => view.Wrap())).As();
 
     internal static int Length(int required) => Enumerable.InfiniteSequence(int.Max(1, required), 1).First(IsSmooth);
 

@@ -47,6 +47,7 @@ internal static class Statistics {
     private const int ExactBins = 1 << 15;
     private const int RegionCount = 8;
 
+    private static readonly Rectangle s_texel = new(0, 0, 1, 1);
     private static readonly int s_steepest = RegionCount + LuminanceBand.Items.Count + 2;
     private static readonly ImageFilter s_across = new ImageFilter.Convolution(3, 1, [-0.5f, 0f, 0.5f], WrapMode.Clamp);
     private static readonly ImageFilter s_down = new ImageFilter.Convolution(1, 3, [0.5f, 0f, -0.5f], WrapMode.Clamp);
@@ -110,7 +111,7 @@ internal static class Statistics {
                    from colors in target.Scratch
                    from sampled in target.Scope.Dispatch(new Color_samples { region = Region(target.Extent, temperature.Region) }, colors, [target.Source])
                    from total in Totaled(target.Scope, colors, Whole(target.Extent))
-                   from placed in target.Scope.Copy(total, target.Destination, new Rectangle(0, 0, 1, 1), Point.Empty)
+                   from placed in target.Scope.Copy(target.Destination, [(total, s_texel, Point.Empty, 0)])
                    select placed).Bracket())
            select encoded;
 
@@ -121,18 +122,13 @@ internal static class Statistics {
             ? from rows in IO.lift(PixelExtent.Validated(Bounds.Width, region.Height))
               from column in scope.Scratch(rows)
               from total in scope.Scratch(Bounds)
-              from rowSum in use(() => new MPSImageReduceRowSum(scope.Encoder.Device) { ClipRectSource = Clipped(region) })
-              from columnSum in use(() => new MPSImageReduceColumnSum(scope.Encoder.Device) { ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)) })
-              from across in scope.Encode(rowSum, values, column)
-              from down in scope.Encode(columnSum, column, total)
+              from across in scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageReduceRowSum(d), values, column, configured: kernel => kernel.ClipRectSource = Clipped(region))
+              from down in scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageReduceColumnSum(d), column, total, configured: kernel => kernel.ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)))
               select (MPSImage)total
             : IO.lift(PixelTable.Row(new Vector4[Bounds.Width])).Bind(scope.Table);
 
-    private static IO<Unit> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts, MPSImage destination)
-        => parts.Map(static (part, index) => (part.Values, part.Region, Index: index))
-            .TraverseM(part => Totaled(scope, part.Values, part.Region).Bind(total => scope.Copy(total, destination, new Rectangle(0, 0, 1, 1), new Point(part.Index, 0))))
-            .As()
-            .Map(static _ => unit);
+    private static IO<Seq<(MPSImage Source, Rectangle Region, Point Place, int Slice)>> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts)
+        => parts.TraverseM(part => Totaled(scope, part.Values, part.Region)).As().Map(static totals => totals.Map(static (total, index) => (total, s_texel, new Point(index, 0), 0)).Strict());
 
     private static IO<Unit> Averaged<T>(Target target, T samples) where T : unmanaged
         => (from values in target.Scratch
@@ -145,7 +141,7 @@ internal static class Statistics {
         => (from values in target.Scratch
             from pair in target.Scope.Scratch(Bounds)
             from sampled in target.Scope.Dispatch(samples, values, [target.Source])
-            from bounded in target.Scope.Encode(target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d)), values, pair)
+            from bounded in target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d), values, pair, configured: kernel => kernel.ClipRectSource = Clipped(Whole(target.Extent)))
             from written in target.Scope.Dispatch(new Statistic_texel { reduced = reduction }, target.Destination, [pair])
             select written).Bracket();
 
@@ -190,8 +186,9 @@ internal static class Statistics {
             from above in target.Scratch
             from lowered in target.Scope.Dispatch(new Clipping_samples { level = clipping.Levels.Low, above = false.Flag }, below, [target.Source])
             from raised in target.Scope.Dispatch(new Clipping_samples { level = clipping.Levels.High, above = true.Flag }, above, [target.Source])
-            from counted in Tabled(target.Scope, [(below, Whole(target.Extent)), (above, Whole(target.Extent))], target.Destination)
-            select counted).Bracket();
+            from counted in Tabled(target.Scope, [(below, Whole(target.Extent)), (above, Whole(target.Extent))])
+            from placed in target.Scope.Copy(target.Destination, counted)
+            select placed).Bracket();
 
     // --- [SCOPES]
 
@@ -218,12 +215,11 @@ internal static class Statistics {
     }
 
     private static IO<Unit> Binned(Target target, Scope.Histogram histogram) {
-        IMTLDevice device = target.Scope.Encoder.Device;
         uint entries = (uint)histogram.Bins;
         nuint length = entries * (nuint)histogram.Planes * sizeof(uint);
         return (
             from bounded in IO.lift(Fault.Unless(histogram.Bins is > 0 and <= ExactBins, MetalReason.Oversize, histogram.Bins))
-            from counts in use(IO.lift(() => Optional(device.CreateBuffer(length, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, length))))
+            from counts in target.Scope.Rented(length)
             from cleared in IO.lift(() => {
                 using NSAutoreleasePool pool = new();
                 using IMTLCommandBuffer root = target.Scope.Buffer.RootCommandBuffer;
@@ -294,14 +290,14 @@ internal static class Statistics {
             from logged in target.Scope.Dispatch(Luminance(Region(regions.Subject), lighting.Working) with { logarithmic = true.Flag }, logs, [sample])
             from summed in Tabled(
                 target.Scope,
-                [(moments, regions.Subject), .. areas.Map(region => ((MPSImage)levels, region)), .. bands.Map(band => ((MPSImage)band, regions.Subject)), (logs, regions.Subject)],
-                target.Destination)
-            from extreme in target.Scope.Encode(new MPSImageStatisticsMinAndMax(target.Scope.Encoder.Device) { ClipRectSource = Clipped(regions.Subject) }, slopes, steepest)
-            from first in target.Scope.Copy(steepest, target.Destination, new Rectangle(1, 0, 1, 1), new Point(s_steepest, 0))
-            from second in target.Scope.Copy(ranks, target.Destination, new Rectangle(0, 0, LuminanceBand.Ranks.Count, 1), new Point(s_steepest + 1, 0))
+                [(moments, regions.Subject), .. areas.Map(region => ((MPSImage)levels, region)), .. bands.Map(band => ((MPSImage)band, regions.Subject)), (logs, regions.Subject)])
+            from extreme in target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d), slopes, steepest, configured: kernel => kernel.ClipRectSource = Clipped(regions.Subject))
             from clustered in Cluster(whole with { Destination = palette }, Region(regions.Subject), clusters)
-            from third in target.Scope.Copy(palette, target.Destination, new Rectangle(0, 0, clusters, 2), new Point(0, 1))
-            select unit).Bracket();
+            from placed in target.Scope.Copy(target.Destination, [
+                .. summed, (steepest, new Rectangle(1, 0, 1, 1), new Point(s_steepest, 0), 0),
+                (ranks, new Rectangle(0, 0, LuminanceBand.Ranks.Count, 1), new Point(s_steepest + 1, 0), 0), (palette, new Rectangle(0, 0, clusters, 2), new Point(0, 1), 0),
+            ])
+            select placed).Bracket();
     }
 
     private static IO<MPSTemporaryImage> Banded(Target whole, LuminanceBand band, MPSImage levels)
@@ -375,8 +371,7 @@ internal static class Statistics {
     private static Seq<ReadOnlyMemory2D<float>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes)
         => toSeq(Range(0, planes)).Map(plane => {
             Memory2D<float> counts = new(GC.AllocateUninitializedArray<float>(texels.Height * texels.Width), texels.Height, texels.Width);
-            for (int row = 0; row < counts.Height; row++)
-                MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(row)).AsSpan2D(texels.Width, 4).GetColumn(plane).CopyTo(counts.Span.GetRowSpan(row));
+            Range(0, texels.Height).Iter(row => MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(row)).AsSpan2D(texels.Width, 4).GetColumn(plane).CopyTo(counts.Span.GetRowSpan(row)));
             return (ReadOnlyMemory2D<float>)counts;
         }).Strict();
 

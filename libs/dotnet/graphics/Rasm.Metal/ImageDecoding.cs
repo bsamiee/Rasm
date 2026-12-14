@@ -12,6 +12,13 @@ namespace Rasm.Metal;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ImageDecoding {
+    private static readonly Memo<Fin<CGColorSpace>> s_space = memo(static () => (
+        from profile in IO.lift(static () => ImageFile.ReadEncoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ImageFile.ReadEncoding.Transfer)))
+        from data in use(() => NSData.FromArray(profile.ToByteArray()))
+        from read in use(IO.lift(() => Optional(CGColorSpace.CreateIccData(data)).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpace.CreateIccData)))))
+        from space in IO.lift(() => Optional(read.CreateExtended()).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpace.CreateExtended))))
+        select space).Bracket().RunSafe());
+
     public static IO<PixelFrame> Read(string path, Option<string> layer = default)
         => ImageFile.Read(path, layer)
         | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat, _ => Decoded(path));
@@ -22,10 +29,7 @@ public static class ImageDecoding {
             from image in use(IO.lift(() => Optional(source.CreateThumbnail((int)source.GetPrimaryImageIndex(), new CGImageThumbnailOptions {
                 CreateThumbnailFromImageAlways = true, CreateThumbnailWithTransform = true, ShouldAllowFloat = true,
             })).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
-            from profile in IO.lift(ImageFile.ReadEncoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ImageFile.ReadEncoding.Transfer)))
-            from data in use(IO.lift(() => NSData.FromArray(profile.ToByteArray())))
-            from read in use(IO.lift(() => Optional(CGColorSpace.CreateIccData(data)).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpace.CreateIccData)))))
-            from space in use(IO.lift(() => Optional(read.CreateExtended()).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpace.CreateExtended)))))
+            from space in IO.lift(static () => s_space.Value)
             from extent in IO.lift(PixelExtent.Validated((int)image.Width, (int)image.Height))
             select new PixelFrame(default, extent, extent, block => Drawn(image, space, extent, block)))
             .Bracket()

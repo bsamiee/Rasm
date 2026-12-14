@@ -24,18 +24,14 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
         lock (_gate) {
             return Open().Bind(denoiser => {
                 Settle();
-                rasm_metal_denoise_request bound = request;
-                rasm_metal_error* error = null;
-                try {
-                    rasm_metal_status status = NativeMethods.rasm_metal_denoiser_execute((rasm_metal_denoiser*)denoiser, &bound, &error);
-                    return Denoiser.Status(status, error, request.kind).Map(_ => {
-                        Memo<Fin<Unit>> completion = memo(() => Try.lift(() => Synchronized(denoiser, request.kind)).Run());
-                        _pending = completion;
-                        return (Func<Fin<Unit>>)(() => Joined(completion));
-                    });
-                } finally {
-                    NativeMethods.rasm_metal_error_destroy(error);
-                }
+                return Denoiser.Called(error => {
+                    rasm_metal_denoise_request bound = request;
+                    return (NativeMethods.rasm_metal_denoiser_execute((rasm_metal_denoiser*)denoiser, &bound, error), unit);
+                }, request.kind).Map(_ => {
+                    Memo<Fin<Unit>> completion = memo(() => Try.lift(() => Synchronized(denoiser, request.kind)).Run());
+                    _pending = completion;
+                    return (Func<Fin<Unit>>)(() => Joined(completion));
+                });
             });
         }
     }
@@ -53,15 +49,8 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
         _pending = None;
     }
 
-    private static Fin<Unit> Synchronized(nint denoiser, rasm_metal_denoise_kind kind) {
-        rasm_metal_error* error = null;
-        try {
-            rasm_metal_status status = NativeMethods.rasm_metal_denoiser_sync((rasm_metal_denoiser*)denoiser, &error);
-            return Denoiser.Status(status, error, kind);
-        } finally {
-            NativeMethods.rasm_metal_error_destroy(error);
-        }
-    }
+    private static Fin<Unit> Synchronized(nint denoiser, rasm_metal_denoise_kind kind)
+        => Denoiser.Called(error => (NativeMethods.rasm_metal_denoiser_sync((rasm_metal_denoiser*)denoiser, error), unit), kind);
 
     private Fin<nint> Open() {
         Fin<nint> opened = _disposed
@@ -72,17 +61,12 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
         return opened;
     }
 
-    private Fin<nint> Created() {
-        rasm_metal_denoiser* denoiser = null;
-        rasm_metal_error* error = null;
-        try {
-            rasm_metal_status status = NativeMethods.rasm_metal_denoiser_create(NativeMethods.InterfaceDigest, (void*)queue.Handle, &denoiser, &error);
-            nint handle = (nint)denoiser;
-            return Denoiser.Status(status, error, queue.Device.Name).Map(_ => handle);
-        } finally {
-            NativeMethods.rasm_metal_error_destroy(error);
-        }
-    }
+    private Fin<nint> Created()
+        => Denoiser.Called(error => {
+            rasm_metal_denoiser* denoiser = null;
+            rasm_metal_status status = NativeMethods.rasm_metal_denoiser_create(NativeMethods.InterfaceDigest, (void*)queue.Handle, &denoiser, error);
+            return (status, (nint)denoiser);
+        }, queue.Device.Name);
 
     // --- [RELEASE]
 
@@ -106,7 +90,19 @@ internal static unsafe class Denoiser {
 
     // --- [STATUS]
 
-    internal static Fin<Unit> Status(rasm_metal_status status, rasm_metal_error* error, object subject)
+    internal delegate (rasm_metal_status Status, T Value) NativeCall<T>(rasm_metal_error** error);
+
+    internal static Fin<T> Called<T>(NativeCall<T> call, object subject) {
+        rasm_metal_error* error = null;
+        try {
+            (rasm_metal_status status, T value) = call(&error);
+            return Status(status, error, subject).Map(_ => value);
+        } finally {
+            NativeMethods.rasm_metal_error_destroy(error);
+        }
+    }
+
+    private static Fin<Unit> Status(rasm_metal_status status, rasm_metal_error* error, object subject)
         => status switch {
             rasm_metal_status.done => unit,
             rasm_metal_status.unsupported => Fault.Of(MetalReason.Missing, subject, inner: Cause(error)),
@@ -144,9 +140,9 @@ internal static unsafe class Denoiser {
             from normalChecked in normal.TraverseM(image => Plane(image).Bind(size => IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent))))).As()
             let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
             let bytes = row * (nuint)extent.Height
-            from shared in PrivateBuffer(scope.Encoder.Device, bytes, extent)
-            from albedoBuffer in albedo.TraverseM(_ => PrivateBuffer(scope.Encoder.Device, bytes, extent)).As()
-            from normalBuffer in normal.TraverseM(_ => PrivateBuffer(scope.Encoder.Device, bytes, extent)).As()
+            from shared in scope.Rented(bytes)
+            from albedoBuffer in albedo.TraverseM(_ => scope.Rented(bytes)).As()
+            from normalBuffer in normal.TraverseM(_ => scope.Rented(bytes)).As()
             from submitted in IO.lift(() => {
                 using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
                 MTLSize size = new(extent.Width, extent.Height, 1);
@@ -156,10 +152,10 @@ internal static unsafe class Denoiser {
                 blit.EndEncoding();
                 scope.Buffer.CommitAndContinue();
                 return scope.Encoder.Oidn.Executed(new rasm_metal_denoise_request {
-                    image_buffer = (void*)shared.Handle,
+                    image_buffer = (void*)(nint)shared.Handle,
                     output_buffer = null,
-                    albedo_buffer = albedoBuffer.Case is IMTLBuffer heldAlbedo ? (void*)heldAlbedo.Handle : null,
-                    normal_buffer = normalBuffer.Case is IMTLBuffer heldNormal ? (void*)heldNormal.Handle : null,
+                    albedo_buffer = (void*)Address(albedoBuffer),
+                    normal_buffer = (void*)Address(normalBuffer),
                     width = (uint)extent.Width,
                     height = (uint)extent.Height,
                     input_scale = 0f,
@@ -183,8 +179,7 @@ internal static unsafe class Denoiser {
            from planar in IO.lift(Fault.Unless(image.Texture.ArrayLength == 1, ImagingReason.Unsupported, image.Texture.ArrayLength))
            select extent;
 
-    private static IO<IMTLBuffer> PrivateBuffer(IMTLDevice device, nuint bytes, PixelExtent extent)
-        => use(IO.lift(() => Optional(device.CreateBuffer(bytes, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height)))));
+    private static nint Address(Option<IMTLBuffer> buffer) => buffer.Map(static held => (nint)held.Handle).IfNone(0);
 
     private static Unit Copy(IMTLBlitCommandEncoder blit, IMTLTexture texture, MTLSize size, IMTLBuffer buffer, nuint row, nuint bytes) {
         blit.CopyFromTexture(texture, 0, 0, new MTLOrigin(0, 0, 0), size, buffer, 0, row, bytes);

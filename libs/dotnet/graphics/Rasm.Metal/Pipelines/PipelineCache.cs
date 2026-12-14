@@ -41,7 +41,7 @@ internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindi
 
     internal static Parameters NoArguments { get; } = new([], []);
 
-    internal static Parameters Of<T>(T value) where T : unmanaged => Of(_ => value);
+    internal static Parameters Of<T>(T value) where T : unmanaged => new([.. MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))], []);
 
     internal static Parameters Of<T>(Func<Func<TextureBinding, rasm_metal_table_texture>, T> written) where T : unmanaged {
         List<TextureBinding> tables = [with(Slots<T>.s_offsets.Count)];
@@ -56,12 +56,24 @@ internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindi
             .Map(slot => new Binding(slot.Offset, tables[(int)slot.Handle - 1])));
     }
 
-    internal Parameters Record(Parameters content)
-        => (Aligned(s_span), content.Aligned(s_span)) switch {
-            var (at, body) => new Parameters(
-                at.Bytes.AddRange(Of(new rasm_metal_step_header { stride = (uint)(s_span + body.Bytes.Length) }).Bytes).AddRange(body.Bytes),
-                at.Bindings + body.Bindings.Map(binding => binding with { Offset = binding.Offset + at.Bytes.Length + s_span })),
-        };
+    internal Parameters Record(Parameters content) => Record(Seq(content));
+
+    internal Parameters Record(Seq<Parameters> contents) {
+        Seq<Parameters> bodies = contents.Map(static content => content.Aligned(s_span)).Strict();
+        Parameters head = Aligned(s_span);
+        Seq<int> starts = bodies.Scan(head.Bytes.Length, static (at, body) => at + s_span + body.Bytes.Length).Strict();
+        Seq<(Parameters Body, int At)> placed = bodies.Map((body, index) => (body, starts[index])).Strict();
+        byte[] bytes = new byte[starts[bodies.Count]];
+        head.Bytes.CopyTo(bytes);
+        placed.Iter(step => {
+            rasm_metal_step_header header = new() { stride = (uint)(s_span + step.Body.Bytes.Length) };
+            MemoryMarshal.AsBytes(new ReadOnlySpan<rasm_metal_step_header>(in header)).CopyTo(bytes.AsSpan(step.At));
+            step.Body.Bytes.CopyTo(bytes, step.At + s_span);
+        });
+        return new Parameters(
+            ImmutableCollectionsMarshal.AsImmutableArray(bytes),
+            head.Bindings + placed.Bind(static step => step.Body.Bindings.Map(binding => binding with { Offset = binding.Offset + step.At + s_span })).Strict());
+    }
 
     internal KernelDispatch Called(string function) => new(typeof(KernelDispatch).Assembly, function, Aligned(s_span));
 
@@ -114,19 +126,21 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     // --- [PIPELINES]
 
     internal IO<Lifetime<IMTLComputePipelineState>> Run(Seq<string> functions)
-        => use(IO.lift(() => Cached(_runs, functions, () => Library(typeof(PipelineCache).Assembly).Bind(library => StitchedFrom(library, functions)))));
+        => use(IO.lift(() => Cached(_runs, functions, named => Library(typeof(PipelineCache).Assembly).Bind(library => StitchedFrom(library, named)))));
 
     internal IO<Lifetime<IMTLComputePipelineState>> Kernel(Assembly library, string entry)
-        => use(IO.lift(() => Cached(_kernels, (library, entry), () => KernelPipeline(library, entry))));
+        => use(IO.lift(() => Cached(_kernels, (library, entry), KernelPipeline)));
 
-    private Fin<IMTLComputePipelineState> KernelPipeline(Assembly library, string entry)
-        => Function(library, entry).Bind(function => {
+    private Fin<IMTLComputePipelineState> KernelPipeline((Assembly Library, string Entry) key)
+        => Function(key.Library, key.Entry).Bind(function => {
             using IMTLFunction owned = function;
-            return Refused(device.CreateComputePipelineState(owned, out NSError error), error, entry);
+            return Refused(device.CreateComputePipelineState(owned, out NSError error), error, key.Entry);
         });
 
-    internal static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable
-        => Try.lift(() => cache.ScopedGetOrAdd(key, static (_, factory) => new Scoped<T>(factory().ThrowIfFail()), create)).Run();
+    internal static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable
+        => cache.ScopedTryGet(key, out Lifetime<T>? held)
+            ? held
+            : Try.lift(() => cache.ScopedGetOrAdd(key, static (missing, factory) => new Scoped<T>(factory(missing).ThrowIfFail()), create)).Run();
 
     private Fin<IMTLComputePipelineState> StitchedFrom(Lifetime<IMTLLibrary> library, Seq<string> functions) {
         using Lifetime<IMTLLibrary> ownedLibrary = library;
@@ -185,9 +199,9 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     // --- [LIBRARIES]
 
     private Fin<Lifetime<IMTLLibrary>> Library(Assembly assembly)
-        => Cached(_libraries, assembly, () =>
-            from name in Optional(assembly.GetName().Name).ToFin(Fault.Of(MetalReason.Missing, assembly))
-            from stream in Optional(assembly.GetManifestResourceStream($"{name}.metallib") as UnmanagedMemoryStream).ToFin(Fault.Of(MetalReason.Missing, name))
+        => Cached(_libraries, assembly, source =>
+            from name in Optional(source.GetName().Name).ToFin(Fault.Of(MetalReason.Missing, source))
+            from stream in Optional(source.GetManifestResourceStream($"{name}.metallib") as UnmanagedMemoryStream).ToFin(Fault.Of(MetalReason.Missing, name))
             from library in Loaded(stream, name)
             select library);
 
@@ -221,6 +235,8 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ShaderCalls {
+    private static readonly Func<Type, string> s_names = memoUnsafe<Type, string>(static type => JsonNamingPolicy.SnakeCaseLower.ConvertName(type.Name));
+    private static readonly Func<(Type Owner, Type Variant), string> s_variants = memoUnsafe<(Type Owner, Type Variant), string>(static pair => $"{s_names(pair.Owner)}_{s_names(pair.Variant)}");
 
     // --- [ALPHA]
 
@@ -264,7 +280,7 @@ internal static class ShaderCalls {
                 style = curve.Style.Parameters, preserve_hue = curve.PreserveHue, curves = bind(Knotted([Some(curve.Red), Some(curve.Green), Some(curve.Blue), Some(curve.Master)])),
             }).Called(Named(curve))],
             hueCurve: static (_, curve) => [Parameters.Of(bind => new Hue_curve_parameters {
-                style = curve.Style.Parameters, luminance = curve.Working.Luminance, curves = bind(Knotted(toSeq(HueCurveKind.Items.OrderBy(static kind => kind.Code)).Map(kind => curve.Curves.Find(kind)))),
+                style = curve.Style.Parameters, luminance = curve.Working.Luminance, curves = bind(Knotted(s_hues.Map(kind => curve.Curves.Find(kind)))),
             }).Called(Named(curve))],
             hueRange: static (_, range) => [Parameters.Of(new Hue_range_parameters {
                 center = range.Qualifier.Center, width = range.Qualifier.Width, softness = range.Qualifier.Softness, style = range.Style.Parameters, luminance = range.Working.Luminance,
@@ -276,16 +292,13 @@ internal static class ShaderCalls {
                 luminance = wheels.Working.Luminance,
             }).Called(Named(wheels))],
             ramp: static (_, ramp) => [Parameters.Of(bind => new Ramp_parameters {
-                luminance = ramp.Working.Luminance, offset = ramp.Colors.Sampling.Offset, colors = bind(new TextureBinding.Pass(new PixelPass.Point(Colors(ramp.Colors), ramp.TableEncoding))),
-                opacity = bind(new TextureBinding.Texels([.. ramp.Colors.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))], ramp.Colors.Samples.Length)),
+                luminance = ramp.Working.Luminance, offset = ramp.Colors.Sampling.Offset, colors = bind(new TextureBinding.Pass(new PixelPass.Point(Ramped(ramp.Colors).Colors, ramp.TableEncoding))),
+                opacity = bind(Ramped(ramp.Colors).Opacity),
             }).Called(Named(ramp))],
             toneCurve: static (input, curve) => [Shaped(curve, input).Called(Named(curve, curve.Shape))],
-            aces: static (_, aces) => [Parameters.Of(bind => AcesTables(aces.Rendering) switch {
-                var rendering => new Aces_parameters {
-                    tables = bind(new TextureBinding.Pass(new PixelPass.Kernel(new PixelKernel<Aces_rendering>(rendering), [], s_acesColumns))),
-                    rendering = rendering,
-                    inverted = aces.Inverted.Flag,
-                },
+            aces: static (_, aces) => [Parameters.Of(bind => {
+                (Aces_rendering rendering, TextureBinding.Pass tables) = Rendered(aces.Rendering);
+                return new Aces_parameters { tables = bind(tables), rendering = rendering, inverted = aces.Inverted.Flag };
             }).Called(Named(aces))],
             eetf: static (_, eetf) => [Parameters.Of(new Eetf_parameters {
                 source = (float)eetf.Source.Nits.ToDouble(), peak = (float)eetf.Peak.Nits.ToDouble(), black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Range.Parameters,
@@ -594,17 +607,17 @@ internal static class ShaderCalls {
             tiled: static (_, tiled) => new Work.Kernel(Parameters.Of(bind => new rasm_metal_tiled_parameters {
                 tile = bind(new TextureBinding.Pass(tiled.Tile)), frame = tiled.Frame, has_seed = tiled.Seed.IsSome.Flag, seed = tiled.Seed.Map(static seed => seed.Parameters).IfNone(new rasm_metal_seed_parameters()),
             }).Called(Named(tiled))),
-            spectral: static (owner, _) => new Work.Spectrum(owner),
+            spectral: static (owner, spectral) => new Work.Speckled(spectral, owner.Extent),
             distance: static (_, distance) => Postfix(distance.Field, distance.Frame) switch {
-                var steps => Fielded(steps, static program => Parameters.Of(program)).Map<Work>(parameters => new Work.Kernel(parameters.Called(Named(distance)) with { WorkUnits = steps.Count })),
+                var program => Fielded(program, static header => Parameters.Of(header)).Map<Work>(parameters => new Work.Kernel(parameters.Called(Named(distance)) with { WorkUnits = program.Steps.Count })),
             },
             focus: static (_, focus) => Postfix(focus.Region, focus.Frame) switch {
-                var steps => Fielded(steps, program => Parameters.Of(new rasm_metal_focus_parameters { program = program, feather = focus.Feather, power = focus.Power, cap = focus.Cap }))
-                    .Map<Work>(parameters => new Work.Kernel(parameters.Called(Named(focus)) with { WorkUnits = steps.Count })),
+                var program => Fielded(program, header => Parameters.Of(new rasm_metal_focus_parameters { program = header, feather = focus.Feather, power = focus.Power, cap = focus.Cap }))
+                    .Map<Work>(parameters => new Work.Kernel(parameters.Called(Named(focus)) with { WorkUnits = program.Steps.Count })),
             },
-            spread: static (owner, spread) => spread.Function.Switch<(PixelPass.Generated Pass, ProceduralField.Spread Field), Work>((owner, spread),
-                veiling: static (held, _) => new Work.Spectrum(held.Pass),
-                diffraction: static (held, _) => new Work.Spectrum(held.Pass),
+            spread: static (owner, spread) => spread.Function.Switch<(PixelExtent Extent, ProceduralField.Spread Field), Work>((owner.Extent, spread),
+                veiling: static (held, veiling) => new Work.Veiled(held.Field, veiling, held.Extent),
+                diffraction: static (held, diffraction) => new Work.Diffracted(diffraction, held.Extent),
                 bokeh: static (held, bokeh) => new Work.Kernel(
                     Parameters.Of(new rasm_metal_spread_bokeh_parameters { iris = bokeh.Iris.Parameters, fringe = (float)bokeh.Fringe, radii = bokeh.Radii }).Called(Named(held.Field, bokeh)))),
             surface: static (_, surface) => new Work.Kernel(surface.Glass.Switch(new Surface_parameters { scale = surface.Scale, time = surface.Time, seed = surface.Seed.Parameters },
@@ -736,9 +749,11 @@ internal static class ShaderCalls {
 
     // --- [TABLES]
 
-    private static readonly ConditionalWeakTable<ColorRamp, PixelPass> s_ramps = [];
+    private static readonly ConditionalWeakTable<ColorRamp, StrongBox<(PixelPass Colors, TextureBinding.Texels Opacity)>> s_ramps = [];
+    private static readonly ConditionalWeakTable<AcesRendering, StrongBox<(Aces_rendering Rendering, TextureBinding.Pass Tables)>> s_aces = [];
+    private static readonly Seq<HueCurveKind> s_hues = toSeq(HueCurveKind.Items.OrderBy(static kind => kind.Code)).Strict();
     private static readonly PixelExtent s_texel = PixelExtent.Validated(1, 1).ThrowIfFail();
-    private static readonly PixelExtent s_acesColumns = PixelExtent.Validated(363, 3).ThrowIfFail();
+    private static readonly PixelExtent s_acesColumns = PixelExtent.Validated(362, 2).ThrowIfFail();
     private static readonly PixelExtent s_rampBins = PixelExtent.Validated(64, 64).ThrowIfFail();
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
     private static readonly PixelPass s_seen =
@@ -796,11 +811,12 @@ internal static class ShaderCalls {
     }
 
     private static TextureBinding.Texels Texels(ReadOnlyMemory2D<float> values)
-        => new([.. values.Span.ToArray().Cast<float>().Select(static value => new Vector4(value, 0f, 0f, 0f))], values.Width);
+        => new([.. Enumerable.Range(0, values.Height).SelectMany(row => values.Span.GetRowSpan(row).ToArray()).Select(static value => new Vector4(value, 0f, 0f, 0f))], values.Width);
 
-    private static PixelPass Colors(ColorRamp ramp)
-        => s_ramps.GetValue(ramp, static held =>
-            PixelFrame.Row([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(static PixelPass (frame) => new PixelPass.Data(new ImageSource.Frame(frame))).ThrowIfFail());
+    private static (PixelPass Colors, TextureBinding.Texels Opacity) Ramped(ColorRamp ramp)
+        => s_ramps.GetValue(ramp, static held => new(PixelFrame.Row([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(row => (
+            (PixelPass)new PixelPass.Data(new ImageSource.Frame(row)),
+            new TextureBinding.Texels([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))], held.Samples.Length))).ThrowIfFail())).Value;
 
     private static TextureBinding.Texels Zones(Seq<ToneZone> zones)
         => Rows(zones.Bind(static zone => Seq(zone.Red, zone.Green, zone.Blue, zone.Master)).Map(static curve => curve.Switch(
@@ -824,6 +840,11 @@ internal static class ShaderCalls {
         };
 
     // --- [PARAMETERS]
+
+    private static (Aces_rendering Rendering, TextureBinding.Pass Tables) Rendered(AcesRendering rendering)
+        => s_aces.GetValue(rendering, static held => AcesTables(held) switch {
+            var tables => new((tables, new TextureBinding.Pass(new PixelPass.Kernel(new PixelKernel<Aces_rendering>(tables), [], s_acesColumns)))),
+        }).Value;
 
     private static Aces_rendering AcesTables(AcesRendering rendering) {
         const int Hues = 360;
@@ -1034,47 +1055,44 @@ internal static class ShaderCalls {
 
     // --- [FIELDS]
 
-    private static Fin<Parameters> Fielded(Seq<(rasm_metal_field_instruction_parameters Instruction, int Change)> program, Func<rasm_metal_field_program_parameters, Parameters> record) {
-        int depth = Need(program);
-        return Fault.Unless(depth <= (int)rasm_metal_field_limit.stack, MetalReason.Overflow, (depth, rasm_metal_field_limit.stack)).Map(_ => program.Fold(
-            record(new rasm_metal_field_program_parameters { count = (uint)program.Count, depth = (uint)depth }),
-            static (parameters, step) => parameters.Record(Parameters.Of(step.Instruction))));
-    }
+    private static Fin<Parameters> Fielded((Seq<rasm_metal_field_instruction_parameters> Steps, int Depth) program, Func<rasm_metal_field_program_parameters, Parameters> record)
+        => Fault.Unless(program.Depth <= (int)rasm_metal_field_limit.stack, MetalReason.Overflow, (program.Depth, rasm_metal_field_limit.stack))
+            .Map(_ => record(new rasm_metal_field_program_parameters { count = (uint)program.Steps.Count, depth = (uint)program.Depth }).Record(program.Steps.Map(static step => Parameters.Of(step))));
 
-    private static int Need(Seq<(rasm_metal_field_instruction_parameters Instruction, int Change)> program) => program.Scan(0, static (depth, step) => depth + step.Change).Max(0);
+    private static (Seq<rasm_metal_field_instruction_parameters> Steps, int Depth) Joined(
+        (Seq<rasm_metal_field_instruction_parameters> Steps, int Depth) first, (Seq<rasm_metal_field_instruction_parameters> Steps, int Depth) second, DistanceField node, float value, bool commutes)
+        => (commutes && second.Depth > first.Depth ? (second, first) : (first, second)) switch {
+            var (under, over) => ((under.Steps + over.Steps).Add(Operator(node, value)), int.Max(under.Depth, over.Depth + 1)),
+        };
 
-    private static Seq<(rasm_metal_field_instruction_parameters Instruction, int Change)> Joined(
-        Seq<(rasm_metal_field_instruction_parameters Instruction, int Change)> first, Seq<(rasm_metal_field_instruction_parameters Instruction, int Change)> second, bool commutes)
-        => commutes && Need(second) > Need(first) ? second + first : first + second;
-
-    private static Seq<(rasm_metal_field_instruction_parameters Instruction, int Change)> Postfix(DistanceField field, Matrix3x2 frame)
+    private static (Seq<rasm_metal_field_instruction_parameters> Steps, int Depth) Postfix(DistanceField field, Matrix3x2 frame)
         => field.Switch(frame,
-            empty: static (frame, empty) => [Leaf(empty, frame, Vector4.Zero, Vector4.Zero)],
-            ellipse: static (frame, ellipse) => [Leaf(ellipse, frame, new Vector4(ellipse.Half, ellipse.Exponent, 0f), Vector4.Zero)],
-            box: static (frame, box) => [Leaf(box, frame, new Vector4(box.Half, box.Roundness, 0f), Vector4.Zero)],
-            polygon: static (frame, polygon) => [Leaf(polygon, frame, new Vector4(polygon.Half, polygon.Sides, polygon.Inset), new Vector4(polygon.Roundness, 0f, 0f, 0f))],
-            ring: static (frame, ring) => [Leaf(ring, frame, new Vector4(ring.Half, ring.Exponent, ring.Inset), Vector4.Zero)],
-            cross: static (frame, cross) => [Leaf(cross, frame, new Vector4(cross.Half, cross.Inset, cross.Roundness), Vector4.Zero)],
-            heart: static (frame, heart) => [Leaf(heart, frame, new Vector4(heart.Half, 0f, 0f), Vector4.Zero)],
-            triangle: static (frame, triangle) => [Leaf(triangle, frame, new Vector4(triangle.Half, triangle.Apex, triangle.Roundness), Vector4.Zero)],
-            capsule: static (frame, capsule) => [Leaf(capsule, frame, new Vector4(capsule.Start, capsule.End.X, capsule.End.Y), new Vector4(capsule.From, capsule.To, 0f, 0f))],
+            empty: static (frame, empty) => Leaf(empty, frame, Vector4.Zero, Vector4.Zero),
+            ellipse: static (frame, ellipse) => Leaf(ellipse, frame, new Vector4(ellipse.Half, ellipse.Exponent, 0f), Vector4.Zero),
+            box: static (frame, box) => Leaf(box, frame, new Vector4(box.Half, box.Roundness, 0f), Vector4.Zero),
+            polygon: static (frame, polygon) => Leaf(polygon, frame, new Vector4(polygon.Half, polygon.Sides, polygon.Inset), new Vector4(polygon.Roundness, 0f, 0f, 0f)),
+            ring: static (frame, ring) => Leaf(ring, frame, new Vector4(ring.Half, ring.Exponent, ring.Inset), Vector4.Zero),
+            cross: static (frame, cross) => Leaf(cross, frame, new Vector4(cross.Half, cross.Inset, cross.Roundness), Vector4.Zero),
+            heart: static (frame, heart) => Leaf(heart, frame, new Vector4(heart.Half, 0f, 0f), Vector4.Zero),
+            triangle: static (frame, triangle) => Leaf(triangle, frame, new Vector4(triangle.Half, triangle.Apex, triangle.Roundness), Vector4.Zero),
+            capsule: static (frame, capsule) => Leaf(capsule, frame, new Vector4(capsule.Start, capsule.End.X, capsule.End.Y), new Vector4(capsule.From, capsule.To, 0f, 0f)),
             placed: static (frame, placed) =>
                 Postfix(placed.Field, frame * Matrix3x2.CreateTranslation(-placed.Center) * Matrix3x2.CreateRotation(-(float)placed.Rotation.Radians)),
-            inverted: static (frame, inverted) => Postfix(inverted.Field, frame).Add(Operator(inverted, 0f, 0)),
-            union: static (frame, union) => Joined(Postfix(union.First, frame), Postfix(union.Second, frame), commutes: true).Add(Operator(union, union.Smoothing, -1)),
-            difference: static (frame, difference) => Joined(Postfix(difference.First, frame), Postfix(difference.Second, frame), commutes: false).Add(Operator(difference, difference.Smoothing, -1)),
-            intersection: static (frame, intersection) => Joined(Postfix(intersection.First, frame), Postfix(intersection.Second, frame), commutes: true).Add(Operator(intersection, intersection.Smoothing, -1)),
-            morph: static (frame, morph) => Joined(Postfix(morph.First, frame), Postfix(morph.Second, frame), commutes: false).Add(Operator(morph, morph.Progress, -1)));
+            inverted: static (frame, inverted) => Postfix(inverted.Field, frame) switch { var program => program with { Steps = program.Steps.Add(Operator(inverted, 0f)) } },
+            union: static (frame, union) => Joined(Postfix(union.First, frame), Postfix(union.Second, frame), union, union.Smoothing, commutes: true),
+            difference: static (frame, difference) => Joined(Postfix(difference.First, frame), Postfix(difference.Second, frame), difference, difference.Smoothing, commutes: false),
+            intersection: static (frame, intersection) => Joined(Postfix(intersection.First, frame), Postfix(intersection.Second, frame), intersection, intersection.Smoothing, commutes: true),
+            morph: static (frame, morph) => Joined(Postfix(morph.First, frame), Postfix(morph.Second, frame), morph, morph.Progress, commutes: false));
 
-    private static (rasm_metal_field_instruction_parameters Instruction, int Change) Leaf(DistanceField node, Matrix3x2 frame, Vector4 first, Vector4 second)
-        => (new rasm_metal_field_instruction_parameters { code = node.Code, frame = frame, first = first, second = second }, 1);
+    private static (Seq<rasm_metal_field_instruction_parameters> Steps, int Depth) Leaf(DistanceField node, Matrix3x2 frame, Vector4 first, Vector4 second)
+        => (Seq(new rasm_metal_field_instruction_parameters { code = node.Code, frame = frame, first = first, second = second }), 1);
 
-    private static (rasm_metal_field_instruction_parameters Instruction, int Change) Operator(DistanceField node, float value, int change)
-        => (new rasm_metal_field_instruction_parameters { code = node.Code, frame = Matrix3x2.Identity, first = new Vector4(value, 0f, 0f, 0f) }, change);
+    private static rasm_metal_field_instruction_parameters Operator(DistanceField node, float value)
+        => new() { code = node.Code, frame = Matrix3x2.Identity, first = new Vector4(value, 0f, 0f, 0f) };
 
     // --- [CODES]
 
-    internal static string Named(object value) => JsonNamingPolicy.SnakeCaseLower.ConvertName(value.GetType().Name);
+    internal static string Named(object value) => s_names(value.GetType());
 
-    internal static string Named(object value, object variant) => $"{Named(value)}_{Named(variant)}";
+    internal static string Named(object value, object variant) => s_variants((value.GetType(), variant.GetType()));
 }

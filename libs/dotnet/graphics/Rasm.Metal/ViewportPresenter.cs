@@ -23,7 +23,7 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
     // --- [DRAWING]
 
     public Fin<Unit> Draw(IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source, float opacity = 1f, bool flipY = false)
-        => PipelineCache.Cached(_pipelines, target, () => CreatePipeline(target)).Map(held => {
+        => PipelineCache.Cached(_pipelines, target, CreatePipeline).Map(held => {
             using Lifetime<IMTLRenderPipelineState> pipeline = held;
             Present_uniforms uniforms = new() {
                 opacity = opacity,

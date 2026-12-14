@@ -72,7 +72,7 @@ internal sealed record PrefixSum(PixelExtent Extent, int Axis, bool Exclusive) :
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) => [graph.CumulativeSum(feeds[0], Axis + 1, Exclusive, reverse: false, name: null)];
 }
 
-internal sealed record Quantiles(PixelExtent Extent, PixelExtent Strip, int Depth) : GraphPass {
+internal sealed record Quantiles(PixelExtent Extent, PixelExtent Strip, int Lower, int Upper) : GraphPass {
     internal override Seq<TensorImage> Feeds => [new TensorImage(Extent, 4), new TensorImage(Strip, 4)];
     internal override Seq<TensorImage> Targets => [new TensorImage(Strip, 4)];
 
@@ -83,28 +83,27 @@ internal sealed record Quantiles(PixelExtent Extent, PixelExtent Strip, int Dept
         MPSGraphTensor total = graph.Covered(valid);
         MPSGraphTensor ranks = graph.Plane(feeds[1], 0, Strip.Width);
         MPSGraphTensor ascending = graph.RankIndex(total, ranks, nearestRank: true);
-        MPSGraphTensor picked = Depth is 0 ? Ordered(graph, level, valid, ascending) : Extreme(graph, level, valid, total, ranks, ascending);
+        MPSGraphTensor picked = (Lower, Upper) switch {
+            (0, 0) => graph.Pick(graph.Sort(graph.If(valid, level, graph.Scalar(double.PositiveInfinity)), 0, descending: false, name: null), ascending),
+            (_, 0) => Lowest(graph, level, valid, ascending),
+            (0, _) => Highest(graph, level, valid, total, ascending),
+            _ => graph.If(graph.GreaterThanOrEqualTo(ranks, graph.Scalar(0.5d), name: null), Highest(graph, level, valid, total, ascending), Lowest(graph, level, valid, ascending)),
+        };
         MPSGraphTensor held = graph.If(graph.GreaterThan(total, graph.Int(0), name: null), picked, graph.Scalar(0d));
         MPSGraphTensor values = graph.Shape(held, [Strip.Width, 1]);
         MPSGraphTensor coverage = graph.Expand(graph.Shape(graph.As(total, MPSDataType.Float32), [1, 1]), [Strip.Width, 1]);
         return [graph.Shape(graph.Join([values, values, values, coverage], 1), Targets[0].Shape)];
     }
 
-    private static MPSGraphTensor Ordered(MPSGraph graph, MPSGraphTensor level, MPSGraphTensor valid, MPSGraphTensor ascending) {
-        MPSGraphTensor sorted = graph.Sort(graph.If(valid, level, graph.Scalar(double.PositiveInfinity)), 0, descending: false, name: null);
-        return graph.Pick(sorted, ascending);
-    }
+    private MPSGraphTensor Lowest(MPSGraph graph, MPSGraphTensor level, MPSGraphTensor valid, MPSGraphTensor ascending)
+        => graph.Pick(
+            graph.Sort(graph.BottomK(graph.If(valid, level, graph.Scalar(double.PositiveInfinity)), 0, (nuint)Lower, name: null)[0], 0, descending: false, name: null),
+            graph.Min(ascending, graph.Int(Lower - 1)));
 
-    private MPSGraphTensor Extreme(MPSGraph graph, MPSGraphTensor level, MPSGraphTensor valid, MPSGraphTensor total, MPSGraphTensor ranks, MPSGraphTensor ascending) {
-        MPSGraphTensor upper = graph.Sort(graph.TopK(graph.If(valid, level, graph.Scalar(double.NegativeInfinity)), 0, (nuint)Depth, name: null)[0], 0, descending: true, name: null);
-        MPSGraphTensor lowest = graph.Sort(graph.BottomK(graph.If(valid, level, graph.Scalar(double.PositiveInfinity)), 0, (nuint)Depth, name: null)[0], 0, descending: false, name: null);
-        MPSGraphTensor deepest = graph.Int(Depth - 1);
-        MPSGraphTensor descending = graph.Sub(graph.Sub(total, graph.Int(1)), ascending);
-        return graph.If(
-            graph.GreaterThanOrEqualTo(ranks, graph.Scalar(0.5d), name: null),
-            graph.Pick(upper, graph.Max(graph.Min(descending, deepest), graph.Int(0))),
-            graph.Pick(lowest, graph.Min(ascending, deepest)));
-    }
+    private MPSGraphTensor Highest(MPSGraph graph, MPSGraphTensor level, MPSGraphTensor valid, MPSGraphTensor total, MPSGraphTensor ascending)
+        => graph.Pick(
+            graph.Sort(graph.TopK(graph.If(valid, level, graph.Scalar(double.NegativeInfinity)), 0, (nuint)Upper, name: null)[0], 0, descending: true, name: null),
+            graph.Max(graph.Min(graph.Sub(graph.Sub(total, graph.Int(1)), ascending), graph.Int(Upper - 1)), graph.Int(0)));
 }
 
 internal sealed record LevelPicks(PixelExtent Extent, int Count) : GraphPass {
@@ -158,7 +157,8 @@ internal static class Sorting {
         => (from strip in IO.lift(PixelExtent.Validated(ranks.Count, 1).Bind(TexturePool.Bounded))
             from validated in IO.lift(Fault.Unless(ranks.ForAll(static rank => rank is >= 0f and <= 1f), ImagingReason.Range, ranks))
             from held in IO.lift(PixelTable.Row([.. ranks.Map(static rank => new Vector4(rank, 0f, 0f, 0f))])).Bind(scope.Table)
-            from ranked in scope.Execute(new Quantiles(extent, strip, Depth(extent, ranks)), [levels, held], [destination])
+            let tails = Tails((long)extent.Width * extent.Height, ranks)
+            from ranked in scope.Execute(new Quantiles(extent, strip, tails.Lower, tails.Upper), [levels, held], [destination])
             select ranked).Bracket();
 
     internal static IO<Unit> Accumulate(CommandScope scope, ImageFilter.CumulativeSum sum, PixelExtent extent, MPSImage source, MPSImage destination)
@@ -171,10 +171,13 @@ internal static class Sorting {
             from mapped in scope.Dispatch(Parameters.NoArguments.Called(ShaderCalls.Named(scores)), destination, [ranks])
             select mapped).Bracket();
 
-    private static int Depth(PixelExtent extent, Seq<float> ranks) {
-        long count = (long)extent.Width * extent.Height;
-        ulong depth = BitOperations.RoundUpToPowerOf2((ulong)ranks.Fold(1L, (deepest, rank) => long.Max(deepest, (long)Math.Ceiling(count * (double)float.Min(rank, 1f - rank)) + 1L)));
-        return depth <= 1024 && (long)depth <= count ? (int)depth : 0;
+    private static (int Lower, int Upper) Tails(long count, Seq<float> ranks) {
+        const long Deepest = 1L << 10;
+        (long lower, long upper) = (Depth(ranks.Filter(static rank => rank < 0.5f)), Depth(ranks.Filter(static rank => rank >= 0.5f).Map(static rank => 1f - rank)));
+        return long.Max(lower, upper) <= long.Min(Deepest, count) ? ((int)lower, (int)upper) : (0, 0);
+
+        long Depth(Seq<float> shares)
+            => (long)BitOperations.RoundUpToPowerOf2((ulong)shares.Fold(0L, (deepest, share) => long.Max(deepest, (long)Math.Ceiling(count * (double)share) + 1L)));
     }
 
     extension(MPSGraph graph) {

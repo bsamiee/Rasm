@@ -14,41 +14,14 @@ namespace Rasm.Metal.Passes;
 
 internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
     private readonly Lock _gate = new();
-    private readonly Dictionary<(Type Kind, MPSImageEdgeMode Edge), MPSUnaryImageKernel> _kernels = [];
+    private readonly Dictionary<(Type Kind, MPSImageEdgeMode Edge, PixelExtent? Window), MPSUnaryImageKernel> _kernels = [];
 
-    internal MPSUnaryImageKernel Get<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create) where T : MPSUnaryImageKernel {
-        lock (_gate)
-            return _kernels.GetValueOrDefault((typeof(T), edge)) ?? Added();
-
-        T Added() {
-            T made = create(device);
-            made.EdgeMode = edge;
-            _kernels.Add((typeof(T), edge), made);
-            return made;
-        }
-    }
-
-    internal Unit Encode(MPSUnaryImageKernel kernel, CommandStream buffer, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps) {
-        lock (_gate)
-            return regions.Count > 1 ? Tiled() : regions.Iter(EncodeRegion);
-
-        void EncodeRegion(MTLRegion region) {
-            ignore(buffer.Spent(region.Size.Width * region.Size.Height * taps));
-            kernel.EncodeToCommandBuffer(buffer, source, destination);
-        }
-
-        Unit Tiled() {
-            (MTLRegion clip, MPSOffset offset) = (kernel.ClipRect, kernel.Offset);
-            try {
-                return regions.Iter(region => {
-                    kernel.ClipRect = region;
-                    kernel.Offset = new MPSOffset { X = offset.X + region.Origin.X, Y = offset.Y + region.Origin.Y, Z = offset.Z };
-                    EncodeRegion(region);
-                });
-            } finally {
-                kernel.ClipRect = clip;
-                kernel.Offset = offset;
-            }
+    internal Unit Encode<T>(CommandStream buffer, MPSImageEdgeMode edge, PixelExtent? window, Func<IMTLDevice, T> create, Action<T>? configured, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps) where T : MPSUnaryImageKernel {
+        lock (_gate) {
+            T kernel = (T)(_kernels.GetValueOrDefault((typeof(T), edge, window)) ?? (_kernels[(typeof(T), edge, window)] = create(device)));
+            kernel.EdgeMode = edge;
+            configured?.Invoke(kernel);
+            return kernel.Encoded(buffer, source, destination, regions, taps);
         }
     }
 
@@ -81,12 +54,24 @@ internal static class Images {
         }
 
         internal IO<MPSImage> Wrap()
-            => IO.lift(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.R16Float ? 1u : 4 * texture.ArrayLength)).Owned();
+            => use(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.R16Float ? 1u : 4 * texture.ArrayLength));
     }
 
-    extension<TResource>(IO<TResource> acquired) where TResource : IDisposable {
-        internal IO<TResource> Owned()
-            => use(acquired.Map(static resource => new Lifetime<TResource>(new ReferenceCount<TResource>(resource), resource.Dispose))).Map(static held => held.Value);
+    extension(MPSUnaryImageKernel kernel) {
+        internal Unit Encoded(CommandStream buffer, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps) {
+            (MTLRegion clip, MPSOffset offset) = (kernel.ClipRect, kernel.Offset);
+            try {
+                return regions.Iter(region => {
+                    (kernel.ClipRect, kernel.Offset) = regions.Count > 1
+                        ? (region, new MPSOffset { X = offset.X + region.Origin.X, Y = offset.Y + region.Origin.Y, Z = offset.Z })
+                        : (clip, offset);
+                    buffer.Spent(region.Size.Width * region.Size.Height * taps);
+                    kernel.EncodeToCommandBuffer(buffer, source, destination);
+                });
+            } finally {
+                (kernel.ClipRect, kernel.Offset) = (clip, offset);
+            }
+        }
     }
 
     extension(MPSImage image) {
@@ -102,7 +87,8 @@ internal static class Images {
 
         // --- [SCRATCH]
 
-        internal IO<MPSTemporaryImage> Scratch(PixelExtent extent, int channels = 4) => scope.Temporary(extent, int.MaxValue, channels);
+        internal IO<MPSTemporaryImage> Scratch(PixelExtent extent, int channels = 4)
+            => scope.Temporary(extent, int.MaxValue, channels).Bind(static image => use(() => image, static held => IO.lift(held.Free)));
 
         internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step)
             => from next in scope.Scratch(extent)
@@ -118,27 +104,35 @@ internal static class Images {
         internal IO<Unit> Dispatch(string entry, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L)
             => scope.Dispatch(new KernelDispatch(typeof(Images).Assembly, entry, Parameters.NoArguments) { WorkUnits = workUnits }, destination, inputs);
 
-        internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long workUnits = 1L)
-            => IO.lift(CommandStream.Regions(destination.Width, destination.Height, workUnits, new MTLSize(1, 1, 1)))
-                .Map(regions => scope.Encoder.MpsKernels.Encode(kernel, scope.Buffer, source, destination, regions, workUnits));
+        internal IO<Unit> Encode<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination, PixelExtent? window = null, Action<T>? configured = null) where T : MPSUnaryImageKernel {
+            long taps = window is null ? 1L : (long)window.Width * window.Height;
+            return scope.Tiled(destination, taps).Map(regions =>
+                scope.Encoder.MpsKernels.Encode(scope.Buffer, edge, window, create, configured, source, destination, regions, taps));
+        }
 
-        internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place) => scope.Copy(source, destination, region, place, 0);
+        internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps)
+            => scope.Tiled(destination, taps).Map(regions => kernel.Encoded(scope.Buffer, source, destination, regions, taps));
 
-        internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place, int slice)
+        private IO<Seq<MTLRegion>> Tiled(MPSImage destination, long taps) => IO.lift(CommandStream.Regions(destination.Width, destination.Height, taps, new MTLSize(1, 1, 1)));
+
+        // --- [COPIES]
+
+        internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent, int slice = 0) => scope.Copy(destination, [(source, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty, slice)]);
+
+        internal IO<Unit> Copy(MPSImage destination, Seq<(MPSImage Source, Rectangle Region, Point Place, int Slice)> parts)
             => IO.lift(() => {
                 using NSAutoreleasePool pool = new();
                 using IMTLCommandBuffer root = scope.Buffer.RootCommandBuffer;
                 return Optional(root.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Copy))).Map(blit => {
                     using (blit) {
-                        blit.CopyFromTexture(
-                            source.Texture, 0, 0, new MTLOrigin(region.X, region.Y, 0), new MTLSize(region.Width, region.Height, 1), destination.Texture, (nuint)slice, 0, new MTLOrigin(place.X, place.Y, 0));
+                        parts.Iter(part => blit.CopyFromTexture(
+                            part.Source.Texture, 0, 0, new MTLOrigin(part.Region.X, part.Region.Y, 0), new MTLSize(part.Region.Width, part.Region.Height, 1),
+                            destination.Texture, (nuint)part.Slice, 0, new MTLOrigin(part.Place.X, part.Place.Y, 0)));
                         blit.EndEncoding();
                     }
 
                     return unit;
                 });
             });
-
-        internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent) => scope.Copy(source, destination, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty);
     }
 }
