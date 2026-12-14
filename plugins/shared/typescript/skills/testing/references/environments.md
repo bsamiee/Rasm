@@ -76,7 +76,9 @@ Wait strategies name the signal a service is ready on, within `withStartupTimeou
 
 - `container.getHost()` and `container.getMappedPort(port)` give the address clients dial
 - `{ deleteOnExit: false }` in `build` keeps an image built from a suite's `Dockerfile` for later runs
-- Engines in a virtual machine take `DOCKER_HOST` and `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`
+- Engines answer at a `unix://` or `tcp://` address, as Testcontainers refuses an `ssh://` `DOCKER_HOST`
+- Engines in a virtual machine take `TESTCONTAINERS_HOST_OVERRIDE=<guest>` unless the machine forwards published ports to loopback
+- Sockets outside `/var/run/docker.sock` take `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`, the path inside the engine's machine
 
 ## [02]-[WORKERS]
 
