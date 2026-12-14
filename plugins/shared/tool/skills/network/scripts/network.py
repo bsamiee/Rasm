@@ -13,11 +13,11 @@ from functools import cache
 import os
 from pathlib import Path
 import sys
-from typing import Literal, override
+from typing import Literal, override, TypeForm
 lazy import argparse
 lazy from collections import Counter
 lazy from collections.abc import Awaitable, Callable, Sequence
-lazy from contextlib import AsyncExitStack
+lazy from contextlib import nullcontext
 lazy import ctypes
 lazy from datetime import datetime, timedelta, UTC
 lazy from functools import reduce
@@ -208,16 +208,12 @@ def _ok(res: _Out[str], /) -> str:
 
 
 @cache
-def _decoder[T](kind: type[T], /) -> Callable[[str | bytes], Result[T, msgspec.DecodeError]]:
+def _decoder[T](kind: TypeForm[T], /) -> Callable[[str | bytes], Result[T, msgspec.DecodeError]]:
     return catch(msgspec.json.Decoder(kind).decode, exception=msgspec.DecodeError)
 
 
-def _decode[T](src: _Out[str] | bytes, kind: type[T], /) -> _Out[T]:
-    match src:
-        case _Failure():
-            return src
-        case _:
-            return _decoder(kind)(src).map_error(lambda exc: _Failure(str(exc))).merge() if src.strip() else _Failure("empty JSON")
+def _decode[T](src: _Out[str] | bytes, kind: TypeForm[T], /) -> _Out[T]:
+    return src if isinstance(src, _Failure) else _decoder(kind)(src).map_error(lambda exc: _Failure(str(exc))).merge() if src.strip() else _Failure("empty JSON")
 
 
 def _raw_json(src: _Out[str], default: bytes = b"{}", /) -> msgspec.Raw:
@@ -257,10 +253,10 @@ def _finding(code: str, ev: str, /, *, when: bool = True, severity: _Sev | None 
 
 
 def _dedupe(*groups: Sequence[_Finding]) -> tuple[_Finding, ...]:
-    return tuple(sorted({f.code: f for g in reversed(groups) for f in reversed(g)}.values(), key=lambda f: ({"high": 0, "medium": 1, "info": 2}[f.severity], f.layer, f.code)))
+    return tuple(sorted({f.code: f for g in reversed(groups) for f in reversed(g)}.values(), key=lambda f: (("high", "medium", "info").index(f.severity), f.layer, f.code)))
 
 
-async def _load_baseline[T](path_str: str | None, schema: type[T], /) -> _Out[T | None]:
+async def _load_baseline[T](path_str: str | None, schema: TypeForm[T], /) -> _Out[T | None]:
     match await to_thread.run_sync(catch(Path(path_str).read_bytes, exception=OSError)) if path_str is not None else None:
         case None:
             return None
@@ -271,12 +267,12 @@ async def _load_baseline[T](path_str: str | None, schema: type[T], /) -> _Out[T 
             return _Failure(f"invalid baseline JSON in {path_str}: {decoded.message}") if isinstance(decoded, _Failure) else decoded
 
 
+def _report(payload: object, /) -> bytes:
+    return msgspec.json.format(msgspec.json.encode(payload), indent=2) + b"\n"
+
+
 async def _save_snapshot(path_str: str | None, payload: object, /) -> _Out[object]:
-    match path_str:
-        case None:
-            return payload
-    data = msgspec.json.format(msgspec.json.encode(payload), indent=2) + b"\n"
-    written = await to_thread.run_sync(catch(Path(path_str).write_bytes, exception=OSError), data)
+    written = await to_thread.run_sync(catch(Path(path_str).write_bytes, exception=OSError), _report(payload)) if path_str is not None else None
     return _Failure(f"cannot write snapshot {path_str}: {written.error}") if isinstance(written, Error) else payload
 
 
@@ -567,8 +563,8 @@ def _classify_wifi(view: _Obj | None, wd: _Obj, /) -> tuple[_Finding, ...]:
     rssi, snr, cca = _int(m, "rssi_dbm"), _int(m, "snr_db"), _int(m, "cca_pct")
     tx_rate, max_spd, nss, ap_nss = _flt(m, "tx_rate_mbps"), _int(m, "max_link_speed_mbps"), _int(m, "nss"), _int(m, "ap_max_nss")
     rk = {"none": 0, "low": 1, "moderate": 2, "high": 3, "severe": 4}
-    cands = [(lbl, c) for k, lbl in _REC_LABELS if (not k.startswith("ghz6") or cur.get("supports6GHz") is True) and (c := _map(spec, "recommendations", k))]
-    cands = sorted(cands, key=lambda p: (rk.get(str(p[1].get("severity")), 9), _int(p[1], "overlappingCount") or 0, bool(_at(p[1], "channel", "dfs")), -(_int(p[1], "channel", "widthMHz") or 0)))
+    candidates = ((lbl, c) for k, lbl in _REC_LABELS if (not k.startswith("ghz6") or cur.get("supports6GHz") is True) and (c := _map(spec, "recommendations", k)))
+    cands = sorted(candidates, key=lambda p: (rk.get(str(p[1].get("severity")), 9), _int(p[1], "overlappingCount") or 0, bool(_at(p[1], "channel", "dfs")), -(_int(p[1], "channel", "widthMHz") or 0)))
     tgt = [f"{lbl} ch {_at(c, 'channel', 'number')} ({c.get('severity')}, {c.get('overlappingCount')} APs{', DFS' if _at(c, 'channel', 'dfs') else ''})" for lbl, c in cands[:3]]
     ch_act = f"Move AP channel to {'; or '.join(tgt)}." if tgt else None
     ch_d = f"{ch.get('band')} ch {ch.get('number')}/{ch.get('widthMHz')}MHz" if (ch := _map(cur, "channel")) else str(wd.get("channel_spec") or "unknown")
@@ -577,7 +573,7 @@ def _classify_wifi(view: _Obj | None, wd: _Obj, /) -> tuple[_Finding, ...]:
     awdl_on = wd.get("awdl_enabled") is True or coex.get("awdlRealTimeMode") is True or m["airdrop_mode"] == "Everyone"
     ov_hit, cca_hit = (ov := _str(spec, "overlapSeverity")) in {"high", "severe"}, cca is not None and cca >= 50
     low_phy, one_nss = tx_rate is not None and max_spd is not None and max_spd > 0 and tx_rate / max_spd < 0.25, nss == 1 and ap_nss is not None and ap_nss >= 2
-    b = max(strong, key=lambda c: _int(c, "rssiDelta") or 0) if (strong := [c for c in rcands if (d := _int(c, "rssiDelta")) is not None and d >= 12]) else None
+    b = max((c for c in rcands if (d := _int(c, "rssiDelta")) is not None and d >= 12), key=lambda c: _int(c, "rssiDelta") or 0, default=None)
     ev_ov = f"channel={ch_d}, aps={spec.get('overlappingCount')}, co_primary={spec.get('coPrimaryCount')}, agg_rssi={spec.get('aggregateOverlapRssi')} dBm"
     ev_cca = f"cca={cca}%, qbss={m['channel_util_pct']}%, sta={m['station_count']}, ch={wd.get('channel_spec') or ch_d}"
     ev_b = f"rssi={rssi} dBm, cand={_at(b, 'channel', 'band')} ch {_at(b, 'channel', 'number')} {_at(b, 'rssi')} dBm (+{_at(b, 'rssiDelta')} dB)"
@@ -627,8 +623,9 @@ def _classify_latency(lat: Sequence[_Obj], gateway: str | None, /, *, busy: bool
 
 
 def _classify_tailscale(ts: _Obj, /, *, probes: Sequence[_Obj] = (), api: _Obj | None = None) -> tuple[_Finding, ...]:
-    if ts.get("state") in {"not_installed", "Stopped", "error"}:
-        return ()
+    match ts:
+        case {"state": "not_installed" | "Stopped" | "error"}:
+            return ()
     nc, cfg, pc, met, pol = _map(ts, "netcheck"), _map(ts, "prefs"), _map(ts, "peers", "counts"), _map(ts, "metrics"), _map(api, "policy")
     fn, hw, p_derp = _seq(ts, "exposure", "funnel"), _seq(ts, "warnings"), tuple(str(p["peer"]) for p in probes if p.get("ok") is True and p.get("path") == "derp")
     exp = tuple(dict.fromkeys((*(str(x) for x in _seq(ts, "peers", "expiring")), *(str(x) for x in _seq(api, "devices", "expiring")))))
@@ -782,22 +779,22 @@ async def _cmd_tailscale(ns: argparse.Namespace, /) -> _Out[object]:
 
 
 async def _cmd_monitor(ns: argparse.Namespace, /) -> _Out[object]:
-    async with AsyncExitStack() as stack:
-        try:
-            sink = await stack.enter_async_context(await anyio.open_file(ns.out, "ab")) if ns.out is not None else None
-        except OSError as exc:
+    handle = await to_thread.run_sync(catch(Path(ns.out).open, exception=OSError), "ab") if ns.out is not None else None
+    match handle:
+        case Error(exc):
             return _Failure(f"cannot open monitor NDJSON {ns.out}: {exc}")
+    async with anyio.AsyncFile(handle.ok) if isinstance(handle, Ok) else nullcontext() as sink:
         gw = _rx(r"(?m)^\s*gateway:\s*(\S+)", _ok(await _run_cmd(("route", "-n", "get", "default"))))
-        if not (chosen := tuple(ns.targets) or tuple(t for t in (gw, _WAN_V4, _WAN_V6) if t is not None)):
-            return _Failure("no targets and no active default IPv4 gateway found")
+        chosen = tuple(ns.targets) or tuple(t for t in (gw, _WAN_V4, _WAN_V6) if t is not None)
         count, started_iso, started_mono = None if ns.duration == 0 else max(1, (ns.duration * 1000 + ns.interval_ms - 1) // ns.interval_ms), _now_iso(), time.monotonic()
         lock, wifi_samples, lat_rows = anyio.Lock(), list[_Obj](), tuple[_Obj, ...]()
 
         async def emit_ndjson(obj: object, /) -> None:
-            if sink is not None:
-                async with lock:
-                    await sink.write(msgspec.json.encode(obj) + b"\n")
-                    await sink.flush()
+            match sink:
+                case anyio.AsyncFile():
+                    async with lock:
+                        await sink.write(msgspec.json.encode(obj) + b"\n")
+                        await sink.flush()
 
         async def watch_wifi() -> None:
             try:
@@ -1118,10 +1115,9 @@ def main(argv: Sequence[str] | None = None, /) -> int:
     """Run the selected network diagnostic subcommand and write its JSON result."""
     ns = _build_parser().parse_args(argv)
     result: _Out[object] = anyio.run(ns.run, ns)
-    is_err = isinstance(result, _Failure)
-    body: object = {"error": result.message, "code": 1} if is_err else result
-    (sys.stderr if is_err else sys.stdout).buffer.write(msgspec.json.format(msgspec.json.encode(body), indent=2) + b"\n")
-    return 1 if is_err else 0
+    stream, body, code = (sys.stderr, {"error": result.message, "code": 1}, 1) if isinstance(result, _Failure) else (sys.stdout, result, 0)
+    stream.buffer.write(_report(body))
+    return code
 
 
 if __name__ == "__main__":
