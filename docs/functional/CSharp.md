@@ -10,14 +10,16 @@ Each concept has one owner type, a closed sum of its states over refined fields,
 - Siblings differing by a type become one generic (`Id<T>` never reads `T`), by payload one sum of cases, and by data one smart enum table
 - `DomainType<D, R>` gives each refinement a static `From` decoder and a `To` projection, so generic code decodes through `D.From` and no caller casts
 - `closed` bases refuse cases from other assemblies, so a `switch` naming every case needs no discard and a new case reports CS8509 where unhandled
+- Property `ClosedTypes` compiles `closed` and `union` on `net10.0`, and a `_` arm over either takes each later case without a report
 - Products multiply states where sums add them (`bool` beside `T?` holds 4), so each state holds only what it proves (`Placed` holds its `Draft`)
+- `Option<bool>` is a flag with 3 values, which an enum or union names, and one `None` never stands for 2 reasons
 
 ```csharp
 public readonly record struct Id<T>(Guid Value);
 [ValueObject<TypeParamRef1>(SkipFactoryMethods = true)]
 public sealed partial class Positive<T> : DomainType<Positive<T>, T> where T : struct, INumber<T> {
-    public static Fin<Positive<T>> From(T value) =>
-        guard<Error>(value > T.Zero, () => new Rejected.Invalid<T>(value)).ToFin().Map(_ => new Positive<T>(value));
+    public static Fin<Positive<T>> From(T value)
+        => guard<Error>(value > T.Zero, () => new Rejected.Invalid<T>(value)).ToFin().Map(_ => new Positive<T>(value));
     public T To() => _value;
 }
 public closed record Order {
@@ -47,8 +49,8 @@ public union Due(DateTimeOffset, TimeSpan) {
 public static class Orders {
     public static readonly Func<Tier, decimal, Order, decimal> Quote = static (tier, tax, order) => order.Total * (1m - tier.Rate) * (1m + tax);
     public static readonly Func<Order, decimal> Retail = par(Quote, Tier.Basic, 0.2m);
-    public static K<M, Order.Placed> Place<M>(Order.Draft draft, Due due, DateTimeOffset now) where M : Monad<M>, Fallible<M> =>
-        guard<Error>(!draft.Lines.IsEmpty, () => new Rejected.Invalid<Order.Draft>(draft)).Bind(_ => M.Pure(new Order.Placed(draft, due.From(now))));
+    public static K<M, Order.Placed> Place<M>(Order.Draft draft, Due due, DateTimeOffset now) where M : Monad<M>, Fallible<M>
+        => guard<Error>(!draft.Lines.IsEmpty, () => new Rejected.Invalid<Order.Draft>(draft)).Bind(_ => M.Pure(new Order.Placed(draft, due.From(now))));
 }
 ```
 
@@ -72,7 +74,7 @@ Bodies are single expressions, and each choice is a checked case, table row, com
 ```csharp
 public static class Predicates {
     extension<T>(Func<T, bool>) {
-        public static Func<T, bool> operator &(Func<T, bool> left, Func<T, bool> right) => value => left(value) & right(value);
+        public static Func<T, bool> operator &(Func<T, bool> left, Func<T, bool> right) => value => left(value) && right(value);
     }
 }
 [SmartEnum]
@@ -99,13 +101,14 @@ public sealed partial class Tier {
 Iteration is a named traversal taking its seed, step, and stop condition as arguments, and laziness supplies the early exit:
 - `Try.lift` captures a throwing call, and `use` under `Bracket()` scopes a resource
 - Counters are `Enumerable.Sequence` or `InfiniteSequence(0, 1).TakeWhile(rule)`
-- One `switch` in a sequence `Map` binds a value read twice, and a query `let` binds each further value
+- Values read twice in a sequence take their own `Map` stage, a query `let` binds each further one, and a plain value is a local in a block body
 - `switch` arms in `SelectMany` yield rows of every case, `_ => []` for none
 - `Fold` on a recursive union is its catamorphism: recursion lives once, and each result (`Value`, `Depth`) is one algebra of per-case functions
 - Pure recursion past a small fixed depth runs through `Trampoline<A>` and effectful recursion through `Monad.recur`, as C# has no tail calls
 - Fixed points seed a frontier beside the visited set in a lazy `Generate`, each step expands only new nodes, and `First` ends at an empty frontier
 - `FoldWhile` and `FoldUntil` test `(State, Value)` before each step, and `TakeUntil` keeps the element ending it
 - `FoldM` over a step returning `Fin` stops at the first failure, so its state holds no error field
+- `MapM` and `FoldM` of `Rasm.Traversals` run `IO` steps over a `Seq` in linear time, where each `TraverseM` step copies the steps before it
 - `ScanBy`, `AggregateBy`, `CountBy`, and `Index()` replace accumulators, `Zip(Tail, f)` and `Segment` read pairs and runs, `TraverseDepthFirst` trees
 - Running totals are one `Scan` zipped onto its source at construction (`items.Zip(items.Scan(zero, step).Tail, pair)`), each read a `Find`
 - Callers holding a derived value pass it to the function taking it, so each traversal runs once per result
@@ -122,8 +125,8 @@ public closed record Expr {
     public int Depth => Fold(static _ => 1, static (left, right) => 1 + int.Max(left, right));
 }
 public static class Traversals {
-    public static Set<A> Closure<A>(Set<A> seed, Func<A, Set<A>> next) =>
-        SuperEnumerable.Generate((Seen: Set<A>(), Edge: seed), step => (step.Seen + step.Edge, step.Edge.Bind(next) - step.Seen - step.Edge))
+    public static Set<A> Closure<A>(Set<A> seed, Func<A, Set<A>> next)
+        => SuperEnumerable.Generate((Seen: Set<A>(), Edge: seed), step => (step.Seen + step.Edge, step.Edge.Bind(next) - step.Seen - step.Edge))
             .First(static step => step.Edge.IsEmpty).Seen;
 }
 ```
@@ -131,7 +134,7 @@ public static class Traversals {
 ## [05]-[FAILURE]
 
 Expected failures are cases of one error union rooted in `Expected`, and each composition step picks short-circuit or accumulation:
-- Tuple `Apply`, `*`, and `Traverse` join every error into `ManyErrors`, `>>` and `TraverseM` stop at the first, `Validation<F, A>` takes any monoid
+- Tuple `Apply`, `*`, and `Traverse` join every error into `ManyErrors`, `>>` and `MapM` stop at the first, `Validation<F, A>` takes any monoid
 - `a | b` returns its first success or last failure, `a + b` its first success or every failure, and `@catch(predicate, f)` recovers one class
 - `IsType<E>` and `Filter<E>` find typed leaves inside `ManyErrors`, where a type pattern on the `Error` misses every accumulated failure
 - `ChronicleT<Ch, M, A>` keeps a value beside non-fatal records: `dictate` adds a record, `confess` ends the run, and `condemn` fails on any record
@@ -144,8 +147,8 @@ public abstract record Rejected(string Message) : Expected(Message, 1_001) {
     public sealed record Missing<T>(Id<T> Id) : Rejected($"{Id} is missing");
 }
 public static class Checkout {
-    public static Fin<Seq<(Positive<int> Count, Positive<decimal> Price)>> Lines(Seq<(int Count, decimal Price)> rows) =>
-        rows.Traverse(static row => (Positive<int>.From(row.Count), Positive<decimal>.From(row.Price)).Apply(static (count, price) => (count, price)))
+    public static Fin<Seq<(Positive<int> Count, Positive<decimal> Price)>> Lines(Seq<(int Count, decimal Price)> rows)
+        => rows.Traverse(static row => (Positive<int>.From(row.Count), Positive<decimal>.From(row.Price)).Apply(static (count, price) => (count, price)))
             .As();
 }
 ```
@@ -154,13 +157,15 @@ public static class Checkout {
 
 Pure functions decide, `IO` and `Eff` describe, dependencies arrive as values, and the host runs each effect once:
 - One record of `Func` and `IO` fields (`Now` in place of `TimeProvider`) holds what its member workflow reads, `Has<Eff<RT>, T>` serves many readers
-- `Traverse`, tuple `Apply`, and `*` start every `IO.liftAsync` effect before awaiting any, while `from`, `>>`, and `TraverseM` run in order
-- `Atom.Swap` and `atomic` over `Ref` rerun their update after a conflicting write, and each update stays pure
+- `Traverse`, tuple `Apply`, and `*` start every `IO.liftAsync` effect before awaiting any, while `from`, `>>`, and `MapM` run in order
+- `Atom.Swap` and `atomic` over `Ref` rerun their update after a conflicting write, so each update stays pure
+- Updates calling the host run once under `lock`, as a rerun would repeat the call
+- `memo` holds results weakly and a collection empties it, so it removes repeats inside one computation, and a result kept longer has an owner
 
 ```csharp
 public sealed record Fulfilment(Func<Id<Order>, IO<Option<Order.Draft>>> Draft, Func<Order, IO<Unit>> Save, IO<DateTimeOffset> Now) {
-    public IO<Order.Placed> Place(Id<Order> id, Due due) =>
-        from found in Draft(id)
+    public IO<Order.Placed> Place(Id<Order> id, Due due)
+        => from found in Draft(id)
         from draft in IO.lift(found.ToFin(new Rejected.Missing<Order>(id)))
         from now in Now
         from placed in Orders.Place<IO>(draft, due, now).As()
@@ -183,7 +188,7 @@ N near-identical declarations collapse into one table, one generic body, one wra
 public closed record Transform {
     public sealed record Gamma(double Exponent) : Transform;
     public sealed record Invert(Transform Of) : Transform;
-    public Transform Inverted() => this switch { Invert invert => invert.Of, _ => new Invert(this) };
+    public Transform Inverted() => this switch { Invert invert => invert.Of, Gamma => new Invert(this) };
     public double Apply(double x) => this switch { Gamma gamma => double.Pow(x, gamma.Exponent), Invert invert => 1d - invert.Of.Apply(x) };
 }
 [Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target)]
@@ -201,12 +206,14 @@ Each smell sits beside its rebuild:
 | [INDEX] | [SMELL]                                                                  | [REBUILD]                                                   |
 | :-----: | :----------------------------------------------------------------------- | :---------------------------------------------------------- |
 |  [01]   | Static class of unrelated members, static fed its one caller's fields    | Each member on the type whose state it reads                |
-|  [02]   | Nested one-arm `x switch { var y => … }`, early `return` in Bind         | Query `let` and `guard`                                     |
+|  [02]   | One-arm `x switch { var y => … }`, `from y in Some(x)`                   | Own `Map` stage, query `let`, or local in a block body      |
 |  [03]   | Declared `out`, sentinel, `object?`, `ValueUnsafe`, `Match` per overload | `Option` or tuple, typed subject, host sentinel at lowering |
 |  [04]   | Lambda mutating captured state, `ConcurrentDictionary` as a set          | `Fold` or `Scan` state, `Atom<HashSet<K>>.Swap`             |
-|  [05]   | `Fold` restating a sum, thunk lifting a `Fin` in a later `from`          | `Sum(selector)`, `IO.lift(fin)`                             |
+|  [05]   | `Fold` or `Range(0, n).Iter` restating a named operation                 | `Sum(selector)`, `Max(seed)`, `string.Join`, `Exists`       |
 |  [06]   | `Filter` discarding a finished `Traverse`                                | `switch` arms ahead of the traversal                        |
 |  [07]   | Lookup by reference of a record copied through `with`                    | Property holding the original, passed to each copy          |
 |  [08]   | `option.Case is T held` reading an `Option` through `object?`            | `Filter`, `Map`, `IfNone`, or `Match` on the `Option`       |
 |  [09]   | Two-step query whose `select` returns its second `from`                  | `first.Bind(second)`                                        |
 |  [10]   | `is` or `as` test over a generated union choosing a value                | Generated `Switch`, `SwitchPartially` for one case          |
+|  [11]   | `ignore(c ? run() : unit)`, `Some(x).Filter(rule).Iter(run)`             | `when(c, run)`, or an effect the function returns           |
+|  [12]   | Early `return` in `Bind`, thunk lifting a `Fin` in a later `from`        | `guard`, `IO.lift(fin)`                                     |
