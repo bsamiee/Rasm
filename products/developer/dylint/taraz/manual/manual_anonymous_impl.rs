@@ -1,4 +1,5 @@
 use clippy_utils::paths::PathNS;
+use clippy_utils::res::MaybeDef as _;
 use clippy_utils::ty::get_iterator_item_ty;
 use clippy_utils::{fn_def_id, get_parent_expr, sym};
 use itertools::Itertools as _;
@@ -10,7 +11,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, AdtDef};
 
 use crate::duplication::Bodies;
-use crate::{Gate, collects_vec, derived_impl, emit, expanded_externally, exported, iterator_method, path};
+use crate::{Gate, associated_trait, collects_vec, derived_impl, emit, expanded_externally, exported, path};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -97,7 +98,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                         && get_parent_expr(&context, built)
                             .filter(|call| matches!(call.kind, ExprKind::MethodCall(_, receiver, ..) | ExprKind::Call(_, [receiver, ..]) if receiver.hir_id == site))
                             .and_then(|call| fn_def_id(&context, call).map(|method| (call, method)))
-                            .filter(|&(call, _)| iterator_method(&context, call))
+                            .filter(|&(_, method)| matches!(associated_trait(tcx, method).opt_diag_name(cx), Some(sym::Iterator | sym::DoubleEndedIterator)))
                             .is_some_and(|(call, method)| match tcx.item_name(method) {
                                 sym::count | sym::fold | sym::for_each | sym::last | sym::reduce => true,
                                 sym::collect => collects_vec(&context, item, context.typeck_results().expr_ty(call)),

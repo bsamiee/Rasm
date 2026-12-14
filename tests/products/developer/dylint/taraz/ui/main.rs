@@ -283,12 +283,15 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
         (problems, met)
     });
     problems.extend(declared.keys().filter(|lint| !met.contains(*lint)).map(|lint| Problem::Unfired { lint: lint.clone() }));
-    problems.extend(declared.iter().filter_map(|(lint, description)| {
+    let undocumented = declared.iter().map(|(lint, description)| {
         let path = library.join("rules").join(lint).with_extension("md");
         let sentence = format!("Reports {description}.");
-        let opened = fs_err::read_to_string(&path).is_ok_and(|page| page.lines().nth(2).is_some_and(|line| line.starts_with(&sentence)));
-        (!opened).then_some(Problem::Undocumented { path, sentence })
-    }));
+        match fs_err::read_to_string(&path) {
+            Ok(page) => Ok((!page.lines().nth(2).is_some_and(|line| line.starts_with(&sentence))).then_some(Problem::Undocumented { path, sentence })),
+            Err(source) => Err(Failure::Read { path, source }),
+        }
+    });
+    problems.extend(undocumented.filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?);
     problems.extend(
         targets
             .into_iter()

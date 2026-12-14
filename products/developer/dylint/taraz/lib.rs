@@ -23,6 +23,7 @@ extern crate rustc_span;
 extern crate rustc_trait_selection;
 extern crate rustc_type_ir;
 
+use rustc_data_structures::fx::FxHashMap;
 use rustc_lint::LintStore;
 use rustc_session::Session;
 
@@ -31,10 +32,10 @@ use crate::definitions::{associated_trait, impl_owner, item_path, path, paths, r
 use crate::gate::Gate;
 use crate::origins::{derived_impl, entry, expanded_externally, exported, generated, in_test, workspace_def};
 use crate::places::{Access, Place, access, accessed_field, pattern_fields, place};
-use crate::renderings::{Recorded, Renderings, displayed};
+use crate::renderings::{FormatArgsCollector, Recorded, Renderings, displayed};
 use crate::report::{emit, suggest};
 use crate::shared::Shared;
-use crate::types::{awaited_output, bounds_of, collects_vec, is_error, is_text, iterator_method, pointee, result_parts, signature, uses_global_allocator};
+use crate::types::{awaited_output, bounds_of, collects_vec, is_error, is_text, pointee, result_parts, signature, uses_global_allocator};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -109,7 +110,8 @@ mod types;
 #[unsafe(no_mangle)]
 pub extern "Rust" fn register_lints(session: &Session, store: &mut LintStore) {
     let shared = Shared::new(session);
-    renderings::register(store, &shared);
+    let storage = shared.format_args.clone();
+    store.register_early_lint_pass(Box::new(move || Box::new(FormatArgsCollector { format_args: FxHashMap::default(), storage: storage.clone() })));
     [
         concurrency::register,
         duplication::register,

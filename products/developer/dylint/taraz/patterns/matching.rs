@@ -40,16 +40,6 @@ lint!(|tcx, shared| Pass {
     CHAINED_MATCHES: "repeated native pattern tests over the same stable subject",
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn imports(tree: &UseTree<'_>, name: Symbol) -> bool {
-    match tree.kind {
-        UseKind::Single(ident) => ident.name == name,
-        UseKind::Nested { items } => items.iter().any(|(nested, ..)| imports(nested, name)),
-        UseKind::Glob => false,
-    }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
@@ -101,6 +91,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     Either::Left(Arm { pat, guard: None, .. }) => snippet(cx, pat.span, "pattern"),
                     Either::Left(Arm { pat, guard: Some(guard), .. }) => format!("{} if {}", snippet(cx, pat.span, "pattern"), snippet(cx, guard.span, "condition")).into(),
                     Either::Right((variant, fields)) => {
+                        fn imports(tree: &UseTree<'_>, name: Symbol) -> bool {
+                            match tree.kind {
+                                UseKind::Single(ident) => ident.name == name,
+                                UseKind::Nested { items } => items.iter().any(|(nested, ..)| imports(nested, name)),
+                                UseKind::Glob => false,
+                            }
+                        }
+
                         let shadows = |id: &ItemId| match cx.tcx.hir_item(*id).kind {
                             ItemKind::Use(tree) => imports(&tree, variant),
                             item => item.ident().is_some_and(|ident| ident.name == variant),

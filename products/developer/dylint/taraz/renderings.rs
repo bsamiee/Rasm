@@ -9,11 +9,11 @@ use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_data_structures::sync::Lock;
 use rustc_hir::def_id::{DefId, LocalDefId, LocalDefIdMap};
 use rustc_hir::{Expr, ExprKind, HirId, HirIdSet};
-use rustc_lint::{EarlyContext, EarlyLintPass, LateContext, LintPass, LintStore, LintVec};
+use rustc_lint::{EarlyContext, EarlyLintPass, LateContext, LintPass, LintVec};
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::{MacroKind, Span};
 
-use crate::{Shared, paths};
+use crate::paths;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -94,9 +94,4 @@ impl EarlyLintPass for FormatArgsCollector {
     }
 
     fn check_crate_post(&mut self, _: &EarlyContext<'_>, _: &Crate) { self.storage.set(mem::take(&mut self.format_args)); }
-}
-
-pub(crate) fn register(store: &mut LintStore, shared: &Shared) {
-    let storage = shared.format_args.clone();
-    store.register_early_lint_pass(Box::new(move || Box::new(FormatArgsCollector { format_args: FxHashMap::default(), storage: storage.clone() })));
 }
