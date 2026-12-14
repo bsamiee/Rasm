@@ -1,4 +1,4 @@
-#![feature(integer_casts, iterator_try_collect)]
+#![feature(integer_casts)]
 #![expect(clippy::disallowed_methods, reason = "gungraun::main! reads its runner arguments through std::env::args")]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -1,4 +1,3 @@
-use core::error::Error;
 use core::future::ready;
 use std::io;
 
@@ -48,7 +47,7 @@ pub(crate) fn tool_call(id: i64, name: &'static str, arguments: JsonObject) -> S
     message(id, CallToolRequest::new(params))
 }
 
-pub(crate) fn client(method: &str, name: &str) -> Result<Client, Box<dyn Error>> {
+pub(crate) fn client(method: &str, name: &str) -> Client {
     let accept = format!("{JSON_MIME_TYPE}, {EVENT_STREAM_MIME_TYPE}");
     let headers = [
         (ACCEPT.as_str(), accept.as_str()),
@@ -58,9 +57,9 @@ pub(crate) fn client(method: &str, name: &str) -> Result<Client, Box<dyn Error>>
         (HEADER_MCP_NAME, name),
     ]
     .into_iter()
-    .map(|(key, value)| Ok::<_, Box<dyn Error>>((HeaderName::try_from(key)?, HeaderValue::try_from(value)?)))
-    .collect::<Result<HeaderMap, _>>()?;
-    Ok(Client::builder().no_proxy().http2_prior_knowledge().default_headers(headers).build()?)
+    .map(|(key, value)| (must(HeaderName::try_from(key)), must(HeaderValue::try_from(value))))
+    .collect::<HeaderMap>();
+    must(Client::builder().no_proxy().http2_prior_knowledge().default_headers(headers).build())
 }
 
 pub(crate) async fn post(http: &Client, endpoint: &Url, body: &Bytes) -> reqwest::Result<(StatusCode, Bytes)> {
@@ -95,8 +94,14 @@ where S: AsyncRead + AsyncWrite + Unpin {
 pub(crate) fn answer<T>(body: &[u8], id: i64) -> Result<T, Refused>
 where T: DeserializeOwned {
     let body = str::from_utf8(body).or_refuse("answer is UTF-8")?;
-    let reply = body.lines().filter_map(|line| line.strip_prefix("data:")).map(str::trim_start).chain([body]).find_map(|data| decoded::<JsonRpcResponse<T>>(data.as_bytes(), "JSON-RPC answer").ok());
-    let reply = reply.or_refuse("JSON-RPC answer decodes")?;
+    let reply = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .map(str::trim_start)
+        .chain([body])
+        .map(|data| decoded::<JsonRpcResponse<T>>(data.as_bytes(), "JSON-RPC answer"))
+        .find(Result::is_ok)
+        .or_refuse("JSON-RPC answer decodes")??;
     Refused::equal(reply.id, RequestId::Number(id), "request id echoed").map(|()| reply.result)
 }
 

@@ -59,7 +59,7 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
     out_keep_hue = sampler((pal_keep_hue,), chromatic)[4, 4, :3]
     config = PyOpenColorIO.Config.CreateRaw()
     to_hsy = PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_RGB_TO_HSY_LIN)
-    hue_in, hue_no, hue_keep = (float(settled(darkroom.imaging.converted(config, to_hsy, rgb[None, :]))[0, 0]) for rgb in (chromatic[4, 4, :3], out_no_hue, out_keep_hue))
+    hue_in, hue_no, hue_keep = (float(settled(darkroom.processors.converted(config, to_hsy, rgb[None, :]))[0, 0]) for rgb in (chromatic[4, 4, :3], out_no_hue, out_keep_hue))
     assert _hue_dist(hue_keep, hue_in) <= _hue_dist(hue_no, hue_in) + 1e-4
 
     halftone = darkroom.place(camera_scene, patterns_mod.pattern, values={"structure": "Halftone", "halftone_pitch": 0.25, "halftone_screens": "Mono"})
@@ -120,8 +120,8 @@ def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discont
 def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> None:
     """`Damage` returns exact input with zero error when all 5 panels are off; `Gate` zeros collapsed apertures; `Scratches` obeys `white <= total`; active `Damage.prepared` darkens gate corners."""
     damage_mod = darkroom.module("effects.finish.damage")
-    raster = darkroom.imaging.Raster(bounds=darkroom.imaging.Region(), shape=(12, 12))
-    precision = darkroom.imaging.Precision(power=2, replicates=2)
+    raster = darkroom.frames.Raster(bounds=darkroom.frames.Region(), shape=(12, 12))
+    precision = darkroom.integration.Precision(power=2, replicates=2)
 
     collapsed_gate = damage_mod.Gate(inset=0.6)
     pts = numpy.array([[0.5, 0.5], [0.1, 0.1]], dtype=numpy.float64)
@@ -145,12 +145,12 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(dar
 
     all_off = defaults | {"speckles": False, "scratches": False, "hairs": False, "weave": False, "gate": False}
     est_off = settled(damage_mod.Damage().prepared(darkroom.stage(camera_scene, base, all_off, precision=precision))).value
-    assert_pixels_close(settled(darkroom.imaging.pixels(est_off.value)), base, rtol=0.0, atol=1e-6, label="damage-all-off")
+    assert_pixels_close(settled(darkroom.buffers.pixels(est_off.value)), base, rtol=0.0, atol=1e-6, label="damage-all-off")
     assert float(numpy.max(est_off.standard_error)) == 0.0
 
     gated = all_off | {"gate": True, "gate_inset": 0.25, "gate_radius": 0.0, "gate_feather": 0.0, "gate_roughness": 0.0, "gate_color": (0.0, 0.0, 0.0, 1.0)}
     est_gate = settled(damage_mod.Damage().prepared(darkroom.stage(camera_scene, base, gated, precision=precision))).value
-    gate_px = settled(darkroom.imaging.pixels(est_gate.value))
+    gate_px = settled(darkroom.buffers.pixels(est_gate.value))
     assert float(gate_px[0, 0, 0]) < 0.05
     assert float(gate_px[6, 6, 0]) == pytest.approx(0.6, abs=1e-4)
 
@@ -174,12 +174,12 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(dar
     refused(emulation_mod.Emulation().prepared(darkroom.stage(camera_scene, grad, oversized)), darkroom.records.Reason.OUTSIDE)
 
     def rgb_buf() -> OpenImageIO.ImageBuf:
-        buf = settled(darkroom.imaging.located(grad[..., :3], OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(32, 32, 3, OpenImageIO.FLOAT))))
+        buf = settled(darkroom.buffers.located(grad[..., :3], OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(32, 32, 3, OpenImageIO.FLOAT))))
         assert isinstance(buf, OpenImageIO.ImageBuf)
         return buf
 
-    low_px = settled(darkroom.imaging.pixels(settled(emulation_mod.Compression(quality=15, generations=2).applied(rgb_buf()))))
-    high_px = settled(darkroom.imaging.pixels(settled(emulation_mod.Compression(quality=95, generations=2).applied(rgb_buf()))))
+    low_px = settled(darkroom.buffers.pixels(settled(emulation_mod.Compression(quality=15, generations=2).applied(rgb_buf()))))
+    high_px = settled(darkroom.buffers.pixels(settled(emulation_mod.Compression(quality=95, generations=2).applied(rgb_buf()))))
     rmse_low = float(numpy.sqrt(numpy.mean((low_px - grad[..., :3]) ** 2)))
     rmse_high = float(numpy.sqrt(numpy.mean((high_px - grad[..., :3]) ** 2)))
     assert rmse_high < rmse_low
@@ -187,7 +187,7 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(dar
 
     comp_values = defaults | {"tape": False, "compression": True, "compression_quality": 40, "compression_generations": 2}
     coded = settled(emulation_mod.Emulation().prepared(darkroom.stage(camera_scene, grad, comp_values)))
-    coded_px = settled(darkroom.imaging.pixels(coded.value))
+    coded_px = settled(darkroom.buffers.pixels(coded.value))
     assert_pixels_close(coded_px[..., 3], grad[..., 3], rtol=0.0, atol=1e-6, label="emulation-jpeg-alpha")
 
 
@@ -220,9 +220,11 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     exr_path = tmp_path / "render.exr"
     png_path = tmp_path / "render.png"
     float_plane = uniform_rgba((0.18, 0.36, 0.54), shape=(16, 16))
-    settled(darkroom.imaging.ImageFile(pixels=float_plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(exr_path, darkroom.imaging.Storage(), {}, ocio_config))
+    settled(darkroom.module("rasm.imaging.files.images").ImageFile(pixels=float_plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(exr_path, darkroom.images.Storage(), {}, ocio_config))
     exr_format = darkroom.render.OutputFormat(media_type="IMAGE", file_format="OPEN_EXR", color_depth="32")
-    written = darkroom.render.Written(path=str(exr_path), output=darkroom.rendering.Output.PREVIEW, format=exr_format, depth=darkroom.imaging.Depth.FLOAT, layer=NOTHING, display=NOTHING)
+    written = darkroom.render.Written(
+        path=str(exr_path), output=darkroom.module("rasm.rendering.outputs").Output.PREVIEW, format=exr_format, depth=darkroom.buffers.Depth.FLOAT, layer=NOTHING, display=NOTHING
+    )
     assert dither_mod.diffuse.accepts(written)
 
     settled(dither_mod.diffuse.run(camera_scene, written, darkroom.identity))
@@ -231,7 +233,7 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     settled(darkroom.render.entered(darkroom.identity, dither_entry, {"method": "Diffused"}))
     settled(dither_mod.diffuse.run(camera_scene, written, darkroom.identity))
     assert png_path.is_file()
-    read_back = settled(darkroom.imaging.read_file(png_path, ocio_config))
+    read_back = settled(darkroom.images.read_file(png_path, ocio_config))
     assert read_back.pixels.shape[:2] == (16, 16)
     assert numpy.all(numpy.isfinite(read_back.pixels))
 

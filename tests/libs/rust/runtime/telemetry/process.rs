@@ -1,5 +1,6 @@
 use core::assert_matches;
 use std::ffi::OsStr;
+use std::path::Path;
 use std::process::Output;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
@@ -145,7 +146,7 @@ async fn installed_panic_hook_exports_real_panic_as_fatal_with_location_and_stac
     let stacktrace = attrs["exception.stacktrace"].as_str().ok_or(Failure::Missing(Missing::PanicStacktrace))?;
     assert!(stacktrace.contains("telemetry_fixture"), "panic stacktrace missing the panicking program: {stacktrace}");
     let source = attrs["code.file.path"].as_str().ok_or(Failure::Missing(Missing::PanicSourceFile))?;
-    assert!(source.ends_with("telemetry/fixture.rs"), "wrong panic source: {source}");
+    assert!(Path::new(source).ends_with("telemetry/fixture.rs"), "wrong panic source: {source}");
     assert!(attrs["code.line.number"].as_u64().is_some_and(|line| line > 0), "panic location missing a valid line number");
     Ok(())
 }

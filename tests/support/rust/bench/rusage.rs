@@ -5,10 +5,6 @@ use serde::Serialize;
 use crate::error::{Fault, InvalidCase};
 use crate::{BenchError, Id};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const RUSAGE_INFO_V6: libc::c_int = 6;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[repr(C)]
@@ -57,6 +53,7 @@ impl Counters {
 
     #[expect(unsafe_code, reason = "proc_pid_rusage writes a caller-owned rusage_info_v6 of the SDK layout for flavor RUSAGE_INFO_V6, through the pointer its rusage_info_t parameter names")]
     fn read(&self) -> io::Result<RusageInfoV6> {
+        const RUSAGE_INFO_V6: libc::c_int = 6;
         let mut info = RusageInfoV6::default();
         match unsafe { libc::proc_pid_rusage(self.pid, RUSAGE_INFO_V6, (&raw mut info).cast::<libc::rusage_info_t>()) } {
             0 => Ok(info),

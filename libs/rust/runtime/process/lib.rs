@@ -81,7 +81,7 @@ use tokio::time::timeout;
 #[cfg(unix)]
 use tokio_util::either::Either;
 #[cfg(windows)]
-use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WIN32_ERROR};
+use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT, WIN32_ERROR};
 #[cfg(windows)]
 use windows::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 #[cfg(windows)]
@@ -337,19 +337,19 @@ pub fn standard() -> io::Result<(impl AsyncRead + Send + Unpin + 'static, impl A
 pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
     cfg_select! {
         windows => {{
-            match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid.get()) } {
-                Err(error) if WIN32_ERROR::from_error(&error) == Some(ERROR_INVALID_PARAMETER) => Ok(()),
-                opened => {
-                    let process = unsafe { OwnedHandle::from_raw_handle(opened?.0) };
-                    match unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 0) } {
-                        WAIT_OBJECT_0 => Ok(()),
-                        _ => {
-                            let waiting = Waiting::register(process)?;
-                            waiting.held.1.notified().await;
-                            Ok(())
-                        }
-                    }
+            let process = match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid.get()) } {
+                Err(error) if WIN32_ERROR::from_error(&error) == Some(ERROR_INVALID_PARAMETER) => return Ok(()),
+                opened => unsafe { OwnedHandle::from_raw_handle(opened?.0) },
+            };
+            let state = unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 0) };
+            match state {
+                WAIT_OBJECT_0 => Ok(()),
+                WAIT_TIMEOUT => {
+                    let waiting = Waiting::register(process)?;
+                    waiting.held.1.notified().await;
+                    Ok(())
                 }
+                _ => Err(io::Error::last_os_error()),
             }
         }}
         _ => {{

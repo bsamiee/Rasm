@@ -26,7 +26,7 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceError};
 use tokio::sync::{Notify, broadcast, oneshot, watch};
 use tokio::time::{self, Instant};
 
-use super::{Caller, IdleTimeout, Outage, ProxyError, Server, State};
+use super::{Caller, IdleTimeout, Outage, ProxyError, Server, State, Uplink};
 use crate::command::{Command, Launch};
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -157,10 +157,12 @@ impl Relay {
                             | ServerResult::ListSkillsResult(ListSkillsResult { result_type, .. })
                             | ServerResult::ListToolsResult(ListToolsResult { result_type, .. })
                             | ServerResult::ReadResourceResult(ReadResourceResult { result_type, .. }),
-                        ) => _ = result_type.get_or_insert(ResultType::COMPLETE),
-                        _ => (),
+                        ) => {
+                            _ = result_type.get_or_insert(ResultType::COMPLETE);
+                            Ok(answer)
+                        }
+                        _ => Ok(answer),
                     }
-                    Ok(answer)
                 }
                 Err(ServiceError::McpError(refused)) => {
                     self.hear();

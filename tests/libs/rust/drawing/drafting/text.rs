@@ -39,7 +39,7 @@ fn typeset_and_shape_produce_glyphs_and_non_empty_outlines() -> Result<(), Failu
     let style = default_style()?;
     let text = Text { content: Arc::from("H"), family: FontFamily::Single(GenericFamily::SansSerif.into()), size: as_const!(StrictlyPositiveFinite, 5.0), placement: Placement::default(), .. };
     let block = typesetter.typeset(&text)?;
-    let [run] = <&[_; 1]>::try_from(block.runs.as_slice()).map_err(|_| Failure::Missing(Missing::GlyphRun))?;
+    let [run] = block.runs.as_array().ok_or(Failure::Missing(Missing::GlyphRun))?;
     assert_eq!(run.text.as_ref(), "H");
     assert_eq!(run.glyphs.len(), 1);
 
@@ -48,7 +48,7 @@ fn typeset_and_shape_produce_glyphs_and_non_empty_outlines() -> Result<(), Failu
     assert_matches!(&as_glyphs, [Element::Glyphs { run: shaped, .. }] if shaped.text.as_ref() == "H" && shaped.glyphs.len() == 1);
 
     let as_outlines = typesetter.shape(vec![element], Output::Outlines(style.tolerance))?;
-    let region = match as_outlines.as_slice() {
+    let region = match &as_outlines {
         [Element::Fill { region, .. }] => Ok(region),
         _ => Err(Failure::Missing(Missing::GlyphOutline)),
     }?;

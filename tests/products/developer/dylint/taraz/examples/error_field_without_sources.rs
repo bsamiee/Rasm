@@ -25,7 +25,6 @@ fn displayed(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|erro
 
 fn debugged(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = ?error, "port unread")) } //~ error_field_without_sources
 
-//~v error_field_without_sources
 fn erased(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = error as &(dyn Error + 'static), "port unread")) }
 
 fn sourced(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %error.source, "port unread")) } //~ error_field_without_sources

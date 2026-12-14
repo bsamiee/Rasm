@@ -94,8 +94,9 @@ async fn sized_stream_exchanges_more_than_buffer_and_half_closes() -> Result<(),
     let (mut child, mut reader, mut writer) = spawn(peer(folder.path(), "echo"), BUFFER, GRACE)?;
     let payload = (0_u32..150_000).flat_map(u32::to_be_bytes).collect::<Vec<_>>();
     let mut received = Vec::new();
-    let sending = async {
-        writer.write_all(&payload).await?;
+    let bytes = &payload;
+    let sending = async move {
+        writer.write_all(bytes).await?;
         writer.shutdown().await
     };
     let (sent, read) = timeout(BOUND, async { tokio::join!(sending, reader.read_to_end(&mut received)) }).await?;

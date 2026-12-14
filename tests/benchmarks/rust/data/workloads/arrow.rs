@@ -12,7 +12,7 @@ use itertools::{Itertools as _, iproduct};
 use newtype_uuid::{TypedUuid, TypedUuidKind, TypedUuidTag};
 use parquet::arrow::ParquetRecordBatchStreamBuilder;
 use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
-use parquet::file::metadata::{PageIndexPolicy, ParquetMetaData};
+use parquet::file::metadata::PageIndexPolicy;
 use parquet::file::properties::{EnabledStatistics, WriterProperties};
 use parquet::schema::types::ColumnPath;
 use rand::rngs::ChaCha8Rng;
@@ -61,25 +61,9 @@ enum Keys {
     Scattered,
 }
 
-impl Keys {
-    fn selected(self, count: u32) -> Vec<usize> {
-        let [stored, count] = [STORED, count].map(|rows| must(usize::try_from(rows)));
-        match self {
-            Self::Clustered => ((stored - count) / 2..).take(count).collect(),
-            Self::Scattered => index::sample(&mut ChaCha8Rng::seed_from_u64(SEED), stored, count).into_iter().sorted_unstable().collect(),
-        }
-    }
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROWS: [u32; 2] = [20_000, 2_000_000];
-const KEYS: [u32; 2] = [1_000, 100_000];
-const STORED: u32 = 1_000_000;
 const CHUNK: usize = 16_384;
-const PAGE_ROWS: usize = 1_024;
-const LABELS: u32 = 32;
-const SAMPLES: usize = 8;
 const KEY: &str = "id";
 const SEED: u64 = 7;
 
@@ -136,7 +120,7 @@ impl Reading for Profiled {
     const NESTING: Nesting = Nesting::Nested;
 
     fn generated(generator: &mut ChaCha8Rng) -> Self {
-        let held = generator.random_range(0..=SAMPLES);
+        let held = generator.random_range(0..=8);
         Self { location: Location { level: generator.random_range(-2..40), zone: zone(generator) }, samples: generator.random_iter::<u16>().take(held).map(i64::from).collect() }
     }
 
@@ -196,28 +180,29 @@ struct Table<R> {
 impl<R> Table<R>
 where R: Reading
 {
-    fn new(count: u32) -> Self {
-        let rows = SensorRow::generated(count);
-        Self { expected: digest(rows.iter().map(SensorRow::encoded)), settings: settings(), rows }
-    }
-
-    fn written(&self) -> (Vec<u8>, Result<ParquetMetaData, TablesError>) {
-        let mut buffer = Vec::new();
-        let metadata = block_on(write::<SensorRow<R>, _, _, TablesError>(&mut buffer, stream::iter(self.rows.chunks(CHUNK).map(Ok)), Some(&self.settings)));
-        (buffer, metadata)
-    }
-
-    fn read_back(&self, (bytes, metadata): &(Vec<u8>, Result<ParquetMetaData, TablesError>)) -> Result<u64, Refused> {
-        let written = metadata.as_ref().or_refuse("parquet write")?.file_metadata().num_rows();
-        Refused::equal(written, i64::try_from(self.rows.len()).or_refuse("row count fits the footer")?, "written row count")?;
-        let builder = block_on(ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(bytes.clone())))).or_refuse("written footer")?;
-        let actual = digest(scanned::<SensorRow<R>>(builder).or_refuse("read back")?.iter().map(SensorRow::encoded));
-        Refused::equal(actual, self.expected, "read-back rows equal the generator's").map(|()| actual)
-    }
-
     fn case(count: u32) -> Case {
         let (size, throughput) = extent(count);
-        Case::new(Id::new("parquet-write", R::NESTING.into(), size), throughput, move || Self::new(count), Self::written, Self::read_back).concurrent()
+        Case::new(
+            Id::new("parquet-write", R::NESTING.into(), size),
+            throughput,
+            move || {
+                let rows = SensorRow::<R>::generated(count);
+                Self { expected: digest(rows.iter().map(SensorRow::encoded)), settings: settings(), rows }
+            },
+            |table| {
+                let mut buffer = Vec::new();
+                let metadata = block_on(write::<SensorRow<R>, _, _, TablesError>(&mut buffer, stream::iter(table.rows.chunks(CHUNK).map(Ok)), Some(&table.settings)));
+                (buffer, metadata)
+            },
+            |table, (bytes, metadata)| {
+                let written = metadata.as_ref().or_refuse("parquet write")?.file_metadata().num_rows();
+                Refused::equal(written, i64::try_from(table.rows.len()).or_refuse("row count fits the footer")?, "written row count")?;
+                let builder = block_on(ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(bytes.clone())))).or_refuse("written footer")?;
+                let actual = digest(scanned::<SensorRow<R>>(builder).or_refuse("read back")?.iter().map(SensorRow::encoded));
+                Refused::equal(actual, table.expected, "read-back rows equal the generator's").map(|()| actual)
+            },
+        )
+        .concurrent()
     }
 }
 
@@ -230,23 +215,23 @@ struct Stored<R> {
 impl<R> Stored<R>
 where R: Reading
 {
-    fn new(count: u32) -> Self {
-        let rows = SensorRow::<R>::generated(count);
-        let bytes = stored(&rows);
-        Self { metadata: opened(&bytes, ArrowReaderOptions::new()), bytes, readings: rows.into_iter().map(|row| row.reading).collect() }
-    }
-
-    fn scan(&self) -> Result<Vec<R>, TablesError> { scanned(reader(&self.bytes, &self.metadata)) }
-
-    fn generated(&self, readings: &Result<Vec<R>, TablesError>) -> Result<u64, Refused> {
-        let readings = readings.as_ref().or_refuse("parquet scan")?;
-        Refused::equal(readings.len(), self.readings.len(), "scanned row count")?;
-        Refused::unless(*readings == self.readings, "scanned readings equal the generator's").map(|()| digest(readings.iter().map(R::encoded)))
-    }
-
     fn case(count: u32) -> Case {
         let (size, throughput) = extent(count);
-        Case::new(Id::new("parquet-scan", R::NESTING.into(), size), throughput, move || Self::new(count), Self::scan, Self::generated)
+        Case::new(
+            Id::new("parquet-scan", R::NESTING.into(), size),
+            throughput,
+            move || {
+                let rows = SensorRow::<R>::generated(count);
+                let bytes = stored(&rows);
+                Self { metadata: opened(&bytes, ArrowReaderOptions::new()), bytes, readings: rows.into_iter().map(|row| row.reading).collect() }
+            },
+            |stored| scanned(reader(&stored.bytes, &stored.metadata)),
+            |stored, readings| {
+                let readings = readings.as_ref().or_refuse("parquet scan")?;
+                Refused::equal(readings.len(), stored.readings.len(), "scanned row count")?;
+                Refused::unless(*readings == stored.readings, "scanned readings equal the generator's").map(|()| digest(readings.iter().map(R::encoded)))
+            },
+        )
     }
 }
 
@@ -257,31 +242,6 @@ struct Probe {
     bytes: Bytes,
 }
 
-impl Probe {
-    fn new(keys: Keys, count: u32) -> Self {
-        let rows = SensorRow::<Metered>::generated(STORED);
-        let bytes = stored(&rows);
-        let chosen = keys.selected(count).into_iter().filter_map(|index| rows.get(index)).collect::<Vec<_>>();
-        Self {
-            metadata: opened(&bytes, ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Required)),
-            keys: chosen.iter().map(|row| row.id).collect(),
-            expected: digest(chosen.iter().copied().map(SensorRow::encoded)),
-            bytes,
-        }
-    }
-
-    fn matched(&self) -> Result<Vec<SensorRow<Metered>>, TablesError> {
-        block_on(async { lookup::<SensorRow<Metered>, _, _, _>(reader(&self.bytes, &self.metadata), Scan::default(), KEY, &self.keys).await?.try_concat().await })
-    }
-
-    fn exact(&self, rows: &Result<Vec<SensorRow<Metered>>, TablesError>) -> Result<u64, Refused> {
-        let rows = rows.as_ref().or_refuse("parquet lookup")?;
-        Refused::equal(rows.len(), self.keys.len(), "matched row count")?;
-        let actual = digest(rows.iter().map(SensorRow::encoded));
-        Refused::equal(actual, self.expected, "lookup returns exactly the matching rows").map(|()| actual)
-    }
-}
-
 struct Arrival<R> {
     batches: Vec<RecordBatch>,
     readings: Vec<R>,
@@ -290,21 +250,24 @@ struct Arrival<R> {
 impl<R> Arrival<R>
 where R: Reading
 {
-    fn new(count: u32) -> Self {
-        let rows = SensorRow::<R>::generated(count);
-        Self { batches: rows.chunks(CHUNK).map(|chunk| must(RecordBatch::try_from_iter_with_nullable(R::columns(chunk)))).collect(), readings: rows.into_iter().map(|row| row.reading).collect() }
-    }
-
-    fn decoded(&self) -> Result<Vec<Vec<R>>, TablesError> { Iterator::try_collect(&mut self.batches.iter().map(decode::<R>)) }
-
-    fn generated(&self, decoded: &Result<Vec<Vec<R>>, TablesError>) -> Result<u64, Refused> {
-        let batches = decoded.as_ref().or_refuse("batch decode")?;
-        Refused::unless(batches.iter().flatten().eq(&self.readings), "decoded readings equal the generator's").map(|()| digest(batches.iter().flatten().map(R::encoded)))
-    }
-
     fn case(count: u32) -> Case {
         let (size, throughput) = extent(count);
-        Case::new(Id::new("batch-decode", R::NESTING.into(), size), throughput, move || Self::new(count), Self::decoded, Self::generated)
+        Case::new(
+            Id::new("batch-decode", R::NESTING.into(), size),
+            throughput,
+            move || {
+                let rows = SensorRow::<R>::generated(count);
+                Self {
+                    batches: rows.chunks(CHUNK).map(|chunk| must(RecordBatch::try_from_iter_with_nullable(R::columns(chunk)))).collect(),
+                    readings: rows.into_iter().map(|row| row.reading).collect(),
+                }
+            },
+            |arrival| Iterator::try_collect::<Vec<_>>(&mut arrival.batches.iter().map(decode::<R>)),
+            |arrival, decoded| {
+                let batches = decoded.as_ref().or_refuse("batch decode")?;
+                Refused::unless(batches.iter().flatten().eq(&arrival.readings), "decoded readings equal the generator's").map(|()| digest(batches.iter().flatten().map(R::encoded)))
+            },
+        )
     }
 }
 
@@ -312,14 +275,19 @@ where R: Reading
 
 fn extent(rows: u32) -> (Size, Throughput) { (Size::new(u64::from(rows), "rows"), Throughput::Elements(u64::from(rows))) }
 
-fn zone(generator: &mut ChaCha8Rng) -> Option<String> { generator.random_ratio(19, 20).then(|| format!("zone-{:07}", generator.random_range(0..LABELS))) }
+fn zone(generator: &mut ChaCha8Rng) -> Option<String> { generator.random_ratio(19, 20).then(|| format!("zone-{:07}", generator.random_range(0..32_u32))) }
 
-fn tagged(text: Option<&str>) -> Vec<u8> { [[u8::from(text.is_some())].as_slice(), text.unwrap_or_default().as_bytes()].concat() }
+fn tagged(text: Option<&str>) -> Vec<u8> {
+    match text {
+        None => vec![0],
+        Some(text) => [[1].as_slice(), text.as_bytes()].concat(),
+    }
+}
 
 fn settings() -> WriterProperties {
     WriterProperties::builder()
         .set_max_row_group_row_count(Some(CHUNK))
-        .set_data_page_row_count_limit(PAGE_ROWS)
+        .set_data_page_row_count_limit(1_024)
         .set_statistics_enabled(EnabledStatistics::Page)
         .set_column_bloom_filter_enabled(ColumnPath::from(KEY), true)
         .set_column_bloom_filter_max_ndv(ColumnPath::from(KEY), must(u64::try_from(CHUNK)))
@@ -347,16 +315,38 @@ where T: Record + DeserializeOwned {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let crossed = |shapes: [fn(u32) -> Case; 2]| iproduct!(shapes, ROWS).map(|(case, count)| case(count));
+    let crossed = |shapes: [fn(u32) -> Case; 2]| iproduct!(shapes, [20_000, 2_000_000]).map(|(case, count)| case(count));
     crossed([Table::<Metered>::case, Table::<Profiled>::case])
         .chain(crossed([Stored::<Metered>::case, Stored::<Profiled>::case]))
-        .chain(iproduct!(Keys::VARIANTS, KEYS).map(|(&keys, count)| {
+        .chain(iproduct!(Keys::VARIANTS, [1_000_u32, 100_000]).map(|(&keys, count)| {
             Case::new(
                 Id::new("parquet-lookup", keys.into(), Size::new(u64::from(count), "keys")),
                 Throughput::Elements(u64::from(count)),
-                move || Probe::new(keys, count),
-                Probe::matched,
-                Probe::exact,
+                move || {
+                    let rows = SensorRow::<Metered>::generated(1_000_000);
+                    let bytes = stored(&rows);
+                    let selected = must(usize::try_from(count));
+                    let chosen = match keys {
+                        Keys::Clustered => ((rows.len() - selected) / 2..).take(selected).collect::<Vec<_>>(),
+                        Keys::Scattered => index::sample(&mut ChaCha8Rng::seed_from_u64(SEED), rows.len(), selected).into_iter().sorted_unstable().collect(),
+                    }
+                    .into_iter()
+                    .map(|index| &rows[index])
+                    .collect::<Vec<_>>();
+                    Probe {
+                        metadata: opened(&bytes, ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Required)),
+                        keys: chosen.iter().map(|row| row.id).collect(),
+                        expected: digest(chosen.iter().copied().map(SensorRow::encoded)),
+                        bytes,
+                    }
+                },
+                |probe| block_on(async { lookup::<SensorRow<Metered>, _, _, _>(reader(&probe.bytes, &probe.metadata), Scan::default(), KEY, &probe.keys).await?.try_concat().await }),
+                |probe, rows| {
+                    let rows = rows.as_ref().or_refuse("parquet lookup")?;
+                    Refused::equal(rows.len(), probe.keys.len(), "matched row count")?;
+                    let actual = digest(rows.iter().map(SensorRow::encoded));
+                    Refused::equal(actual, probe.expected, "lookup returns exactly the matching rows").map(|()| actual)
+                },
             )
             .concurrent()
         }))

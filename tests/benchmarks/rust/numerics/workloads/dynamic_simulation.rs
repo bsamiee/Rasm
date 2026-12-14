@@ -38,22 +38,6 @@ enum Solver {
     Bdf,
 }
 
-impl Solver {
-    const fn method(self) -> Method {
-        match self {
-            Self::Tsit45 => Method::Tsit45,
-            Self::Bdf => Method::Bdf,
-        }
-    }
-
-    const fn stiffness(self) -> Stiffness {
-        match self {
-            Self::Tsit45 => Stiffness::Nonstiff,
-            Self::Bdf => Stiffness::Stiff,
-        }
-    }
-}
-
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Gradient {
@@ -68,15 +52,6 @@ enum Stiffness {
     Stiff,
 }
 
-impl Stiffness {
-    const fn coupling(self) -> f64 {
-        match self {
-            Self::Nonstiff => 0.8,
-            Self::Stiff => 160.0,
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 enum Layout {
     Single,
@@ -89,68 +64,41 @@ enum Wiring {
     Fmu,
 }
 
-impl Wiring {
-    const fn method(self) -> Method {
-        match self {
-            Self::Direct => Method::Bdf,
-            Self::Fmu => Method::Tsit45,
-        }
-    }
-
-    fn links(self) -> Vec<Connection> {
-        let zones = [0, 1].map(|zone| (Endpoint { subsystem: zone, reference: 1 }, Endpoint { subsystem: 1 - zone, reference: 0 }));
-        match self {
-            Self::Direct => zones.map(|(source, target)| Connection { source, target }).into(),
-            Self::Fmu => {
-                let wire = must(fmu(FEEDTHROUGH, None));
-                let ports: &[Port] = wire.as_ref();
-                let [entry, exit] = ["Float64_continuous_input", "Float64_continuous_output"]
-                    .map(|name| must(ports.iter().find(|port| port.name == name).or_refuse("feedthrough FMU exposes its continuous real ports")).reference);
-                iter::zip(2.., zones)
-                    .flat_map(|(subsystem, (source, target))| {
-                        [Connection { source, target: Endpoint { subsystem, reference: entry } }, Connection { source: Endpoint { subsystem, reference: exit }, target }]
-                    })
-                    .collect()
-            }
-        }
-    }
-
-    fn wires(self) -> impl Iterator<Item = Subsystem> {
-        let count = match self {
-            Self::Direct => 0,
-            Self::Fmu => 2,
-        };
-        iter::repeat_with(|| must(fmu(FEEDTHROUGH, None)).into()).take(count)
-    }
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SEED: u64 = 0x6479_6E61_6D69_6373;
 const HOUR: f64 = 3600.0;
-const DAILY: f64 = TAU / (24.0 * HOUR);
-const ANNUAL: f64 = TAU / (8760.0 * HOUR);
-const NOON: f64 = 12.0 * HOUR;
-const YEAR: u32 = 8760;
 const DAY: u32 = 24;
-const WEEK: u32 = 168;
-const CYCLE: usize = 8;
-const STEP_BUDGET: usize = 64;
+const YEAR: u32 = 8760;
+const DAILY: f64 = TAU / (DAY as f64 * HOUR);
+const ANNUAL: f64 = TAU / (YEAR as f64 * HOUR);
 const PERTURBATION: f64 = 1.0e-3;
 const MODE_TOLERANCE: f64 = 2.0e-3;
 const STATES: [usize; 2] = [9, 1000];
-const PARAMETER_SETS: [usize; 2] = [8, 800];
-const EXCHANGE_STEPS: [u32; 2] = [12, 1200];
-const EXCHANGE_HOURS: [u32; 2] = [1, 100];
-const MINUTE: f64 = 60.0;
 const MINUTES: u32 = 60;
 const FEEDTHROUGH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/Feedthrough.fmu");
 const EXCHANGE_CONDUCTANCE: f64 = 120.0;
 const EXCHANGE_TAU: [f64; 2] = [8.0 * HOUR, 20.0 * HOUR];
 const EXCHANGE_INITIAL: [f64; 2] = [300.0, 330.0];
 
-static PLANTS: LazyLock<HashMap<(Stiffness, usize), Plant>> =
-    LazyLock::new(|| iproduct!(Stiffness::VARIANTS, STATES).map(|(&stiffness, states)| ((stiffness, states), Plant::new(stiffness, states))).collect());
+static PLANTS: LazyLock<HashMap<(Stiffness, usize), Plant>> = LazyLock::new(|| {
+    iproduct!(Stiffness::VARIANTS, STATES)
+        .map(|(&stiffness, states)| {
+            let zones = states - 1;
+            let rooms =
+                (0..zones / 2).map(|index| Room::new(stiffness, Layout::Pair, index)).chain((!zones.is_multiple_of(2)).then(|| Room::new(stiffness, Layout::Single, zones / 2))).collect::<Vec<_>>();
+            let network = assembled(
+                iter::once(Node::Boundary).chain(rooms.iter().flat_map(|room| iter::repeat_n(Node::Capacity(HeatCapacity::new::<joule_per_kelvin>(room.capacity)), room.members()))),
+                rooms.iter().flat_map(|room| {
+                    (room.node..room.node + room.members()).map(move |node| (0, node, room.exterior)).chain(match room.layout {
+                        Layout::Single => None,
+                        Layout::Pair => Some((room.node, room.node + 1, room.interior)),
+                    })
+                }),
+            );
+            ((stiffness, states), Plant { rooms, network })
+        })
+        .collect()
+});
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -168,14 +116,18 @@ struct Room {
 
 impl Room {
     fn new(stiffness: Stiffness, layout: Layout, index: usize) -> Self {
-        let cycle = (index % CYCLE) as f64;
+        let cycle = (index % 8) as f64;
         let exterior = 10.0_f64.mul_add(cycle, 80.0);
+        let coupling = match stiffness {
+            Stiffness::Nonstiff => 0.8,
+            Stiffness::Stiff => 160.0,
+        };
         Self {
             layout,
             node: 2 * index + 1,
             capacity: exterior * HOUR * 3.0_f64.mul_add(cycle, 8.0),
             exterior,
-            interior: exterior * stiffness.coupling(),
+            interior: exterior * coupling,
             mean: 0.1_f64.mul_add(cycle, 302.0),
             difference: match layout {
                 Layout::Single => 0.0,
@@ -199,8 +151,6 @@ impl Room {
         }
     }
 
-    fn initial(self) -> impl Iterator<Item = f64> { [self.mean + self.difference, self.mean - self.difference].into_iter().take(self.members()) }
-
     fn heat(self, time: f64, heats: &mut [Power]) {
         let swing = self.swing(time);
         iter::zip(&mut heats[self.node..], [self.gain + swing, self.gain - swing].into_iter().take(self.members())).for_each(|(held, gain)| *held = Power::new::<watt>(gain));
@@ -215,39 +165,11 @@ impl Room {
         };
         [mean + difference, mean - difference].into_iter().take(self.members())
     }
-
-    fn rates(self, time: f64, states: &[f64]) -> impl Iterator<Item = f64> {
-        let (outdoor, swing, members) = (ambient(time), self.swing(time), self.members());
-        [swing, -swing].into_iter().take(members).enumerate().map(move |(member, offset)| {
-            let (temperature, other) = (states[member], states[(member + 1) % members]);
-            self.exterior.mul_add(outdoor - temperature, self.interior.mul_add(other - temperature, self.gain + offset)) / self.capacity
-        })
-    }
-
-    fn edges(self) -> impl Iterator<Item = (usize, usize, f64)> {
-        (self.node..self.node + self.members()).map(move |node| (0, node, self.exterior)).chain(match self.layout {
-            Layout::Single => None,
-            Layout::Pair => Some((self.node, self.node + 1, self.interior)),
-        })
-    }
 }
 
 struct Plant {
     rooms: Vec<Room>,
     network: Network,
-}
-
-impl Plant {
-    fn new(stiffness: Stiffness, states: usize) -> Self {
-        let zones = states - 1;
-        let rooms =
-            (0..zones / 2).map(|index| Room::new(stiffness, Layout::Pair, index)).chain((!zones.is_multiple_of(2)).then(|| Room::new(stiffness, Layout::Single, zones / 2))).collect::<Vec<_>>();
-        let network = assembled(
-            iter::once(Node::Boundary).chain(rooms.iter().flat_map(|room| iter::repeat_n(Node::Capacity(HeatCapacity::new::<joule_per_kelvin>(room.capacity)), room.members()))),
-            rooms.iter().flat_map(|room| room.edges()),
-        );
-        Self { rooms, network }
-    }
 }
 
 struct Exchange {
@@ -261,24 +183,41 @@ struct Exchange {
 
 impl Exchange {
     fn new(wiring: Wiring, step: f64, steps: u32) -> Self {
+        let zones = [0, 1].map(|zone| (Endpoint { subsystem: zone, reference: 1 }, Endpoint { subsystem: 1 - zone, reference: 0 }));
+        let links = match wiring {
+            Wiring::Direct => zones.map(|(source, target)| Connection { source, target }).into(),
+            Wiring::Fmu => {
+                let wire = must(fmu(FEEDTHROUGH, None));
+                let ports: &[Port] = wire.as_ref();
+                let [entry, exit] = ["Float64_continuous_input", "Float64_continuous_output"]
+                    .map(|name| must(ports.iter().find(|port| port.name == name).or_refuse("feedthrough FMU exposes its continuous real ports")).reference);
+                iter::zip(2.., zones)
+                    .flat_map(|(subsystem, (source, target))| {
+                        [Connection { source, target: Endpoint { subsystem, reference: entry } }, Connection { source: Endpoint { subsystem, reference: exit }, target }]
+                    })
+                    .collect()
+            }
+        };
         Self {
             wiring,
             step,
             networks: EXCHANGE_TAU.map(|tau| assembled([Node::Boundary, Node::Capacity(HeatCapacity::new::<joule_per_kelvin>(EXCHANGE_CONDUCTANCE * tau))], [(0, 1, EXCHANGE_CONDUCTANCE)])),
             grid: grid(step, steps),
-            links: wiring.links(),
+            links,
             probes: [0, 1].map(|subsystem| Endpoint { subsystem, reference: 1 }),
         }
     }
 
     fn subsystems(&self) -> Vec<Subsystem> {
+        let (method, wires) = match self.wiring {
+            Wiring::Direct => (Method::Bdf, 0),
+            Wiring::Fmu => (Method::Tsit45, 2),
+        };
         self.networks
             .iter()
             .enumerate()
-            .map(|(zone, network)| {
-                must(instance(network.clone(), [EXCHANGE_INITIAL[1 - zone], EXCHANGE_INITIAL[zone]].map(ThermodynamicTemperature::new::<kelvin>).into(), self.wiring.method(), precise())).into()
-            })
-            .chain(self.wiring.wires())
+            .map(|(zone, network)| must(instance(network.clone(), [EXCHANGE_INITIAL[1 - zone], EXCHANGE_INITIAL[zone]].map(ThermodynamicTemperature::new::<kelvin>).into(), method, precise())).into())
+            .chain(iter::repeat_with(|| must(fmu(FEEDTHROUGH, None)).into()).take(wires))
             .collect()
     }
 
@@ -288,7 +227,7 @@ impl Exchange {
 
     fn staggered(&self, output: &Result<(Trajectory, Vec<Connection>), NEVec<DynamicsError>>) -> Result<u64, Refused> {
         let (trajectory, late) = output.as_ref().map_err(|errors| Refused::joined("master advances both zones", errors))?;
-        let delayed = match late.as_slice() {
+        let delayed = match late {
             [torn] => self.links.iter().position(|link| link == torn).map(|index| index * 2 / self.links.len()),
             _ => None,
         }
@@ -339,22 +278,6 @@ fn assembled(nodes: impl IntoIterator<Item = Node>, edges: impl IntoIterator<Ite
     )
 }
 
-fn perturbed(network: &Network, probe: Parameter, factor: f64) -> Network {
-    must(
-        Network::new(network.graph.map(
-            |node, &weight| match (probe, weight) {
-                (Parameter::Capacity(target), Node::Capacity(capacity)) if target == node => Node::Capacity(capacity * factor),
-                _ => weight,
-            },
-            |edge, &conductance| match probe {
-                Parameter::Conductance(target) if target == edge => conductance * factor,
-                Parameter::Conductance(_) | Parameter::Capacity(_) => conductance,
-            },
-        ))
-        .map_err(|errors| Refused::joined("perturbed network assembles", errors)),
-    )
-}
-
 fn grid(step: f64, steps: u32) -> Grid { must(Grid::try_new(NEVec::from((Time::new::<second>(0.0), (1..=steps).map(|index| Time::new::<second>(f64::from(index) * step)).collect())))) }
 
 fn precise() -> Options { Options { rtol: Some(2.0e-9), atol: Some(TemperatureInterval::new::<temperature_interval::kelvin>(1.0e-7)), ..Options::default() } }
@@ -368,25 +291,36 @@ fn thermal<'plant>(
     rooms: &'plant [Room],
     options: Options,
 ) -> Result<OdeSolverProblem<impl OdeEquationsImplicitSens<M = FaerSparseMat<f64>, V = FaerVec<f64>, T = f64, C = FaerContext> + OdeEquationsImplicitAdjoint + OdeEquationsAdjoint>, DynamicsError> {
-    let initial = iter::once(ambient(0.0)).chain(rooms.iter().flat_map(|room| room.initial())).map(ThermodynamicTemperature::new::<kelvin>).collect::<Vec<_>>();
+    let initial = iter::once(ambient(0.0))
+        .chain(rooms.iter().flat_map(|room| [room.mean + room.difference, room.mean - room.difference].into_iter().take(room.members())))
+        .map(ThermodynamicTemperature::new::<kelvin>)
+        .collect::<Vec<_>>();
     problem(network, &initial, Time::new::<second>(0.0), outdoor, move |time: Time, heats: &mut [Power]| rooms.iter().for_each(|room| room.heat(time.get::<second>(), heats)), options)
 }
 
-fn terminal(trajectory: &Trajectory) -> DMatrix<f64> {
-    let (rows, columns) = trajectory.values.shape();
-    DMatrix::from_fn(rows, columns, |_, column| f64::from(column + 1 == columns))
-}
-
 fn differenced<P>((_, grid, plant): &(P, Grid, &Plant), derivative: impl Fn(usize) -> Option<f64>) -> Result<u64, Refused> {
-    let reading = |network: &Network| -> Result<f64, Refused> {
-        let solved = ode::trajectory(&thermal(network, &plant.rooms, sensed()).or_refuse("perturbed problem builds")?, Method::Bdf, grid).or_refuse("perturbed trajectory solves")?;
+    let reading = |probe, factor| -> Result<f64, Refused> {
+        let network = must(
+            Network::new(plant.network.graph.map(
+                |node, &weight| match (probe, weight) {
+                    (Parameter::Capacity(target), Node::Capacity(capacity)) if target == node => Node::Capacity(capacity * factor),
+                    (Parameter::Conductance(_) | Parameter::Capacity(_), Node::Boundary | Node::Capacity(_)) => weight,
+                },
+                |edge, &conductance| match probe {
+                    Parameter::Conductance(target) if target == edge => conductance * factor,
+                    Parameter::Conductance(_) | Parameter::Capacity(_) => conductance,
+                },
+            ))
+            .map_err(|errors| Refused::joined("perturbed network assembles", errors)),
+        );
+        let solved = ode::trajectory(&thermal(&network, &plant.rooms, sensed()).or_refuse("perturbed problem builds")?, Method::Bdf, grid).or_refuse("perturbed trajectory solves")?;
         solved.values.iter().next_back().copied().or_refuse("perturbed trajectory holds its last instant")
     };
     [Parameter::Conductance(EdgeIndex::new(0)), Parameter::Capacity(NodeIndex::new(1))]
         .into_iter()
         .map(|probe| {
             let (index, (_, nominal)) = parameters(&plant.network).enumerate().find(|(_, (parameter, _))| *parameter == probe).or_refuse("probed parameter belongs to the network")?;
-            let [above, below] = [1.0 + PERTURBATION, 1.0 - PERTURBATION].map(|factor| reading(&perturbed(&plant.network, probe, factor)));
+            let [above, below] = [1.0 + PERTURBATION, 1.0 - PERTURBATION].map(|factor| reading(probe, factor));
             let change = above? - below?;
             let slope = derivative(index).or_refuse("derivative covers every parameter")?;
             Refused::near(slope * 2.0 * PERTURBATION * nominal, change, 1.0e-2_f64.mul_add(change.abs(), 1.0e-5), "derivative matches the central difference").map(|()| slope)
@@ -403,7 +337,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Id::new("ode", solver.into(), Size::new(states.strict_cast::<u64>(), "states")),
             Throughput::Elements(states.strict_cast::<u64>()),
             move || {
-                let (plant, grid) = (&PLANTS[&(solver.stiffness(), states)], grid(HOUR, YEAR));
+                let (method, stiffness) = match solver {
+                    Solver::Tsit45 => (Method::Tsit45, Stiffness::Nonstiff),
+                    Solver::Bdf => (Method::Bdf, Stiffness::Stiff),
+                };
+                let (plant, grid) = (&PLANTS[&(stiffness, states)], grid(HOUR, YEAR));
                 let expected = DMatrix::from_iterator(
                     states,
                     grid.len().get(),
@@ -413,8 +351,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     }),
                 );
                 let mut annual = must(thermal(&plant.network, &plant.rooms, precise()));
-                annual.ode_options.max_number_timesteps = grid.len().get() * STEP_BUDGET;
-                (annual, solver.method(), grid, expected)
+                annual.ode_options.max_number_timesteps = grid.len().get() * 64;
+                (annual, method, grid, expected)
             },
             |(annual, method, grid, _)| ode::trajectory(annual, *method, grid),
             |(_, _, grid, expected), trajectory| {
@@ -449,7 +387,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 id,
                 throughput,
                 input,
-                |(model, grid, _)| ode::gradient(model, Method::Bdf, grid, None, |trajectory| vec![terminal(trajectory)]),
+                |(model, grid, _)| {
+                    ode::gradient(model, Method::Bdf, grid, None, |trajectory| {
+                        let (rows, columns) = trajectory.values.shape();
+                        vec![DMatrix::from_fn(rows, columns, |_, column| f64::from(column + 1 == columns))]
+                    })
+                },
                 |fixture, output| {
                     let (_, slopes) = output.as_ref().or_refuse("adjoint gradient solves")?;
                     differenced(fixture, |index| slopes.get((index, 0)).copied())
@@ -458,12 +401,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         }
         .concurrent()
     });
-    let sweeps = PARAMETER_SETS.into_iter().map(|sets| {
+    let sweeps = [8_usize, 800].into_iter().map(|sets| {
         Case::new(
             Id::new("ode-sweep", "parameters", Size::new(sets.strict_cast::<u64>(), "parameter-sets")),
             Throughput::Elements(sets.strict_cast::<u64>()),
             move || {
-                let (plant, mut rng) = (&PLANTS[&(Stiffness::Stiff, STATES[0])], ChaCha8Rng::seed_from_u64(SEED));
+                let (plant, mut rng) = (&PLANTS[&(Stiffness::Stiff, STATES[0])], ChaCha8Rng::seed_from_u64(0x6479_6E61_6D69_6373));
                 let nominal = parameters(&plant.network).map(|(_, value)| value).collect::<Vec<_>>();
                 let design = DMatrix::from_fn(nominal.len(), sets, |row, _| nominal[row] * rng.random_range(0.8..1.2));
                 (plant, grid(HOUR, DAY), design)
@@ -492,7 +435,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         Case::new(
             Id::new("steady-state", "two-zone", Size::new(states.strict_cast::<u64>(), "states")),
             Throughput::Elements(states.strict_cast::<u64>()),
-            move || (&PLANTS[&(Stiffness::Stiff, states)], Time::new::<second>(NOON)),
+            move || (&PLANTS[&(Stiffness::Stiff, states)], Time::new::<second>(12.0 * HOUR)),
             |(plant, time)| steady(&plant.network, *time, outdoor, |instant, heats: &mut [Power]| plant.rooms.iter().for_each(|room| room.heat(instant.get::<second>(), heats))),
             |(plant, time), temperatures| {
                 let Plant { rooms, network } = *plant;
@@ -514,7 +457,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             },
         )
     });
-    let exchanges = EXCHANGE_STEPS.into_iter().map(|steps| {
+    let exchanges = [12_u32, 1200].into_iter().map(|steps| {
         Case::per_call(
             Id::new("cosimulation", "two-zone", Size::new(u64::from(steps), "steps")),
             Throughput::Elements(u64::from(steps)),
@@ -524,11 +467,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Exchange::staggered,
         )
     });
-    let crossings = EXCHANGE_HOURS.into_iter().map(|hours| {
+    let crossings = [1_u32, 100].into_iter().map(|hours| {
         Case::per_call(
             Id::new("master", "fmu-two-zone", Size::new(u64::from(hours), "hours")),
             Throughput::Elements(u64::from(hours * MINUTES)),
-            move || Exchange::new(Wiring::Fmu, MINUTE, hours * MINUTES),
+            move || Exchange::new(Wiring::Fmu, 60.0, hours * MINUTES),
             Exchange::subsystems,
             Exchange::advanced,
             Exchange::staggered,
@@ -542,7 +485,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let plant = &PLANTS[&(Stiffness::Stiff, states)];
                 let stiff = must(thermal(&plant.network, &plant.rooms, precise()));
                 let context = *stiff.context();
-                let samples = (0..=WEEK)
+                let samples = (0..=168_u32)
                     .map(|hour| {
                         let time = f64::from(hour) * HOUR;
                         (time, FaerVec::from_vec(plant.rooms.iter().flat_map(|room| room.exact(time)).collect(), context), FaerVec::from_element(states - 1, 0.0, context))
@@ -558,8 +501,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 samples.iter().try_for_each(|(time, state, rates)| {
                     let (state, rates) = (state.inner().col_as_slice(0), rates.inner().col_as_slice(0));
                     Refused::equal(rates.len(), state.len(), "rates cover every free node")?;
-                    iter::zip(rates, plant.rooms.iter().flat_map(|room| room.rates(*time, &state[room.node - 1..])))
-                        .try_for_each(|(&actual, expected)| Refused::near(actual, expected, 1.0e-10, "rates match the node-by-node heat balance"))
+                    let expected = plant.rooms.iter().flat_map(|room| {
+                        let room_states = &state[room.node - 1..];
+                        let (outdoor, swing, members) = (ambient(*time), room.swing(*time), room.members());
+                        [swing, -swing].into_iter().take(members).enumerate().map(move |(member, offset)| {
+                            let (temperature, other) = (room_states[member], room_states[(member + 1) % members]);
+                            room.exterior.mul_add(outdoor - temperature, room.interior.mul_add(other - temperature, room.gain + offset)) / room.capacity
+                        })
+                    });
+                    iter::zip(rates, expected).try_for_each(|(&actual, expected)| Refused::near(actual, expected, 1.0e-10, "rates match the node-by-node heat balance"))
                 })?;
                 Ok(digest(samples.iter().flat_map(|(_, _, rates)| rates.inner().col_as_slice(0).iter().map(|rate| rate.to_le_bytes()))))
             },

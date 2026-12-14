@@ -51,7 +51,6 @@ rasm-proximity      = { workspace = true }
 rasm-site           = { workspace = true }
 rasm-solar-geometry = { workspace = true, features = ["proximity"] }
 rasm-weather        = { workspace = true }
-solar-positioning   = { workspace = true }
 strict-num          = { workspace = true }
 strum               = { workspace = true }
 tango-bench         = { workspace = true }

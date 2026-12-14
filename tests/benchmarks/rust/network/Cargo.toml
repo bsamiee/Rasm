@@ -48,7 +48,10 @@ rasm-bench     = { workspace = true }
 rasm-http      = { workspace = true }
 strum          = { workspace = true }
 tango-bench    = { workspace = true }
+thiserror      = { workspace = true }
 tokio          = { workspace = true, features = ["net", "rt-multi-thread"] }
+tokio-util     = { workspace = true, features = ["rt"] }
+validated      = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

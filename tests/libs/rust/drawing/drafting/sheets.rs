@@ -58,7 +58,7 @@ fn raster_placement_matches_the_fit_bounds(#[case] fit: Result<Fit, ResolutionEr
     let png = Arc::<[u8]>::from(include_bytes!("../../../../support/rust/testing/fixtures/pixel.png").as_slice());
     let placement = match raster(png, fit?, style.unit, NormalizedF64::ONE)? {
         Element::Placed { placement, .. } => Ok(placement),
-        _ => Err(Failure::Missing(Missing::PlacedRaster)),
+        Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Stroke { .. } | Element::Clip { .. } => Err(Failure::Missing(Missing::PlacedRaster)),
     }?;
     let Rect { x0, y0, x1, y1 } = placement.transform_rect_bbox(Rect::new(0.0, 0.0, 1.0, 1.0));
     assert_abs_diff_eq!([x0, y0, x1, y1], expected, epsilon = 1.0e-6);
@@ -231,7 +231,7 @@ fn compose_resolves_cross_sheet_references_and_wipes_model_behind_visible_annota
         Ok::<_, Failure>(())
     })?;
 
-    let [link] = <&[_; 1]>::try_from(pages[0].links.as_slice()).map_err(|_| Failure::Missing(Missing::CrossSheetLink))?;
+    let [link] = pages[0].links.as_array().ok_or(Failure::Missing(Missing::CrossSheetLink))?;
     assert_matches!(link.destination, Destination::Page { index: 1, area: None });
 
     let notes_layer = pages[0].layers.iter().find(|layer| layer.name.as_ref() == "notes").ok_or(Failure::Missing(Missing::NotesLayer))?;
@@ -289,10 +289,10 @@ fn wipeout_is_rebased_to_model_space_and_does_not_leak_between_viewports() -> Re
         ..
     };
     let pages = compose(&mut typesetter, Set::new(declared, IndexMap::from([(Arc::from("A"), sheet)]))?)?;
-    let [page] = <&[_; 1]>::try_from(pages.as_slice()).map_err(|_| Failure::Missing(Missing::Sheet))?;
-    let [half, full] = <&[_; 2]>::try_from(page.viewports.as_slice()).map_err(|_| Failure::Missing(Missing::Viewports))?;
-    let [half_model] = <&[_; 1]>::try_from(half.layers.as_slice()).map_err(|_| Failure::Missing(Missing::ModelLayer))?;
-    let [full_model] = <&[_; 1]>::try_from(full.layers.as_slice()).map_err(|_| Failure::Missing(Missing::ModelLayer))?;
+    let [page] = pages.as_array().ok_or(Failure::Missing(Missing::Sheet))?;
+    let [half, full] = page.viewports.as_array().ok_or(Failure::Missing(Missing::Viewports))?;
+    let [half_model] = half.layers.as_array().ok_or(Failure::Missing(Missing::ModelLayer))?;
+    let [full_model] = full.layers.as_array().ok_or(Failure::Missing(Missing::ModelLayer))?;
     assert_eq!((half_model.name.as_ref(), full_model.name.as_ref()), ("model", "model"));
     assert_eq!((half_model.print, half_model.view), (Visibility::Visible, Visibility::Visible));
     assert_wiped(&half_model.elements, 20.0, &[(0.0, 2.0 * (mask.x0 - 10.0)), (2.0 * (mask.x1 - 10.0), 80.0)]);

@@ -61,10 +61,10 @@ def _wait_for_sent(darkroom: SimpleNamespace, host: HostCommands, stem: str, /, 
                 cleanup.callback(setattr, queues, "preparing", NOTHING)
                 cleanup.callback(_stop_process, process)
                 assert process.wait(timeout=timeout) == 0
-    refused_file = darkroom.records.RecordFile(path=host.path(stem, darkroom.module("rasm.rendering.batch.supervision").RunFile.REFUSED), decoder=darkroom.plans.REFUSED_DECODER)
+    refused_file = darkroom.records.RecordFile(path=host.path(stem, darkroom.supervision.RunFile.REFUSED), decoder=darkroom.plans.REFUSED_DECODER)
     refused_record = settled(refused_file.found())
     assert refused_record.is_none(), refused_record
-    sent_file = darkroom.records.RecordFile(path=host.path(stem, darkroom.module("rasm.rendering.batch.supervision").RunFile.SENT), decoder=darkroom.plans.SENT_DECODER)
+    sent_file = darkroom.records.RecordFile(path=host.path(stem, darkroom.supervision.RunFile.SENT), decoder=darkroom.plans.SENT_DECODER)
     match settled(sent_file.found()):
         case Some(record):
             return record
@@ -76,16 +76,10 @@ def _stage(
     darkroom: SimpleNamespace, config: PyOpenColorIO.Config, scene: bpy.types.Scene, plane: NDArray[numpy.float32], values: Mapping[object, object], /, *, precision: object | None = None
 ) -> object:
     height, width, channels = plane.shape
-    buf = settled(darkroom.module("rasm.imaging.files.buffers").located(plane, OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT))))
-    raster = darkroom.module("rasm.imaging.geometry.frames").Raster(bounds=darkroom.module("rasm.imaging.geometry.frames").Region(), shape=(height, width))
+    buf = settled(darkroom.buffers.located(plane, OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT))))
+    raster = darkroom.frames.Raster(bounds=darkroom.frames.Region(), shape=(height, width))
     return darkroom.render.Stage(
-        identity=darkroom.identity,
-        values=values,
-        config=config,
-        image=buf,
-        rasters=(raster, raster),
-        scene=scene,
-        precision=darkroom.module("rasm.imaging.sampling.integration").Precision() if precision is None else precision,
+        identity=darkroom.identity, values=values, config=config, image=buf, rasters=(raster, raster), scene=scene, precision=darkroom.integration.Precision() if precision is None else precision
     )
 
 
@@ -153,6 +147,15 @@ def darkroom(addon: ModuleType, identity: object, ocio_config: PyOpenColorIO.Con
         render=render,
         plans=load("rasm.blender.render._sessions.plans"),
         records=load("rasm.records"),
+        processors=load("rasm.imaging.color.processors"),
+        calibration=load("rasm.imaging.color.calibration"),
+        buffers=load("rasm.imaging.files.buffers"),
+        images=load("rasm.imaging.files.images"),
+        frames=load("rasm.imaging.geometry.frames"),
+        integration=load("rasm.imaging.sampling.integration"),
+        color_luts=load("rasm.imaging.color.luts"),
+        queue=load("rasm.rendering.batch.queue"),
+        supervision=load("rasm.rendering.batch.supervision"),
         catalog=catalog,
         renders=load("render.renders"),
         temporal=load("render.temporal"),

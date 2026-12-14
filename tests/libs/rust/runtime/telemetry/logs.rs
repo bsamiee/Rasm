@@ -158,7 +158,6 @@ fn chained_error_records_outer_display_and_source_report() -> Result<(), Failure
     struct Outer(#[source] io::Error);
     let output = Capture::default();
     let error = Outer(io::Error::other("permission denied by peer"));
-    #[cfg_attr(dylint_lib = "taraz", expect(error_field_without_sources, reason = "exercises Visit::record_error on an erased Error directly"))]
     subscriber::with_default(tracing_subscriber::registry().with(format(&output)), || {
         tracing::error!(error = &error as &dyn core::error::Error, "failed");
     });

@@ -2,7 +2,7 @@ use core::cmp;
 
 use kurbo::Point;
 use rasm_bench::Case;
-use rasm_drawing::{Cmyk, Color};
+use rasm_drawing::{Cmyk, Color, Element, Path};
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
@@ -23,6 +23,13 @@ fn key(ends: [Point; 2]) -> Option<[u64; 4]> {
     })?;
     let [[x0, y0], [x1, y1]] = cmp::minmax(first, second);
     Some([x0, y0, x1, y1])
+}
+
+fn stroke_paths(elements: &[Element]) -> impl Iterator<Item = &Path> {
+    elements.iter().filter_map(|element| match element {
+        Element::Stroke { path, .. } => Some(path),
+        Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
+    })
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

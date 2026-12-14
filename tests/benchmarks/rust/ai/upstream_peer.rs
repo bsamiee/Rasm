@@ -1,5 +1,6 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, error_reporter)]
 
+use std::error::Report;
 use std::sync::Arc;
 
 use clap::Parser;
@@ -51,14 +52,15 @@ enum Failure {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Failure> {
+async fn main() -> Result<(), Report<Failure>> {
     let Arguments { tag } = Arguments::parse();
     let hub = Hub::routed(rasm_mcp::implementation!(), Settings { .. }, async |routers: Routers<Upstream>| {
         routers.tools(Upstream::tool_router())?;
         Ok::<_, McpError>(Upstream { tag })
     })
-    .await?;
-    Box::pin(hub.connection().serve(rmcp::transport::stdio())).await.map_err(Box::new)?.waiting().await?;
+    .await
+    .map_err(Failure::from)?;
+    Box::pin(hub.connection().serve(rmcp::transport::stdio())).await.map_err(Box::new).map_err(Failure::from)?.waiting().await.map_err(Failure::from)?;
     hub.drain().await;
     Ok(())
 }

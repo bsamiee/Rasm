@@ -178,7 +178,7 @@ fn insulation_from_zero_derivative_endpoint_alternates_sides_at_half_thickness_s
     let style = default_style()?;
     let mark = Mark::Insulation { path: zero_derivative_path()?, thickness: Length::new::<millimeter>(4.0) };
     let drawing = draw(&mut typesetter, &style, Placement::default(), [Annotation::Mark(Box::new(mark))])?;
-    let path = match drawing.graphics[0].elements.as_slice() {
+    let path = match &drawing.graphics[0].elements {
         [Element::Stroke { path, .. }] => Ok(path),
         _ => Err(Failure::Missing(Missing::MarkStroke)),
     }?;
@@ -221,7 +221,7 @@ fn adjacent_zigzags_fit_at_exact_spacing_without_reversing() -> Result<(), Failu
     let style = default_style()?;
     let mark = Mark::Break { line: Line::new((0.0, 0.0), (10.0, 0.0)), size: as_const!(PositiveFinite, 2.0), form: Breakline::Zigzag { stations: nev![0.6, 0.4] } };
     let drawing = draw(&mut typesetter, &style, Placement::default(), [Annotation::Mark(Box::new(mark))])?;
-    let path = match drawing.graphics[0].elements.as_slice() {
+    let path = match &drawing.graphics[0].elements {
         [Element::Stroke { path, .. }] => Ok(path),
         _ => Err(Failure::Missing(Missing::MarkStroke)),
     }?;
@@ -263,15 +263,15 @@ fn marks_generate_outward_clouds_alternating_waves_graduated_bars_and_extended_a
         })),
     ];
     let drawn = draw(&mut typesetter, &style, Placement::default(), marks)?;
-    let [cloud, wave, bar, center, axis] = <&[_; 5]>::try_from(drawn.graphics.as_slice()).map_err(|_| Failure::Missing(Missing::MarkGraphics))?;
-    let scallops = match cloud.elements.as_slice() {
+    let [cloud, wave, bar, center, axis] = drawn.graphics.as_array().ok_or(Failure::Missing(Missing::MarkGraphics))?;
+    let scallops = match &cloud.elements {
         [Element::Stroke { path, .. }] => Ok(path),
         _ => Err(Failure::Missing(Missing::MarkStroke)),
     }?;
     assert_eq!(scallops.elements().last(), Some(&PathEl::ClosePath));
     let cloud_box = scallops.bounding_box();
     assert!(cloud_box.x0 < 0.0 && cloud_box.y0 < 0.0 && cloud_box.x1 > 20.0 && cloud_box.y1 > 10.0, "outward cloud scallops {cloud_box:?}");
-    let undulation = match wave.elements.as_slice() {
+    let undulation = match &wave.elements {
         [Element::Stroke { path, .. }] => Ok(path),
         _ => Err(Failure::Missing(Missing::MarkStroke)),
     }?;
@@ -281,28 +281,19 @@ fn marks_generate_outward_clouds_alternating_waves_graduated_bars_and_extended_a
     assert_eq!(extrema, [(1.0, -1.0), (3.0, 1.0), (5.0, -1.0), (7.0, 1.0), (9.0, -1.0), (11.0, 1.0)].map(Point::from));
     let numbers = bar.elements.iter().filter_map(glyph_run).map(|run| run.text.as_ref()).collect::<Vec<_>>();
     assert_eq!(numbers, ["10.0", "0", "10.0", "20.0"]);
-    let region = match bar.elements.first() {
-        Some(Element::Fill { region, .. }) => Ok(region),
-        _ => Err(Failure::Missing(Missing::ScaleBarFill)),
-    }?;
+    let region = bar.elements.first().and_then(fill_region).ok_or(Failure::Missing(Missing::ScaleBarFill))?;
     assert_abs_diff_eq!(region.area().abs(), 30.0, epsilon = 1.0e-6);
-    let scale_outline = match bar.elements.get(1) {
-        Some(Element::Stroke { path, .. }) => Ok(path),
-        _ => Err(Failure::Missing(Missing::MarkStroke)),
-    }?;
+    let scale_outline = bar.elements.get(1).and_then(stroke_path).ok_or(Failure::Missing(Missing::MarkStroke))?;
     assert_abs_diff_eq!(scale_outline.bounding_box().x0, -10.0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(scale_outline.bounding_box().x1, 20.0, epsilon = 1.0e-6);
     insta::assert_snapshot!("scale-bar", scale_outline.to_svg());
-    let (short, long) = match center.elements.as_slice() {
+    let (short, long) = match &center.elements {
         [Element::Stroke { path: short, .. }, Element::Stroke { path: long, .. }] => Ok((short, long)),
         _ => Err(Failure::Missing(Missing::MarkStroke)),
     }?;
     assert_abs_diff_eq!(short.perimeter(1.0e-5), 8.0);
     assert_abs_diff_eq!(long.perimeter(1.0e-5), 38.0);
-    let axis_line = match axis.elements.first() {
-        Some(Element::Stroke { path, .. }) => Ok(path),
-        _ => Err(Failure::Missing(Missing::MarkStroke)),
-    }?;
+    let axis_line = axis.elements.first().and_then(stroke_path).ok_or(Failure::Missing(Missing::MarkStroke))?;
     assert_eq!(axis_line.segments().next().map(|segment| segment.start()), Some(Point::new(0.0, -3.0)));
     assert_eq!(axis_line.segments().last().map(|segment| segment.end()), Some(Point::new(0.0, 33.0)));
     Ok(())
@@ -342,7 +333,7 @@ fn legend_key_and_ramp_have_labels_and_equal_area_gradient_bands() -> Result<(),
         }),
     };
     let drawn = draw(&mut typesetter, &style, Placement::default(), [Annotation::Legend(key), Annotation::Legend(ramp)])?;
-    let [key_graphics, ramp_graphics] = <&[_; 2]>::try_from(drawn.graphics.as_slice()).map_err(|_| Failure::Missing(Missing::LegendGraphics))?;
+    let [key_graphics, ramp_graphics] = drawn.graphics.as_array().ok_or(Failure::Missing(Missing::LegendGraphics))?;
     let key_labels = key_graphics.elements.iter().filter_map(glyph_run).map(|run| run.text.as_ref()).collect::<Vec<_>>();
     assert_eq!(key_labels, ["Wall", "Core", "Tree"]);
     let band_areas = ramp_graphics.elements.iter().filter_map(fill_region).map(|region| region.area().abs()).collect::<Vec<_>>();

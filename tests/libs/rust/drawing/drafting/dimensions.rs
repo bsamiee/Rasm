@@ -137,7 +137,7 @@ fn dimension_tolerance_stacks_order_upper_before_lower(#[case] tolerancing: Tole
         })
         .try_collect::<Vec<_>>()?;
     assert_eq!(actual, want);
-    let (upper, lower) = match runs.as_slice() {
+    let (upper, lower) = match &runs {
         [.., upper, lower] => Ok((upper, lower)),
         _ => Err(Failure::Missing(Missing::ToleranceLines)),
     }?;
@@ -273,7 +273,7 @@ fn model_dimension_measurement_is_scale_invariant_but_paper_offset_is_fixed(#[ca
             PathSeg::Line(line) => Some((line, pen)),
             PathSeg::Quad(_) | PathSeg::Cubic(_) => None,
         }),
-        _ => None,
+        None | Some(Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. }) => None,
     }
     .ok_or(Failure::Missing(Missing::DimensionSpan))?;
     assert_abs_diff_eq!(line.p0.x, 0.0);

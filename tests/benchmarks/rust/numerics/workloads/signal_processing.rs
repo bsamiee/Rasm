@@ -30,41 +30,11 @@ enum Radix {
     Prime,
 }
 
-impl Radix {
-    fn length(self, scale: usize) -> usize {
-        match self {
-            Self::Two => scale,
-            Self::Mixed => scale / 16 * 15,
-            Self::Prime =>
-                must((scale..=2 * scale).find(|&candidate| (2..=candidate.isqrt()).all(|divisor| !candidate.is_multiple_of(divisor))).or_refuse("a prime lies between the scale and its double")),
-        }
-    }
-}
-
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Statistic {
     Mean,
     Median,
-}
-
-impl Statistic {
-    fn periodogram(self, frames: usize) -> Periodogram {
-        let (waveform, transform) = fourier(SEGMENT.get());
-        let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-        let gains = (0..frames).map(|frame| 4.0_f64.mul_add(f64::from(frame.is_multiple_of(17)), 0.6 + rng.random::<f64>())).collect::<Vec<_>>();
-        let squares = gains.iter().map(|gain| gain.powi(2)).sorted_unstable_by(f64::total_cmp).collect::<Vec<_>>();
-        let order = frames.div_ceil(2);
-        let (power, average) = match self {
-            Self::Mean => (squares.iter().sum::<f64>() / frames as f64, Average::Mean),
-            Self::Median => (squares[order - 1] / (order..=frames).map(|rank| (rank as f64).recip()).sum::<f64>(), Average::Median),
-        };
-        Periodogram {
-            series: series(gains.iter().flat_map(|&gain| waveform.iter().map(move |&sample| gain * sample)).collect()),
-            welch: Welch { segment: SEGMENT, taper: Taper::Rectangular, detrend: None, average, .. },
-            expected: transform.iter().enumerate().map(|(bin, coefficient)| sides(bin, SEGMENT.get()) * power * coefficient.norm_sqr() / (SAMPLE_RATE * SEGMENT.get() as f64)).collect(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -74,52 +44,11 @@ enum Filtering {
     ZeroPhase,
 }
 
-impl Filtering {
-    fn response(self, samples: usize) -> Response {
-        match self {
-            Self::Forward => {
-                let series = excitation(samples);
-                Response { expected: lowpassed(&series.samples.to_vec()), series, direction: Direction::Forward, margin: 0, tolerance: 1.0e-9 }
-            }
-            Self::ZeroPhase => {
-                let phase = |frequency: f64, index: usize| (TAU * frequency * index as f64 / SAMPLE_RATE).sin();
-                Response {
-                    expected: (0..samples).map(|index| TONES.iter().map(|&(frequency, amplitude)| amplitude * attenuation(frequency) * phase(frequency, index)).sum()).collect(),
-                    series: series(Array1::from_shape_fn(samples, |index| TONES.iter().map(|&(frequency, amplitude)| amplitude * phase(frequency, index)).sum())),
-                    direction: Direction::ZeroPhase,
-                    margin: MARGIN,
-                    tolerance: 1.0e-6,
-                }
-            }
-        }
-    }
-}
-
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Inversion {
     Direct,
     Deconvolve,
-}
-
-impl Inversion {
-    fn recording(self, samples: usize) -> Recording {
-        let taps = samples / KERNEL_FRACTION;
-        let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-        let excitation = Array1::from_shape_fn(samples, |_| rng.random_range(-1.0..1.0));
-        let decay = (-5.0 / taps as f64).exp();
-        let truncated = decay.powi(taps.strict_cast::<i32>());
-        let normalization = (1.0 - decay) / (1.0 - truncated);
-        let kernel = Array1::from_shape_fn(taps, |index| normalization * decay.powi(index.strict_cast::<i32>()));
-        let sample = |index: usize| excitation.get(index).copied().unwrap_or_default();
-        let captured = (0..samples + taps - 1)
-            .scan(0.0, |prior, index| {
-                *prior = decay.mul_add(*prior, truncated.mul_add(-index.checked_sub(taps).map_or(0.0, sample), sample(index)));
-                Some(normalization * *prior)
-            })
-            .collect::<Array1<f64>>();
-        Recording { inversion: self, excitation: series(excitation), kernel: series(kernel), captured: series(captured) }
-    }
 }
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -129,55 +58,19 @@ enum Acoustics {
     Iacc,
 }
 
-impl Acoustics {
-    fn truncation(self) -> Option<Lundeby> {
-        match self {
-            Self::T30 => None,
-            Self::Iacc => Some(Lundeby { .. }),
-        }
-    }
-
-    fn impulse(self, samples: usize) -> Impulse {
-        let reverberation = samples as f64 / SAMPLE_RATE / 2.0;
-        let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-        let floor = match self {
-            Self::T30 => 0.0,
-            Self::Iacc => NOISE_FLOOR,
-        };
-        Impulse {
-            acoustics: self,
-            response: series(Array1::from_shape_fn(samples, |index| {
-                let envelope = 10.0_f64.powf(-DECIBELS / 20.0 * index as f64 / SAMPLE_RATE / reverberation);
-                let sign = f64::from(rng.random_bool(0.5)).mul_add(2.0, -1.0);
-                floor.mul_add(3.0_f64.sqrt() * rng.random_range(-1.0..1.0), sign * envelope)
-            })),
-            reverberation,
-        }
-    }
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SEED: u64 = 0x7369_676E_616C_7321;
 const SAMPLE_RATE: f64 = 48_000.0;
-const SCALES: [usize; 2] = [1 << 10, 1 << 17];
 const SEGMENT: NonZero<usize> = NonZero::new(1024).unwrap();
-const FRAMES: [usize; 2] = [15, 1501];
-const BINS: [usize; 2] = [1024, 131_072];
 const FLOOR: f64 = 1.0e-3;
 const TONE: f64 = 1.0;
 const OCTAVE: NonZero<u8> = NonZero::<u8>::MIN;
-const SPAN: [f64; 2] = [31.5, 16_000.0];
 const SAMPLES: [usize; 2] = [10_000, 1_000_000];
 const CUTOFF: f64 = 3000.0;
 const ORDER: NonZero<u8> = NonZero::new(4).unwrap();
-const MARGIN: usize = 1000;
 const TONES: [(f64, f64); 2] = [(500.0, 1.0), (9000.0, 0.5)];
-const BANK_SPAN: [f64; 2] = [63.0, 8000.0];
 const BANK_OCTAVES: RangeInclusive<i32> = RangeInclusive { start: -4, last: 3 };
-const KERNEL_FRACTION: usize = 16;
-const NOISE_FLOOR: f64 = 1.0e-3;
-const DECIBELS: f64 = 60.0;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -191,24 +84,6 @@ struct Banded {
     spectrum: Spectrum,
     bands: Vec<Band>,
     expected: Vec<f64>,
-}
-
-impl Banded {
-    fn new(bins: usize) -> Self {
-        let width = SAMPLE_RATE / (2 * (bins - 1)) as f64;
-        let tone = bins / 3;
-        let frequencies = Array1::from_shape_fn(bins, |bin| Frequency::new::<hertz>(bin as f64 * width));
-        let octaves = must(bands(OCTAVE, band(SPAN)));
-        let expected = octaves
-            .iter()
-            .map(|octave| {
-                let count = ((octave.last.get::<hertz>() / width).floor() - (octave.start.get::<hertz>() / width).ceil() + 1.0).max(0.0);
-                FLOOR.mul_add(count, TONE * f64::from(octave.contains(&frequencies[tone]))) * width
-            })
-            .collect();
-        let powers = Array1::from_shape_fn(bins, |bin| TONE.mul_add(f64::from(bin == tone), FLOOR));
-        Self { spectrum: Spectrum { frequencies, powers, scaling: Scaling::Density }, bands: octaves, expected }
-    }
 }
 
 struct Response {
@@ -226,17 +101,6 @@ struct Recording {
     captured: Series,
 }
 
-impl Recording {
-    fn expected(&self) -> (f64, Vec<f64>) {
-        let samples = self.excitation.samples.len();
-        match self.inversion {
-            Inversion::Direct => (0.0, self.captured.samples.to_vec()),
-            Inversion::Deconvolve =>
-                (-((samples - 1) as f64) / SAMPLE_RATE, iter::repeat_n(0.0, samples - 1).chain(self.kernel.samples.iter().copied()).chain(iter::repeat_n(0.0, samples - 1)).collect()),
-        }
-    }
-}
-
 struct Impulse {
     acoustics: Acoustics,
     response: Series,
@@ -248,8 +112,6 @@ struct Impulse {
 fn series(samples: Array1<f64>) -> Series { Series { rate: must(Rate::try_new(Frequency::new::<hertz>(SAMPLE_RATE))), samples: must(Samples::try_new(samples)) } }
 
 fn band([start, last]: [f64; 2]) -> Band { must(Band::try_new(RangeInclusive { start: Frequency::new::<hertz>(start), last: Frequency::new::<hertz>(last) })) }
-
-fn lowpass() -> Stage { Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(CUTOFF)), order: ORDER } }
 
 const fn sides(bin: usize, length: usize) -> f64 {
     match (bin, 2 * bin == length) {
@@ -296,38 +158,6 @@ fn recursed(samples: Vec<f64>, [b0, b1, b2]: [f64; 3], [a1, a2]: [f64; 2]) -> Ve
         .collect()
 }
 
-fn lowpassed(samples: &[f64]) -> Vec<f64> {
-    let order = ORDER.get();
-    let prewarp = (PI * CUTOFF / SAMPLE_RATE).tan();
-    (0..order / 2).fold(samples.to_vec(), |input, pole| {
-        let damping = 2.0 * (PI * f64::from(2 * pole + 1) / f64::from(2 * order)).sin();
-        let squared = prewarp * prewarp;
-        let normalization = damping.mul_add(prewarp, 1.0) + squared;
-        let feedforward = squared / normalization;
-        recursed(input, [feedforward, 2.0 * feedforward, feedforward], [2.0 * (squared - 1.0) / normalization, (damping.mul_add(-prewarp, 1.0) + squared) / normalization])
-    })
-}
-
-fn bandpassed(samples: &[f64], edges: [f64; 2]) -> Vec<f64> {
-    let order = ORDER.get();
-    let [low, high] = edges.map(|edge| (PI * edge / SAMPLE_RATE).tan());
-    let width = high - low;
-    (0..order / 2)
-        .flat_map(|pole| {
-            let shift = Complex::cis(PI * f64::from(2 * pole + 1 + order) / f64::from(2 * order)) * (width / 2.0);
-            let offset = (shift.powi(2) - low * high).sqrt();
-            [shift + offset, shift - offset]
-        })
-        .fold(samples.to_vec(), |input, root| {
-            let (damping, squared) = (-2.0 * root.re, root.norm_sqr());
-            let normalization = 1.0 + damping + squared;
-            let feedforward = width / normalization;
-            recursed(input, [feedforward, 0.0, -feedforward], [2.0 * (squared - 1.0) / normalization, (1.0 - damping + squared) / normalization])
-        })
-}
-
-fn attenuation(frequency: f64) -> f64 { (1.0 + ((PI * frequency / SAMPLE_RATE).tan() / (PI * CUTOFF / SAMPLE_RATE).tan()).powi(2 * i32::from(ORDER.get()))).recip() }
-
 fn compared(actual: impl IntoIterator<Item = f64>, expected: impl IntoIterator<Item = f64>, tolerance: f64, fact: &'static str) -> Result<(), Refused> {
     iter::zip(actual, expected).try_for_each(|(actual, expected)| Refused::near(actual, expected, tolerance * (1.0 + expected.abs()), fact))
 }
@@ -335,8 +165,13 @@ fn compared(actual: impl IntoIterator<Item = f64>, expected: impl IntoIterator<I
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let transforms = iproduct!(Radix::VARIANTS, SCALES).map(|(&radix, scale)| {
-        let length = radix.length(scale);
+    let transforms = iproduct!(Radix::VARIANTS, [1_usize << 10, 1 << 17]).map(|(&radix, scale)| {
+        let length = match radix {
+            Radix::Two => scale,
+            Radix::Mixed => scale / 16 * 15,
+            Radix::Prime =>
+                must((scale..=2 * scale).find(|&candidate| (2..=candidate.isqrt()).all(|divisor| !candidate.is_multiple_of(divisor))).or_refuse("a prime lies between the scale and its double")),
+        };
         Case::new(
             Id::new("fft", radix.into(), Size::new(length.strict_cast::<u64>(), "samples")),
             Throughput::Elements(length.strict_cast::<u64>()),
@@ -355,11 +190,26 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         )
         .pooled()
     });
-    let periodograms = iproduct!(Statistic::VARIANTS, FRAMES).map(|(&statistic, frames)| {
+    let periodograms = iproduct!(Statistic::VARIANTS, [15_usize, 1501]).map(|(&statistic, frames)| {
         Case::new(
             Id::new("welch", statistic.into(), Size::new(frames.strict_cast::<u64>(), "frames")),
             Throughput::Elements((frames * SEGMENT.get()).strict_cast::<u64>()),
-            move || statistic.periodogram(frames),
+            move || {
+                let (waveform, transform) = fourier(SEGMENT.get());
+                let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+                let gains = Vec::from_fn(frames, |frame| 4.0_f64.mul_add(f64::from(frame.is_multiple_of(17)), 0.6 + rng.random::<f64>()));
+                let squares = gains.iter().map(|gain| gain.powi(2)).sorted_unstable_by(f64::total_cmp).collect::<Vec<_>>();
+                let order = frames.div_ceil(2);
+                let (power, average) = match statistic {
+                    Statistic::Mean => (squares.iter().sum::<f64>() / frames as f64, Average::Mean),
+                    Statistic::Median => (squares[order - 1] / (order..=frames).map(|rank| (rank as f64).recip()).sum::<f64>(), Average::Median),
+                };
+                Periodogram {
+                    series: series(gains.iter().flat_map(|&gain| waveform.iter().map(move |&sample| gain * sample)).collect()),
+                    welch: Welch { segment: SEGMENT, taper: Taper::Rectangular, detrend: None, average, .. },
+                    expected: transform.iter().enumerate().map(|(bin, coefficient)| sides(bin, SEGMENT.get()) * power * coefficient.norm_sqr() / (SAMPLE_RATE * SEGMENT.get() as f64)).collect(),
+                }
+            },
             |periodogram| estimate(&periodogram.series, periodogram.welch),
             |periodogram, result| {
                 let result = result.as_ref().or_refuse("Welch estimates the power density")?;
@@ -372,11 +222,25 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         )
         .pooled()
     });
-    let banded_powers = BINS.into_iter().map(|bins| {
+    let banded_powers = [1024_usize, 131_072].into_iter().map(|bins| {
         Case::new(
             Id::new("band-power", "octave", Size::new(bins.strict_cast::<u64>(), "bins")),
             Throughput::Elements(bins.strict_cast::<u64>()),
-            move || Banded::new(bins),
+            move || {
+                let width = SAMPLE_RATE / (2 * (bins - 1)) as f64;
+                let tone = bins / 3;
+                let frequencies = Array1::from_shape_fn(bins, |bin| Frequency::new::<hertz>(bin as f64 * width));
+                let octaves = must(bands(OCTAVE, band([31.5, 16_000.0])));
+                let expected = octaves
+                    .iter()
+                    .map(|octave| {
+                        let count = ((octave.last.get::<hertz>() / width).floor() - (octave.start.get::<hertz>() / width).ceil() + 1.0).max(0.0);
+                        FLOOR.mul_add(count, TONE * f64::from(octave.contains(&frequencies[tone]))) * width
+                    })
+                    .collect();
+                let powers = Array1::from_shape_fn(bins, |bin| TONE.mul_add(f64::from(bin == tone), FLOOR));
+                Banded { spectrum: Spectrum { frequencies, powers, scaling: Scaling::Density }, bands: octaves, expected }
+            },
             |fixture| banded(&fixture.spectrum, &fixture.bands),
             |fixture, powers| {
                 Refused::equal(powers.len(), fixture.expected.len(), "band power covers every octave")?;
@@ -390,8 +254,35 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         Case::new(
             Id::new("iir", filtering.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
             Throughput::Elements(samples.strict_cast::<u64>()),
-            move || filtering.response(samples),
-            |response| filter(&response.series, [lowpass()], response.direction),
+            move || match filtering {
+                Filtering::Forward => {
+                    let series = excitation(samples);
+                    let order = ORDER.get();
+                    let prewarp = (PI * CUTOFF / SAMPLE_RATE).tan();
+                    let expected = (0..order / 2).fold(series.samples.to_vec(), |input, pole| {
+                        let damping = 2.0 * (PI * f64::from(2 * pole + 1) / f64::from(2 * order)).sin();
+                        let squared = prewarp * prewarp;
+                        let normalization = damping.mul_add(prewarp, 1.0) + squared;
+                        let feedforward = squared / normalization;
+                        recursed(input, [feedforward, 2.0 * feedforward, feedforward], [2.0 * (squared - 1.0) / normalization, (damping.mul_add(-prewarp, 1.0) + squared) / normalization])
+                    });
+                    Response { expected, series, direction: Direction::Forward, margin: 0, tolerance: 1.0e-9 }
+                }
+                Filtering::ZeroPhase => {
+                    let phase = |frequency: f64, index: usize| (TAU * frequency * index as f64 / SAMPLE_RATE).sin();
+                    let weighted = TONES.map(|(frequency, amplitude)| {
+                        (frequency, amplitude * (1.0 + ((PI * frequency / SAMPLE_RATE).tan() / (PI * CUTOFF / SAMPLE_RATE).tan()).powi(2 * i32::from(ORDER.get()))).recip())
+                    });
+                    Response {
+                        expected: Vec::from_fn(samples, |index| weighted.iter().map(|&(frequency, amplitude)| amplitude * phase(frequency, index)).sum()),
+                        series: series(Array1::from_shape_fn(samples, |index| TONES.iter().map(|&(frequency, amplitude)| amplitude * phase(frequency, index)).sum())),
+                        direction: Direction::ZeroPhase,
+                        margin: 1000,
+                        tolerance: 1.0e-6,
+                    }
+                }
+            },
+            |response| filter(&response.series, [Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(CUTOFF)), order: ORDER }], response.direction),
             |response, output| {
                 let output = output.as_ref().or_refuse("filter runs")?;
                 Refused::unless(output.rate == response.series.rate && output.samples.len() == response.expected.len(), "filter keeps the rate and length")?;
@@ -412,7 +303,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Id::new("iir", "bank", Size::new(samples.strict_cast::<u64>(), "samples")),
             Throughput::Elements(samples.strict_cast::<u64>()),
             move || excitation(samples),
-            |series| bank(series, OCTAVE, band(BANK_SPAN), ORDER, Direction::Forward),
+            |series| bank(series, OCTAVE, band([63.0, 8000.0]), ORDER, Direction::Forward),
             |series, output| {
                 let filtered = output.as_ref().or_refuse("bank filters every band")?;
                 Refused::equal(filtered.len(), BANK_OCTAVES.iter().count(), "bank covers every octave band")?;
@@ -421,7 +312,23 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     let edges = [-0.5, 0.5].map(|half| 1000.0 * 10.0_f64.powf(0.3 * (f64::from(octave) + half)));
                     iter::zip([passed.band.start, passed.band.last], edges)
                         .try_for_each(|(actual, edge)| Refused::near(actual.get::<hertz>(), edge, 1.0e-9 * edge, "bank splits its span at base-ten octaves"))?;
-                    let reference = bandpassed(&recorded, edges);
+                    let reference = {
+                        let order = ORDER.get();
+                        let [low, high] = edges.map(|edge| (PI * edge / SAMPLE_RATE).tan());
+                        let width = high - low;
+                        (0..order / 2)
+                            .flat_map(|pole| {
+                                let shift = Complex::cis(PI * f64::from(2 * pole + 1 + order) / f64::from(2 * order)) * (width / 2.0);
+                                let offset = (shift.powi(2) - low * high).sqrt();
+                                [shift + offset, shift - offset]
+                            })
+                            .fold(recorded.clone(), |input, root| {
+                                let (damping, squared) = (-2.0 * root.re, root.norm_sqr());
+                                let normalization = 1.0 + damping + squared;
+                                let feedforward = width / normalization;
+                                recursed(input, [feedforward, 0.0, -feedforward], [2.0 * (squared - 1.0) / normalization, (1.0 - damping + squared) / normalization])
+                            })
+                    };
                     Refused::equal(passed.series.samples.len(), reference.len(), "bank keeps the series length")?;
                     compared(passed.series.samples.iter().copied(), reference.iter().copied(), 1.0e-9, "bank matches the direct-form band-pass")?;
                     let energy = reference.iter().map(|sample| sample * sample).sum::<f64>() / SAMPLE_RATE;
@@ -436,14 +343,35 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         Case::new(
             Id::new("convolution", inversion.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
             Throughput::Elements(samples.strict_cast::<u64>()),
-            move || inversion.recording(samples),
+            move || {
+                let taps = samples / 16;
+                let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+                let excitation = Array1::from_shape_fn(samples, |_| rng.random_range(-1.0..1.0));
+                let decay = (-5.0 / taps as f64).exp();
+                let truncated = decay.powi(taps.strict_cast::<i32>());
+                let normalization = (1.0 - decay) / (1.0 - truncated);
+                let kernel = Array1::from_shape_fn(taps, |index| normalization * decay.powi(index.strict_cast::<i32>()));
+                let sample = |index: usize| excitation.get(index).copied().unwrap_or_default();
+                let captured = (0..samples + taps - 1)
+                    .scan(0.0, |prior, index| {
+                        *prior = decay.mul_add(*prior, truncated.mul_add(-index.checked_sub(taps).map_or(0.0, sample), sample(index)));
+                        Some(normalization * *prior)
+                    })
+                    .collect::<Array1<f64>>();
+                Recording { inversion, excitation: series(excitation), kernel: series(kernel), captured: series(captured) }
+            },
             |recording| match recording.inversion {
                 Inversion::Direct => convolve(&recording.excitation, &recording.kernel, Product::Convolution, Boundary { .. }),
                 Inversion::Deconvolve => deconvolve(&recording.captured, &recording.excitation, 0.0),
             },
             |recording, output| {
                 let output = output.as_ref().or_refuse("convolution runs")?;
-                let (lag, expected) = recording.expected();
+                let length = recording.excitation.samples.len();
+                let (lag, expected) = match recording.inversion {
+                    Inversion::Direct => (0.0, recording.captured.samples.to_vec()),
+                    Inversion::Deconvolve =>
+                        (-((length - 1) as f64) / SAMPLE_RATE, iter::repeat_n(0.0, length - 1).chain(recording.kernel.samples.iter().copied()).chain(iter::repeat_n(0.0, length - 1)).collect()),
+                };
                 let peak = expected.iter().copied().map(f64::abs).fold(0.0, f64::max);
                 Refused::unless(output.series.rate == recording.excitation.rate && output.series.samples.len() == expected.len(), "convolution keeps the rate and full length")?;
                 Refused::near(output.lag.get::<second>(), lag, 1.0e-12, "convolution reports its lag")?;
@@ -457,8 +385,30 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         Case::new(
             Id::new("decay", acoustics.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
             Throughput::Elements(samples.strict_cast::<u64>()),
-            move || acoustics.impulse(samples),
-            |impulse| Decay::new(&impulse.response, impulse.acoustics.truncation()),
+            move || {
+                let reverberation = samples as f64 / SAMPLE_RATE / 2.0;
+                let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+                let floor: f64 = match acoustics {
+                    Acoustics::T30 => 0.0,
+                    Acoustics::Iacc => 1.0e-3,
+                };
+                Impulse {
+                    acoustics,
+                    response: series(Array1::from_shape_fn(samples, |index| {
+                        let envelope = 10.0_f64.powf(-60.0 / 20.0 * index as f64 / SAMPLE_RATE / reverberation);
+                        let sign = f64::from(rng.random_bool(0.5)).mul_add(2.0, -1.0);
+                        floor.mul_add(3.0_f64.sqrt() * rng.random_range(-1.0..1.0), sign * envelope)
+                    })),
+                    reverberation,
+                }
+            },
+            |impulse| {
+                let truncation = match impulse.acoustics {
+                    Acoustics::T30 => None,
+                    Acoustics::Iacc => Some(Lundeby { .. }),
+                };
+                Decay::new(&impulse.response, truncation)
+            },
             |impulse, decay| {
                 let decay = decay.as_ref().or_refuse("decay integrates the response")?;
                 match impulse.acoustics {

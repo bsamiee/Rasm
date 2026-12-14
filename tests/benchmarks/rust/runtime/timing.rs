@@ -1,4 +1,4 @@
-#![feature(iterator_try_collect, nonpoison_mutex, sync_nonpoison)]
+#![feature(error_reporter, nonpoison_mutex, sync_nonpoison)]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

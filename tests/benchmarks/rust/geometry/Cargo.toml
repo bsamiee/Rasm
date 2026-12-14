@@ -40,7 +40,6 @@ cavalier_contours      = { workspace = true }
 fidget                 = { workspace = true }
 gungraun               = { workspace = true }
 itertools              = { workspace = true }
-kiddo                  = { workspace = true }
 manifold-rust          = { workspace = true }
 meshopt                = { workspace = true }
 nalgebra               = { workspace = true }

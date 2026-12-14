@@ -1,4 +1,4 @@
-#![feature(integer_casts, iterator_try_collect)]
+#![feature(integer_casts)]
 
 use std::alloc::System;
 

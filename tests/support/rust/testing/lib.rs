@@ -41,7 +41,13 @@ where T: Termination {
 #[must_use]
 pub fn isolated(program: impl AsRef<OsStr>, dir: &Path) -> Command {
     let mut command = Command::new(program);
-    #[expect(clippy::disallowed_methods, reason = "isolated forwards host PATH so child executables resolve after env_clear")]
-    command.env_clear().current_dir(dir).env("HOME", dir).env("TMPDIR", dir).envs(env::var_os("PATH").map(|path| ("PATH", path))).kill_on_drop(true);
+    #[expect(clippy::disallowed_methods, reason = "isolated preserves executable and system library resolution after env_clear")]
+    command
+        .env_clear()
+        .current_dir(dir)
+        .env("HOME", dir)
+        .env("TMPDIR", dir)
+        .envs(["PATH", "SystemRoot"].into_iter().filter_map(|name| env::var_os(name).map(|value| (name, value))))
+        .kill_on_drop(true);
     command
 }

@@ -54,7 +54,7 @@ def test_emission_spectrum_evaluates_tint_unit_luminance_blackbody_and_gradient(
 
     incandescent = emission_mod.Incandescence(cool=2000.0, hot=10000.0)
     blackbodies = settled(emission_mod.spectrum(darkroom.identity, incandescent, tones, ocio_config))
-    luma_weights = settled(darkroom.imaging.luma(ocio_config))
+    luma_weights = settled(darkroom.processors.luma(ocio_config))
     numpy.testing.assert_allclose(blackbodies @ luma_weights, numpy.ones(len(tones)), atol=2e-3)
     assert float(blackbodies[0, 0] - blackbodies[0, 2]) > 0.0
     assert float(blackbodies[-1, 2] - blackbodies[-1, 0]) > 0.0
@@ -241,13 +241,13 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(darkr
     linear_rgb = lambda req, tones: emission_mod.spectrum(darkroom.identity, req, tones, ocio_config)
 
     base = uniform_rgba((0.1, 0.1, 0.1), shape=(16, 16))
-    buf = settled(darkroom.imaging.located(base, OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(16, 16, 4, OpenImageIO.FLOAT))))
-    bounds = darkroom.imaging.Region()
-    precision = darkroom.imaging.Precision(power=2, replicates=2)
+    buf = settled(darkroom.buffers.located(base, OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(16, 16, 4, OpenImageIO.FLOAT))))
+    bounds = darkroom.frames.Region()
+    precision = darkroom.integration.Precision(power=2, replicates=2)
 
     empty_cases = (
-        particles_mod.Particles(population=darkroom.imaging.Population(density=0.0)),
-        particles_mod.Particles(iris=darkroom.imaging.Aperture(obstruction=1.0)),
+        particles_mod.Particles(population=darkroom.integration.Population(density=0.0)),
+        particles_mod.Particles(iris=darkroom.module("rasm.imaging.geometry.lenses").Aperture(obstruction=1.0)),
         particles_mod.Particles(coverage=None, emission=None),
     )
     assert all(
@@ -257,7 +257,7 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(darkr
     )
 
     lit = particles_mod.Particles(
-        population=darkroom.imaging.Population(spacing=0.25, density=1.0, size=0.5, spread=0.0),
+        population=darkroom.integration.Population(spacing=0.25, density=1.0, size=0.5, spread=0.0),
         coverage=None,
         emission=emission_mod.Emission(spectrum=emission_mod.Tint(start=(1.0, 0.5, 0.25, 1.0), end=(1.0, 0.5, 0.25, 1.0)), intensity=1.0),
         layers=1,
@@ -266,8 +266,8 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(darkr
     )
     first = settled(lit.applied(darkroom.identity, buf, bounds, frame=1.0, rate=24.0, shutter=(0.0, 0.0), precision=precision, linear_rgb=linear_rgb))
     second = settled(lit.applied(darkroom.identity, buf, bounds, frame=1.0, rate=24.0, shutter=(0.0, 0.0), precision=precision, linear_rgb=linear_rgb))
-    first_px = settled(darkroom.imaging.pixels(first.value))
-    second_px = settled(darkroom.imaging.pixels(second.value))
+    first_px = settled(darkroom.buffers.pixels(first.value))
+    second_px = settled(darkroom.buffers.pixels(second.value))
 
     assert numpy.array_equal(first_px, second_px)
     assert float(first_px[..., :3].sum()) > float(base[..., :3].sum())

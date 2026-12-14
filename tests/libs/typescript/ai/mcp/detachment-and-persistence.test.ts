@@ -91,8 +91,8 @@ const launch = Effect.fnUntraced(function* <E, R>(folder: string, app: Layer.Lay
         app,
         ending: Deferred.succeed(ready, undefined).pipe(Effect.andThen(Effect.never)),
     }).pipe(Effect.provide(Stdio.layerTest({ args: Effect.succeed(['--output-dir', folder, '--state-dir', folder]) })));
-    yield* Effect.forkScoped(serving);
-    yield* Deferred.await(ready);
+    const server = yield* Effect.forkScoped(serving);
+    yield* ready.pipe(Deferred.await, Effect.raceFirst(Fiber.join(server)));
     return `http://${Host.formatHostPort(address)}/`;
 });
 const connect = Effect.fnUntraced(function* (url: string) {
@@ -213,7 +213,7 @@ describe('persistent handles', () => {
                     const first = yield* call('set_count', { count: 41 });
                     const started = yield* Effect.fromOption(Fixtures.issued(Fixtures.lines(first)[0]));
                     const detached = yield* Effect.forkChild(call('work', { handle: started }));
-                    yield* Deferred.await(job.started);
+                    yield* job.started.pipe(Deferred.await, Effect.raceFirst(Fiber.join(detached)));
                     yield* Queue.offer(job.ended, 'shutdown pending');
                     assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Early)(Fixtures.lines(yield* Fiber.join(detached))[0]), { early: { call: 2, tool: 'work', ended: 'shutdown pending' } });
                     return started;
@@ -240,7 +240,7 @@ describe('persistent handles', () => {
                     const first = yield* call('set_count', { count: 23 });
                     const started = yield* Effect.fromOption(Fixtures.issued(Fixtures.lines(first)[0]));
                     const detached = yield* Effect.forkChild(call('work', { handle: started }));
-                    yield* Deferred.await(job.started);
+                    yield* job.started.pipe(Deferred.await, Effect.raceFirst(Fiber.join(detached)));
                     yield* Queue.offer(job.ended, 'snapshot pending');
                     assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Early)(Fixtures.lines(yield* Fiber.join(detached))[0]), { early: { call: 2, tool: 'work', ended: 'snapshot pending' } });
                     const db = yield* Effect.acquireRelease(

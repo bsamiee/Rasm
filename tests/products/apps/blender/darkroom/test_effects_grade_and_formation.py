@@ -91,13 +91,13 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
     gp.contrast = PyOpenColorIO.GradingRGBM(1.25, 1.25, 1.25, 1.0)
     gp.pivot = 0.5
     ocio_primary.setValue(gp)
-    expected_primary = settled(darkroom.imaging.converted(ocio_config, ocio_primary, plane[0, :, :3]))
+    expected_primary = settled(darkroom.processors.converted(ocio_config, ocio_primary, plane[0, :, :3]))
     assert_pixels_close(primary_out[0, :, :3], expected_primary, rtol=1e-3, atol=2e-3, label="primary-vs-ocio")
     assert_pixels_close(primary_out[0, :, 3], plane[0, :, 3], rtol=0.0, atol=1e-6, label="primary-alpha")
 
     sat_zero = darkroom.place(camera_scene, primary_mod.saturation, values={"scale": 0.0, "vibrance": 0.0})
     desat = sampler((sat_zero,), plane)
-    weights = settled(darkroom.imaging.luma(ocio_config))
+    weights = settled(darkroom.processors.luma(ocio_config))
     expected_luma = plane[0, :3, :3] @ weights.astype(numpy.float32)
     assert_pixels_close(desat[0, :3, :3], numpy.repeat(expected_luma[:, None], 3, axis=-1), rtol=0.0, atol=2e-3, label="saturation-zero-luma")
 
@@ -116,7 +116,7 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
     gt.scontrast = 1.35
     gt.midtones = PyOpenColorIO.GradingRGBMSW(1.0, 1.0, 1.0, 1.2, gt.midtones.start, gt.midtones.width)
     ocio_tone.setValue(gt)
-    expected_zones = settled(darkroom.imaging.converted(ocio_config, ocio_tone, plane[0, :3, :3]))
+    expected_zones = settled(darkroom.processors.converted(ocio_config, ocio_tone, plane[0, :3, :3]))
     assert_pixels_close(zones_out[0, :3, :3], expected_zones, rtol=2e-3, atol=3e-3, label="zones-vs-ocio")
 
     wb_entry = darkroom.place(camera_scene, colorimetry_mod.white_balance)
@@ -140,16 +140,16 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(darkroom: SimpleNamespac
     cdl_out = sampler((cdl_entry,), plane)
 
     cdl_xform = PyOpenColorIO.CDLTransform(slope=list(slope), offset=list(offset), power=list(power), sat=sat)
-    bracketed = darkroom.imaging.bracketed(PyOpenColorIO.ROLE_COLOR_TIMING, cdl_xform)
-    expected_cdl = settled(darkroom.imaging.converted(ocio_config, bracketed, plane[0, :, :3]))
+    bracketed = darkroom.processors.bracketed(PyOpenColorIO.ROLE_COLOR_TIMING, cdl_xform)
+    expected_cdl = settled(darkroom.processors.converted(ocio_config, bracketed, plane[0, :, :3]))
     assert_pixels_close(cdl_out[0, :, :3], expected_cdl, rtol=2e-3, atol=3e-3, label="cdl-vs-ocio")
 
     cube_path = tmp_path / "channel_scale.cube"
-    lattice = darkroom.imaging.Lattice(size=5)
+    lattice = darkroom.color_luts.Lattice(size=5)
     grid = settled(lattice.samples())
     scaled = numpy.stack((grid[..., 0] * 0.5, grid[..., 1] * 0.75, grid[..., 2] * 0.25), axis=-1).astype(numpy.float32)
-    lut_format = next(fmt for fmt in darkroom.imaging.LutFormat.bakeable() if fmt.extension == "cube")
-    settled(darkroom.imaging.LutOutput(format=lut_format, lattice=Some(lattice)).written({cube_path: lattice.transform(scaled)}))
+    lut_format = next(fmt for fmt in darkroom.color_luts.LutFormat.bakeable() if fmt.extension == "cube")
+    settled(darkroom.color_luts.LutOutput(format=lut_format, lattice=Some(lattice)).written({cube_path: lattice.transform(scaled)}))
 
     lookup_entry = darkroom.place(camera_scene, luts_mod.lookup, record=luts_mod.Lookup(source=str(cube_path), space=PyOpenColorIO.ROLE_SCENE_LINEAR, lattice=17))
     lookup_out = sampler((lookup_entry,), plane)
@@ -188,14 +188,14 @@ def test_curves_and_hue_curves_match_ocio_spline_grades(darkroom: SimpleNamespac
     rgb_entry = darkroom.place(camera_scene, curves_mod.curves, record=rgb_record)
     plane = swatch_row(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.3, 0.6, 1.0)))
     rgb_out = sampler((rgb_entry,), plane)
-    expected_rgb = settled(darkroom.imaging.converted(ocio_config, rgb_record.grade, plane[0, :, :3]))
+    expected_rgb = settled(darkroom.processors.converted(ocio_config, rgb_record.grade, plane[0, :, :3]))
     assert_pixels_close(rgb_out[0, :, :3], expected_rgb, rtol=1e-2, atol=5e-3, label="curves-vs-ocio")
 
     boosted_sat = (knot(x=0.0, y=1.4), knot(x=0.5, y=0.7), knot(x=1.0, y=1.4))
     hue_record = curves_mod.HueCurves(curves=(base_hue.curves[0], boosted_sat, *base_hue.curves[2:]))
     hue_entry = darkroom.place(camera_scene, curves_mod.hue_curves, record=hue_record)
     hue_out = sampler((hue_entry,), plane)
-    expected_hue = settled(darkroom.imaging.converted(ocio_config, hue_record.grade, plane[0, :, :3]))
+    expected_hue = settled(darkroom.processors.converted(ocio_config, hue_record.grade, plane[0, :, :3]))
     assert_pixels_close(hue_out[0, :, :3], expected_hue, rtol=2e-2, atol=8e-3, label="hue-curves-vs-ocio")
 
 
@@ -213,10 +213,10 @@ def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
     plane = swatch_row(probes)
     out = sampler((entry,), plane, alpha=True)
 
-    rec709 = darkroom.imaging.REC709_SCENE
+    rec709 = darkroom.processors.REC709_SCENE
     to_709 = PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=rec709)
     from_709 = PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=PyOpenColorIO.ROLE_SCENE_LINEAR)
-    in_709 = settled(darkroom.imaging.converted(ocio_config, to_709, plane[0, :, :3])).astype(numpy.float64)
+    in_709 = settled(darkroom.processors.converted(ocio_config, to_709, plane[0, :, :3])).astype(numpy.float64)
     start_compression = 0.8 - 0.04
     desaturation = 0.15
     pos = numpy.maximum(in_709, 0.0)
@@ -228,7 +228,7 @@ def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
     scaled = color * (new_peak / numpy.where(peak > 0.0, peak, 1.0))
     g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0)
     mapped_709 = numpy.where(peak < start_compression, color, scaled * (1.0 - g) + new_peak * g).astype(numpy.float32)
-    expected = settled(darkroom.imaging.converted(ocio_config, from_709, mapped_709))
+    expected = settled(darkroom.processors.converted(ocio_config, from_709, mapped_709))
     assert_pixels_close(out[0, :, :3], expected, rtol=1e-3, atol=2e-3, label="khronos-pbr-neutral")
 
 
@@ -289,7 +289,7 @@ def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt23
 
     assert settled(display_mod.formed_view(darkroom.identity, camera_scene)) == NOTHING
     entry = darkroom.place(camera_scene, display_mod.formation)
-    data_view = darkroom.imaging.DisplayView.data(ocio_config, display.display_device)
+    data_view = darkroom.processors.DisplayView.data(ocio_config, display.display_device)
     assert data_view.is_some()
     assert view.view_transform == data_view.value.view
     assert view.exposure == 0.0

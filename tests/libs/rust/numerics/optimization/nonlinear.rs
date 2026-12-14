@@ -35,9 +35,7 @@ fn lbfgs_minimizes_rosenbrock_valley() -> Result<(), Failure> {
         |point, gradient| {
             let [x, y] = [point[0], point[1]];
             let residual = x.mul_add(-x, y);
-            if let Some(gradient) = gradient {
-                gradient.copy_from_slice(&[(-400.0 * x).mul_add(residual, 2.0 * (x - 1.0)), 200.0 * residual]);
-            }
+            gradient.into_iter().for_each(|output| output.copy_from_slice(&[(-400.0 * x).mul_add(residual, 2.0 * (x - 1.0)), 200.0 * residual]));
             Ok::<_, !>(100.0_f64.mul_add(residual.powi(2), (1.0 - x).powi(2)))
         },
         &settings(Algorithm::Lbfgs),
@@ -54,9 +52,7 @@ fn lbfgs_minimizes_rosenbrock_valley() -> Result<(), Failure> {
 fn constrained_maximization_finds_support_point_of_unit_ball(#[case] algorithm: Algorithm) -> Result<(), Failure> {
     let constraint = |result: &mut [f64], point: &[f64], gradient: Option<&mut [f64]>, (): &mut ()| {
         result[0] = point[0].mul_add(point[0], point[1].powi(2)) - 1.0;
-        if let Some(gradient) = gradient {
-            gradient.copy_from_slice(&[2.0 * point[0], 2.0 * point[1]]);
-        }
+        gradient.into_iter().for_each(|output| output.copy_from_slice(&[2.0 * point[0], 2.0 * point[1]]));
     };
     let settings =
         Settings { constraints: vec![Constraint { relation: Relation::Inequality, tolerances: nev![Some(as_const!(StrictlyPositiveFinite, 1.0e-8))], evaluate: &constraint }], ..settings(algorithm) };
@@ -65,9 +61,7 @@ fn constrained_maximization_finds_support_point_of_unit_ball(#[case] algorithm: 
         dvector![0.1, 0.1],
         Target::Maximize,
         |point, gradient| {
-            if let Some(gradient) = gradient {
-                gradient.copy_from_slice(&[3.0, 4.0]);
-            }
+            gradient.into_iter().for_each(|output| output.copy_from_slice(&[3.0, 4.0]));
             Ok::<_, !>(point[0].mul_add(3.0, point[1] * 4.0))
         },
         &settings,
@@ -83,9 +77,7 @@ fn constrained_maximization_finds_support_point_of_unit_ball(#[case] algorithm: 
 fn equality_constrained_minimum_is_orthogonal_projection() -> Result<(), Failure> {
     let constraint = |result: &mut [f64], point: &[f64], gradient: Option<&mut [f64]>, (): &mut ()| {
         result[0] = point[0] + point[1] - 1.0;
-        if let Some(gradient) = gradient {
-            gradient.copy_from_slice(&[1.0, 1.0]);
-        }
+        gradient.into_iter().for_each(|output| output.copy_from_slice(&[1.0, 1.0]));
     };
     let settings = Settings {
         constraints: vec![Constraint { relation: Relation::Equality, tolerances: nev![Some(as_const!(StrictlyPositiveFinite, 1.0e-8))], evaluate: &constraint }],
@@ -96,9 +88,7 @@ fn equality_constrained_minimum_is_orthogonal_projection() -> Result<(), Failure
         dvector![0.8, 0.2],
         Target::Minimize,
         |point, gradient| {
-            if let Some(gradient) = gradient {
-                gradient.copy_from_slice(&[2.0 * point[0], 2.0 * point[1]]);
-            }
+            gradient.into_iter().for_each(|output| output.copy_from_slice(&[2.0 * point[0], 2.0 * point[1]]));
             Ok::<_, !>(point[0].mul_add(point[0], point[1].powi(2)))
         },
         &settings,

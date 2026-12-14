@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 use ::typst::Features;
-use ::typst::diag::Warned;
 use ::typst::foundations::Bytes;
 use ::typst::layout::{Frame, FrameItem};
 use ::typst::model::PagedFormat;
@@ -12,10 +11,8 @@ use indexmap::IndexMap;
 use itertools::{Itertools as _, iproduct};
 use merman::svg::export::NativeFontLimits;
 use merman::{OperationControl, Renderer, SvgRequest};
-use nonempty_collections::NEVec;
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
-use rasm_typst::diagrams::{self, Compilation};
-use rasm_typst::{File, Files, Project, Raster, TypesetError, compile, compile_records, paged, query, selector};
+use rasm_typst::{Files, Project, Raster, compile, compile_records, diagrams, paged, query, selector};
 use rayon::iter::ParallelIterator as _;
 use serde::{Deserialize, Serialize};
 use strum::{IntoStaticStr, VariantArray};
@@ -48,41 +45,15 @@ impl Format {
             Self::Svg => PagedFormat::Svg,
         }
     }
-
-    const fn files(self, pages: usize) -> usize {
-        match self {
-            Self::Pdf => 1,
-            Self::Png | Self::Svg => pages,
-        }
-    }
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PAGES: [u32; 2] = [4, 400];
-const RECORDS: [u32; 2] = [16, 1_600];
-const DIAGRAMS: [u32; 2] = [2, 200];
 const MAIN: &str = "report.typ";
-const NOW: &str = "2026-06-15T12:00:00Z[UTC]";
-const FAMILY: &str = "Libertinus Serif";
 const ORIGINAL: u32 = 1;
 const REVISED: u32 = 2;
-const MARKS: u32 = 12;
 const SECTION: &str = "<section-record>";
-const RECORD: &str = "<record>";
-const LEDGER: &str = "\
-#set page(width: 420pt, height: 297pt, margin: 24pt)
-#set text(font: \"Libertinus Serif\", size: 9pt)
-#let record = sys.inputs
-#metadata(record) <record>
-= Sheet #record.number - #record.title
-#table(columns: 4, ..record.marks.map(mark => [#mark]))
-";
-static FONTS: LazyLock<Arc<FontStore>> = LazyLock::new(|| {
-    let mut store = FontStore::new();
-    store.extend(typst_kit::fonts::embedded());
-    Arc::new(store)
-});
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -111,94 +82,18 @@ impl Report {
         Self { files: iter::once((file_id(MAIN), Bytes::from_string(main))).chain(sections).collect(), revised: Bytes::from_string(section(pages, REVISED)), last: section_id(pages), pages }
     }
 
-    fn project(&self) -> Project { project(self.files.clone()) }
-
-    fn edited(&self) -> Project {
-        let mut project = self.project();
-        drop(must(compile::<PagedDocument>(&project)));
-        project.files.loader_mut().overlay.insert(self.last, self.revised.clone());
-        project.files.reset();
-        project
-    }
-
-    fn records(&self, warmth: Warmth) -> Vec<(u32, u32)> {
-        (1..=self.pages)
-            .map(|page| match (warmth, page == self.pages) {
-                (Warmth::Incremental, true) => (page, REVISED),
-                (Warmth::Cold, _) | (Warmth::Incremental, false) => (page, ORIGINAL),
-            })
-            .collect()
-    }
+    fn project(&self, fonts: &Arc<FontStore>) -> Project { project(Arc::clone(fonts), self.files.clone()) }
 }
 
 struct Session {
     report: Report,
     warmth: Warmth,
-}
-
-impl Session {
-    fn project(&self) -> Project {
-        comemo::evict(0);
-        match self.warmth {
-            Warmth::Cold => self.report.project(),
-            Warmth::Incremental => self.report.edited(),
-        }
-    }
-
-    fn laid_out(&self, (compiled, project): &(Result<Warned<PagedDocument>, TypesetError>, Project)) -> Result<u64, Refused> {
-        fn content(frame: &Frame) -> (usize, usize) {
-            frame
-                .items()
-                .map(|(_, item)| match item {
-                    FrameItem::Group(group) => content(&group.frame),
-                    FrameItem::Text(_) => (1, 0),
-                    FrameItem::Shape(..) => (0, 1),
-                    _ => (0, 0),
-                })
-                .fold((0, 0), |(text, shapes), (more_text, more_shapes)| (text + more_text, shapes + more_shapes))
-        }
-        let document = &compiled.as_ref().or_refuse("typst compile")?.output;
-        Refused::equal(document.pages().len(), usize::try_from(self.report.pages).or_refuse("page count fits")?, "compiled page count")?;
-        let found = selector(project, SECTION).or_refuse("section selector")?;
-        let records = query::<PagedDocument, (u32, u32)>(document, &found).ok().map_err(|errors| Refused::joined("section records", errors))?;
-        let records = records.into_iter().map(|(_, record)| record).collect::<Vec<_>>();
-        Refused::unless(records == self.report.records(self.warmth), "every section and its revision reach the layout")?;
-        Refused::unless(
-            document.pages().iter().all(|page| {
-                let (text, shapes) = content(&page.frame);
-                text >= 72 && shapes >= 8
-            }),
-            "each page keeps its schedule rows and survey bars",
-        )?;
-        Ok(digest(records.iter().map(|&(page, revision)| [page.to_le_bytes(), revision.to_le_bytes()].concat())))
-    }
+    fonts: Arc<FontStore>,
 }
 
 struct Ledger {
     project: Project,
     records: Vec<Sheet>,
-}
-
-impl Ledger {
-    fn new(count: u32) -> Self {
-        Self {
-            project: project(HashMap::from([(file_id(MAIN), Bytes::from_string(LEDGER.to_owned()))])),
-            records: (1..=count).map(|number| Sheet { number, title: format!("Facade bay {number}"), marks: (1..=MARKS).map(|mark| format!("W-{number:04}-{mark:02}")).collect() }).collect(),
-        }
-    }
-
-    fn compiled(&self) -> Vec<Result<Warned<PagedDocument>, TypesetError>> { compile_records::<PagedDocument, _, _, _>(&self.project, &self.records) }
-
-    fn matched(&self, compiled: &[Result<Warned<PagedDocument>, TypesetError>]) -> Result<u64, Refused> {
-        Refused::equal(compiled.len(), self.records.len(), "one document per record")?;
-        let found = selector(&self.project, RECORD).or_refuse("record selector")?;
-        iter::zip(compiled, &self.records).try_for_each(|(result, record)| {
-            let document = &result.as_ref().or_refuse("record compile")?.output;
-            let queried = query::<PagedDocument, Sheet>(document, &found).ok().map_err(|errors| Refused::joined("record metadata", errors))?;
-            Refused::unless(document.pages().len() == 1 && matches!(queried.as_slice(), [(_, sheet)] if sheet == record), "each page's metadata holds its record")
-        })?;
-        Ok(digest(self.records.iter().map(|record| record.title.as_bytes())))
-    }
 }
 
 struct Rendition {
@@ -210,70 +105,13 @@ struct Rendition {
     prior: IndexMap<VirtualPath, u128>,
 }
 
-impl Rendition {
-    fn new(format: Format, pages: u32) -> Self {
-        let project = Report::new(pages).project();
-        Self { document: must(compile::<PagedDocument>(&project)).output, project, format, options: BundleOptions::default(), raster: Raster::default(), prior: IndexMap::new() }
-    }
-
-    fn exported(&self) -> Result<(IndexMap<VirtualPath, u128>, Result<Vec<File>, TypesetError>), NEVec<TypesetError>> {
-        paged(&self.project, &self.document, self.format.target(), &self.options, &self.raster, &self.prior).ok().map(|export| (export.cache, export.files.collect()))
-    }
-
-    fn unchanged(&self, exported: &Result<(IndexMap<VirtualPath, u128>, Result<Vec<File>, TypesetError>), NEVec<TypesetError>>) -> Result<u64, Refused> {
-        let (cache, files) = exported.as_ref().map_err(|errors| Refused::joined("typst export", errors))?;
-        let files = files.as_ref().or_refuse("typst export files")?;
-        Refused::equal(files.len(), self.format.files(self.document.pages().len()), "one file per document or page")?;
-        let rerun = paged(&self.project, &self.document, self.format.target(), &self.options, &self.raster, cache).ok().map_err(|errors| Refused::joined("typst export rerun", errors))?;
-        Refused::unless(rerun.removed.is_empty() && rerun.files.count() == 0, "a rerun with the prior cache writes nothing")?;
-        Ok(digest(files.iter().map(|file| file.bytes.as_slice())))
-    }
-}
-
 struct Chart {
     blocks: Vec<FileId>,
     files: HashMap<FileId, Bytes>,
     renderer: Renderer,
     request: SvgRequest,
     control: OperationControl,
-}
-
-impl Chart {
-    fn new(count: u32) -> Self {
-        let main = [
-            "#import \"report.mermaid.typ\": mermaid\n#show: mermaid\n#set page(width: 420pt, height: 297pt, margin: 24pt)\n",
-            &(1..=count).map(|diagram| format!("#include \"diagram-{diagram}.typ\"\n")).join("#pagebreak()\n"),
-        ]
-        .concat();
-        let sections = (1..=count)
-            .map(|diagram| {
-                let text = format!("= Bay {diagram}\n```mermaid\nflowchart LR\n  A{diagram}[Bay {diagram}] --> B{diagram}[Column {diagram}]\n  B{diagram} --> C{diagram}[Footing {diagram}]\n```\n");
-                (file_id(&format!("diagram-{diagram}.typ")), text)
-            })
-            .collect::<Vec<_>>();
-        let control = OperationControl::new();
-        Self {
-            blocks: sections.iter().flat_map(|(id, text)| diagrams::blocks(&Source::new(*id, text.clone()))).map(|(id, _)| id).collect(),
-            files: iter::once((file_id(MAIN), main)).chain(sections).map(|(id, text)| (id, Bytes::from_string(text))).collect(),
-            renderer: Renderer::new(),
-            request: must(diagrams::svg_request(&FONTS, [FAMILY], SvgRequest::default(), NativeFontLimits::default(), &control)),
-            control,
-        }
-    }
-
-    fn project(&self) -> Project { project(self.files.clone()) }
-
-    fn rendered(&self, mut project: Project) -> (Compilation<PagedDocument>, Project) { (diagrams::compile::<PagedDocument, _>(&mut project, &self.renderer, &self.request, &self.control), project) }
-
-    fn settled(&self, (compilation, project): &(Compilation<PagedDocument>, Project)) -> Result<u64, Refused> {
-        let document = &compilation.output.as_ref().or_refuse("diagram compile")?.output;
-        Refused::unless(compilation.errors.is_empty(), "every diagram renders")?;
-        Refused::equal(compilation.evidence.len(), self.blocks.len(), "each block renders once")?;
-        let rendered = &project.files.loader().diagrams;
-        Refused::unless(self.blocks.iter().all(|id| rendered.contains_key(id)), "every block id settles within two passes")?;
-        Refused::equal(document.pages().len(), self.blocks.len(), "one page per diagram")?;
-        Ok(digest(self.blocks.iter().map(|id| id.vpath().get_with_slash().as_bytes())))
-    }
+    fonts: Arc<FontStore>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -282,8 +120,15 @@ fn file_id(path: &str) -> FileId { RootedPath::new(VirtualRoot::Project, must(Vi
 
 fn section_id(page: u32) -> FileId { file_id(&format!("section-{page}.typ")) }
 
-fn project(files: HashMap<FileId, Bytes>) -> Project {
-    must(Project::new(&HashMap::<String, String>::new(), Features::default(), Arc::clone(&FONTS), Files { overlay: files, ..Files::default() }, must(VirtualPath::new(MAIN)), must(NOW.parse())))
+fn project(fonts: Arc<FontStore>, files: HashMap<FileId, Bytes>) -> Project {
+    must(Project::new(
+        &HashMap::<String, String>::new(),
+        Features::default(),
+        fonts,
+        Files { overlay: files, ..Files::default() },
+        must(VirtualPath::new(MAIN)),
+        must("2026-06-15T12:00:00Z[UTC]".parse()),
+    ))
 }
 
 fn section(page: u32, revision: u32) -> String {
@@ -312,42 +157,183 @@ fn section(page: u32, revision: u32) -> String {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    let shared_fonts = Arc::new(LazyLock::new(|| {
+        let mut store = FontStore::new();
+        store.extend(typst_kit::fonts::embedded());
+        Arc::new(store)
+    }));
+    let compile_fonts = Arc::clone(&shared_fonts);
+    let record_fonts = Arc::clone(&shared_fonts);
+    let export_fonts = Arc::clone(&shared_fonts);
     let pages = |count: u32| (Size::new(u64::from(count), "pages"), Throughput::Elements(u64::from(count)));
     iproduct!(Warmth::VARIANTS, PAGES)
         .map(move |(&warmth, count)| {
             let (size, throughput) = pages(count);
+            let fonts = Arc::clone(&compile_fonts);
             Case::per_call(
                 Id::new("typst-compile", warmth.into(), size),
                 throughput,
-                move || Session { report: Report::new(count), warmth },
-                Session::project,
+                move || Session { report: Report::new(count), warmth, fonts: Arc::clone(LazyLock::force(&fonts)) },
+                |session| {
+                    comemo::evict(0);
+                    let mut project = session.report.project(&session.fonts);
+                    match session.warmth {
+                        Warmth::Cold => (),
+                        Warmth::Incremental => {
+                            drop(must(compile::<PagedDocument>(&project)));
+                            drop(project.files.loader_mut().overlay.insert(session.report.last, session.report.revised.clone()));
+                            project.files.reset();
+                        }
+                    }
+                    project
+                },
                 |_, project| (compile::<PagedDocument>(&project), project),
-                Session::laid_out,
+                |session, (compiled, project)| {
+                    fn content(frame: &Frame) -> (usize, usize) {
+                        frame
+                            .items()
+                            .map(|(_, item)| match item {
+                                FrameItem::Group(group) => content(&group.frame),
+                                FrameItem::Text(_) => (1, 0),
+                                FrameItem::Shape(..) => (0, 1),
+                                _ => (0, 0),
+                            })
+                            .fold((0, 0), |(text, shapes), (more_text, more_shapes)| (text + more_text, shapes + more_shapes))
+                    }
+                    let document = &compiled.as_ref().or_refuse("typst compile")?.output;
+                    let page_count = session.report.pages;
+                    Refused::equal(document.pages().len(), usize::try_from(page_count).or_refuse("page count fits")?, "compiled page count")?;
+                    let found = selector(project, SECTION).or_refuse("section selector")?;
+                    let records = query::<PagedDocument, (u32, u32)>(document, &found).ok().map_err(|errors| Refused::joined("section records", errors))?;
+                    let expected = (1..=page_count).map(|page| match (session.warmth, page == page_count) {
+                        (Warmth::Incremental, true) => (page, REVISED),
+                        (Warmth::Cold, _) | (Warmth::Incremental, false) => (page, ORIGINAL),
+                    });
+                    Refused::unless(records.iter().map(|&(_, record)| record).eq(expected), "every section and its revision reach the layout")?;
+                    Refused::unless(
+                        document.pages().iter().all(|page| {
+                            let (text, shapes) = content(&page.frame);
+                            text >= 72 && shapes >= 8
+                        }),
+                        "each page keeps its schedule rows and survey bars",
+                    )?;
+                    Ok(digest(records.iter().map(|&(_, (page, revision))| [page.to_le_bytes(), revision.to_le_bytes()].concat())))
+                },
             )
             .pooled()
         })
-        .chain(RECORDS.into_iter().map(|count| {
+        .chain([16_u32, 1_600].into_iter().map(move |count| {
+            let fonts = Arc::clone(&record_fonts);
             Case::new(
                 Id::new("typst-records", "default", Size::new(u64::from(count), "records")),
                 Throughput::Elements(u64::from(count)),
-                move || Ledger::new(count),
-                Ledger::compiled,
-                |ledger, compiled| ledger.matched(compiled),
+                move || Ledger {
+                    project: project(
+                        Arc::clone(LazyLock::force(&fonts)),
+                        HashMap::from([(
+                            file_id(MAIN),
+                            Bytes::from_string(
+                                "\
+#set page(width: 420pt, height: 297pt, margin: 24pt)
+#set text(font: \"Libertinus Serif\", size: 9pt)
+#let record = sys.inputs
+#metadata(record) <record>
+= Sheet #record.number - #record.title
+#table(columns: 4, ..record.marks.map(mark => [#mark]))
+"
+                                .to_owned(),
+                            ),
+                        )]),
+                    ),
+                    records: (1..=count).map(|number| Sheet { number, title: format!("Facade bay {number}"), marks: (1..=12).map(|mark| format!("W-{number:04}-{mark:02}")).collect() }).collect(),
+                },
+                |ledger| compile_records::<PagedDocument, _, _, _>(&ledger.project, &ledger.records),
+                |ledger, compiled| {
+                    Refused::equal(compiled.len(), ledger.records.len(), "one document per record")?;
+                    let found = selector(&ledger.project, "<record>").or_refuse("record selector")?;
+                    iter::zip(compiled, &ledger.records).try_for_each(|(result, record)| {
+                        let document = &result.as_ref().or_refuse("record compile")?.output;
+                        let queried = query::<PagedDocument, Sheet>(document, &found).ok().map_err(|errors| Refused::joined("record metadata", errors))?;
+                        Refused::unless(document.pages().len() == 1 && matches!(queried.as_array::<1>(), Some([(_, sheet)]) if sheet == record), "each page's metadata holds its record")
+                    })?;
+                    Ok(digest(ledger.records.iter().map(|record| record.title.as_bytes())))
+                },
             )
             .pooled()
         }))
         .chain(iproduct!(Format::VARIANTS, PAGES).map(move |(&format, count)| {
             let (size, throughput) = pages(count);
-            Case::new(Id::new("typst-export", format.into(), size), throughput, move || Rendition::new(format, count), Rendition::exported, Rendition::unchanged).pooled()
+            let fonts = Arc::clone(&export_fonts);
+            Case::new(
+                Id::new("typst-export", format.into(), size),
+                throughput,
+                move || {
+                    let project = Report::new(count).project(LazyLock::force(&fonts));
+                    Rendition { document: must(compile::<PagedDocument>(&project)).output, project, format, options: BundleOptions::default(), raster: Raster::default(), prior: IndexMap::new() }
+                },
+                |rendition| {
+                    paged(&rendition.project, &rendition.document, rendition.format.target(), &rendition.options, &rendition.raster, &rendition.prior)
+                        .ok()
+                        .map(|export| (export.cache, export.files.collect::<Result<Vec<_>, _>>()))
+                },
+                |rendition, exported| {
+                    let (cache, files) = exported.as_ref().map_err(|errors| Refused::joined("typst export", errors))?;
+                    let files = files.as_ref().or_refuse("typst export files")?;
+                    let expected = match rendition.format {
+                        Format::Pdf => 1,
+                        Format::Png | Format::Svg => rendition.document.pages().len(),
+                    };
+                    Refused::equal(files.len(), expected, "one file per document or page")?;
+                    let rerun = paged(&rendition.project, &rendition.document, rendition.format.target(), &rendition.options, &rendition.raster, cache)
+                        .ok()
+                        .map_err(|errors| Refused::joined("typst export rerun", errors))?;
+                    Refused::unless(rerun.removed.is_empty() && rerun.files.count() == 0, "a rerun with the prior cache writes nothing")?;
+                    Ok(digest(files.iter().map(|file| file.bytes.as_slice())))
+                },
+            )
+            .pooled()
         }))
-        .chain(DIAGRAMS.into_iter().map(|count| {
+        .chain([2_u32, 200].into_iter().map(move |count| {
+            let fonts = Arc::clone(&shared_fonts);
             Case::per_call(
                 Id::new("typst-diagrams", "mermaid", Size::new(u64::from(count), "diagrams")),
                 Throughput::Elements(u64::from(count)),
-                move || Chart::new(count),
-                Chart::project,
-                Chart::rendered,
-                Chart::settled,
+                move || {
+                    let main = [
+                        "#import \"report.mermaid.typ\": mermaid\n#show: mermaid\n#set page(width: 420pt, height: 297pt, margin: 24pt)\n",
+                        &(1..=count).map(|diagram| format!("#include \"diagram-{diagram}.typ\"\n")).join("#pagebreak()\n"),
+                    ]
+                    .concat();
+                    let sections = (1..=count)
+                        .map(|diagram| {
+                            let text = format!(
+                                "= Bay {diagram}\n```mermaid\nflowchart LR\n  A{diagram}[Bay {diagram}] --> B{diagram}[Column {diagram}]\n  B{diagram} --> C{diagram}[Footing {diagram}]\n```\n"
+                            );
+                            (file_id(&format!("diagram-{diagram}.typ")), text)
+                        })
+                        .collect::<Vec<_>>();
+                    let control = OperationControl::new();
+                    let fonts = Arc::clone(LazyLock::force(&fonts));
+                    Chart {
+                        blocks: sections.iter().flat_map(|(id, text)| diagrams::blocks(&Source::new(*id, text.clone()))).map(|(id, _)| id).collect(),
+                        files: iter::once((file_id(MAIN), main)).chain(sections).map(|(id, text)| (id, Bytes::from_string(text))).collect(),
+                        renderer: Renderer::new(),
+                        request: must(diagrams::svg_request(&fonts, ["Libertinus Serif"], SvgRequest::default(), NativeFontLimits::default(), &control)),
+                        control,
+                        fonts,
+                    }
+                },
+                |chart| project(Arc::clone(&chart.fonts), chart.files.clone()),
+                |chart, mut project| (diagrams::compile::<PagedDocument, _>(&mut project, &chart.renderer, &chart.request, &chart.control), project),
+                |chart, (compilation, project)| {
+                    let document = &compilation.output.as_ref().or_refuse("diagram compile")?.output;
+                    Refused::unless(compilation.errors.is_empty(), "every diagram renders")?;
+                    Refused::equal(compilation.evidence.len(), chart.blocks.len(), "each block renders once")?;
+                    let rendered = &project.files.loader().diagrams;
+                    Refused::unless(chart.blocks.iter().all(|id| rendered.contains_key(id)), "every block id settles within two passes")?;
+                    Refused::equal(document.pages().len(), chart.blocks.len(), "one page per diagram")?;
+                    Ok(digest(chart.blocks.iter().map(|id| id.vpath().get_with_slash().as_bytes())))
+                },
             )
             .pooled()
         }))

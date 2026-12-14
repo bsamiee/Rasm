@@ -28,7 +28,7 @@ def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_c
 
     config = PyOpenColorIO.Config.CreateRaw()
     ramp = numpy.repeat(numpy.array([0.0, 0.02, 0.18, 1.0, 4.0, 16.0], dtype=numpy.float32)[:, None], 3, axis=-1)
-    evaluated: dict[str, NDArray[numpy.float32]] = {name: settled(darkroom.imaging.converted(config, settled(view.transform()), ramp)) for name, view in views.items()}
+    evaluated: dict[str, NDArray[numpy.float32]] = {name: settled(darkroom.processors.converted(config, settled(view.transform()), ramp)) for name, view in views.items()}
     samples = numpy.stack(tuple(evaluated.values()))
     assert numpy.isfinite(samples).all()
     assert samples.min() >= -1e-4
@@ -75,7 +75,7 @@ def test_luts_selected_filters_pointwise_plain_blend_and_closing_respects_format
     with_formation = darkroom.luts.closing(darkroom.identity, camera_scene, (exp_entry, formation_entry))
     assert with_formation == NOTHING
 
-    lattice = darkroom.imaging.Lattice(size=5)
+    lattice = darkroom.color_luts.Lattice(size=5)
     samples = settled(lattice.samples())
     baked = sampler((exp_entry,), samples)
     assert_pixels_close(baked, samples * 2.0, rtol=1e-4, atol=1e-5, label="lut-sample-exposure")
@@ -134,13 +134,13 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_th
 ) -> None:
     """Fitting a ColorChecker transformed by a known 3x3 matrix recovers its exact inverse, and writing it into `Primaries` restores reference patches in the compositor."""
     colorimetry_mod = darkroom.module("effects.grade.colorimetry")
-    chart = darkroom.imaging.PublishedChart.COLORCHECKER_CLASSIC
+    chart = darkroom.calibration.PublishedChart.COLORCHECKER_CLASSIC
     reference = numpy.asarray(settled(chart.values(ocio_config)), dtype=numpy.float64)
 
     skew = numpy.array([[0.85, 0.12, 0.03], [0.05, 0.90, 0.05], [0.04, 0.08, 0.88]], dtype=numpy.float64)
     measured = (reference @ skew.T).astype(numpy.float64)
     pairs = tuple((tuple(map(float, m)), tuple(map(float, r))) for m, r in zip(measured, reference))
-    fit = settled(darkroom.imaging.Calibration.fit(pairs))
+    fit = settled(darkroom.calibration.Calibration.fit(pairs))
     recovered = numpy.asarray(fit.color_matrix, dtype=numpy.float64)
     numpy.testing.assert_allclose(recovered @ skew, numpy.eye(3), atol=1e-4)
 
@@ -180,10 +180,10 @@ def test_auto_exposure_meters_exact_stops_enforces_dead_band_and_refuses_missing
     settings.bias = 0.5
     settings.use_region = False
 
-    gray = darkroom.imaging.GRAY
+    gray = darkroom.processors.GRAY
     level = float(gray * (2.0 ** (-1.75)))
     plane = uniform_rgba((level, level, level), shape=(8, 8))
-    image_file = darkroom.imaging.ImageFile(pixels=plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
+    image_file = darkroom.images.ImageFile(pixels=plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
     settled(auto_exposure.consumed(darkroom.identity, camera_scene, exp_entry, image_file))
     measured_stops = settled(exposure_mod.gain(darkroom.identity, camera_scene))
     assert measured_stops == pytest.approx(2.25, abs=1e-4)
@@ -220,8 +220,8 @@ def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(dark
     linear = ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
     plane = uniform_rgba((0.25, 0.25, 0.25))
     exr_path = tmp_path / "captured.exr"
-    settled(darkroom.imaging.ImageFile(pixels=plane, colorspace=linear).written(exr_path, darkroom.imaging.Storage(), {}, ocio_config))
-    multilayer = settled(darkroom.imaging.Multilayer.read(exr_path))
+    settled(darkroom.images.ImageFile(pixels=plane, colorspace=linear).written(exr_path, darkroom.images.Storage(), {}, ocio_config))
+    multilayer = settled(darkroom.module("rasm.imaging.files.multilayer").Multilayer.read(exr_path))
     completed = darkroom.render.CompletedRender.stored(multilayer, ocio_config, space=Some(linear), raw=Some(darkroom.render.RenderSource(space=linear)))
     consumer = settled(charts.captured(darkroom.identity, camera_scene, ocio_config))
     settled(consumer(completed))

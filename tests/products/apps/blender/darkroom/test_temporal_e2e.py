@@ -17,6 +17,7 @@ import pytest
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.plugin import CallOp
+from rasm.records import RecordFile
 from rasm.rendering.batch.queue import Progress
 from rasm.testing import settled
 
@@ -64,7 +65,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     prior.parent.mkdir(parents=True)
     prior.write_bytes(b"prior delivery")
 
-    log = darkroom.identity.reports.logs / f"{darkroom.identity.identifier(darkroom.rendering.RunCommand.RENDER)}.log"
+    log = darkroom.identity.reports.logs / f"{darkroom.identity.identifier(darkroom.supervision.RunCommand.RENDER)}.log"
     prior_log_size = catch(log.read_bytes, exception=FileNotFoundError)().map(len).default_value(0)
 
     assert settled(call_op(darkroom.identity, dispatch, {"scope": "LAYER"})) == {"FINISHED"}
@@ -79,10 +80,10 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     assert base.raw_frames == (1, 2, 3, 4, 5, 6, 7, 9, 10)
     assert temporal.raw_source == 0
 
-    job = darkroom.rendering.Run(queue=sent.issued[0], target=darkroom.rendering.LocalMachine(retries=0))
+    job = darkroom.supervision.Run(queue=sent.issued[0], target=darkroom.supervision.LocalMachine(retries=0))
     run_key = job.key_for(sent.queue, host).hex()
-    progress = darkroom.records.RecordFile(path=host.path(run_key, darkroom.rendering.RunFile.PROGRESS), decoder=darkroom.rendering.PROGRESS_DECODER)
-    command = host.argv(darkroom.rendering.RunCommand.SUPERVISE, job)
+    progress: RecordFile[Progress] = darkroom.records.RecordFile(path=host.path(run_key, darkroom.supervision.RunFile.PROGRESS), decoder=darkroom.queue.PROGRESS_DECODER)
+    command = host.argv(darkroom.supervision.RunCommand.SUPERVISE, job)
 
     interrupted = blender_artifacts / "interrupted.stdout"
     with interrupted.open("wb") as output, subprocess.Popen((command[0], "--offline-mode", *command[1:]), stdout=output, stderr=subprocess.STDOUT) as supervisor, ExitStack() as cleanup:
@@ -104,13 +105,13 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
                 )
                 current = await anext(ready, None)
             assert current is not None, (progress.found(), interrupted.read_text(encoding="utf-8"))
-            settled(darkroom.rendering.supervision.stop(current))
+            settled(darkroom.supervision.stop(current))
 
         anyio.run(_stop_after_base_job)
         assert supervisor.wait(timeout=15) == 0
 
     cancelled = settled(progress.read())
-    assert cancelled.ending is darkroom.rendering.Ending.CANCELLED
+    assert cancelled.ending is darkroom.queue.Ending.CANCELLED
     assert tuple((mark.job, mark.frame) for mark in cancelled.marks) == tuple((0, frame) for frame in scene_proof.delivery)
 
     receipts = base.raw_path
@@ -124,7 +125,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     assert resumed.returncode == 0, (blender_artifacts / "resumed.stdout").read_text(encoding="utf-8")
 
     done = settled(progress.read())
-    assert done.ending is darkroom.rendering.Ending.SUCCEEDED
+    assert done.ending is darkroom.queue.Ending.SUCCEEDED
     assert done.marks[: len(cancelled.marks)] == cancelled.marks
     assert tuple((mark.job, mark.frame) for mark in done.marks) == tuple((part, frame) for part in range(2) for frame in scene_proof.delivery)
     assert not receipts.exists()

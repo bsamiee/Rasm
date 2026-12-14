@@ -180,7 +180,7 @@ impl Recorded {
         }
     }
 
-    fn field<'tcx>(&self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<(&'tcx Expr<'tcx>, Span)> {
+    fn field<'tcx>(&self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<(&'tcx Expr<'tcx>, Span, bool)> {
         let typeck = cx.typeck_results();
         let recorded = match expr.kind {
             ExprKind::Cast(recorded, _)
@@ -194,11 +194,10 @@ impl Recorded {
         let call = expr.span.source_callsite();
         (!call.from_expansion() && !macro_backtrace(expr.span).any(|expansion| matches!(expansion.kind, MacroKind::Attr | MacroKind::Derive))).then(|| {
             let value = peel_hir_expr_refs(recorded).0;
-            let shown = match value.kind {
-                ExprKind::Call(_, [shown]) if fn_def_id(cx, value).is_some_and(|wrapper| self.wrappers.contains(&wrapper)) => peel_hir_expr_refs(shown).0,
-                _ => value,
-            };
-            (shown, call)
+            match value.kind {
+                ExprKind::Call(_, [shown]) if fn_def_id(cx, value).is_some_and(|wrapper| self.wrappers.contains(&wrapper)) => (peel_hir_expr_refs(shown).0, call, true),
+                _ => (value, call, false),
+            }
         })
     }
 }

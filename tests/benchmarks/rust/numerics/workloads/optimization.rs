@@ -42,25 +42,12 @@ enum Start {
     Warm,
 }
 
-impl Start {
-    const fn solves(self) -> usize {
-        match self {
-            Self::Cold => 1,
-            Self::Warm => 2,
-        }
-    }
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const VARIABLES: [usize; 2] = [100, 10_000];
 const SITES: usize = 10;
 const COUPLED_ROWS: usize = 4;
-const PANEL: usize = 100;
-const SHIFT: usize = 3;
-const POINTS: [usize; 2] = [200, 20_000];
 const FRONTS: usize = 20;
-const DIMENSIONS: [usize; 2] = [10, 1000];
 const TOLERANCE: f64 = 1.0e-6;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -76,61 +63,12 @@ struct Assignment {
     optimum: DMatrix<f64>,
 }
 
-impl Assignment {
-    fn new(coupling: Coupling, variables: usize) -> Self {
-        let items = variables / SITES;
-        let optimum = DMatrix::from_fn(items, SITES, |item, site| f64::from(site == (item * 7 + 3) % SITES));
-        let demands = DMatrix::from_fn(items, SITES, |item, site| 1.0 + ((item + site) % 4) as f64 / 4.0);
-        let weights = coupling.coefficients(variables);
-        let costs = DMatrix::from_fn(items, SITES, |item, site| {
-            let shadow = demands[(item, site)].mul_add(0.5, weights.column(site * items + item).sum() * 0.25);
-            5.0 - optimum[(item, site)] - shadow
-        });
-        Self {
-            capacities: DVector::from_fn(SITES, |site, _| demands.column(site).dot(&optimum.column(site))),
-            budgets: &weights * DVector::from_column_slice(optimum.as_slice()),
-            objective: costs.component_mul(&optimum).sum(),
-            coverage: must(Coverage::try_new(RangeInclusive { start: 1.0, last: 1.0 })),
-            costs,
-            demands,
-            weights,
-            optimum,
-        }
-    }
-}
-
 struct Planted {
     equality: Block,
     objective: f64,
     linear: Vec<f64>,
     point: DVector<f64>,
     budgets: DVector<f64>,
-}
-
-impl Planted {
-    fn new(weights: &DMatrix<f64>, shift: usize) -> Self {
-        let (rows, variables) = weights.shape();
-        let (panel, scale) = (PANEL.min(variables), (variables as f64).sqrt().recip());
-        let point = DVector::from_fn(variables, |index, _| scale * (1.0 + ((index + shift) % 8) as f64 / 8.0));
-        let curvature = DVector::from_iterator(
-            variables,
-            point.as_slice().chunks_exact(panel).flat_map(|chunk| {
-                let mean = chunk.iter().sum::<f64>() / panel as f64;
-                chunk.iter().map(move |&value| value + mean)
-            }),
-        );
-        let budgets = weights * &point;
-        let linear = -&curvature - weights.transpose() * DVector::from_element(rows, 0.125 * scale);
-        let (nonzero_rows, columns): (Vec<_>, Vec<_>) = iproduct!(0..variables, 0..rows).map(|(column, row)| (row, column)).filter(|&(row, column)| weights[(row, column)] != 0.0).unzip();
-        let entries = iter::zip(&nonzero_rows, &columns).map(|(&row, &column)| weights[(row, column)]).collect();
-        Self {
-            equality: must(Block::new(ZeroConeT(rows), CscMatrix::new_from_triplets(rows, variables, nonzero_rows, columns, entries), budgets.as_slice().to_vec())),
-            objective: 0.5_f64.mul_add(point.dot(&curvature), linear.dot(&point)),
-            linear: linear.as_slice().to_vec(),
-            point,
-            budgets,
-        }
-    }
 }
 
 struct Quadratic {
@@ -142,39 +80,7 @@ struct Quadratic {
     planted: Vec<Planted>,
 }
 
-impl Quadratic {
-    fn new(start: Start, variables: usize) -> Self {
-        let panel = PANEL.min(variables);
-        let (rows, columns): (Vec<_>, Vec<_>) = (0..variables).flat_map(|column| (column / panel * panel..=column).map(move |row| (row, column))).unzip();
-        let entries = iter::zip(&rows, &columns).map(|(row, column)| f64::from(row == column) + (panel as f64).recip()).collect();
-        let weights = Coupling::Sparse.coefficients(variables);
-        let nonnegative =
-            must(Block::new(NonnegativeConeT(variables), CscMatrix::new(variables, variables, (0..=variables).collect(), (0..variables).collect(), vec![-1.0; variables]), vec![0.0; variables]));
-        let planted = (0..start.solves()).map(|solve| Planted::new(&weights, solve * SHIFT)).collect::<Vec<_>>();
-        Self {
-            curvature: CscMatrix::new_from_triplets(variables, variables, rows, columns, entries),
-            linear: planted[0].linear.clone(),
-            blocks: [planted[0].equality.clone(), nonnegative.clone()],
-            updates: planted[1..].iter().map(|update| Update { linear: update.linear.clone(), blocks: vec![update.equality.clone(), nonnegative.clone()], .. }).collect(),
-            weights,
-            planted,
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[expect(clippy::unnecessary_wraps, reason = "optimize takes an objective returning Result, and Rosenbrock never refuses a point")]
-fn rosenbrock(point: &[f64], gradient: Option<&mut [f64]>) -> Result<f64, !> {
-    let pairs = point.as_chunks::<2>().0;
-    gradient.into_iter().for_each(|slopes| {
-        iter::zip(pairs, slopes.as_chunks_mut::<2>().0).for_each(|(&[x, y], slope)| {
-            let residual = x.mul_add(-x, y);
-            *slope = [(-400.0 * x).mul_add(residual, 2.0 * (x - 1.0)), 200.0 * residual];
-        });
-    });
-    Ok(pairs.iter().map(|&[x, y]| 100.0_f64.mul_add(x.mul_add(-x, y).powi(2), (1.0 - x).powi(2))).sum())
-}
 
 fn fronts(points: usize) -> impl Fn(usize) -> (usize, usize) {
     move |point| {
@@ -190,7 +96,26 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         Case::new(
             Id::new("lp", coupling.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
             Throughput::Elements(variables.strict_cast::<u64>()),
-            move || Assignment::new(coupling, variables),
+            move || {
+                let items = variables / SITES;
+                let optimum = DMatrix::from_fn(items, SITES, |item, site| f64::from(site == (item * 7 + 3) % SITES));
+                let demands = DMatrix::from_fn(items, SITES, |item, site| 1.0 + ((item + site) % 4) as f64 / 4.0);
+                let weights = coupling.coefficients(variables);
+                let costs = DMatrix::from_fn(items, SITES, |item, site| {
+                    let shadow = demands[(item, site)].mul_add(0.5, weights.column(site * items + item).sum() * 0.25);
+                    5.0 - optimum[(item, site)] - shadow
+                });
+                Assignment {
+                    capacities: DVector::from_fn(SITES, |site, _| demands.column(site).dot(&optimum.column(site))),
+                    budgets: &weights * DVector::from_column_slice(optimum.as_slice()),
+                    objective: costs.component_mul(&optimum).sum(),
+                    coverage: must(Coverage::try_new(RangeInclusive { start: 1.0, last: 1.0 })),
+                    costs,
+                    demands,
+                    weights,
+                    optimum,
+                }
+            },
             |assignment| {
                 allocation(
                     assignment.costs.as_view(),
@@ -222,7 +147,58 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         Case::new(
             Id::new("qp", start.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
             Throughput::Elements(variables.strict_cast::<u64>()),
-            move || Quadratic::new(start, variables),
+            move || {
+                let panel = variables.min(100);
+                let (rows, columns): (Vec<_>, Vec<_>) = (0..variables).flat_map(|column| (column / panel * panel..=column).map(move |row| (row, column))).unzip();
+                let entries = iter::zip(&rows, &columns).map(|(row, column)| f64::from(row == column) + (panel as f64).recip()).collect();
+                let weights = Coupling::Sparse.coefficients(variables);
+                let nonnegative = must(Block::new(
+                    NonnegativeConeT(variables),
+                    CscMatrix::new(variables, variables, (0..=variables).collect(), (0..variables).collect(), vec![-1.0; variables]),
+                    vec![0.0; variables],
+                ));
+                let solves = match start {
+                    Start::Cold => 1,
+                    Start::Warm => 2,
+                };
+                let planted = Vec::from_fn(solves, |solve| {
+                    let shift = solve * 3;
+                    let constraints = weights.nrows();
+                    let scale = (variables as f64).sqrt().recip();
+                    let point = DVector::from_fn(variables, |index, _| scale * (1.0 + ((index + shift) % 8) as f64 / 8.0));
+                    let curvature = DVector::from_iterator(
+                        variables,
+                        point.as_slice().chunks_exact(panel).flat_map(|chunk| {
+                            let mean = chunk.iter().sum::<f64>() / panel as f64;
+                            chunk.iter().map(move |&value| value + mean)
+                        }),
+                    );
+                    let budgets = &weights * &point;
+                    let costs = -&curvature - weights.transpose() * DVector::from_element(constraints, 0.125 * scale);
+                    let (nonzero_rows, nonzero_columns): (Vec<_>, Vec<_>) =
+                        iproduct!(0..variables, 0..constraints).map(|(column, row)| (row, column)).filter(|&(row, column)| weights[(row, column)] != 0.0).unzip();
+                    let coefficients = iter::zip(&nonzero_rows, &nonzero_columns).map(|(&row, &column)| weights[(row, column)]).collect();
+                    Planted {
+                        equality: must(Block::new(
+                            ZeroConeT(constraints),
+                            CscMatrix::new_from_triplets(constraints, variables, nonzero_rows, nonzero_columns, coefficients),
+                            budgets.as_slice().to_vec(),
+                        )),
+                        objective: 0.5_f64.mul_add(point.dot(&curvature), costs.dot(&point)),
+                        linear: costs.as_slice().to_vec(),
+                        point,
+                        budgets,
+                    }
+                });
+                Quadratic {
+                    curvature: CscMatrix::new_from_triplets(variables, variables, rows, columns, entries),
+                    linear: planted[0].linear.clone(),
+                    blocks: [planted[0].equality.clone(), nonnegative.clone()],
+                    updates: planted[1..].iter().map(|update| Update { linear: update.linear.clone(), blocks: vec![update.equality.clone(), nonnegative.clone()], .. }).collect(),
+                    weights,
+                    planted,
+                }
+            },
             |problem| solve(DefaultSettings { max_threads: 1, ..DefaultSettings::default() }, |_| false, Some(&problem.curvature), &problem.linear, &problem.blocks, &problem.updates),
             |problem, outcome| {
                 let solutions = outcome.as_ref().map_err(|errors| Refused::joined("QP accepts its problem", errors))?;
@@ -243,7 +219,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         )
         .concurrent()
     });
-    let ranks = POINTS.into_iter().map(|points| {
+    let ranks = [200_usize, 20_000].into_iter().map(|points| {
         Case::new(
             Id::new("nsga2-rank", "planted-fronts", Size::new(points.strict_cast::<u64>(), "points")),
             Throughput::Elements(points.strict_cast::<u64>()),
@@ -291,7 +267,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         )
         .pooled()
     });
-    let descents = DIMENSIONS.into_iter().map(|dimensions| {
+    let descents = [10_usize, 1000].into_iter().map(|dimensions| {
         Case::new(
             Id::new("lbfgs", "rosenbrock", Size::new(dimensions.strict_cast::<u64>(), "dimensions")),
             Throughput::Elements(dimensions.strict_cast::<u64>()),
@@ -310,7 +286,24 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     },
                 )
             },
-            |(space, start, settings)| optimize(space, start.clone(), Target::Minimize, rosenbrock, settings),
+            |(space, start, settings)| {
+                optimize(
+                    space,
+                    start.clone(),
+                    Target::Minimize,
+                    |point, gradient| -> Result<f64, !> {
+                        let pairs = point.as_chunks::<2>().0;
+                        gradient.into_iter().for_each(|slopes| {
+                            iter::zip(pairs, slopes.as_chunks_mut::<2>().0).for_each(|(&[x, y], slope)| {
+                                let residual = x.mul_add(-x, y);
+                                *slope = [(-400.0 * x).mul_add(residual, 2.0 * (x - 1.0)), 200.0 * residual];
+                            });
+                        });
+                        Ok(pairs.iter().map(|&[x, y]| 100.0_f64.mul_add(x.mul_add(-x, y).powi(2), (1.0 - x).powi(2))).sum())
+                    },
+                    settings,
+                )
+            },
             |(_, start, _), solution| {
                 let solution = solution.as_ref().map_err(|failure| failure.as_ref().either(|never| *never, |errors| Refused::joined("L-BFGS descends", errors)))?;
                 Refused::equal(solution.point.len(), start.len(), "minimizer spans every dimension")?;

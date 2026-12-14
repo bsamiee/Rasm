@@ -40,7 +40,7 @@ impl Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if let Some((field, call)) = self.recorded.field(cx, expr)
+        if let Some((field, call, _)) = self.recorded.field(cx, expr)
             && let typeck = cx.typeck_results()
             && let value = expr_or_init(cx, field)
             && let value_type = typeck.expr_ty(value)
