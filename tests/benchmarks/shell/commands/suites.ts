@@ -177,7 +177,7 @@ const suites = {
                 },
                 ...plans.map(([plan, text]) => ({
                     name: `ci/runs/plan=${plan}/copies={copies}`,
-                    argv: ['jq', '-r', '-L', join(context.workspace, '.github'), '--arg', 'platform', platform, '--slurpfile', 'affected', 'affected-{copies}.json', 'include "ci"; runs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted; "")', 'graph-{copies}.json'] as const,
+                    argv: ['jq', '-r', '-L', join(context.workspace, '.github'), '--arg', 'platform', platform, '--slurpfile', 'affected', 'affected-{copies}.json', 'include "ci"; runs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted)', 'graph-{copies}.json'] as const,
                     parameters: SCAN,
                     setup,
                     variables: { NX_PLAN: text, RUNNER_TEMP: session.scratch },

@@ -29,7 +29,7 @@ const CSPROJ = ({ version, targetExt = '.rhp', extra = '' }: { readonly version?
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Workflow = Schema.Struct({ jobs: Schema.Struct({ deliver: Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) }) }) });
+const Workflow = Schema.Struct({ jobs: Schema.Struct({ packages: Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) }) }) });
 const PublishOptions = Schema.Struct({ commands: Schema.Array(Schema.Union([Schema.String, Schema.Array(Schema.String)])), credentials: Schema.Array(Schema.String) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -142,9 +142,9 @@ describe('Yak and Rhino target inference', () => {
     it('matches the YAK_TOKEN credential configured in the release workflow', async ({ workspace }) => {
         const workflow = Effect.fromResult(Yaml.parse(readFileSync(new URL('../../../../../.github/workflows/release.yml', import.meta.url), 'utf-8')));
         const {
-            jobs: { deliver },
+            jobs: { packages },
         } = await workflow.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Workflow)), Effect.runPromise);
-        const publishing = deliver.steps.filter(({ run }) => run !== undefined && /\bnx run-many --targets=nx-release-publish\b/u.test(run));
+        const publishing = packages.steps.filter(({ run }) => run !== undefined && /\bnx run-many --targets=nx-release-publish\b/u.test(run));
         const graph = await workspace.write({ 'apps/Arches/Arches.csproj': CSPROJ({ version: '0.1.0' }) }).graph(plugin);
         const { credentials } = Schema.decodeUnknownSync(PublishOptions)(graph.nodes['Arches']?.data.targets?.['nx-release-publish']?.options);
 

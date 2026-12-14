@@ -6,9 +6,6 @@ description: Set up the workspace JavaScript and native SDKs on the Win64 runner
 # --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
-    rust:
-        description: Provision Rust test runner and SQLite/pkg-config native bindings
-        default: 'false'
     dotnet:
         description: Provision .NET SDKs, ClangSharp generator, and icon tools
         default: 'false'
@@ -45,12 +42,6 @@ runs:
           uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4.1.1
           with:
               arch: x64
-        - name: Install the Rust test runner
-          if: ${{ inputs.rust == 'true' }}
-          uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-          with:
-              tool: cargo-nextest@${{ fromJSON(inputs.versions)['cargo-nextest'] }}
-              fallback: none
         - name: Set up .NET SDKs
           if: ${{ inputs.dotnet == 'true' }}
           uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -61,7 +52,6 @@ runs:
         - name: Install native SDKs and workspace packages
           shell: pwsh
           env:
-              USE_RUST: ${{ inputs.rust }}
               USE_DOTNET: ${{ inputs.dotnet }}
               VERSIONS: ${{ inputs.versions }}
-          run: '& "$env:GITHUB_ACTION_PATH/install.ps1" -Rust:($env:USE_RUST -eq "true") -Dotnet:($env:USE_DOTNET -eq "true") -Versions ($env:VERSIONS | ConvertFrom-Json)'
+          run: '& "$env:GITHUB_ACTION_PATH/install.ps1" -Dotnet:($env:USE_DOTNET -eq "true") -Versions ($env:VERSIONS | ConvertFrom-Json)'

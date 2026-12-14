@@ -245,7 +245,6 @@ Host selection:
 - Metal benchmark projects take tag `bench:host` and `metadata.host = "metal"` from a shader target, `BenchHost`, or a hosted executable
 - `BenchHost` `metal` sets `BENCH_PROFILE=metal`, selecting `MetalInProcess`: same-thread in-process toolchain and `MetalGpuDiagnoser`
 - Cases require `supportsFamily(MTLGPUFamilyMetal4)` before creating a queue, and a device lacking it skips the case, which the gate refuses
-- `host-tests.yml` job `metal` builds `bench:host` projects on the owner's Mac
 - Measured runs happen in the owner's login session, one project at a time, with no other GPU benchmark or capture running
 
 Runners per configuration:

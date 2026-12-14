@@ -156,7 +156,7 @@
                 java = {
                   jdk = javaJdk;
                   tools = [
-                    (pkgs.pmd.override { jdk8 = javaJdk; })
+                    (pkgs.pmd.override { jdk8.jre = javaJdk; })
                     pkgs.google-java-format
                   ];
                 };
@@ -483,7 +483,6 @@
             legacyPackages = {
               windows-toolchain = {
                 inherit (versions)
-                  cargo-nextest
                   cmake
                   llvm
                   node

@@ -10,7 +10,6 @@ import { Xml } from 'effect/encoding';
 
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const YAK_EXTENSIONS: ReadonlySet<string> = new Set(['.rhp', '.gha']);
-const PLATFORMS: Record.ReadonlyRecord<string, NodeJS.Platform> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
 const YAK_PLATFORMS: Record.ReadonlyRecord<string, 'mac' | 'win'> = { darwin: 'mac', win32: 'win' };
 const DEFAULT_PLATFORMS: readonly string[] = ['Linux', 'Windows', 'macOS'];
 const RHINO_PLATFORMS: readonly string[] = ['Windows', 'macOS'];
@@ -140,7 +139,10 @@ const plugin = Plugin({
                         Match.orElse(({ values }) => current.filter((item) => !values.some((value) => value.toLowerCase() === item.toLowerCase()))),
                     ),
                 );
-                const platforms = Option.all(rawPlatforms.map((identifier) => Record.get(PLATFORMS, identifier.toLowerCase()))).pipe(Option.map(Array.dedupe), Option.filter(Array.isReadonlyArrayNonEmpty<NodeJS.Platform>));
+                const platforms = Option.all(rawPlatforms.map(NxWorkspace.platform)).pipe(
+                    Option.map((list): readonly NodeJS.Platform[] => Array.dedupe(list)),
+                    Option.filter(Array.isReadonlyArrayNonEmpty<NodeJS.Platform>),
+                );
                 const released = isYak && version !== undefined;
                 const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
                 const yakPlatform = platforms.pipe(

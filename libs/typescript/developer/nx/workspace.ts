@@ -27,6 +27,7 @@ type ImportResult = PackageClosure & { readonly files: readonly string[]; readon
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/u;
 const TS_SOURCE = /\.[cm]?tsx?$/u;
+const PLATFORMS: Record.ReadonlyRecord<string, 'darwin' | 'linux' | 'win32'> = { darwin: 'darwin', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux', windows: 'win32' };
 const TYPE_ONLY_IMPORT = /^\s*(?:import|export)\s+(?:type\s+(?:[\s\S]*?from\s+)?|\{\s*(?:type\s+[^,}]+(?:\s*,\s*type\s+[^,}]+)*,?\s*)\}\s*from\s+)['"][^'"]+['"]\s*;?/gmu;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -125,6 +126,7 @@ const NxWorkspace = {
     slug: (name: string): string => name.replace(/^@/u, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),
     Platform: Schema.Literals(['darwin', 'linux', 'win32'] as const satisfies readonly NodeJS.Platform[]),
+    platform: (system: string) => Record.get(PLATFORMS, system.toLowerCase()),
     withMemory: <A>(run: () => A): A => (freshOnDisk() ? requestToken.run({}, run) : run()),
     read: (at: string) =>
         FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(

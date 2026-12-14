@@ -1,9 +1,12 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
 name: Deploy
+description: Previews or applies cloud stacks from main
+run-name: ${{ case(github.event_name == 'push', '', github.event_name == 'repository_dispatch', 'Apply Doppler secret change', inputs.preview, 'Preview cloud stacks', 'Apply cloud stacks') }}
 
 on:
-    workflow_call: {}
+    push:
+        branches: [main]
     repository_dispatch:
         types: [deploy]
     workflow_dispatch:
@@ -40,7 +43,7 @@ jobs:
             deployment: false
         permissions:
             contents: read
-            actions: read # finds the last passing CI run on main
+            actions: read # finds the last successful Deploy run on main
             id-token: write # authenticates with Google Cloud
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
@@ -55,10 +58,6 @@ jobs:
                   fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
-            - id: disk
-              name: Strip preinstalled .NET SDK on Linux runner
-              background: true
-              run: sudo rm -rf /usr/share/dotnet
             - id: packages
               name: Restore pnpm store
               if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
@@ -75,18 +74,14 @@ jobs:
                   path: .cache/pnpm/store
                   key: pnpm-v5-x86_64-linux-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
                   restore-keys: pnpm-v5-x86_64-linux-
-            - name: Derive the last revision CI passed
+            - name: Derive the last deployed revision
+              if: ${{ github.event_name == 'push' }}
               uses: $/.github/actions/compare-base
-              with:
-                  workflow-id: ci.yml
-            - name: Require a passing CI run at the selected revision
-              if: ${{ github.event_name != 'push' && !inputs.preview && env.NX_BASE != github.sha }}
-              run: printf '::error::The selected main revision has no passing CI run\n' && exit 1
             - name: Set up Nix environment
               uses: $/.github/actions/nix-env
               with:
                   dev-shell: ci-deploy
-            - wait: [disk, packages]
+            - wait: [packages]
             - name: Install JavaScript packages
               run: dev-setup pnpm
             - name: Check Nx remote cache health

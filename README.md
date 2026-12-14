@@ -164,11 +164,11 @@ For Rust, `hk check` runs rustfmt on selected files. `nx check <crate>` runs Cli
 For Swift, `hk check` runs SwiftLint and swift-format on selected files. `nx run-many -p Rasm-Package -t check test` compiles the package and its suites, analyzes Metal, and runs the test plan. Use `nx affected -t build check test` to include affected apps and standalone packages.
 
 Root workspace commands:
-- `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, and tsconfig `references` (never `--skip-sync`)
+- `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, CI path filters, and tsconfig `references` (never `--skip-sync`)
 - `nx conformance:check` -> checks graph and workspace rules in `tools/conformance/`
-- `nx upgrade` -> moves package and infrastructure pins, and the Update pins workflow moves Forge and Action pins
+- `nx upgrade` -> moves package, infrastructure, Forge, and GitHub Action pins
 - `nx migrate <version>`, `nx migrate --run-migrations`, `pnpm dedupe` -> applies a new Nx release
-- Use `docs/Nx.md` for plugin and `nx.json` rules, and `docs/Workflows.md` for CI, Deploy, Release, and host-test workflows
+- Use `docs/Nx.md` for plugin and `nx.json` rules, and `docs/Workflows.md` for CI, Deploy, and Release workflows
 
 ## [06]-[TESTING]
 
@@ -206,7 +206,7 @@ Run `nx install <project>` to install a local build or start local services. Lis
 
 Run `nx deploy <project>` to apply cloud infrastructure or update a Chrome Web Store listing. Use `nx dry-run <project>` to preview. See [Infrastructure](docs/Infrastructure.md) and [Chrome Extensions](docs/ChromeExtensions.md).
 
-Use the [Release workflow](docs/Workflows.md#06-release) for tagged distribution. Select projects and supply an exact version or derive versions from conventional commits.
+Use the [Release workflow](docs/Workflows.md#05-release) for tagged distribution. Select projects and supply an exact version or derive versions from conventional commits.
 
 - New `release` projects start at `0.1.0` in their manifest, which `nx release` reads until a tag exists. Below `1.0.0`, `feat` bumps the patch
 - First publishes to crates.io, NuGet, npm, PyPI, and dashboard-only stores run once by hand

@@ -10,7 +10,6 @@ import { Array, Cause, Config, Duration, Effect, FileSystem, Option, Record, Res
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
-const PLATFORMS: Record.ReadonlyRecord<string, NodeJS.Platform> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
 const ENVIRONMENT = { DOTNET_EnableDiagnostics_IPC: '0' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -125,8 +124,8 @@ const plugin = Plugin({
                     const located = report.nodes.map((node) => ({
                         ...node,
                         root: posix.dirname(node.file),
-                        platforms: Option.all(node.platforms.map((identifier) => Record.get(PLATFORMS, identifier.toLowerCase()))).pipe(
-                            Option.map((list) => Array.dedupe(list)),
+                        platforms: Option.all(node.platforms.map(NxWorkspace.platform)).pipe(
+                            Option.map((list): readonly NodeJS.Platform[] => Array.dedupe(list)),
                             Option.filter(Array.isReadonlyArrayNonEmpty<NodeJS.Platform>),
                         ),
                     }));
@@ -138,7 +137,7 @@ const plugin = Plugin({
                         testInputs: track(node.testInputs),
                         references: node.references.filter(({ linked, root }) => linked || !foreign.has(root)),
                         test: node.test && !foreign.has(node.root),
-                        benchmarks: node.test || foreign.has(node.root) ? [] : node.benchmarks.filter(({ platform: target }) => target === '' || PLATFORMS[target.toLowerCase()] === platform),
+                        benchmarks: node.test || foreign.has(node.root) ? [] : node.benchmarks.filter(({ platform: target }) => target === '' || Option.exists(NxWorkspace.platform(target), (known) => known === platform)),
                     }));
                     const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
                     const names = Record.fromIterableWith(nodes, (node) => [node.name, node.root] as const);

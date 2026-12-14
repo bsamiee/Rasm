@@ -41,7 +41,7 @@ runs:
     steps:
         - id: nix
           name: Set up fleet Nix environment
-          uses: bsamiee/Parametric_Forge/.github/actions/nix-env@1d6afae1428aae8d547fc1deedfb66b2f3d41adf # main
+          uses: bsamiee/Parametric_Forge/.github/actions/nix-env@8e25d440be33e27930ce2cd20bf8a6ac7db52056 # main
           with:
               install: ${{ inputs.install }}
               strict-eval: ${{ inputs.strict-eval }}

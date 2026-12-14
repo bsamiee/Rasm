@@ -1,7 +1,6 @@
 #Requires -Version 7.6
 [CmdletBinding()]
 param(
-    [switch] $Rust,
     [switch] $Dotnet,
     [Parameter(Mandatory)]
     [pscustomobject] $Versions
@@ -23,12 +22,6 @@ function Save-SdkArchive {
         Invoke-WebRequest -Uri $Uri -OutFile $file -ConnectionTimeoutSeconds 20 -OperationTimeoutSeconds 180 -MaximumRetryCount 2
         $file
     }
-}
-
-function Join-SearchPath {
-    [OutputType([string])]
-    param([string[]] $Path)
-    $Path.Where({ $_ }) -join [IO.Path]::PathSeparator
 }
 
 # --- [COMPOSITION] -----------------------------------------------------------------------
@@ -53,23 +46,6 @@ zstd.exe --memory=1024MB -dc ("https://github.com/llvm/llvm-project/releases/dow
     & $tar -xf - -C $llvm --strip-components=1 @llvmFiles
 
 $capabilities = @(
-    if ($Rust) {
-        cargo clippy --version | Out-Host
-        # Linking through Conda relocates sqlite3.pc and installs the pkg-config entrypoint
-        $library = Join-Path $root 'conda/Library'
-        & (Join-Path $env:CONDA 'Scripts/conda.exe') create --yes --override-channels -c conda-forge --no-default-packages --prefix (Split-Path $library) sqlite pkg-config | Out-Host
-        @{
-            Variables = [ordered] @{
-                CMAKE_GENERATOR     = 'Ninja'
-                CMAKE_PREFIX_PATH   = Join-SearchPath $library, $env:CMAKE_PREFIX_PATH
-                LIBCLANG_PATH       = Join-Path $llvm 'bin'
-                PKG_CONFIG_PATH     = Join-SearchPath (Join-Path $library 'lib/pkgconfig'), $env:PKG_CONFIG_PATH
-                SQLITE3_INCLUDE_DIR = Join-Path $library 'include'
-                SQLITE3_LIB_DIR     = Join-Path $library 'lib'
-            }
-            Paths     = @(Join-Path $library 'bin')
-        }
-    }
     if ($Dotnet) {
         $bin = (New-Item -ItemType Directory -Force -Path (Join-Path $root 'bin')).FullName
         $generator = Join-Path $env:GITHUB_WORKSPACE '.cache/clangsharp'

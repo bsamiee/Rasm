@@ -1,0 +1,47 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "version": 2,
+    "description": "Writes the files each named selection of projects depends on, as path filters a workflow reads before installing the workspace",
+    "type": "object",
+    "properties": {
+        "output": {
+            "type": "string",
+            "description": "File mapping each filter name to its globs, relative to the workspace root, in the form dorny/paths-filter reads",
+            "default": ".github/path-filters.json"
+        },
+        "filters": {
+            "type": "object",
+            "description": "Selections of projects by filter name, set under sync.generatorOptions in nx.json",
+            "default": {},
+            "additionalProperties": {
+                "type": "object",
+                "properties": {
+                    "projects": {
+                        "type": "array",
+                        "description": "Project names, globs, tags, and directories in nx run-many --projects form, every project when absent",
+                        "items": { "type": "string" },
+                        "default": ["*"]
+                    },
+                    "targets": {
+                        "type": "array",
+                        "description": "Targets a workflow runs, selecting projects that declare one of them",
+                        "items": { "type": "string" },
+                        "minItems": 1
+                    },
+                    "configuration": {
+                        "type": "string",
+                        "description": "Configuration the targets run with, selecting projects that declare it"
+                    },
+                    "metadata": {
+                        "type": "object",
+                        "description": "Values accepted for each project metadata key, as {\"technologies\": [\"playwright\"]}",
+                        "additionalProperties": { "type": "array", "items": { "type": "string" } },
+                        "default": {}
+                    }
+                },
+                "required": ["targets"],
+                "additionalProperties": false
+            }
+        }
+    }
+}

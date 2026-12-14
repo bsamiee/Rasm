@@ -1,0 +1,45 @@
+{
+    "check": [
+        {
+            "id": "browser-linux",
+            "name": "Browser · Linux",
+            "system": "x86_64-linux",
+            "env": "ci-browser",
+            "deps": ["playwright"],
+            "batch": false,
+            "nx_plugins": ["chrome", "typescript", "vite", "vitest", "playwright", "docker"],
+            "save_caches": ["pnpm", "plugins"],
+            "restore_caches": { "pnpm": true, "uv": false, "plugins": true }
+        },
+        {
+            "id": "blender-linux",
+            "name": "Blender · Linux",
+            "system": "x86_64-linux",
+            "env": "ci-blender",
+            "deps": ["pnpm", "uv"],
+            "batch": false,
+            "nx_plugins": ["python", "blender"],
+            "save_caches": ["uv", "plugins"],
+            "restore_caches": { "pnpm": true, "uv": true, "plugins": true }
+        }
+    ],
+    "windows": [
+        {
+            "id": "rhino-windows",
+            "name": "Rhino · Windows",
+            "system": "x86_64-windows",
+            "nx_plugins": ["dotnet"],
+            "save_caches": ["pnpm", "nuget", "roslyn", "plugins", "clangsharp"],
+            "toolchains": { "dotnet": true, "rhino": true }
+        }
+    ],
+    "unreal": [
+        {
+            "id": "unreal",
+            "name": "Unreal Engine",
+            "system": "x86_64-linux",
+            "env": "ci-unreal",
+            "nx_plugins": ["unreal"]
+        }
+    ]
+}

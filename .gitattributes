@@ -43,6 +43,7 @@
 *.globalconfig linguist-language=EditorConfig
 *.xcscheme linguist-language=XML
 AnalyzerReleases.*.md linguist-generated=true
+.github/path-filters.json linguist-generated=true
 
 # --- [LOCK] -----------------------------------------------------------------------------
 

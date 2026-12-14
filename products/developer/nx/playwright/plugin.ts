@@ -1,4 +1,5 @@
 import { join, posix } from 'node:path';
+import { env } from 'node:process';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -66,14 +67,16 @@ const plugin = Plugin({
                       const vitestAncestors = [home, ...(declaredPackages.includes('vitest') ? NxWorkspace.ancestors(home) : [])];
                       const hasVitest = vitestAncestors.some((dir) => NxWorkspace.hasConfig(join(workspaceRoot, dir), 'vitest'));
                       const dependsOn = [...config.dependsOn, `^${targetName('build')}`, ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }))];
-                      const envInputs = Array.dedupe([...resolved.environment.filter((name) => name !== 'CI'), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])]).map((name) => ({ env: name }));
+                      const envInputs = Array.dedupe([...resolved.environment.filter((name) => name !== 'CI' && name !== 'GITHUB_ACTIONS'), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])]).map(
+                          (name) => ({ env: name }),
+                      );
                       const rows = [
                           {
                               verb: 'test',
                               tool: hasVitest ? 'playwright' : undefined,
                               chosen: tested,
                               flags: resolvedOutput === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`],
-                              env: Array.match(resolved.routes, { onEmpty: () => undefined, onNonEmpty: (routes) => Record.fromIterableWith(routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) }),
+                              variables: Array.match(resolved.routes, { onEmpty: () => undefined, onNonEmpty: (routes) => Record.fromIterableWith(routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) }),
                               inputs: [],
                               outputs: [...outputFolders, ...(resolvedOutput === undefined ? tested.map(Struct.get('outputDir')) : []), ...reported.filter(apart)],
                               description: `Runs every Playwright project a run without --project selects and ${targetName('pack')} does not run, with the projects each depends on and its teardown, after builds of dependencies and once each reused webServer task is ready`,
@@ -82,8 +85,8 @@ const plugin = Plugin({
                               verb: 'pack',
                               tool: undefined,
                               chosen: packed,
-                              flags: ['--reporter=list'],
-                              env: undefined,
+                              flags: [`--reporter=${env['GITHUB_ACTIONS'] === 'true' ? 'list,github' : 'list'}`],
+                              variables: undefined,
                               inputs: [platformInput],
                               outputs: reach(packed).map(Struct.get('outputDir')),
                               description: `Writes files of Playwright projects ${packed.map(({ name }) => name).join(', ')} into their outputDir, which playwright test empties first, with the projects each depends on and its teardown`,
@@ -93,12 +96,12 @@ const plugin = Plugin({
                           .filter(({ chosen }) => chosen.length > 0)
                           .map((row) => ({ ...row, files: new Set(reach(row.chosen).flatMap(Struct.get('files'))) }))
                           .toArray();
-                      const targets = rows.map(({ verb, tool, chosen, flags, env, inputs, outputs, description, files }) => ({
+                      const targets = rows.map(({ verb, tool, chosen, flags, variables, inputs, outputs, description, files }) => ({
                           verb,
                           ...(tool !== undefined && { tool }),
                           target: {
                               executor: 'nx:run-commands',
-                              options: { command: [...execWords(), 'playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags], cwd: home, ...(env !== undefined && { env }) },
+                              options: { command: [...execWords(), 'playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags], cwd: home, ...(variables !== undefined && { env: variables }) },
                               dependsOn,
                               cache: true,
                               inputs: [
@@ -132,7 +135,7 @@ const plugin = Plugin({
                           sources: config.sources,
                           listings: Array.dedupe([...scanned, ...vitestAncestors.map((dir) => posix.join(escapeGlob(dir), 'vitest.config.{js,mjs,ts,cjs,mts,cts}'))]),
                           installed: config.installed,
-                          environment: resolved.environment,
+                          environment: [...resolved.environment, 'GITHUB_ACTIONS'],
                           warnings: unparsed.flatMap((line) => (NX_COMMAND.test(line) ? [`${file}: webServer command "${line}" names no Nx task, so ${targetName('test')} waits for none`] : [])),
                       };
                   })
