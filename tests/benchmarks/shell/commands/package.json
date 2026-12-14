@@ -1,7 +1,7 @@
 {
     "name": "@rasm/bench-commands",
     "private": true,
-    "description": "Benchmarks of published command starts, agent hooks, and the CI planner's jq programs",
+    "description": "Benchmarks of published command starts and agent hooks",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
@@ -21,8 +21,7 @@
         ],
         "metadata": {
             "technologies": [
-                "hyperfine",
-                "jq"
+                "hyperfine"
             ]
         },
         "targets": {
@@ -34,6 +33,11 @@
                     "command": "node {projectRoot}/cli.ts"
                 },
                 "configurations": {
+                    "paired": {
+                        "args": [
+                            "--base-ref=origin/main"
+                        ]
+                    },
                     "update": {
                         "args": [
                             "--mode=update"

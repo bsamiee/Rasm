@@ -1,4 +1,4 @@
-import { join, posix, relative, resolve, sep } from 'node:path';
+import { join, posix, relative, sep } from 'node:path';
 import { arch, platform, versions } from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
@@ -53,26 +53,21 @@ const BenchCli = {
                 suite: Flag.Literals('suite', ['all', ...suites]).pipe(Flag.withDefault('all'), Flag.withDescription('Suite to measure')),
                 mode: Flag.Literals('mode', Struct.keys(modes)).pipe(Flag.withDefault('default'), Flag.withDescription('Compare with the baseline, record one, or measure without a verdict')),
                 baseRef: Flag.String('base-ref').pipe(Flag.withSchema(Schema.NonEmptyString), Flag.optional, Flag.withDescription('Git ref whose merge base with HEAD is paired in alternating ABBA rounds')),
-                baseline: Flag.String('baseline').pipe(Flag.withSchema(Schema.NonEmptyString), Flag.optional, Flag.withDescription('Directory holding committed Suite v1 count baselines')),
-                updateBaseline: Flag.Boolean('update-baseline').pipe(Flag.withDefault(false), Flag.withDescription('Record candidate count baseline through git HEAD ratchet validation')),
                 forceBaselineReset: Flag.Boolean('forceBaselineReset').pipe(Flag.withDefault(false), Flag.withDescription('Record a baseline looser than the committed one')),
-                ledger: Flag.String('ledger').pipe(Flag.withSchema(Schema.NonEmptyString), Flag.optional, Flag.withDescription('TSV decision ledger path recording benchmark comparisons')),
                 rounds: Flag.Int('rounds').pipe(Flag.withSchema(Schema.Int.check(Schema.isGreaterThan(0))), Flag.optional, Flag.withDescription('Minimum measurement rounds in stored baseline mode')),
                 pairs: Flag.Int('pairs').pipe(Flag.withSchema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(6))), Flag.optional, Flag.withDescription('Minimum ABBA round pairs in --base-ref mode')),
-                output: Flag.String('output').pipe(Flag.withSchema(Schema.NonEmptyString), Flag.optional, Flag.withDescription('File or directory path for unified Suite v1 JSON output')),
             },
-            Effect.fnUntraced(function* ({ suite, mode, baseRef, baseline, updateBaseline, forceBaselineReset, ledger, rounds, pairs, output }) {
+            Effect.fnUntraced(function* ({ suite, mode, baseRef, forceBaselineReset, rounds, pairs }) {
                 const role = ROLES[modes[mode]];
-                const recording = role.updateBaseline || updateBaseline;
                 const paired = Option.isSome(baseRef);
-                yield* paired && (role.diagnostic || recording) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'paired --base-ref runs require a non-diagnostic mode without baseline updates' }, name)) : Effect.void;
+                yield* paired && (role.diagnostic || role.updateBaseline) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'paired --base-ref runs require a non-diagnostic mode without baseline updates' }, name)) : Effect.void;
                 const selectedSuites = suite === 'all' ? suites : [suite];
-                const baselinesDir = baseline.pipe(
-                    Option.orElse(() => Option.map(hub, (at) => posix.join(at, 'baselines'))),
+                const baselinesDir = hub.pipe(
+                    Option.map((at) => posix.join(at, 'baselines')),
                     Option.getOrUndefined,
                 );
-                const ledgerPath = ledger.pipe(
-                    Option.orElse(() => Option.map(hub, (at) => posix.join(at, 'ledger/decision.tsv'))),
+                const ledgerPath = hub.pipe(
+                    Option.map((at) => posix.join(at, 'ledger/decision.tsv')),
                     Option.getOrUndefined,
                 );
                 const staged = yield* Option.match(baseRef, {
@@ -91,21 +86,17 @@ const BenchCli = {
                 yield* Effect.forEach(
                     selectedSuites,
                     Effect.fnUntraced(function* (selected) {
-                        const artifact = Option.match(output, {
-                            onNone: () => join(workspace, '.artifacts/bench', ecosystem, `${selected}.json`),
-                            onSome: (target) => (selectedSuites.length === 1 && target.endsWith('.json') ? resolve(workspace, target) : join(resolve(workspace, target), `${selected}.json`)),
-                        });
                         const gate = yield* BenchGate.open({
                             root: workspace,
                             ecosystem,
                             suite: selected,
-                            artifact,
+                            artifact: join(workspace, '.artifacts/bench', ecosystem, `${selected}.json`),
                             ...(baselinesDir !== undefined && { baselinesDir }),
                             ...(ledgerPath !== undefined && { ledgerPath }),
                             ...DEFAULT_THRESHOLDS,
                             ...thresholds,
                             diagnostic: role.diagnostic || paired,
-                            updateBaseline: !paired && recording,
+                            updateBaseline: !paired && role.updateBaseline,
                             forceBaselineReset,
                         });
                         yield* Option.match(staged, {
