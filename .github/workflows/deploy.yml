@@ -25,7 +25,6 @@ cache-mode: none
 permissions: {}
 
 env:
-    NX_DAEMON: 'false'
 
 defaults:
     run:

@@ -71,7 +71,7 @@ How `nx affected` reaches tasks:
 ## [04]-[EXECUTION]
 
 Task scheduling:
-- Nx enables its daemon locally (`useDaemonProcess: true`) with `.config/patches/pnpm/nx@*.patch` truncating `daemon.log` in place at 1 MiB, disables it in CI (`NX_DAEMON=false`), and loads plugins in-process (`NX_ISOLATE_PLUGINS=false`)
+- Nx runs without its daemon (`useDaemonProcess: false`) on every machine and loads plugins in-process (`NX_ISOLATE_PLUGINS=false`)
 - In-process plugins share one config evaluation pool of up to 8 workers, and a `fresh` evaluation runs in a worker of its own
 - On macOS, the patched Nx local cache restores plain task outputs via APFS `COPYFILE_FICLONE` rather than byte copies
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default

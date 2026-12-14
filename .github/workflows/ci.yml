@@ -28,7 +28,6 @@ cache-mode: none
 permissions: {}
 
 env:
-    NX_DAEMON: 'false'
     NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY: ${{ github.event_name != 'push' }}
     NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
     NX_SKIP_NX_CACHE: ${{ inputs.uncached == true }}

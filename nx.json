@@ -3,7 +3,7 @@
     "neverConnectToCloud": true,
     "defaultBase": "origin/main",
     "maxCacheSize": "20GB",
-    "useDaemonProcess": true,
+    "useDaemonProcess": false,
     "analytics": false,
     "plugins": [
         "@rasm/nx-workspace",

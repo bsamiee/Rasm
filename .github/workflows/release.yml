@@ -34,7 +34,6 @@ cache-mode: none
 permissions: {}
 
 env:
-    NX_DAEMON: 'false'
     NX_DISABLE_REMOTE_CACHE: 'true'
 
 defaults:
