@@ -143,6 +143,7 @@
                   pkgs.local.ryl
                   pkgs.editorconfig-checker
                   pkgs.jactionlint
+                  pkgs.gh-actions-lock
                   (pkgs.local.powershell.withModules (m: [ m.PSScriptAnalyzer ]))
                   pkgs.shellcheck
                   pkgs.shfmt

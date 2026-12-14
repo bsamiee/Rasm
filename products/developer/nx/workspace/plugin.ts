@@ -31,12 +31,32 @@ const PLUGIN_CONFORMANCE_INPUTS: Record.ReadonlyRecord<string, readonly string[]
     vitest: ['{workspaceRoot}/**/*.bench.*'],
 };
 const HOOKS = '.config/hk.pkl';
-const PIN_ACTIONS = String.raw`set -euo pipefail
-jq -r '.nodes as $nodes | $nodes[.root].inputs[] | strings | $nodes[.].locked | select(.type == "github") | "(\(.owner)/\(.repo | gsub("[.]"; "[.]"))/\\S+)@[0-9a-f]{40}\t$1@\(.rev)"' flake.lock |
-    while IFS=$'\t' read -r pattern replacement; do sd -- "$pattern" "$replacement" "$@"; done`;
+const UPDATE_ACTIONS = String.raw`set -euo pipefail
+mode=$1
+shift
+root=$PWD
+lock=.github/workflows/actions.lock
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+[[ ! -d .github ]] || tar -cf - .github | tar -xf - -C "$stage"
+tar -cf - "$@" | tar -xf - -C "$stage"
+cd "$stage"
+# jactionlint and gh-actions-lock find their project at the enclosing Git repository, whose index keeps the files as read
+git init --quiet
+git add --all
+# jactionlint holds back every ref of a workflow the lock lists, so the lock leaves the tree for gh-actions-lock to write afresh
+rm -f "$lock"
+jactionlint update --apply
+[[ ! -f $root/flake.lock ]] || jq -r '.nodes as $nodes | $nodes[.root].inputs[] | strings | $nodes[.].locked | select(.type == "github") | "(\(.owner)/\(.repo | gsub("[.]"; "[.]"))(?:/[^@\\s]+)?)@[0-9a-f]{40}\t$1@\(.rev)"' "$root/flake.lock" |
+    while IFS=$'\t' read -r pattern replacement; do sd -- "$pattern" "$replacement" "$@"; done
+[[ ! -f $root/$lock ]] || gh-actions-lock --no-narrow --no-interactive
+case $mode in
+    apply) tar -cf - --exclude=.git . | tar -xf - -C "$root" ;;
+    preview) git --no-pager diff ;;
+esac`;
 const PIN_HOOKS = String.raw`set -euo pipefail
 version=$(nix eval --raw .#hk.version)
-sd -- 'download/v[^/]+/hk@[^#]+' "download/v$version/hk@$version" ${HOOKS}`;
+sd "$@" -- 'download/v[^/]+/hk@[^#]+' "download/v$version/hk@$version" ${HOOKS}`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -79,10 +99,9 @@ const plugin = Plugin({
                       const conformanceProjects = Array.dedupe([...ruleFolders.flatMap((folders) => Array.fromNullishOr(folders.find(isProject))), ...pluginFolders].map((folder) => readProjectName(folder)));
                       const ecosystemInputs = registeredPlugins.flatMap((specifier) => PLUGIN_CONFORMANCE_INPUTS[specifier.replace(/^(?:@[^/]+\/)?nx-/u, '')] ?? []);
                       const commands = [
-                          ...(workflows.length > 0 ? [{ apply: Array.make('jactionlint', 'update', '--apply'), preview: Array.make('jactionlint', 'update', '--diff') }] : []),
                           ...(flake ? [{ apply: Array.make('nix', 'flake', 'update'), preview: Array.make('nix', 'flake', 'update', '--output-lock-file', '/dev/stdout') }] : []),
-                          ...(flake && workflows.length > 0 ? [{ apply: Array.make('bash', '-c', PIN_ACTIONS, 'pin', ...workflows) }] : []),
-                          ...(flake && hooks ? [{ apply: Array.make('bash', '-c', PIN_HOOKS) }] : []),
+                          ...(workflows.length > 0 ? [{ apply: Array.make('bash', '-c', UPDATE_ACTIONS, 'actions', 'apply', ...workflows), preview: Array.make('bash', '-c', UPDATE_ACTIONS, 'actions', 'preview', ...workflows) }] : []),
+                          ...(flake && hooks ? [{ apply: Array.make('bash', '-c', PIN_HOOKS, 'hooks'), preview: Array.make('bash', '-c', PIN_HOOKS, 'hooks', '--preview') }] : []),
                       ];
                       return {
                           ...unregistered('.', ['nx.json', ...Array.dedupe([...ruleFolders.flat(), ...pluginFolders]).flatMap((folder) => unregistered(folder).sources ?? [])]),
@@ -127,7 +146,7 @@ const plugin = Plugin({
                                                   options: { commands: steps },
                                                   inputs: [],
                                                   description:
-                                                      'Updates external actions and reusable workflows under the repository release policy, then every flake input to its newest revision, pinning the actions of GitHub inputs to their locked revisions and the hk configuration packages to the hk release of the flake',
+                                                      'Updates every flake input to its newest revision, then in a staged copy moves external actions and reusable workflows under the repository release policy, pins the actions of GitHub flake inputs to their locked revisions, and rewrites the Actions lock before writing them back together, then pins the hk configuration packages to the hk release of the flake',
                                                   help: 'nix flake update --help',
                                               }),
                                           ],

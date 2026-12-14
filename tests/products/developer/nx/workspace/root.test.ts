@@ -59,7 +59,7 @@ describe('workspace root', () => {
                 executor: '@rasm/nx:upgrade',
                 inputs: [],
                 metadata: { technologies: ['github-actions'] },
-                options: { commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] },
+                options: { commands: [{ apply: ['bash', '-c', expect.stringContaining('jactionlint update --apply'), 'actions', 'apply', file], preview: ['bash', '-c', expect.stringContaining('gh-actions-lock --no-narrow'), 'actions', 'preview', file] }] },
             },
         });
     });

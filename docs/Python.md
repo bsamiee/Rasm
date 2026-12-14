@@ -221,7 +221,7 @@ Tool behavior that decides where each setting sits:
 |  [01]   | `check--python`      | Root `rasm`                           | `uv lock --check`, `ty check` over the root workspace           |
 |  [02]   | `check`              | `rasm-blender-workspace`              | `uv lock --check`, `ty check` over the Blender workspace        |
 |  [03]   | `check`              | Member holding Python files           | `mypy`, `refurb`, `vulture`                                     |
-|  [04]   | `upgrade`            | Each uv root project                  | `uv lock --upgrade`, merged with other upgrades of that project |
+|  [04]   | `upgrade`            | Each uv root project                  | `uv lock --upgrade` of the root and each script lock under it   |
 |  [05]   | `build`              | Member with `[build-system]`          | `uv build --no-sources` into `.artifacts/uv/<project>`          |
 |  [06]   | `install`            | Built member declaring scripts        | `uv tool install` at the versions its lock holds                |
 |  [07]   | `nx-release-publish` | Versioned member without `Private ::` | `uv publish`                                                    |
@@ -263,7 +263,7 @@ Commands:
 - `nx check <member>` / `nx run rasm:check--python` / `nx check rasm-blender-workspace` -> runs member checkers, or lock check and ty over one root
 - `nx test <suite>` / `nx test-host <suite> -c ui` -> runs a portable suite, or a hosted suite in a visible Blender window
 - `nx build <member>` / `nx pack <extension>` -> writes a wheel and sdist, or extension archives
-- `nx upgrade rasm` / `nx upgrade rasm-blender-workspace` -> moves every root or Blender lock version forward
+- `nx upgrade rasm` / `nx upgrade rasm-blender-workspace` -> moves every version of the root or Blender lock and the script locks under it forward
 - `uv run --project libs/python/blender --package <name> <command>` -> runs a command in a Blender root member from the repository root
 
 ## [06]-[TESTING]
@@ -344,14 +344,13 @@ Change a setting:
 4. Run `uv lock` in each root after a `[tool.uv]` resolution change
 
 Upgrade:
-1. Run `nx upgrade rasm`, which moves the root lock with every other catalog root `rasm` holds, and `nx upgrade rasm-blender-workspace`
-2. Run `uv lock --upgrade --script <script>.py` for each script lock
-3. After a Blender release, copy its bundled versions into `constraint-dependencies` and the `pyopencolorio-stubs` build pins
-4. Run `uv lock` in `libs/python/blender`
-5. For a new Blender Python minor, move Blender root and `rasm-blender-host` `requires-python` and Ruff `per-file-target-version`
-6. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks
-7. For a new root Python minor, move root `requires-python`, script headers, and every lock
-8. Run `nix flake update platform` to move uv, Ruff, ty, `blender_ext.py`, and CPython with the Forge revision
+1. Run `nx upgrade rasm`, which moves the root lock and every script lock with every other catalog root `rasm` holds, and `nx upgrade rasm-blender-workspace`
+2. After a Blender release, copy its bundled versions into `constraint-dependencies` and the `pyopencolorio-stubs` build pins
+3. Run `uv lock` in `libs/python/blender`
+4. For a new Blender Python minor, move Blender root and `rasm-blender-host` `requires-python` and Ruff `per-file-target-version`
+5. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks
+6. For a new root Python minor, move root `requires-python`, script headers, and every lock
+7. Run `nix flake update platform` to move uv, Ruff, ty, `blender_ext.py`, and CPython with the Forge revision
 
 ## [09]-[TRAPS]
 

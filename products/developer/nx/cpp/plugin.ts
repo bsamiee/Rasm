@@ -337,7 +337,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                         cwd: root,
                         commands: Array.map(held, ({ manifest, installed }) => {
                             const apply = Array.make('vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(root, posix.dirname(manifest))}`, `--x-install-root=${locate(root, installed)}`, '--x-wait-for-lock');
-                            return { apply, preview: [...apply, '--dry-run', '--quiet'] };
+                            return { apply, preview: [...apply, '--dry-run'] };
                         }),
                     },
                     inputs: held.map(({ manifest }) => NxWorkspace.fileset(posix.dirname(manifest), '{vcpkg,vcpkg-configuration}.json')),
