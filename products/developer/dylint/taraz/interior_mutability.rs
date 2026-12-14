@@ -1,2 +1,6 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
-rules!(interior_mutable_static, needless_cell);
+
+rules! {
+    mod interior_mutable_static;
+    mod needless_cell;
+}

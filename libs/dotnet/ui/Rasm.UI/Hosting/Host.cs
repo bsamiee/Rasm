@@ -1,4 +1,5 @@
 using System.Globalization;
+using Rasm.Traversals;
 using Rasm.UI.Automation;
 using Rasm.UI.Input;
 using Rasm.UI.Media;
@@ -77,10 +78,10 @@ public sealed record PlacedControls<TControl>(
     public IO<PlacedControls<TControl>> Reconciled(Mount mount) {
         Seq<Hosted.Slot> wanted = toSeq(mount.Hosted.OfType<Hosted.Slot>()).Strict();
         HashSet<Seq<Key>> kept = toHashSet(wanted.Map(static slot => slot.Path));
-        return from removed in toSeq(Controls.AsIterable()).Filter(held => !kept.Contains(held.Key)).TraverseM(held => Removed(held.Value.Control)).As()
-               from placed in wanted.TraverseM(slot => Controls.Find(slot.Path).Match(
+        return from _ in toSeq(Controls.AsIterable()).Filter(held => !kept.Contains(held.Key)).MapM(held => Removed(held.Value.Control))
+               from placed in wanted.MapM(slot => Controls.Find(slot.Path).Match(
                    Some: held => held.Slot == slot ? IO.pure(held) : Moved(held.Control, slot).Map(control => (Slot: slot, Control: control)),
-                   None: () => Added(slot, mount.Elements.Find(slot.Path)).Map(control => (Slot: slot, Control: control)))).As()
+                   None: () => Added(slot, mount.Elements.Find(slot.Path)).Map(control => (Slot: slot, Control: control))))
                select this with { Controls = toHashMap(placed.Map(static held => (held.Slot.Path, held))) };
     }
 }

@@ -55,11 +55,13 @@ public static partial class Arrangements {
 
         float[] Collided(Station[] column, float[] wanted) {
             int[] order = [.. Enumerable.Range(0, wanted.Length).OrderBy(slot => wanted[slot])];
-            float[] pushed = [.. SuperEnumerable.Scan(order, (Top: box.Top, Floor: box.Top), (held, slot) => float.Max(wanted[slot], held.Floor) switch {
-                var top => (top, top + column[slot].Value * scale + spacing),
+            float[] pushed = [.. SuperEnumerable.Scan(order, (box.Top, Floor: box.Top), (held, slot) => {
+                float top = float.Max(wanted[slot], held.Floor);
+                return (top, top + column[slot].Value * scale + spacing);
             }).Skip(1).Select(static held => held.Top)];
-            float[] settled = [.. SuperEnumerable.Scan(Enumerable.Range(1, order.Length), (Top: box.Bottom, Ceiling: box.Bottom), (held, back) => float.Min(pushed[^back], held.Ceiling - column[order[^back]].Value * scale) switch {
-                var top => (top, top - spacing),
+            float[] settled = [.. SuperEnumerable.Scan(Enumerable.Range(1, order.Length), (Top: box.Bottom, Ceiling: box.Bottom), (held, back) => {
+                float top = float.Min(pushed[^back], held.Ceiling - column[order[^back]].Value * scale);
+                return (top, top - spacing);
             }).Skip(1).Select(static held => held.Top)];
             System.Array.Reverse(order);
             System.Array.Sort(order, settled);
@@ -74,24 +76,27 @@ public static partial class Arrangements {
 
         ImmutableArray<float[]> tops = Enumerable.Range(0, Relaxations).Aggregate(
             columns.Select(column => (float[])[.. SuperEnumerable.Scan(column, box.Top, (top, station) => top + station.Value * scale + spacing).Take(column.Length)]).ToImmutableArray(),
-            (held, iteration) => MathF.Pow(0.99f, iteration) switch {
-                var alpha => Enumerable.Range(0, columns.Length).Aggregate(
+            (held, iteration) => {
+                float alpha = MathF.Pow(0.99f, iteration);
+                return Enumerable.Range(0, columns.Length).Aggregate(
                     Enumerable.Range(1, columns.Length).Aggregate(held, (state, back) => Toward(state, columns.Length - back, static station => station.Leaving, alpha)),
-                    (state, column) => Toward(state, column, static station => station.Entering, alpha)),
+                    (state, column) => Toward(state, column, static station => station.Entering, alpha));
             });
 
         Dictionary<Key, SKPoint> Ends(Func<Station, Link[]> linked, float side)
-            => columns.SelectMany((column, rank) => column.SelectMany((station, slot) => linked(station).OrderBy(link => Middle(tops, link.At)).ToArray() switch {
-                var sorted => sorted.Zip(SuperEnumerable.Scan(sorted, 0f, static (sum, link) => sum + link.Flow.Weight), (link, offset) => (link.Flow.Key, At: new SKPoint(left + rank * stride + side, tops[rank][slot] + offset * scale))),
+            => columns.SelectMany((column, rank) => column.SelectMany((station, slot) => {
+                Link[] sorted = [.. linked(station).OrderBy(link => Middle(tops, link.At))];
+                return sorted.Zip(SuperEnumerable.Scan(sorted, 0f, static (sum, link) => sum + link.Flow.Weight), (link, offset) => (link.Flow.Key, At: new SKPoint(left + rank * stride + side, tops[rank][slot] + offset * scale)));
             })).ToDictionary(static held => held.Key, static held => held.At);
 
         (Dictionary<Key, SKPoint> leaving, Dictionary<Key, SKPoint> entering) = (Ends(static station => station.Leaving, node), Ends(static station => station.Entering, 0f));
         return new Network(
             toSeq(columns.SelectMany((column, rank) => column.Select((station, slot) => (Station: station, Rect: SKRect.Create(left + rank * stride, tops[rank][slot], node, station.Value * scale)))))
                 .Choose(held => Rectangle(frame, held.Station.Key, held.Station.Value, held.Rect)),
-            flows.Choose(flow => (From: leaving[flow.Key], To: entering[flow.Key], Thickness: new SKPoint(0f, flow.Weight * scale)) switch {
-                var (from, to, thickness) => Unframed(frame, [from, to, to + thickness, from + thickness])
-                    .Map(link => new Arranged(flow.Key, Vector2.Lerp(link[0], link[3], 0.5f), flow.Weight, new Figure.Path(link) { Closed = true, Interpolation = Interpolation.BumpX })),
+            flows.Choose(flow => {
+                (SKPoint from, SKPoint to, SKPoint thickness) = (leaving[flow.Key], entering[flow.Key], new SKPoint(0f, flow.Weight * scale));
+                return Unframed(frame, [from, to, to + thickness, from + thickness])
+                    .Map(link => new Arranged(flow.Key, Vector2.Lerp(link[0], link[3], 0.5f), flow.Weight, new Figure.Path(link) { Closed = true, Interpolation = Interpolation.BumpX }));
             }));
     }
 
@@ -112,9 +117,11 @@ public static partial class Arrangements {
                 float[] starts = [.. SuperEnumerable.Scan(totals, 0f, (start, sum) => start + sum * share + (float)gap)];
                 (float Low, float High)[][] slices = [.. cells.Zip(starts, (row, start) => ((float Low, float High)[])[.. row.Zip(SuperEnumerable.Scan(row, start, (at, cell) => at + cell * share), (cell, low) => (low, low + cell * share))])];
                 return new Network(
-                    groups.Choose((index, key) => (Low: starts[index], High: starts[index] + totals[index] * share) switch {
-                        var arc => Figure.Region.Spanning(plane.Value(PhysicalAxis.Horizontal, arc.Low), plane.Value(PhysicalAxis.Horizontal, arc.High), plane.Value(PhysicalAxis.Vertical, radius), plane.Value(PhysicalAxis.Vertical, 1f))
-                            .Map(region => new Arranged(key, plane.Valued([new Vector2((arc.Low + arc.High) / 2f, 1f)])[0], totals[index], region)),
+                    groups.Choose((index, key) => {
+                        float low = starts[index];
+                        float high = low + totals[index] * share;
+                        return Figure.Region.Spanning(plane.Value(PhysicalAxis.Horizontal, low), plane.Value(PhysicalAxis.Horizontal, high), plane.Value(PhysicalAxis.Vertical, radius), plane.Value(PhysicalAxis.Vertical, 1f))
+                            .Map(region => new Arranged(key, plane.Valued([new Vector2((low + high) / 2f, 1f)])[0], totals[index], region));
                     }).Strict(),
                     toSeq(from row in Enumerable.Range(0, count)
                           from column in Enumerable.Range(row, count - row)
@@ -133,8 +140,9 @@ public static partial class Arrangements {
     private static Vector2[] Bend(float from, float to, float radius) {
         (Vector2 start, Vector2 end) = (Circled(from, radius), Circled(to, radius));
         int steps = int.Max(2, int.CreateSaturating(MathF.Ceiling(float.RadiansToDegrees(Vector2.Distance(start, end)))));
-        return [.. Enumerable.Range(1, steps - 1).Select(step => step / (float)steps).Select(along => ((1f - along) * (1f - along) * start + along * along * end) switch {
-            var at => new Vector2(Euclid.Modulus(MathF.Atan2(at.Y, at.X) / MathF.Tau, 1f), at.Length()),
+        return [.. Enumerable.Range(1, steps - 1).Select(step => step / (float)steps).Select(along => {
+            Vector2 at = (1f - along) * (1f - along) * start + along * along * end;
+            return new Vector2(Euclid.Modulus(MathF.Atan2(at.Y, at.X) / MathF.Tau, 1f), at.Length());
         })];
     }
 }

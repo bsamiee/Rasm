@@ -121,7 +121,8 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
     const auto near_parts = [&](std::span<const Reach> alike) {
         const double pixels = alike.front().pixels;
         const auto context = std::ranges::all_of(alike, in_screen) ? std::nullopt : context_within(pixels);
-        return nearest_of(alike, [&](const Reach& reach) { return in_screen(reach) ? screen_hit(reach.reader, pixels) : context ? model_hit(reach.reader, *context, pixels) : std::nullopt; });
+        return nearest_of(
+            alike, [&](const Reach& reach) { return in_screen(reach) ? screen_hit(reach.reader, pixels) : context.and_then([&](const auto& held) { return model_hit(reach.reader, held, pixels); }); });
     };
     const auto parts =
         selected(list, evaluation, selection)

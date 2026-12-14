@@ -44,7 +44,12 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
         }
 
         internal sealed class Meter(long total) {
-            internal static readonly Seq<Progress> Units = Seq(0, 1).Map(x => Progress.Create(x, 1));
+            internal static readonly Seq<Progress> Units;
+
+            static Meter() {
+                Seq<int> range = Seq(0, 1);
+                Units = range.Map(x => Progress.Create(x, range.Count));
+            }
 
             internal Progress Reported(int value) => {|#0:Progress.Create(value, total)|};
 

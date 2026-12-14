@@ -2,17 +2,19 @@
 
 #include <benchmark/counter.h>
 #include <benchmark/state.h>
-#include <glaze/json/write.hpp>
+#include <glaze/core/common.hpp>
+#include <glaze/exceptions/json_exceptions.hpp>
+#include <glaze/forward.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -23,6 +25,7 @@
 #include "bench/reading.hpp"
 
 namespace rasm::bench {
+namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,8 +46,14 @@ struct Note {
 };
 
 }
+}
 
 // --- [CODECS] --------------------------------------------------------------------------
+
+template <>
+struct glz::meta<rasm::bench::Note> {
+    static constexpr auto value = object(&rasm::bench::Note::defects, &rasm::bench::Note::sites, &rasm::bench::Note::counts);
+};
 
 template <>
 struct glz::meta<rasm::bench::Defect> {
@@ -119,10 +128,10 @@ auto ledger_meter() -> Meter {
     return {
         .start =
             [] static {
-                reset_footprint();
+                const auto reset = reset_footprint();
                 const auto reading = ledger_reading();
                 rasm_bench_ledger_start();
-                return reading;
+                return reset ? reading : reading.with(Quantity::footprint_bytes, std::numeric_limits<double>::quiet_NaN());
             },
         .stop =
             [] static {
@@ -149,11 +158,13 @@ auto idle_meter() -> Meter {
 Measurement::Measurement(benchmark::State& state, std::vector<Count> counts)
     : state_{state},
       counting_{rasm_bench_ledger_hooked() && state.thread_index() == 0},
-      counts_{counting_ ? std::move(counts) : std::vector<Count>{}},
-      meter_{counting_                    ? ledger_meter()
-             : rasm_bench_ledger_hooked() ? idle_meter()
-                                          : host_meter()},
       thermal_{thermal_state()},
+      counts_{counting_ ? std::move(counts) : std::vector<Count>{}},
+      meter_{
+          counting_                    ? ledger_meter()
+          : rasm_bench_ledger_hooked() ? idle_meter()
+                                       : host_meter(),
+      },
       overhead_{Reading::none()},
       total_{Reading::none()},
       counts_total_(counts_.size()) {
@@ -198,7 +209,8 @@ auto Measurement::publish() -> void {
         .counts = counts_ | std::views::transform(&Count::name) | std::ranges::to<std::vector>(),
     };
     state_.counters["invalid"] = note.defects.empty() ? 0.0 : 1.0;
-    std::ranges::for_each(std::views::single(note) | std::views::filter(&Note::states_anything), [this](const Note& stated) { state_.SetLabel(glz::write_json(stated).value()); });
+    const auto label = note.states_anything() ? std::optional{glz::ex::write_json(note)} : std::nullopt;
+    std::ranges::for_each(label, [this](const std::string& value) { state_.SetLabel(value); });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

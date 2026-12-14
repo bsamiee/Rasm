@@ -363,16 +363,12 @@ fn nurbs_knot_insertion_preserves_curve_geometry(
     let q3 = poles[2] * (1.0 - knot) + poles[3] * knot;
     let q4 = poles[3];
     let mut doc_a = mm_doc();
-    doc_a
-        .add_entity(EntityType::Spline(Spline { degree: 3, knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], control_points: poles.to_vec(), ..Spline::new() }))
-        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    doc_a.add_entity(EntityType::Spline(Spline { degree: 3, knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], control_points: poles.to_vec(), ..Spline::new() }))?;
     let mut doc_b = mm_doc();
-    doc_b
-        .add_entity(EntityType::Spline(Spline { degree: 3, knots: vec![0.0, 0.0, 0.0, 0.0, knot, 1.0, 1.0, 1.0, 1.0], control_points: vec![q0, q1, q2, q3, q4], ..Spline::new() }))
-        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    doc_b.add_entity(EntityType::Spline(Spline { degree: 3, knots: vec![0.0, 0.0, 0.0, 0.0, knot, 1.0, 1.0, 1.0, 1.0], control_points: vec![q0, q1, q2, q3, q4], ..Spline::new() }))?;
     let proj = Projection { tolerance: as_const!(StrictlyPositiveFinite, 1.0e-4), .. };
-    let pa = stroke_paths(&mut doc_a, &proj).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let pb = stroke_paths(&mut doc_b, &proj).map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let pa = stroke_paths(&mut doc_a, &proj)?;
+    let pb = stroke_paths(&mut doc_b, &proj)?;
     prop_assert_eq!(pa.len(), 1);
     prop_assert_eq!(pb.len(), 1);
     let len_a: f64 = pa[0].segments().map(|segment| segment.arclen(1.0e-6)).sum();
@@ -409,9 +405,8 @@ fn rational_quadratic_knot_insertion_preserves_bernstein_curve(#[strategy = 0.05
             weights: span_weights,
             knots,
             ..Spline::new()
-        }))
-        .map_err(|error| TestCaseError::fail(error.to_string()))?;
-        let paths = stroke_paths(&mut doc, &projected).map_err(|error| TestCaseError::fail(error.to_string()))?;
+        }))?;
+        let paths = stroke_paths(&mut doc, &projected)?;
         let [path] = paths.as_array().ok_or_else(|| TestCaseError::fail("one rational spline expected"))?;
         (0..=32).map(|index| f64::from(index) / 32.0).try_for_each(|parameter| {
             let basis = [(1.0 - parameter).powi(2), 2.0 * parameter * (1.0 - parameter) * weight, 0.5 * parameter.powi(2)];

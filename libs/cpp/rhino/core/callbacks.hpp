@@ -36,7 +36,10 @@ public:
     explicit Registration(Callbacks callbacks)
         : guard_{std::make_shared<Guard>(callbacks)} {}
 
-    auto adopt() noexcept -> void { guard_->release = guard_->callbacks.released; }
+    auto adopt() noexcept -> void {
+        const auto call = guard_->callbacks.released;
+        guard_->release = call == nullptr ? std::nullopt : std::optional{call};
+    }
 
     template <typename Event>
         requires Answering<Callbacks, Event>
@@ -55,17 +58,18 @@ public:
 private:
     struct Guard {
         Callbacks callbacks;
-        decltype(Callbacks::released) release{nullptr};
+        std::optional<decltype(Callbacks::released)> release;
 
         explicit Guard(Callbacks held) noexcept
             : callbacks{held} {}
 
+        Guard(const Guard&) = delete("guard owns callback release uniqueness");
+        auto operator=(const Guard&) -> Guard& = delete("guard owns callback release uniqueness");
         Guard(Guard&&) = delete("guard owns callback release uniqueness");
         auto operator=(Guard&&) -> Guard& = delete("guard owns callback release uniqueness");
 
         ~Guard() noexcept {
-            const auto pending = release == nullptr ? std::nullopt : std::optional{release};
-            std::ranges::for_each(pending, [this](auto perform) { contain(std::bind_front(perform, callbacks.context)); });
+            std::ranges::for_each(release, [this](auto call) { contain(std::bind_front(call, callbacks.context)); });
         }
     };
 

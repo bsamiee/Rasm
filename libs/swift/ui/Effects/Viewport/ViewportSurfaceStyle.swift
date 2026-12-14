@@ -1,3 +1,4 @@
+internal import EffectsLayout
 internal import Encoding
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -15,13 +16,6 @@ public struct ViewportSurfaceStyle: Sendable {
         case slope
         case aspect(north: SIMD3<Float>)
         case draft
-    }
-
-    public enum ScalarChannel: UInt32, Sendable {
-        case red
-        case green
-        case blue
-        case alpha
     }
 
     private let hatch: any MTLComputePipelineState
@@ -55,7 +49,9 @@ public struct ViewportSurfaceStyle: Sendable {
             case .hatch(let wobble, let crossThreshold): (hatch, "viewport_surface_hatch", SIMD4(max(1, spacing), angle, min(max(0, wobble), 0.45), min(max(0, crossThreshold), 1)))
             case .dots(let contrast, let maximumRadius): (dots, "viewport_surface_dots", SIMD4(max(1, spacing), angle, max(0, contrast), min(max(0, maximumRadius), 0.707107)))
             }
-        try graph.encode(viewportComputePass(stage, to: target, from: surface.textures + [shade], uniforms: [controls, paper, ink], device: graph.commandQueue.device), label: label)
+        try graph.encode(
+            viewportComputePass(stage, to: target, from: surface.textures + [shade], uniforms: .value(SurfacePrintRecord(style: controls, paper: paper, ink: ink)), device: graph.commandQueue.device),
+            label: label)
     }
 
     public func referenceGrid(
@@ -63,20 +59,20 @@ public struct ViewportSurfaceStyle: Sendable {
         xAxis: SIMD4<Float>, yAxis: SIMD4<Float>, to target: any MTLTexture, into graph: inout PassGraph
     ) throws(RenderingError) {
         let controls = SIMD4(max(1e-6, unit), Float(max(2, subdivisions)), max(0, lineWidth), max(1e-4, fadeDistance))
-        let uniforms = camera.uniforms + plane.uniforms + [controls, minor, major, xAxis, yAxis]
-        try graph.encode(viewportComputePass(grid, to: target, from: [occlusion], uniforms: uniforms, device: graph.commandQueue.device), label: "viewport_reference_grid")
+        let uniforms = ReferenceGridRecord(camera: camera.uniforms, plane: plane.uniforms, style: controls, minor: minor, major: major, horizontal: xAxis, vertical: yAxis)
+        try graph.encode(viewportComputePass(grid, to: target, from: [occlusion], uniforms: .value(uniforms), device: graph.commandQueue.device), label: "viewport_reference_grid")
     }
 
     public func isolineBands(
         _ scalar: any MTLTexture, ramp: any MTLTexture, interval: Float, indexEvery: Int, range: ClosedRange<Float>, fillBands: Float, lineWidth: Float, ink: SIMD4<Float>, to target: any MTLTexture,
-        into graph: inout PassGraph, channel: ScalarChannel = .red, origin: Float = 0, labelMask: (any MTLTexture)? = nil
+        into graph: inout PassGraph, channel: TextureComponent = .red, origin: Float = 0, labelMask: (any MTLTexture)? = nil
     ) throws(RenderingError) {
         let stage = labelMask == nil ? isolines : labeledIsolines
         let controls = SIMD4(max(1e-6, interval), Float(max(1, indexEvery)), max(0, lineWidth), min(max(0, fillBands), 1))
-        let levels = SIMD4(range.lowerBound, max(range.lowerBound + 1e-6, range.upperBound), origin, Float(channel.rawValue))
+        let levels = SIMD2(range.lowerBound, max(range.lowerBound + 1e-6, range.upperBound))
+        let settings = IsolineBandRecord(style: controls, range: levels, origin: origin, channel: channel.tag, ink: ink)
         try graph.encode(
-            viewportComputePass(
-                stage, to: target, from: [scalar], uniforms: [controls, levels, ink], device: graph.commandQueue.device, tables: [ramp], optionalScreen: [labelMask].compactMap(\.self)),
+            viewportComputePass(stage, to: target, from: [scalar], uniforms: .value(settings), device: graph.commandQueue.device, tables: [ramp], optionalScreen: [labelMask].compactMap(\.self)),
             label: "viewport_isoline_band")
     }
 
@@ -85,8 +81,8 @@ public struct ViewportSurfaceStyle: Sendable {
     ) throws(RenderingError) {
         try graph.encode(
             viewportComputePass(
-                matcap, to: target, from: surface.textures, uniforms: camera.uniforms + [SIMD4(rotation, 0, 0, 0)], device: graph.commandQueue.device, tables: [sphere], optionalScreen: [objectTint]),
-            label: "viewport_matcap_shade")
+                matcap, to: target, from: surface.textures, uniforms: .value(ViewStyleRecord(camera: camera.uniforms, style: SIMD4(rotation, 0, 0, 0))), device: graph.commandQueue.device,
+                tables: [sphere], optionalScreen: [objectTint]), label: "viewport_matcap_shade")
     }
 
     public func surfaceAngleMap(
@@ -104,8 +100,8 @@ public struct ViewportSurfaceStyle: Sendable {
         let settings = SIMD4(lower, max(lower + 1e-6, rangeInRadians.upperBound), min(max(0, opacity), 1), Float(max(2, bands)))
         try graph.encode(
             viewportComputePass(
-                angleMap, to: target, from: surface.textures, uniforms: [SIMD4(normal, faceNormalsFromPositions ? 1 : 0), settings, SIMD4(north, mode)], device: graph.commandQueue.device,
-                tables: [palette]), label: "viewport_surface_angle_map")
+                angleMap, to: target, from: surface.textures, uniforms: .value(AngleMapRecord(axis: SIMD4(normal, faceNormalsFromPositions ? 1 : 0), style: settings, north: SIMD4(north, mode))),
+                device: graph.commandQueue.device, tables: [palette]), label: "viewport_surface_angle_map")
     }
 
     public func coolWarmShade(
@@ -113,9 +109,9 @@ public struct ViewportSurfaceStyle: Sendable {
         shininess: Float, to target: any MTLTexture, into graph: inout PassGraph
     ) throws(RenderingError) {
         let direction = try viewportDirection(lightDirection)
-        let settings = [SIMD4(direction, max(0, highlight)), SIMD4(cool, max(1, shininess)), SIMD4(warm, min(max(0, materialInfluence), 1))]
+        let settings = CoolWarmRecord(camera: camera.uniforms, light: SIMD4(direction, max(0, highlight)), cool: SIMD4(cool, max(1, shininess)), warm: SIMD4(warm, min(max(0, materialInfluence), 1)))
         try graph.encode(
-            viewportComputePass(coolWarm, to: target, from: surface.textures + [material], uniforms: camera.uniforms + settings, device: graph.commandQueue.device), label: "viewport_cool_warm_shade")
+            viewportComputePass(coolWarm, to: target, from: surface.textures + [material], uniforms: .value(settings), device: graph.commandQueue.device), label: "viewport_cool_warm_shade")
     }
 
     public func reflectionLines(
@@ -123,8 +119,9 @@ public struct ViewportSurfaceStyle: Sendable {
         into graph: inout PassGraph
     ) throws(RenderingError) {
         let axis = try viewportDirection(stripeAxis)
-        let settings = [SIMD4(axis, Float(max(1, cycles))), SIMD4(dark, min(max(0, softness), 0.5)), SIMD4(light, min(max(0, opacity), 1))]
-        try graph.encode(viewportComputePass(zebra, to: target, from: surface.textures, uniforms: camera.uniforms + settings, device: graph.commandQueue.device), label: "viewport_reflection_lines")
+        let settings = ReflectionLinesRecord(
+            camera: camera.uniforms, axis: SIMD4(axis, Float(max(1, cycles))), dark: SIMD4(dark, min(max(0, softness), 0.5)), light: SIMD4(light, min(max(0, opacity), 1)))
+        try graph.encode(viewportComputePass(zebra, to: target, from: surface.textures, uniforms: .value(settings), device: graph.commandQueue.device), label: "viewport_reflection_lines")
     }
 }
 

@@ -111,7 +111,7 @@ describe('running the tsc targets', () => {
         const graph = await workspace.graph(plugin);
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = await workspace.execute(check, { graph, project: 'root', target: 'check--typescript' });
+        const { success } = await workspace.execute(check, { graph, project: 'root', target: 'check--tsc' });
 
         expect(success).toBe(true);
         expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual(['tsconfig.node.tsbuildinfo']);

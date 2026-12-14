@@ -44,6 +44,11 @@ struct Input_row {
     auto (*check)(const Rows& rows, const rasm_rhino_input& input) -> std::expected<void, Refusal>;
 };
 
+struct Pool_column {
+    auto (*copy)(const rasm_rhino_display_list& list, Rows& rows) -> std::expected<void, Refusal>;
+    auto (*validate)(const Rows& rows) -> std::expected<void, Refusal>;
+};
+
 struct Shape_row {
     rasm_rhino_primitive_kind kind;
     auto (*decode)(const rasm_rhino_primitive& raw) -> Primitive;
@@ -271,9 +276,16 @@ auto check(const Rows& rows, const rasm_rhino_part& part) -> std::expected<void,
 auto check(const Rows& rows, const rasm_rhino_cell& cell) -> std::expected<void, Refusal> {
     return all(within(rows.parts.size(), cell.parts), within(rows.panels.size(), cell.panel), check_style(rows, cell.style))
         .and_then([&cell] { return enumerator_of(cell.kind); })
-        .and_then([&rows, &cell](rasm_rhino_cell_kind kind) {
-            const std::uint32_t read = kind == rasm_rhino_cell_kind_drawn ? pair : kind == rasm_rhino_cell_kind_list ? 1U : 0U;
-            return read == 0U ? std::expected<void, Refusal>{} : within(rows.components.size(), rasm_rhino_range{.first = cell.component, .count = read});
+        .and_then([&rows, &cell](rasm_rhino_cell_kind kind) -> std::expected<void, Refusal> {
+            switch (kind) {
+            case rasm_rhino_cell_kind_drawn:
+                return within(rows.components.size(), rasm_rhino_range{.first = cell.component, .count = pair});
+            case rasm_rhino_cell_kind_list:
+                return within(rows.components.size(), cell.component);
+            case rasm_rhino_cell_kind_row:
+            case rasm_rhino_cell_kind_entry:
+                return {};
+            }
         });
 }
 
@@ -294,17 +306,13 @@ auto check(const Rows& rows) -> std::expected<void, Refusal> {
         positive(rows.scale));
 }
 
-auto check_rows(std::same_as<Rows> auto rows) -> std::expected<Rows, Refusal> {
+template <auto Column>
+auto validate(const Rows& rows) -> std::expected<void, Refusal> {
     const Overloaded each{
-        [&rows]<typename Row>(const std::vector<Row>& pool) -> std::expected<void, Refusal> { return try_for_each(pool, [&rows](const Row& row) { return check(rows, row); }); },
-        []<One_of<double, rasm_rhino_operation, rasm_rhino_scalar, rasm_rhino_key_edit, rasm_rhino_range, ON_UUID, Font, Geometry, std::uint32_t, Program, Part_facts> Row>(
-            const std::vector<Row>&) static -> std::expected<void, Refusal> { return {}; },
-        [](const One_of<decltype(Rows::strings), Refresh_rows, std::size_t, double, rasm_rhino_range, rasm_rhino_presence_flags, std::uint32_t, bool> auto&) static -> std::expected<void, Refusal> {
-            return {};
-        },
+        [&rows]<typename Row>(const std::vector<Row>& pool) { return try_for_each(pool, [&rows](const Row& row) { return check(rows, row); }); },
+        []<One_of<double, rasm_rhino_operation, rasm_rhino_scalar, rasm_rhino_key_edit, rasm_rhino_range, ON_UUID> Row>(const std::vector<Row>&) static -> std::expected<void, Refusal> { return {}; },
     };
-    const auto& [... pools] = rows;
-    return all(check(rows), each(pools)...).transform([&rows] { return std::move(rows); });
+    return each(rows.*Column);
 }
 
 auto check_image(const decltype(viewport::State::images)& images, const rasm_rhino_style& style) -> std::expected<void, Refusal> {
@@ -336,12 +344,18 @@ auto pool_of(const rasm_rhino_display_list& list [[clang::lifetimebound]]) noexc
     return elements_of(static_cast<const Element*>(span.data), span.count);
 }
 
-template <rasm_rhino_display_pool Pool, auto Column, typename Value = std::ranges::range_value_t<decltype(std::declval<const Rows&>().*Column)>, typename Element = Value>
-auto copy(const rasm_rhino_display_list& list, Rows& rows) -> std::expected<void, Refusal> {
-    return pool_of<Pool, Element>(list).transform([&rows](std::span<const Element> elements) {
-        rows.*Column = elements | std::views::transform([](const Element& element) { return std::bit_cast<Value>(element); }) | std::ranges::to<std::vector>();
-    });
-}
+template <rasm_rhino_display_pool Pool, auto Column, typename Element = std::ranges::range_value_t<decltype(std::declval<const Rows&>().*Column)>>
+constexpr Pool_column column{
+    .copy =
+        [](const rasm_rhino_display_list& list, Rows& rows) static {
+            return pool_of<Pool, Element>(list).transform([&rows](std::span<const Element> elements) {
+                rows.*Column = elements
+                               | std::views::transform([](const Element& element) static { return std::bit_cast<std::ranges::range_value_t<decltype(rows.*Column)>>(element); })
+                               | std::ranges::to<std::vector>();
+            });
+        },
+    .validate = validate<Column>,
+};
 
 template <auto Member>
 auto shaped(const rasm_rhino_primitive& raw) -> Primitive {
@@ -370,58 +384,62 @@ auto copy_primitives(const rasm_rhino_display_list& list, Rows& rows) -> std::ex
         [&rows](std::span<const rasm_rhino_primitive> raw) { return decode_each(raw, decode_primitive).transform([&rows](std::vector<Primitive> decoded) { rows.primitives = std::move(decoded); }); });
 }
 
+constexpr std::array columns{
+    column<rasm_rhino_display_pool_components, &Rows::components>,
+    column<rasm_rhino_display_pool_values, &Rows::values>,
+    column<rasm_rhino_display_pool_operations, &Rows::operations>,
+    column<rasm_rhino_display_pool_scalars, &Rows::scalars>,
+    column<rasm_rhino_display_pool_pieces, &Rows::pieces>,
+    column<rasm_rhino_display_pool_formats, &Rows::formats>,
+    column<rasm_rhino_display_pool_graduations, &Rows::graduations>,
+    column<rasm_rhino_display_pool_stops, &Rows::stops>,
+    column<rasm_rhino_display_pool_gradients, &Rows::gradients>,
+    column<rasm_rhino_display_pool_styles, &Rows::styles>,
+    column<rasm_rhino_display_pool_readout_runs, &Rows::readout_runs>,
+    column<rasm_rhino_display_pool_rails, &Rows::rails>,
+    column<rasm_rhino_display_pool_motions, &Rows::motions>,
+    column<rasm_rhino_display_pool_joins, &Rows::joins>,
+    column<rasm_rhino_display_pool_drags, &Rows::drags>,
+    Pool_column{.copy = copy_primitives, .validate = validate<&Rows::primitives>},
+    column<rasm_rhino_display_pool_parts, &Rows::parts>,
+    column<rasm_rhino_display_pool_cells, &Rows::cells>,
+    column<rasm_rhino_display_pool_panels, &Rows::panels>,
+    column<rasm_rhino_display_pool_keys, &Rows::keys>,
+    column<rasm_rhino_display_pool_texts, &Rows::texts>,
+    column<rasm_rhino_display_pool_objects, &Rows::objects, rasm_rhino_uuid>,
+};
+
+auto check_rows(Rows rows) -> std::expected<Rows, Refusal> {
+    return check(rows).and_then([&rows] { return try_for_each(columns, [&rows](const Pool_column& pool) { return pool.validate(rows); }); }).transform([&rows] { return std::move(rows); });
+}
+
 auto copy_pools(const rasm_rhino_display_list& list) -> std::expected<Rows, Refusal> {
     Rows rows{};
-    return all(copy<rasm_rhino_display_pool_components, &Rows::components>(list, rows),
-        copy<rasm_rhino_display_pool_values, &Rows::values>(list, rows),
-        copy<rasm_rhino_display_pool_operations, &Rows::operations>(list, rows),
-        copy<rasm_rhino_display_pool_scalars, &Rows::scalars>(list, rows),
-        copy<rasm_rhino_display_pool_pieces, &Rows::pieces>(list, rows),
-        copy<rasm_rhino_display_pool_formats, &Rows::formats>(list, rows),
-        copy<rasm_rhino_display_pool_graduations, &Rows::graduations>(list, rows),
-        copy<rasm_rhino_display_pool_stops, &Rows::stops>(list, rows),
-        copy<rasm_rhino_display_pool_gradients, &Rows::gradients>(list, rows),
-        copy<rasm_rhino_display_pool_styles, &Rows::styles>(list, rows),
-        copy<rasm_rhino_display_pool_readout_runs, &Rows::readout_runs>(list, rows),
-        copy<rasm_rhino_display_pool_rails, &Rows::rails>(list, rows),
-        copy<rasm_rhino_display_pool_motions, &Rows::motions>(list, rows),
-        copy<rasm_rhino_display_pool_joins, &Rows::joins>(list, rows),
-        copy<rasm_rhino_display_pool_drags, &Rows::drags>(list, rows),
-        copy_primitives(list, rows),
-        copy<rasm_rhino_display_pool_parts, &Rows::parts>(list, rows),
-        copy<rasm_rhino_display_pool_cells, &Rows::cells>(list, rows),
-        copy<rasm_rhino_display_pool_panels, &Rows::panels>(list, rows),
-        copy<rasm_rhino_display_pool_keys, &Rows::keys>(list, rows),
-        copy<rasm_rhino_display_pool_texts, &Rows::texts>(list, rows),
-        copy<rasm_rhino_display_pool_objects, &Rows::objects, ON_UUID, rasm_rhino_uuid>(list, rows))
-        .transform([&list, &rows] {
-            rows.longest_transition = std::ranges::fold_left(rows.styles | std::views::transform(&rasm_rhino_style::states) | std::views::join,
-                0.0,
-                [](double held, const rasm_rhino_state_style& surface) { return std::max(held, surface.transition.seconds); });
-            rows.scale = list.scale;
-            rows.singular = list.singular;
-            rows.plural = list.plural;
-            rows.frame = list.frame;
-            rows.presence = list.presence;
-            rows.alternate = list.alternate;
-            return std::move(rows);
-        });
+    return try_for_each(columns, [&](const Pool_column& pool) { return pool.copy(list, rows); }).transform([&list, &rows] {
+        rows.longest_transition = std::ranges::fold_left(rows.styles | std::views::transform(&rasm_rhino_style::states) | std::views::join,
+            0.0,
+            [](double held, const rasm_rhino_state_style& surface) { return std::max(held, surface.transition.seconds); });
+        rows.scale = list.scale;
+        rows.singular = list.singular;
+        rows.plural = list.plural;
+        rows.frame = list.frame;
+        rows.presence = list.presence;
+        rows.alternate = list.alternate;
+        return std::move(rows);
+    });
 }
 
 template <typename... Class>
 auto adopt(const ON_Geometry& source, std::type_identity<std::variant<std::shared_ptr<const Class>...>>) -> std::expected<Geometry, Refusal> {
+    const std::shared_ptr<const ON_Geometry> duplicate{source.Duplicate()};
     const Overloaded match{
         [] -> std::expected<Geometry, Refusal> { return std::unexpected{Refusal::unsupported}; },
-        [&source]<typename Kind, typename... Rest>(this const auto& self, std::type_identity<Kind>, std::type_identity<Rest>... rest) -> std::expected<Geometry, Refusal> {
-            const auto copy = [](const Kind& typed) -> std::expected<Geometry, Refusal> {
-                std::unique_ptr<const Kind, std::default_delete<const ON_Object>> duplicate{typed.Duplicate()};
-                return duplicate ? std::expected<Geometry, Refusal>{std::shared_ptr<const Kind>{std::move(duplicate)}} : std::unexpected{Refusal::declined};
-            };
-            const Kind* const typed = Kind::Cast(&source);
-            return typed ? copy(*typed) : self(rest...);
+        [&duplicate]<typename Kind, typename... Rest>(this const auto& self, std::type_identity<Kind>, std::type_identity<Rest>... rest) -> std::expected<Geometry, Refusal> {
+            const Kind* const typed = Kind::Cast(duplicate.get());
+            return typed ? std::expected<Geometry, Refusal>{std::shared_ptr<const Kind>{duplicate, typed}} : self(rest...);
         },
     };
-    return match(std::type_identity<Class>{}...);
+    return duplicate ? match(std::type_identity<Class>{}...) : std::unexpected{((Class::Cast(&source) != nullptr) || ...) ? Refusal::declined : Refusal::unsupported};
 }
 
 auto adopt_geometries(Rows rows, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
@@ -527,7 +545,7 @@ auto validate_list_rows(const decltype(viewport::State::images)& images, const r
     return copy_pools(list)
         .and_then([&list, prior](Rows rows) { return adopt_geometries(std::move(rows), list, prior); })
         .and_then([&list](Rows rows) { return decode_text(std::move(rows), list); })
-        .and_then(check_rows<Rows>)
+        .and_then(check_rows)
         .and_then([&images](Rows rows) { return check_images(images, std::move(rows)); });
 }
 

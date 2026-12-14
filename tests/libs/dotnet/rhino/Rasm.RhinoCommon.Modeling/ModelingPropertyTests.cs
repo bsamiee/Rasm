@@ -1,6 +1,7 @@
 using CsCheck;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Solids;
+using Rhino;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests;
@@ -54,18 +55,18 @@ public sealed class ModelingPropertyTests {
 
     [Fact]
     public void DistanceIsZeroOnTheBoundaryAloneWhateverBoundsTheInterior()
-        => s_placement.Select(Gen.OneOf(0.1, 0.5, 1d, 2d, 1000d), Gen.Bool).Sample(static (placement, multiple, inside) => {
+        => s_placement.Select(Gen.OneOf(0d, 0.1, 0.5, 1d, 2d, 1000d), Gen.Bool).Sample(static (placement, multiple, inside) => {
             double offset = (inside ? -multiple : multiple) * ModelGrid.Model.Absolute;
             using Brep solid = new Box(placement, new Interval(-8, 8), new Interval(-6, 6), new Interval(-4, 4)).ToBrep();
             using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(-8, -6, -4, 8, 6, 4), 1, 1, 1);
             using Curve outline = new Rectangle3d(placement, new Interval(-8, 8), new Interval(-6, 6)).ToNurbsCurve();
             Point3d local = new(8d + offset, 1d, 0d);
-            Seq<(Interior Interior, Point3d At)> rows = [
-                (Interior.Solid.Validated(solid).ThrowIfFail(), placement.PointAt(local.X, local.Y, local.Z)),
-                (Interior.Closed.Validated(mesh).ThrowIfFail(), local),
-                (Interior.Planar.Validated(outline, placement).ThrowIfFail(), placement.PointAt(local.X, local.Y)),
-            ];
-            Assert.All(rows, row => Assert.Equal(offset, row.Interior.Distance(ModelGrid.Model, row.At), 0.01 * Math.Abs(offset)));
+            double planar = Math.Max(Math.Abs(local.X) - 8d, Math.Abs(local.Y) - 6d);
+            double spatial = Math.Max(planar, Math.Abs(local.Z) - 4d);
+            double tolerance = Math.Max(RhinoMath.ZeroTolerance, 0.01 * Math.Abs(offset));
+            Assert.Equal(spatial, Interior.Solid.Validated(solid).ThrowIfFail().Distance(ModelGrid.Model, placement.PointAt(local.X, local.Y, local.Z)), tolerance);
+            Assert.Equal(spatial, Interior.Closed.Validated(mesh).ThrowIfFail().Distance(ModelGrid.Model, local), tolerance);
+            Assert.Equal(planar, Interior.Planar.Validated(outline, placement).ThrowIfFail().Distance(ModelGrid.Model, placement.PointAt(local.X, local.Y)), tolerance);
         });
 
     [Fact]

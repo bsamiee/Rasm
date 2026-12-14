@@ -49,7 +49,7 @@ public sealed class HostingTests {
     public Task ReleasingANeverShownViewBuildsNothing()
         => RhinoHost.RunAsync(RhinoHost.Headless(static doc => IO.lift(() => {
             using (ProbePanel panel = new(doc)) {
-                Assert.Null(Assert.IsType<Panel>(panel.Content, exactMatch: false).Content);
+                Assert.Null(panel.Content);
                 panel.PanelHidden(doc.RuntimeSerialNumber, ShowPanelReason.Hide);
             }
 
@@ -60,16 +60,15 @@ public sealed class HostingTests {
     public Task PanelRealizesOnceSubscribesOnlyWhileShownAndReleasesOnDispose()
         => RhinoHost.RunAsync(RhinoHost.Headless(static doc => WithCatalog(IO.lift(() => {
             using (ProbePanel panel = new(doc)) {
-                Panel frame = Assert.IsType<Panel>(panel.Content, exactMatch: false);
-                Assert.Null(frame.Content);
+                Assert.Null(panel.Content);
                 Assert.Empty(ProbePanel.Trace(doc));
 
                 panel.PanelShown(doc.RuntimeSerialNumber, ShowPanelReason.Show);
-                Control realized = Assert.IsType<Control>(frame.Content, exactMatch: false);
+                Control realized = Assert.IsType<Control>(panel.Content, exactMatch: false);
                 Assert.Equal("built;listening;", ProbePanel.Trace(doc));
 
                 panel.PanelShown(doc.RuntimeSerialNumber, ShowPanelReason.Show);
-                Assert.Same(realized, frame.Content);
+                Assert.Same(realized, panel.Content);
                 Assert.Equal("built;listening;", ProbePanel.Trace(doc));
 
                 panel.PanelHidden(doc.RuntimeSerialNumber, ShowPanelReason.Hide);
@@ -77,7 +76,7 @@ public sealed class HostingTests {
                 Assert.Equal("built;listening;released;", ProbePanel.Trace(doc));
 
                 panel.PanelShown(doc.RuntimeSerialNumber, ShowPanelReason.Show);
-                Assert.Same(realized, frame.Content);
+                Assert.Same(realized, panel.Content);
                 Assert.Equal("built;listening;released;listening;", ProbePanel.Trace(doc));
             }
 

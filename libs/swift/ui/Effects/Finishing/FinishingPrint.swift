@@ -94,7 +94,7 @@ public struct FinishingContours: ComputeEffect, Equatable {
     private let softness: Float
 
     public init(
-        sharpness: Float, threshold: Float, lineWidth: Float, structure: FinishingStructureTensor = FinishingStructureTensor(), ink: Color, paper: Color, sharpnessScale: Float = 0.035
+        sharpness: Float, threshold: Float, lineWidth: Float, ink: Color, paper: Color, structure: FinishingStructureTensor = FinishingStructureTensor(), sharpnessScale: Float = 0.035
     ) throws(RenderingError) {
         try RenderingError.require([sharpness, threshold, lineWidth, sharpnessScale].allSatisfy(\.isFinite) && sharpness > 0 && threshold >= 0 && lineWidth > 0 && sharpnessScale > 0, .parameters)
         self.lineWidth = lineWidth
@@ -135,7 +135,7 @@ public struct FinishingHatching: ComputeEffect, Equatable {
     public let paper: Color
     public let seed: UInt32
 
-    public init(layers: [FinishingHatchLayer], fallbackAngle: Angle, structure: FinishingStructureTensor = FinishingStructureTensor(), ink: Color, paper: Color, seed: UInt32 = 0) {
+    public init(layers: [FinishingHatchLayer], fallbackAngle: Angle, ink: Color, paper: Color, structure: FinishingStructureTensor = FinishingStructureTensor(), seed: UInt32 = 0) {
         self.layers = layers
         self.fallbackAngle = fallbackAngle
         self.structure = structure

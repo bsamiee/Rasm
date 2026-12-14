@@ -241,12 +241,7 @@ auto disassemble_metallib(const std::filesystem::path& library_path) -> std::str
         return launched == YES && launch_error == nil ? [&] {
             NSData* const raw = [output_pipe.fileHandleForReading readDataToEndOfFile];
             [task waitUntilExit];
-            std::string text;
-            text.resize_and_overwrite(task.terminationStatus == 0 ? raw.length : 0U, [raw](char* into, std::size_t size) {
-                [raw getBytes:into length:size];
-                return size;
-            });
-            return text;
+            return task.terminationStatus == 0 && raw.length != 0U ? std::string{static_cast<const char*>(raw.bytes), raw.length} : std::string{};
         }()
                                                       : std::string{};
     }

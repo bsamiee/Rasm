@@ -148,6 +148,10 @@ public sealed class AssemblyReaderTests : CSharpAnalyzerVerifier<SingleReaderRul
             internal static int {|#0:Increased|}(int value) => value + 1;
 
             internal static int Doubled(int value) => value * 2;
+
+            internal static System.Func<int, int> Transform() => Offset;
+
+            internal static int Offset(int value) => value + 2;
         }
 
         internal sealed class Counter {

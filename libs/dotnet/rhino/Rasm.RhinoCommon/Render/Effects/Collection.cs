@@ -16,7 +16,7 @@ namespace Rasm.RhinoCommon.Render.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum EffectStanding { Refused, Current, Behind }
+internal enum EffectStanding { Refused = 0, Current = 1, Behind = 2 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 

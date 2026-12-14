@@ -147,15 +147,15 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
     [GeneratedRegex("^=$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex EmptyTextures { get; }
 
-    internal static ModeTable Parse(string text)
-        => new IniDataParser(s_configuration).Parse(text) switch {
-            var data => new(HashMap<ModeKey, string>().AddOrUpdateRange(
-                data.Global.Select(static row => (new ModeKey(None, row.KeyName), row.Value))
-                    .Concat(from section in data.Sections
-                            let relative = section.SectionName.Split('\\', 3) is [_, _, var name] ? Some(name) : Option<string>.None
-                            from row in section.Keys
-                            select (new ModeKey(relative, row.KeyName), row.Value)))),
-        };
+    internal static ModeTable Parse(string text) {
+        IniData data = new IniDataParser(s_configuration).Parse(text);
+        return new(HashMap<ModeKey, string>().AddOrUpdateRange(
+            data.Global.Select(static row => (new ModeKey(None, row.KeyName), row.Value))
+                .Concat(from section in data.Sections
+                        let relative = section.SectionName.Split('\\', 3) is [_, _, var name] ? Some(name) : Option<string>.None
+                        from row in section.Keys
+                        select (new ModeKey(relative, row.KeyName), row.Value))));
+    }
 
     internal string Rendered(Guid id) {
         IniData data = new() { Configuration = s_configuration };

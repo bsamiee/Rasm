@@ -73,7 +73,7 @@ auto depth_of(const Rows& rows, rasm_rhino_range program) -> std::expected<std::
 
 auto measure_programs(Rows rows) -> std::expected<Rows, Refusal> {
     std::vector<rasm_rhino_range> programs;
-    const Scalar_walk walk{std::cref(rows), [&programs](const rasm_rhino_scalar& scalar) { programs.push_back(scalar.program); }};
+    const Scalar_walk walk{rows, [&programs](const rasm_rhino_scalar& scalar) { programs.push_back(scalar.program); }};
     walk(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readout_runs, rows.rails, rows.motions, rows.joins, rows.primitives, rows.parts, rows.cells);
     std::vector<rasm_rhino_range> measured(rows.operations.size());
     rows.programs.assign(rows.operations.size(), Program::unread);
@@ -99,11 +99,14 @@ auto reads_in(const Rows& rows, const auto&... nodes) -> Reads {
                | std::views::filter([operand](const rasm_rhino_operation& operation) { return operand_of(operation.kind) == operand; })
                | std::views::transform(&rasm_rhino_operation::component);
     };
-    const Scalar_walk walk{std::cref(rows), [&](const rasm_rhino_scalar& scalar) {
-                               const std::span<const rasm_rhino_operation> program = slice(rows.operations, scalar.program);
-                               parts.append_range(named(program, Operand::placed));
-                               components.append_range(named(program, Operand::component));
-                           }};
+    const Scalar_walk walk{
+        rows,
+        [&](const rasm_rhino_scalar& scalar) {
+            const std::span<const rasm_rhino_operation> program = slice(rows.operations, scalar.program);
+            parts.append_range(named(program, Operand::placed));
+            components.append_range(named(program, Operand::component));
+        },
+    };
     (walk(nodes), ...);
     return {.parts = std::flat_set<std::uint32_t>{std::move(parts)}, .components = std::flat_set<std::uint32_t>{std::move(components)}};
 }
@@ -238,7 +241,7 @@ auto with_refreshes(Rows rows, std::span<const Reads> placements, std::span<cons
     };
     const auto varies = [&rows](std::uint32_t primitive) {
         std::size_t programmed = 0U;
-        const Scalar_walk walk{std::cref(rows), [&programmed](const rasm_rhino_scalar& scalar) { programmed += scalar.program.count; }};
+        const Scalar_walk walk{rows, [&programmed](const rasm_rhino_scalar& scalar) { programmed += scalar.program.count; }};
         walk(rows.primitives[primitive]);
         return programmed != 0U;
     };

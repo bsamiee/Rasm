@@ -66,9 +66,9 @@ public static class ViewCaptures {
         => Viewports.Resolve(doc, views).Bind(rows =>
                 (from bare in rows.MapM(row => Off(doc, row.Viewport))
                  from inactive in toSeq(rows.Choose(static row => Optional(row.View as RhinoPageView)).DistinctBy(static page => page.RuntimeSerialNumber)).MapM(page =>
-                     SharedSetting<Option<Guid>>.Hold(doc, page.RuntimeSerialNumber, () => Conversions.Present(page.ActiveDetailId), detail => Viewports.Activate(page, detail), None))
+                     SharedSetting.Hold(doc, page.RuntimeSerialNumber, () => Conversions.Present(page.ActiveDetailId), detail => Viewports.Activate(page, detail), None))
                  from selected in DocumentSelection.Read(doc)
-                 from unselected in SharedSetting<DocumentSelection>.Hold(doc, nameof(DocumentSelection), () => selected, held => held.Restore(doc), new DocumentSelection())
+                 from unselected in SharedSetting.Hold(doc, nameof(DocumentSelection), () => selected, held => held.Restore(doc), new DocumentSelection())
                  from value in body
                  select value).Bracket())
             .Bracket();
@@ -80,5 +80,5 @@ public static class ViewCaptures {
            select unit;
 
     private static IO<Unit> Off(RhinoDoc doc, object key, Func<bool> read, Action<bool> write)
-        => SharedSetting<bool>.Hold(doc, key, read, value => IO.lift(() => write(value)), value: false);
+        => SharedSetting.Hold(doc, key, read, value => IO.lift(() => write(value)), value: false);
 }

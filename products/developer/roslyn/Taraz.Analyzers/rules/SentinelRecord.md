@@ -15,7 +15,7 @@ Sentinel stands for absence, state absence in the type.
 
 ## [02]-[REFUSES]
 
-Represent missing record members with `Option`, a nullable, or a case holding only the facts its path supplies. The rule traces known missing values such as `Guid.Empty`, `DateTime.MinValue`, and `NaN`. An empty string is a sentinel when a reader tests the corresponding member for emptiness.
+Represent missing record members with `Option`, a nullable, or a case holding only the facts its path supplies. The rule traces known missing values such as `Guid.Empty` and `DateTime.MinValue`. A null fallback to `NaN` represents absence. A literal `NaN` can also be input to numeric validation. An empty string is a sentinel when a reader tests the corresponding member for emptiness.
 
 ## [03]-[MESSAGE]
 

@@ -1,10 +1,12 @@
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Testing;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.CodeFixes;
+using Taraz.Analyzers.Rhino.CodeFixes;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Verifiers;
@@ -51,6 +53,8 @@ public sealed class CSharpCodeFixTest<TRule> : CSharpCodeFixTest<EmptyDiagnostic
         => new CSharpParseOptions(LanguageVersion, DocumentationMode.Parse);
 
     protected override IEnumerable<DiagnosticAnalyzer> GetDiagnosticAnalyzers() => [.. new TRule().GetAnalyzersForAllLanguages()];
+
+    protected override IEnumerable<CodeFixProvider> GetCodeFixProviders() => [new TarazCodeFix(), new RhinoCodeFix()];
 
     protected override IEnumerable<Type> GetSourceGenerators() => Thinktecture ? AdditionalMetadataReferences.Generators : [];
 }

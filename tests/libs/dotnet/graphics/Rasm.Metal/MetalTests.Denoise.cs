@@ -20,7 +20,7 @@ public sealed partial class MetalTests {
         Vector4[] color = [.. Enumerable.Range(0, extent.Width * extent.Height).Select(index => NoisyColor(index, extent.Width))];
         Vector4[] albedo = [.. color.Select((_, index) => Left(index, extent.Width) ? new Vector4(0.25f, 0.625f, 0.875f, 1f) : new Vector4(0.875f, 0.25f, 0.375f, 1f))];
         Vector4[] normal = [.. color.Select((_, index) => Left(index, extent.Width) ? new Vector4(0f, 0f, 1f, 1f) : new Vector4(0.6f, 0f, 0.8f, 1f))];
-        DenoiseGuides guides = new(Data(albedo, extent), Some<PixelPass>(Data(normal, extent)), Clean: true);
+        DenoiseGuides guides = new(Data(albedo, extent), Some(Data(normal, extent)), Clean: true);
         PixelPass filtered = new PixelPass.Denoised(Data(color, extent), new DenoiseFilter.Beauty(Some(guides)), DenoiseQuality.High);
 
         using IMTLCommandQueue? referenceQueue = device.CreateCommandQueue();

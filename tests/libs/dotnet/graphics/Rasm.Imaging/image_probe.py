@@ -1,12 +1,9 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = [
-#     "msgspec",
-#     "numpy",
-#     "openexr",
-#     "openimageio",
-#     "pillow",
-# ]
+# dependencies = ["msgspec", "numpy", "openexr", "openimageio", "pillow"]
+#
+# [tool.uv]
+# prerelease = "allow"
 # ///
 """Generic JSON-driven independent codec oracle (OpenEXR, OpenImageIO, LittleCMS)."""
 
@@ -277,14 +274,14 @@ def _write_samples(request: _WriteSamplesRequest, /) -> dict[str, object]:
     def path(name: str, /) -> str:
         return f"{request.folder}/{name}"
 
-    def png(name: str, pixels: numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.uint8]], chunks: Mapping[bytes, bytes], /, **options: object) -> None:
+    def png(name: str, pixels: numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.uint8]], chunks: Mapping[bytes, bytes], /, *, icc_profile: bytes | None = None) -> None:
         info = PngImagePlugin.PngInfo()
         deque(starmap(info.add, chunks.items()), maxlen=0)
-        Image.fromarray(pixels).save(path(name), pnginfo=info, **options)
+        Image.fromarray(pixels).save(path(name), pnginfo=info, icc_profile=icc_profile)
 
-    def tiff(name: str, pixels: numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.generic]], kind: object, attributes: Mapping[str, object], /) -> None:
+    def unassociated(name: str, pixels: numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.generic]], kind: OpenImageIO.BASETYPE, /) -> None:
         spec = OpenImageIO.ImageSpec(pixels.shape[1], pixels.shape[0], pixels.shape[2], kind)
-        deque(starmap(spec.attribute, attributes.items()), maxlen=0)
+        spec.attribute("oiio:UnassociatedAlpha", 1)
         output = OpenImageIO.ImageOutput.create(path(name))
         assert output is not None, OpenImageIO.geterror()
         with closing(output):
@@ -301,12 +298,12 @@ def _write_samples(request: _WriteSamplesRequest, /) -> dict[str, object]:
     png("pq.png", rgb, {b"cICP": bytes((9, 16, 0, 1))})
     png("video.png", numpy.array([[[16, 126, 235], [235, 16, 60]]], dtype=numpy.uint8), {b"cICP": bytes((12, 13, 0, 0))})
     png("p3.png", rgb, {}, icc_profile=_p3_profile())
-    tiff("wide.png", (rgba.astype(numpy.uint16) * 257), OpenImageIO.UINT16, {"oiio:UnassociatedAlpha": 1})
+    unassociated("wide.png", rgba.astype(numpy.uint16) * 257, OpenImageIO.UINT16)
     Image.fromarray(solid).save(path("plain.jpg"), quality=100, subsampling=0)
     Image.fromarray(inked, "CMYK").save(path("press.jpg"), quality=100, icc_profile=press)
     Image.fromarray(inked, "CMYK").save(path("press.tif"), icc_profile=press)
     Image.fromarray(rgb).save(path("big.tif"), big_tiff=True, icc_profile=_p3_profile())
-    tiff("float.tif", floats, OpenImageIO.FLOAT, {"oiio:UnassociatedAlpha": 1})
+    unassociated("float.tif", floats, OpenImageIO.FLOAT)
     ap1 = (0.713, 0.293, 0.165, 0.83, 0.128, 0.044, 0.32168, 0.33767)
     exr("acescg.exr", {"chromaticities": ap1})
     exr("archive.exr", {"acesImageContainerFlag": 1})

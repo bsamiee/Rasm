@@ -207,11 +207,9 @@ const upgrade = executor(
                                         Match.whenOr('catalog', 'dependency', (kind) =>
                                             Option.gen(function* () {
                                                 const { registry, range, type, spelled } = yield* parse(row.name, previous);
-                                                const fixed = Result.getSuccess(SemVer.parse(range));
-                                                const eligible = kind === 'catalog' ? type === 'range' && range.startsWith('^') : row.outside && Option.isSome(fixed);
-                                                const [, { version }] = yield* Option.fromUndefinedOr(
-                                                    eligible ? catalogs.get(row.name)?.findLast(([entry, head]) => entry.registry === registry && Option.match(fixed, { onNone: () => true, onSome: (before) => Order.isLessThan(SemVer.Order)(before, head.version) })) : undefined,
-                                                );
+                                                const eligible = kind === 'catalog' ? type === 'range' && range.startsWith('^') : row.outside;
+                                                const before = yield* Result.getSuccess(SemVer.parse(kind === 'catalog' ? range.slice(1) : range));
+                                                const [, { version }] = yield* Option.fromUndefinedOr(eligible ? catalogs.get(row.name)?.findLast(([entry, head]) => entry.registry === registry && Order.isLessThan(SemVer.Order)(before, head.version)) : undefined);
                                                 const next = kind === 'catalog' && SemVer.isPrerelease(version) ? `${pipe(version, SemVer.release, SemVer.format)}-0` : SemVer.format(version);
                                                 return { ...current, value: `${spelled}${kind === 'catalog' ? '^' : ''}${next}` };
                                             }).pipe(Option.toArray),

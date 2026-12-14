@@ -3,7 +3,6 @@
 #include <benchmark/state.h>
 
 #include <cstdint>
-#include <utility>
 
 namespace rasm::bench::interactive {
 
@@ -22,6 +21,11 @@ enum class Motion : std::uint8_t {
 enum class Projection : std::uint8_t {
     perspective,
     parallel,
+};
+
+struct Pick_query {
+    Projection projection;
+    ON_PickType kind;
 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -48,7 +52,7 @@ auto pointer_move(benchmark::State& state) -> void;
 
 auto drag_step(benchmark::State& state) -> void;
 
-auto pick(benchmark::State& state, std::pair<Projection, ON_PickType> query) -> void;
+auto pick(benchmark::State& state, Pick_query query) -> void;
 
 auto draw(benchmark::State& state) -> void;
 

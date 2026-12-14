@@ -28,20 +28,22 @@ internal sealed class OverscanFrame {
 
     public PixelExtent Frame { get; }
     public PixelExtent Padded { get; }
-    public Size Pad => new((Padded.Width - Frame.Width) / 2, (Padded.Height - Frame.Height) / 2);
-    public Rectangle DataWindow => new(-Pad.Width, -Pad.Height, Padded.Width, Padded.Height);
+    public Rectangle DataWindow => new((Frame.Width - Padded.Width) / 2, (Frame.Height - Padded.Height) / 2, Padded.Width, Padded.Height);
+    public Size Pad => new(-DataWindow.X, -DataWindow.Y);
 
     public static Fin<OverscanFrame> Around(PixelExtent frame, double overscan)
         => PixelExtent.Validated(Grown(frame.Width, overscan), Grown(frame.Height, overscan)).Map(padded => new OverscanFrame(frame, padded));
 
     public IO<Unit> Widen(ViewportInfo view)
-        => from framed in IO.lift(() => view.FrustumAspect = (double)Frame.Width / Frame.Height)
-           from widened in IO.lift(() => Fault.Unless(
+        => IO.lift(() => {
+            view.FrustumAspect = (double)Frame.Width / Frame.Height;
+            return Fault.Unless(
                    view.GetFrustum(out double left, out double right, out double bottom, out double top, out double near, out double far), DarkroomReason.Frustum, view.Id)
-               .Bind(_ => ((right - left) * Pad.Width / Frame.Width, (top - bottom) * Pad.Height / Frame.Height) switch {
-                   var (x, y) => Fault.Unless(view.SetFrustum(left - x, right + x, bottom - y, top + y, near, far), DarkroomReason.Frustum, view.Id),
-               }))
-           select widened;
+               .Bind(_ => {
+                   (double x, double y) = ((right - left) * Pad.Width / Frame.Width, (top - bottom) * Pad.Height / Frame.Height);
+                   return Fault.Unless(view.SetFrustum(left - x, right + x, bottom - y, top + y, near, far), DarkroomReason.Frustum, view.Id);
+               });
+        });
 
-    private static int Grown(int side, double overscan) => int.CreateSaturating((2d * Math.Round(overscan * side, MidpointRounding.ToEven)) + side);
+    private static int Grown(int side, double overscan) => int.CreateSaturating(2d * Math.Round(overscan * side, MidpointRounding.ToEven) + side);
 }

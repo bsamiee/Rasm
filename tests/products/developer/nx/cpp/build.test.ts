@@ -87,13 +87,14 @@ describe('build', () => {
     it.for([
         { configuration: undefined, files: nested, folder: 'nested/proj/build/default' },
         { configuration: 'release', files: nestedRelease, folder: 'nested/proj/build/release' },
-    ])('builds the artifact it declares in the tree of configuration $configuration, writing nothing outside that tree', async ({ configuration, files, folder }, { workspace }) => {
+    ])('keeps build outputs in the declared tree for configuration $configuration', async ({ configuration, files, folder }, { workspace }) => {
         const graph = await configuredGraph(workspace.write(files));
-        const before = workspace.files();
+        const { NX_WORKSPACE_DATA_DIRECTORY } = workspace.environment();
+        const before = workspace.files(NX_WORKSPACE_DATA_DIRECTORY);
 
         const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_tool', target: 'build', configuration });
 
-        expect([success, Workspace.outputs({ graph, project: 'fixture_tool', target: 'build', configuration }), existsSync(join(workspace.root, folder, 'libs/tool/fixture_tool')), [...workspace.files().difference(before)].filter((file) => !file.startsWith(folder))]).toStrictEqual([
+        expect([success, Workspace.outputs({ graph, project: 'fixture_tool', target: 'build', configuration }), existsSync(join(workspace.root, folder, 'libs/tool/fixture_tool')), [...workspace.files(NX_WORKSPACE_DATA_DIRECTORY).difference(before)].filter((file) => !file.startsWith(`${folder}/`))]).toStrictEqual([
             true,
             [`${folder}/libs/tool/fixture_tool`],
             true,

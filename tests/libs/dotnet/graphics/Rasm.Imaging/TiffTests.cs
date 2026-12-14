@@ -60,7 +60,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
     public async Task TiffWritesAllSupportedBitDepthsAndOpenImageIoDecodesThem(int bits, string expectedDtype) {
         OutputDepth depth = OutputDepth.Items.First(item => item.Bits == bits);
         PixelExtent extent = PixelExtent.Validated(4, 2).ThrowIfFail();
-        float[] samples = [.. Enumerable.Range(0, extent.Width * extent.Height).SelectMany(static i => new[] { i / 8f, 1f - (i / 8f), 0.5f, 1f })];
+        float[] samples = [.. Enumerable.Range(0, extent.Width * extent.Height).SelectMany(static i => new[] { i / 8f, 1f - i / 8f, 0.5f, 1f })];
         PixelFrame frame = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight), block => samples.CopyTo(block));
         string path = Path.Combine(_folder.FullName, string.Create(CultureInfo.InvariantCulture, $"depth-{bits}.tif"));
         CancellationToken cancellation = TestContext.Current.CancellationToken;
@@ -247,7 +247,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
     }
 
     private static byte[] TileBytes(int tx, int ty) {
-        float[] tile = [.. Enumerable.Range(0, 16 * 16).SelectMany(i => new[] { tx + (i % 16), ty + (i / 16), 0.5f })];
+        float[] tile = [.. Enumerable.Range(0, 16 * 16).SelectMany(i => new[] { tx + i % 16, ty + i / 16, 0.5f })];
         return MemoryMarshal.AsBytes(tile.AsSpan()).ToArray();
     }
 }

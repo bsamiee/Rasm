@@ -280,7 +280,7 @@ internal sealed class Desktop : IDisposable {
             return null;
         Assert.Equal("succeeded", ended.GetString());
         Assert.Equal(job, record.TryGetProperty("Job", out JsonElement savedJob) ? savedJob.GetString() : null);
-        JsonElement entry = Assert.Single(record.GetProperty("Entries").EnumerateArray());
+        JsonElement entry = Assert.Single(record.GetProperty("Entries").EnumerateObject()).Value;
         Assert.Equal(Scene.FrameCount - 1, entry.GetProperty("Last").GetInt32());
         JsonElement times = entry.GetProperty("Times");
         Assert.Equal(Scene.FrameCount, times.GetArrayLength());

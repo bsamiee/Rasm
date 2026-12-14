@@ -15,19 +15,18 @@ namespace Rasm.RhinoCommon.Render.Effects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SupportedOSPlatform("macos")]
-public sealed record EffectFrame(
+public sealed record EffectFrame<TTexture>(
     Rectangle Rect,
     Rectangle Extent,
     bool Rendering,
-    IMTLTexture Read,
-    IMTLTexture Write,
-    HashMap<Guid, IMTLTexture> Guides,
+    TTexture Read,
+    TTexture Write,
+    HashMap<Guid, TTexture> Guides,
     HashMap<Guid, Memory2D<byte>> CustomGuides,
     IProgress<int> Progress);
 
 [method: SupportedOSPlatform("macos")]
-public sealed record EffectDefinition<TState>(TState Default, [property: SupportedOSPlatform("macos")] Func<TState, EffectFrame, IO<IMTLCommandBuffer>> Encode) where TState : notnull {
+public sealed record EffectDefinition<TState>(TState Default, [property: SupportedOSPlatform("macos")] Func<TState, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>> Encode) where TState : notnull {
     public Func<TState, Seq<RenderChannel>> Channels { get; init; } = static _ => [];
     public Func<TState, Seq<RenderChannel.Custom>> CustomChannels { get; init; } = static _ => [];
     public Func<TState, bool> Runs { get; init; } = static _ => true;
@@ -106,7 +105,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
             from guides in Guides(pipeline, TSelf.Definition.Channels(state).Filter(static channel => channel.Id != Channels.Rgba), static (opened, _) => use(IO.lift(() => Channels.Texture(opened))))
             from opaque in Guides(pipeline, TSelf.Definition.CustomChannels(state), (opened, channel) => IO.lift(() => Channels.Read(opened, channel, rect)))
             from progress in use(() => new PipelineProgress(pipeline))
-            from buffer in use(TSelf.Definition.Encode(state, new EffectFrame(
+            from buffer in use(TSelf.Definition.Encode(state, new EffectFrame<IMTLTexture>(
                 rect, new Rectangle(default, pipeline.Dimensions()), pipeline.IsRendering, source, target, guides, opaque, progress)))
             from completed in IO.lift(() => Complete(buffer))
             from committed in IO.lift(write.Commit)

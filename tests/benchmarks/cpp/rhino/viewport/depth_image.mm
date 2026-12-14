@@ -110,7 +110,7 @@ auto expected_frame(const Frame& frame) -> bool {
     verify_oracle(state, created == rasm_rhino_status_done, "rasm_rhino_depth_scene_create refused the ramp scene");
     const auto last = measure(state, [&] { return rasm_rhino_depth_image_render(scene.get(), 0U, frame.height, frame.depths.data(), frame.ids.data(), pixels); });
     verify_oracle(state, last == rasm_rhino_status_done && expected_frame(frame), "rasm_rhino_depth_image_render rows differ from the projected ramp and marker");
-    processed(state, static_cast<std::int64_t>(pixels), static_cast<std::int64_t>(pixels * (sizeof(double) + sizeof(std::uint32_t))));
+    processed(state, static_cast<std::int64_t>(pixels), pixels * (sizeof(double) + sizeof(std::uint32_t)));
 }
 
 }

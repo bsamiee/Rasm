@@ -3,6 +3,7 @@
 #include <benchmark/state.h>
 #include <benchmark/utils.h>
 
+#include <algorithm>
 #include <concepts>
 #include <cstdint>
 #include <functional>
@@ -39,10 +40,13 @@ public:
 
     template <std::invocable Work>
     auto outside(Work& work) -> void {
-        const benchmark::ScopedPauseTiming timing{state_};
-        pause();
-        std::invoke(work);
-        resume();
+        const auto refill = state_.skipped() ? std::nullopt : std::optional{std::ref(work)};
+        std::ranges::for_each(refill, [this](auto perform) {
+            const benchmark::ScopedPauseTiming timing{state_};
+            pause();
+            std::invoke(perform);
+            resume();
+        });
     }
 
     template <typename Result>
@@ -58,9 +62,9 @@ private:
 
     benchmark::State& state_;
     bool counting_;
+    std::optional<Thermal> thermal_;
     std::vector<Count> counts_;
     Meter meter_;
-    std::optional<Thermal> thermal_;
     Reading overhead_;
     Reading began_;
     Reading total_;

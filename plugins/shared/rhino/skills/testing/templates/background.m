@@ -19,8 +19,8 @@ __attribute__((objc_runtime_visible))
 - (void)setIsVisible:(BOOL)visible;
 @end
 
-void rhino_test_install(const char* preferences, const char* alerts);
-void rhino_test_license_progress_set(int active);
+extern void rhino_test_install(const char* preferences, const char* alerts);
+extern void rhino_test_license_progress_set(int active);
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ static const char domain_key = 0;
 static const char application_key = 0;
 static const char suite_key = 0;
 static const char alerts_key = 0;
-static _Thread_local BOOL license_progress;
+static const char license_progress_key = 0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -59,24 +59,28 @@ static Boolean synchronize(CFStringRef app, CFStringRef user, CFStringRef host) 
 
 static CFArrayRef copy_key_list(CFStringRef app, CFStringRef user, CFStringRef host) { return CFPreferencesCopyKeyList(redirected(app), user, host); }
 
-static void report(NSString* line) { fprintf(stderr, "[background] %s\n", line.UTF8String); }
+static void report(FILE* stream, NSString* line) {
+    NSString* record = stream == stderr ? [NSString stringWithFormat:@"[background] %@\n", line] : [[line stringByReplacingOccurrencesOfString:@"\n" withString:@" "] stringByAppendingString:@"\n"];
+    NSData* bytes = [record dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
+    fwrite(bytes.bytes, 1, bytes.length, stream);
+}
 
 static OSStatus transform_process_type(const ProcessSerialNumber* process, ProcessApplicationTransformState state) {
     if (state == kProcessTransformToBackgroundApplication) {
         return TransformProcessType(process, state);
     }
-    report([NSString stringWithFormat:@"refused TransformProcessType(%u)", state]);
+    report(stderr, [NSString stringWithFormat:@"refused TransformProcessType(%u)", state]);
     return noErr;
 }
 
 static void refuse(NSString* line) {
-    report(line);
+    report(stderr, line);
     NSString* alerts = objc_getAssociatedObject(NSApplication.class, &alerts_key);
     FILE* file = alerts == nil ? NULL : fopen(alerts.fileSystemRepresentation, "a");
     if (file == NULL) {
         return;
     }
-    fprintf(file, "%s\n", [line stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
+    report(file, line);
     fclose(file);
 }
 
@@ -164,13 +168,13 @@ static void refuse_window(NSString* kind, NSWindow* window) {
 }
 
 - (void)rhino_test_orderFrontModalWindow:(NSWindow*)window relativeToWindow:(NSWindow*)relative {
-    if (!license_progress) {
+    if (objc_getAssociatedObject(NSThread.currentThread, &license_progress_key) == nil) {
         refuse_window(@"modal session", window);
     }
 }
 
 - (NSModalResponse)rhino_test_runModalSession:(NSModalSession)session {
-    return license_progress ? [self rhino_test_runModalSession:session] : NSModalResponseAbort;
+    return objc_getAssociatedObject(NSThread.currentThread, &license_progress_key) == nil ? NSModalResponseAbort : [self rhino_test_runModalSession:session];
 }
 
 @end
@@ -256,4 +260,4 @@ void rhino_test_install(const char* preferences, const char* alerts) {
     exchange(NSDocumentController.class, @selector(documentClassForType:), @selector(rhino_test_documentClassForType:));
 }
 
-void rhino_test_license_progress_set(int active) { license_progress = active != 0; }
+void rhino_test_license_progress_set(int active) { objc_setAssociatedObject(NSThread.currentThread, &license_progress_key, active != 0 ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }

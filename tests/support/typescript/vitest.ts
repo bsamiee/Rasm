@@ -169,7 +169,7 @@ const vitestConfig = {
             }),
         });
     },
-    withWorkers: (root: string, workers: Plugin, parts: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> = {}): ViteUserConfig => vitestConfig.partition(root, () => ({ node: {}, workers: { plugins: [workers], test: { include: ['**/*.workers.test.ts'] } }, ...parts })),
+    withWorkers: (root: string, workers: Plugin, parts: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> = {}): ViteUserConfig => vitestConfig.partition(root, () => mergeConfig({ node: {}, workers: { plugins: [workers], test: { include: ['**/*.workers.test.ts'] } } }, parts)),
     withBrowser: (root: string, vite: Omit<TestProjectInlineConfiguration, 'test'>): ViteUserConfig =>
         vitestConfig.partition(root, ({ artifacts }) => ({
             node: {},

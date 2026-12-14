@@ -33,10 +33,10 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
 
     public Vector2 Center => Value(new SKPoint(0.5f, 0.5f));
 
-    public PlotFrame In(SKRect content)
-        => Aspect.Match(Some: ratio => content.AspectFit(new SKSize((float)ratio, 1f)), None: () => content) switch {
-            var box => new PlotFrame(this, SKMatrix.CreateScaleTranslation(box.Width, -box.Height, box.Left, box.Bottom)),
-        };
+    public PlotFrame In(SKRect content) {
+        SKRect box = Aspect.Match(Some: ratio => content.AspectFit(new SKSize((float)ratio, 1f)), None: () => content);
+        return new PlotFrame(this, SKMatrix.CreateScaleTranslation(box.Width, -box.Height, box.Left, box.Bottom));
+    }
 
     public Vector2 Value(SKPoint square) {
         Span<Vector2> at = [square];
@@ -116,7 +116,10 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
 
     internal float Value(PhysicalAxis along, float fraction) => Ruler(along).Value(fraction);
 
-    internal bool Contains(PhysicalAxis along, Option<AxisRange> band, float value) => Ruler(along) switch { var axis => axis.Contains(band.IfNone(axis.Domain), value) };
+    internal bool Contains(PhysicalAxis along, Option<AxisRange> band, float value) {
+        Axis axis = Ruler(along);
+        return axis.Contains(band.IfNone(axis.Domain), value);
+    }
 
     internal (float Low, float High)[] Spans(PhysicalAxis along, Option<AxisRange> band)
         => band.Match(Some: held => Ruler(along).Spans(held.From, held.To), None: static () => [(0f, 1f)]);
@@ -301,20 +304,20 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
                from mapped in Bounded(x, y, _forward, _inverse, _bounds).ToOption()
                select (PlotPlane)mapped;
 
-        private static Fin<Mapped> Bounded(Axis x, Axis y, Action<Span<Vector2>> forward, Action<Span<Vector2>> inverse, Func<AxisRange, AxisRange, SKRect> bounds)
-            => bounds(x.Domain, y.Domain) switch {
-                var world => Fault.Unless(float.IsFinite(world.Width) && float.IsFinite(world.Height) && world.Width > 0f && world.Height > 0f, UIReason.Range, world)
-                    .Map(_ => new Mapped(x, y, forward, inverse, bounds, world)),
-            };
+        private static Fin<Mapped> Bounded(Axis x, Axis y, Action<Span<Vector2>> forward, Action<Span<Vector2>> inverse, Func<AxisRange, AxisRange, SKRect> bounds) {
+            SKRect world = bounds(x.Domain, y.Domain);
+            return Fault.Unless(float.IsFinite(world.Width) && float.IsFinite(world.Height) && world.Width > 0f && world.Height > 0f, UIReason.Range, world)
+                .Map(_ => new Mapped(x, y, forward, inverse, bounds, world));
+        }
 
         private static Action<Span<Vector2>> Each(Func<Vector2, Vector2> map) => points => System.Array.ConvertAll(points.ToArray(), map.Invoke).CopyTo(points);
 
         private static Action<Span<Vector2>> Transformed(MathTransform transform)
             => points => {
                 using SpanOwner<XY> placed = SpanOwner<XY>.Allocate(points.Length);
-                TensorPrimitives.ConvertTruncating<float, double>(MemoryMarshal.Cast<Vector2, float>(points), MemoryMarshal.Cast<XY, double>(placed.Span));
+                TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<Vector2, float>(points), MemoryMarshal.Cast<XY, double>(placed.Span));
                 transform.Transform(placed.Span);
-                TensorPrimitives.ConvertTruncating<double, float>(MemoryMarshal.Cast<XY, double>(placed.Span), MemoryMarshal.Cast<Vector2, float>(points));
+                TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<XY, double>(placed.Span), MemoryMarshal.Cast<Vector2, float>(points));
             };
     }
 }

@@ -30,18 +30,23 @@ public abstract partial record CameraLens {
                 to,
                 parallel: static (near, far) => progress => new Parallel(double.Lerp(near.Extent, far.Extent, progress)),
                 perspective: static (near, far) => progress => new Perspective(double.Lerp(near.Radians, far.Radians, progress)),
-                twoPoint: static (near, far) => Turned(near.Up, far.Up) switch {
-                    var turned => progress => new TwoPoint(double.Lerp(near.Radians, far.Radians, progress), turned(progress)),
+                twoPoint: static (near, far) => {
+                    Func<double, Vector3d> turned = Turned(near.Up, far.Up);
+                    return progress => new TwoPoint(double.Lerp(near.Radians, far.Radians, progress), turned(progress));
                 })
             .IfNone(() => progress => progress > 0d ? to : this);
 
-    private static Func<double, Vector3d> Turned(Vector3d from, Vector3d to)
-        => Transform.Rotation(from, to, Point3d.Origin).GetQuaternion(out Quaternion turn)
-            ? Shortest(Quaternion.Identity, turn) switch { var part => progress => part(progress).Rotate(from) }
-            : progress => progress > 0d ? to : from;
+    private static Func<double, Vector3d> Turned(Vector3d from, Vector3d to) {
+        Vector3d cross = Vector3d.CrossProduct(from, to);
+        double angle = double.Atan2(cross.Length, from * to);
+        Vector3d axis = cross.IsTiny() ? new Plane(Point3d.Origin, from).XAxis : cross;
+        return progress => Transform.Rotation(progress * angle, axis, Point3d.Origin) * from;
+    }
 
-    internal static Func<double, Quaternion> Shortest(Quaternion from, Quaternion to)
-        => ((from.Conjugate * to).A < 0d ? to * -1d : to) switch { var near => progress => Quaternion.Slerp(from, near, progress) };
+    internal static Func<double, Quaternion> Shortest(Quaternion from, Quaternion to) {
+        Quaternion near = (from.Conjugate * to).A < 0d ? to * -1d : to;
+        return progress => Quaternion.Slerp(from, near, progress);
+    }
 }
 
 public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
@@ -70,8 +75,10 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
         });
     }
 
-    public Fin<Seq<CameraPose>> Frames(CameraPose to, int count, Func<double, double> progress)
-        => Toward(to) switch { var at => toSeq(Enumerable.Range(0, int.Max(count, 1))).Traverse(frame => at(progress(count > 1 ? frame / (double)(count - 1) : 1d))).As() };
+    public Fin<Seq<CameraPose>> Frames(CameraPose to, int count, Func<double, double> progress) {
+        Func<double, Fin<CameraPose>> at = Toward(to);
+        return toSeq(Enumerable.Range(0, int.Max(count, 1))).Traverse(frame => at(progress(count > 1 ? frame / (double)(count - 1) : 1d))).As();
+    }
 
     private Point3d Local => Transform.PlaneToPlane(Frame with { Origin = Target }, Plane.WorldXY) * Frame.Origin;
 }

@@ -49,9 +49,7 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
             const document = { ...held, plugins: discovered.map(Struct.get('row')).toSorted(Order.mapInput(Order.String, Struct.get('name'))) };
             const changed = !Equal.equals(held, document);
             yield* changed ? Effect.sync(() => writeJson(tree, marketplace, document)) : Effect.void;
-            yield* Array.isReadonlyArrayNonEmpty(tree.listChanges())
-                ? Effect.tryPromise({ try: () => formatFiles(tree), catch: NxError.from({ _tag: 'Refused', detail: 'Could not format marketplace edits' }, marketplace) })
-                : Effect.void;
+            yield* Array.isReadonlyArrayNonEmpty(tree.listChanges()) ? Effect.tryPromise({ try: () => formatFiles(tree), catch: NxError.from({ _tag: 'Refused', detail: 'Could not format marketplace edits' }, marketplace) }) : Effect.void;
             return {
                 outOfSyncMessage: `The marketplace lists other plugins than the plugin folders under ${pluginsDir}/`,
                 outOfSyncDetails: changed ? [marketplace] : [],

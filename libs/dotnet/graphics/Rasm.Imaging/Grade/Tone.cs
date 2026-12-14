@@ -67,10 +67,11 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
         float end = (1.75f - contrast * far) / (2f - near - far);
         (float belowPivot, float abovePivot) = (style.Pivot - style.Bottom, style.ContrastTop - style.Pivot);
         Seq<ToneZone> zones = [
-            Zone(Midtones, value => (0.9f * (float.Clamp(value, 0.01f, 1.99f) - 1f)) switch {
-                var lean => Forward(Knots((style.Bottom, style.Bottom, 1f), [
+            Zone(Midtones, value => {
+                float lean = 0.9f * (float.Clamp(value, 0.01f, 1.99f) - 1f);
+                return Forward(Knots((style.Bottom, style.Bottom, 1f), [
                     (center - width * 0.5f, 1f + 0.4f * lean * float.Min(1f, 1f / balance)), (center - width * 0.25f, 1f + lean),
-                    (center + width * 0.25f, 1f - lean), (center + width * 0.5f, 1f - 0.4f * lean * float.Min(1f, balance)), (style.Top, 1f)])),
+                    (center + width * 0.25f, 1f - lean), (center + width * 0.5f, 1f - 0.4f * lean * float.Min(1f, balance)), (style.Top, 1f)]));
             }),
             Zone(Highlights, value => value >= 1f ? Forward(Highlight(value)) : new ZoneCurve.Inverse(Highlight(value), 0f, 1f)),
             Zone(Whites, value => {
@@ -110,10 +111,10 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
     private static CurveKnots FauxCubic(float low, float high, float lowSlope, float highSlope)
         => Knots((low, low, lowSlope), [(float.Lerp(low, high, 0.5f), 2f - (lowSlope + highSlope) * 0.5f), (high, highSlope)]);
 
-    private static CurveKnots Knots((float X, float Y, float Slope) first, Seq<(float X, float Slope)> rest)
-        => rest.Scan(first, static (knot, next) => (next.X, knot.Y + (knot.Slope + next.Slope) * (next.X - knot.X) * 0.5f, next.Slope)) switch {
-            var knots => new([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)], [.. knots.Map(static knot => knot.Slope)], None),
-        };
+    private static CurveKnots Knots((float X, float Y, float Slope) first, Seq<(float X, float Slope)> rest) {
+        Seq<(float X, float Y, float Slope)> knots = rest.Scan(first, static (knot, next) => (next.X, knot.Y + (knot.Slope + next.Slope) * (next.X - knot.X) * 0.5f, next.Slope));
+        return new([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)], [.. knots.Map(static knot => knot.Slope)], None);
+    }
 
     private static float Evaluate(CurveKnots knots, bool inverse, float t) {
         int found = (inverse ? knots.Y : knots.X).BinarySearch(t) switch { >= 0 and var knot => knot, var after => ~after - 1 };

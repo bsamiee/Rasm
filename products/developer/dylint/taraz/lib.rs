@@ -68,8 +68,8 @@ macro_rules! lint {
 }
 
 macro_rules! rules {
-    ($($rule:ident),+ $(,)?) => {
-        $(pub(crate) mod $rule;)+
+    ($(mod $rule:ident;)+) => {
+        $(mod $rule;)+
 
         pub(crate) fn register(store: &mut ::rustc_lint::LintStore, shared: &$crate::Shared) {
             $(

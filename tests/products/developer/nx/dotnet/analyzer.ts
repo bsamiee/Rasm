@@ -14,6 +14,7 @@ const test = it
     .extend('analyzer', ({ workspace }) => {
         const folder = join(workspace.root, '.stub', 'dotnet');
         const report = '.stub/report.json';
+        workspace.write({ '.stub/dotnet/version': '10.0.100' });
         Workspace.prependPath(folder, { dotnet: `[ "$1" = --version ] && exec /bin/cat ${folder}/version\n[ "$1" = build ] && exec /bin/echo ${folder}/MsbuildAnalyzer.dll\nexec /bin/cat ${report}` });
         return { folder, report };
     })
@@ -37,6 +38,7 @@ const test = it
                 declared: [],
                 references: [],
                 inputs: [],
+                imports: [],
                 testInputs: [],
                 bases: [],
                 packages: [],

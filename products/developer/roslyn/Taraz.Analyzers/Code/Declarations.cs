@@ -381,7 +381,7 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
                    let reader = read.Reader
                    let instance = site switch { IInvocationOperation call => call.Instance, IMemberReferenceOperation reference => reference.Instance, _ => null }
                    let arguments = site is IInvocationOperation invoked ? invoked.Arguments : []
-                   where Folding(member, entry) && !Pin(member) && !reported.Contains(member) && !methodForwards.Contains(reader) && reader.ContainingType is not null
+                   where site is not IMethodReferenceOperation && Folding(member, entry) && !Pin(member) && !reported.Contains(member) && !methodForwards.Contains(reader) && reader.ContainingType is not null
                        && member.DeclaringSyntaxReferences is [{ SyntaxTree: var tree }] && Valued(member) is { } body && !Cyclic(member)
                        && (!end.Options.AnalyzerConfigOptionsProvider.GetOptions(tree).TryGetValue("build_metadata.Compile.Link", out string? link) || string.IsNullOrEmpty(link))
                        && (member is not IFieldSymbol { IsConst: false } || Once(site) || (body is IFieldInitializerOperation { Value.ConstantValue.HasValue: true }))

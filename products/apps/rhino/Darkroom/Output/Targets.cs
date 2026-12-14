@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.Traversals;
 using Rhino;
 
 namespace Darkroom.Output;
@@ -86,7 +87,7 @@ internal sealed partial class TargetFile {
                    .As()
                : Seq<ExrLayer<PixelPass>>())
            from layers in IO.lift(channels.Traverse(held => Layers(doc, source, reader, held.Channel, held.Frame)).As())
-           from rendered in (layers.Flatten() + position).TraverseM(layer => source.Rendered(layer.Pixels).Map(frame => new ExrLayer<PixelFrame>(layer.Name, frame, layer.Channels))).As()
+           from rendered in (layers.Flatten() + position).MapM(layer => source.Rendered(layer.Pixels).Map(frame => new ExrLayer<PixelFrame>(layer.Name, frame, layer.Channels)))
            select reader.Naming.Beauty(beauty, target.Alpha).Cons(rendered);
 
     private static Fin<Seq<ExrLayer<PixelPass>>> Layers(RhinoDoc doc, SaveSource source, LayerReader reader, SavedChannel channel, PixelFrame frame)
@@ -101,7 +102,7 @@ internal sealed partial class TargetFile {
         => from beauty in source.Formed(target.ColorDepth)
            from channels in source.Channels(target.Position)
            from planes in channels.Filter(held => target.ColorDepth.Levels.IsNone || held.Channel.Sources.IsSome)
-               .TraverseM(held => Layer(doc, source, held.Channel, held.Frame, beauty.Content.Encoding)).As()
+               .MapM(held => Layer(doc, source, held.Channel, held.Frame, beauty.Content.Encoding))
            from document in ImageFile.Document.From(
                target.ColorDepth, new DocumentLayer.Raster("RGBA", beauty, BlendingMode.Normal, 1f, Visible: true).Cons(planes), PassEncoder.Rendered)
            select (ImageFile)document;
@@ -111,10 +112,10 @@ internal sealed partial class TargetFile {
             ? source.Rendered(channel.Plane(frame)).Map(DocumentLayer (plane) => new DocumentLayer.Raster(channel.PartName, plane, BlendingMode.Normal, 1f, Visible: false))
             : from identities in IO.lift(channel.Identified(doc, source, frame))
               let plane = channel.Plane(frame)
-              from mattes in Named(identities).TraverseM(named =>
+              from mattes in Named(identities).MapM(named =>
                   from matte in IO.lift(ImageFile.Matte(plane, named.Colors))
                   from painted in source.Rendered(encoding.Fold(matte, static (light, stated) => new PixelPass.Point(light, ChainScene.Working.To(stated))))
-                  select (DocumentLayer)new DocumentLayer.Raster(named.Name, painted.As(painted.Content.Encoded(encoding)), BlendingMode.Normal, 1f, Visible: true)).As()
+                  select (DocumentLayer)new DocumentLayer.Raster(named.Name, painted.As(painted.Content.Encoded(encoding)), BlendingMode.Normal, 1f, Visible: true))
               select (DocumentLayer)new DocumentLayer.Folder(channel.PartName, None, 1f, Visible: true, Open: false, mattes);
 
     private static Seq<(string Name, Map<ushort, Vector3> Colors)> Named(Seq<IdentitySource> identities)

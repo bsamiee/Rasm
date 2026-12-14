@@ -83,12 +83,15 @@ public sealed class RoutedWire<TRoute> : WireShape where TRoute : IWireRoute {
             : null;
         PointF[][] runs = _opacity switch {
             <= 0f => [],
-            _ when edge.DashStyle is { IsSolid: false } => _dashed ??= _line.ParameterAtLength(_length / 2.0) switch {
-                var middle => [Points(_line.Trim(0.0, middle)), Points(_line.Trim(middle, _line.Count - 1).AsEnumerable().Reverse())],
-            },
+            _ when edge.DashStyle is { IsSolid: false } => _dashed ??= Dashed(),
             _ => _solid ??= [Points(_line)],
         };
         System.Array.ForEach(runs, run => graphics.DrawLines(faded ?? edge, run));
+
+        PointF[][] Dashed() {
+            double middle = _line.ParameterAtLength(_length / 2.0);
+            return [Points(_line.Trim(0.0, middle)), Points(_line.Trim(middle, _line.Count - 1).AsEnumerable().Reverse())];
+        }
 
         static PointF[] Points(IEnumerable<Point3d> line) => [.. line.Select(static point => point.ToPointF())];
     }
@@ -103,16 +106,16 @@ public sealed class StraightRoute : IWireRoute {
 public sealed class OrthogonalRoute : IWireRoute {
     public static Polyline Route(PointF source, PointF target) => Route(source, target, stub: 60f, flat: 3f);
 
-    public static Polyline Route(PointF source, PointF target, float stub, float flat)
-        => (target.X >= source.X, Math.Abs(target.Y - source.Y)) switch {
-            (true, var rise) when rise < flat || rise < 0.01f * (target.X - source.X) => StraightRoute.Route(source, target),
-            (true, _) => ((source.X + target.X) / 2f) switch {
-                var middle => [source.To3d(), new(middle, source.Y, 0d), new(middle, target.Y, 0d), target.To3d()],
-            },
-            (false, var rise) => ((rise >= 2f * stub) ? (source.Y + target.Y) / 2f : Math.Max(source.Y, target.Y) + stub) switch {
-                var track => [source.To3d(), source.Move(stub, 0f).To3d(), new(source.X + stub, track, 0d), new(target.X - stub, track, 0d), target.Move(-stub, 0f).To3d(), target.To3d()],
-            },
+    public static Polyline Route(PointF source, PointF target, float stub, float flat) {
+        float rise = Math.Abs(target.Y - source.Y);
+        float middle = (source.X + target.X) / 2f;
+        float track = rise >= 2f * stub ? (source.Y + target.Y) / 2f : Math.Max(source.Y, target.Y) + stub;
+        return (target.X >= source.X, rise < flat || rise < 0.01f * (target.X - source.X)) switch {
+            (true, true) => StraightRoute.Route(source, target),
+            (true, false) => [source.To3d(), new(middle, source.Y, 0d), new(middle, target.Y, 0d), target.To3d()],
+            (false, _) => [source.To3d(), source.Move(stub, 0f).To3d(), new(source.X + stub, track, 0d), new(target.X - stub, track, 0d), target.Move(-stub, 0f).To3d(), target.To3d()],
         };
+    }
 }
 
 public static class Wires {

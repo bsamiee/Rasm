@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -33,15 +32,14 @@ struct Protected_region::Retirements {
 
     auto enqueue(std::shared_ptr<Retire_node>& object) noexcept -> void {
         gate_.run([&] noexcept {
-            const auto unqueued = [](const Retire_node& node) static { return node.held_ == nullptr; };
-            std::ranges::for_each(std::views::single(std::ref(*object)) | std::views::filter(unqueued), [&](Retire_node& added) {
+            const auto append = [&](Retire_node& added) {
                 added.held_.swap(object);
                 Retire_node*& next = tail_ == nullptr ? head_ : tail_->next_;
                 next = &added;
                 tail_ = &added;
                 waiting.fetch_add(1U, std::memory_order_seq_cst);
-            });
-            object.reset();
+            };
+            object->held_ == nullptr ? append(*object) : object.reset();
         });
     }
 
@@ -92,11 +90,11 @@ auto Protected_region::prepare() -> std::expected<void, Refusal> {
 }
 
 auto Protected_region::end(std::shared_ptr<Retire_node> object) noexcept -> void {
-    const auto deferred = [](const std::shared_ptr<Retire_node>& held) static { return held != nullptr && (active() || pthread_main_np() == 0); };
-    std::ranges::for_each(std::views::single(std::ref(object)) | std::views::filter(deferred), [](std::shared_ptr<Retire_node>& held) {
+    const auto defer = [&] {
         const Protected_region region;
-        pending.enqueue(held);
-    });
+        pending.enqueue(object);
+    };
+    object != nullptr && (active() || pthread_main_np() == 0) ? defer() : object.reset();
 }
 
 auto Protected_region::drain() noexcept -> void {

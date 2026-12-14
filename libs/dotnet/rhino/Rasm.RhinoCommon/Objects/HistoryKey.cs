@@ -122,9 +122,7 @@ public static class HistoryKey {
             Mesh mesh => Products.Accepted(() => record.SetMesh(id, mesh)),
             _ => IO.lift(() => WriteGeometries(record, id, [value])).OnUiThread(),
         },
-            static (id, data) => from rows in Products.Acquired(ReadGeometries(data, id))
-                                 from value in IO.lift(rows is [var found] ? Conversions.Cast<T>(found, id) : Fault.Of(RhinoReason.Mismatched, (id, rows.Count)))
-                                 select value);
+            static (id, data) => Products.Acquired(ReadGeometries(data, id)).Bind(rows => IO.lift(rows is [var found] ? Conversions.Cast<T>(found, id) : Fault.Of(RhinoReason.Mismatched, (id, rows.Count)))));
 
     [SupportedOSPlatform("macos")]
     private static unsafe IO<Seq<GeometryBase>> ReadGeometries(ReplayHistoryData data, int id)

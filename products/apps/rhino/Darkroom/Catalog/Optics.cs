@@ -132,10 +132,10 @@ internal sealed record LensProfile(LensDistortion Lens, double Dispersion, LensD
 
     public CoordinateMap Map(Projection.Rectilinear rendering) => Varied(rendering, Lens);
 
-    private CoordinateMap.Reprojection Varied(Projection.Rectilinear rendering, LensDistortion lens)
-        => Direction.Paired(rendering with { Distortion = lens }, new Projection.Fitted(rendering with { Distortion = Lens }, Fit)) switch {
-            var (output, input) => new CoordinateMap.Reprojection(output, input, System.Numerics.Quaternion.Identity, Resampling.Sampling, Resampling.Edges),
-        };
+    private CoordinateMap.Reprojection Varied(Projection.Rectilinear rendering, LensDistortion lens) {
+        (Projection output, Projection input) = Direction.Paired(rendering with { Distortion = lens }, new Projection.Fitted(rendering with { Distortion = Lens }, Fit));
+        return new CoordinateMap.Reprojection(output, input, System.Numerics.Quaternion.Identity, Resampling.Sampling, Resampling.Edges);
+    }
 }
 
 internal sealed record AxialAberration(ShortSideLength Radius, Iris Aperture) : IPixelStage<AxialAberration> {

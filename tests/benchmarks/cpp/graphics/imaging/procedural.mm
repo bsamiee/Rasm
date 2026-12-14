@@ -6,6 +6,7 @@
 #include <bit>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <ranges>
 #include <span>
 #include <string>
@@ -35,16 +36,6 @@ using test::metal::Compute_error;
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Relief_kind : std::uint8_t {
-    raindrops,
-    blocks,
-    canvas,
-    frosted,
-    tiny_lens,
-};
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Noise_row {
@@ -54,7 +45,7 @@ struct Noise_row {
 
 struct Relief_row {
     std::string_view name;
-    Relief_kind kind;
+    auto (*upload)(const Compute_harness&, const Surface_parameters&) -> std::expected<id<MTLBuffer>, Compute_error> = &uploaded_value<Surface_parameters>;
 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -68,12 +59,35 @@ constexpr std::array<Noise_row, 6> noise_rows{
     Noise_row{.name = "imaging/procedural/noise/white", .basis = rasm_metal_noise_basis_code_white},
 };
 
-constexpr std::array<Relief_row, 5> relief_rows{
-    Relief_row{.name = "imaging/procedural/relief/raindrops", .kind = Relief_kind::raindrops},
-    Relief_row{.name = "imaging/procedural/relief/blocks", .kind = Relief_kind::blocks},
-    Relief_row{.name = "imaging/procedural/relief/canvas", .kind = Relief_kind::canvas},
-    Relief_row{.name = "imaging/procedural/relief/frosted", .kind = Relief_kind::frosted},
-    Relief_row{.name = "imaging/procedural/relief/tiny_lens", .kind = Relief_kind::tiny_lens},
+constexpr std::array relief_rows{
+    Relief_row{
+        .name = "raindrops",
+        .upload =
+            [](const Compute_harness& harness, const Surface_parameters& base) static {
+                return uploaded_value(harness,
+                    Surface_raindrops_parameters{
+                        .surface = base,
+                        .density = 0.55F,
+                        .size = 0.6F,
+                        .variation = 0.35F,
+                        .softness = 0.25F,
+                        .lens = 0.8F,
+                        .trails = 0.5F,
+                        .direction = 0.0F,
+                        .fall = 0.4F,
+                    });
+            },
+    },
+    Relief_row{.name = "blocks"},
+    Relief_row{.name = "canvas"},
+    Relief_row{
+        .name = "frosted",
+        .upload =
+            [](const Compute_harness& harness, const Surface_parameters& base) static {
+                return uploaded_value(harness, Surface_frosted_parameters{.surface = base, .octaves = {.detail = 4.0F, .roughness = 0.55F, .lacunarity = 2.0F}});
+            },
+    },
+    Relief_row{.name = "tiny_lens"},
 };
 
 constexpr std::array<std::int64_t, 2> octave_counts{1, 4};
@@ -308,12 +322,15 @@ auto quadrature_of(const Compute_harness& harness, std::uint32_t count) -> std::
                             .entry = "glyph_tiles",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = settings}},
-                            .textures = {{.index = 0, .texture = output},
-                                {.index = 1, .texture = source},
-                                {.index = 2, .texture = atlas},
-                                {.index = 3, .texture = means},
-                                {.index = 4, .texture = ranks},
-                                {.index = 5, .texture = colors}},
+                            .textures =
+                                {
+                                    {.index = 0, .texture = output},
+                                    {.index = 1, .texture = source},
+                                    {.index = 2, .texture = atlas},
+                                    {.index = 3, .texture = means},
+                                    {.index = 4, .texture = ranks},
+                                    {.index = 5, .texture = colors},
+                                },
                         },
                     };
                 };
@@ -346,7 +363,11 @@ auto quadrature_of(const Compute_harness& harness, std::uint32_t count) -> std::
                 const auto frame = [&](id<MTLBuffer> fbuf) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
                         Dispatch{
-                            .entry = "distance", .grid = extent.size(), .buffers = {{.index = 0, .buffer = dist_buf}, {.index = 1, .buffer = origin}}, .textures = {{.index = 0, .texture = dist_out}}},
+                            .entry = "distance",
+                            .grid = extent.size(),
+                            .buffers = {{.index = 0, .buffer = dist_buf}, {.index = 1, .buffer = origin}},
+                            .textures = {{.index = 0, .texture = dist_out}},
+                        },
                         Dispatch{.entry = "focus", .grid = extent.size(), .buffers = {{.index = 0, .buffer = fbuf}, {.index = 1, .buffer = origin}}, .textures = {{.index = 0, .texture = focus_out}}},
                     };
                 };
@@ -376,11 +397,13 @@ auto quadrature_of(const Compute_harness& harness, std::uint32_t count) -> std::
                     const auto frame = [&](id<MTLBuffer> norm_buf) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                         return {
                             Dispatch{.entry = "normals", .grid = tile_ext.size(), .buffers = {{.index = 0, .buffer = norm_buf}}, .textures = {{.index = 0, .texture = tile_tex}}},
-                            Dispatch{.entry = "tiled",
+                            Dispatch{
+                                .entry = "tiled",
                                 .grid = extent.size(),
                                 .buffers = {{.index = 0, .buffer = tiled_buf}},
                                 .textures = {{.index = 0, .texture = output}},
-                                .indirect_resources = {tile_tex}},
+                                .indirect_resources = {tile_tex},
+                            },
                         };
                     };
                     return Workload{
@@ -505,7 +528,7 @@ auto quadrature_of(const Compute_harness& harness, std::uint32_t count) -> std::
                                                                                    {.index = 2, .texture = table},
                                                                                    {.index = 3, .texture = lattices},
                                                                                    {.index = 4, .texture = rule},
-                                                                                   {.index = 5, .texture = quad}},
+                                                                                   {.index = 5, .texture = quad},},
                                                                        };
                              })
                            | std::ranges::to<std::vector>();
@@ -557,31 +580,46 @@ auto quadrature_of(const Compute_harness& harness, std::uint32_t count) -> std::
                 const auto frame = [&](id<MTLBuffer> bin_buf) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
                         Dispatch{
-                            .entry = "ramp_bins", .grid = bin_ext.size(), .buffers = {{.index = 0, .buffer = bin_buf}}, .textures = {{.index = 0, .texture = bins}, {.index = 1, .texture = colors}}},
-                        Dispatch{.entry = "image_row_prefix",
+                            .entry = "ramp_bins",
+                            .grid = bin_ext.size(),
+                            .buffers = {{.index = 0, .buffer = bin_buf}},
+                            .textures = {{.index = 0, .texture = bins}, {.index = 1, .texture = colors}},
+                        },
+                        Dispatch{
+                            .entry = "image_row_prefix",
                             .grid = bin_ext.size(),
                             .buffers = {{.index = 0, .buffer = exclusive}},
                             .textures = {{.index = 0, .texture = within}, {.index = 1, .texture = bins}},
-                            .threadgroup = MTLSizeMake(64U, 1U, 1U)},
+                            .threadgroup = MTLSizeMake(64U, 1U, 1U),
+                        },
                         Dispatch{.entry = "ramp_totals", .grid = total_ext.size(), .textures = {{.index = 0, .texture = totals}, {.index = 1, .texture = bins}, {.index = 2, .texture = within}}},
-                        Dispatch{.entry = "image_row_prefix",
+                        Dispatch{
+                            .entry = "image_row_prefix",
                             .grid = total_ext.size(),
                             .buffers = {{.index = 0, .buffer = inclusive}},
                             .textures = {{.index = 0, .texture = groups}, {.index = 1, .texture = totals}},
-                            .threadgroup = MTLSizeMake(16U, 1U, 1U)},
-                        Dispatch{.entry = "ramp_gradient",
+                            .threadgroup = MTLSizeMake(16U, 1U, 1U),
+                        },
+                        Dispatch{
+                            .entry = "ramp_gradient",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = grad_buf}},
                             .textures =
-                                {{.index = 0, .texture = grad_out}, {.index = 1, .texture = bins}, {.index = 2, .texture = within}, {.index = 3, .texture = totals}, {.index = 4, .texture = groups}}},
-                        Dispatch{.entry = "stripe_layer",
+                                {{.index = 0, .texture = grad_out}, {.index = 1, .texture = bins}, {.index = 2, .texture = within}, {.index = 3, .texture = totals}, {.index = 4, .texture = groups}},
+                        },
+                        Dispatch{
+                            .entry = "stripe_layer",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = stripe_buf}},
-                            .textures = {{.index = 0, .texture = stripe_out},
-                                {.index = 1, .texture = bins},
-                                {.index = 2, .texture = within},
-                                {.index = 3, .texture = totals},
-                                {.index = 4, .texture = groups}}},
+                            .textures =
+                                {
+                                    {.index = 0, .texture = stripe_out},
+                                    {.index = 1, .texture = bins},
+                                    {.index = 2, .texture = within},
+                                    {.index = 3, .texture = totals},
+                                    {.index = 4, .texture = groups},
+                                },
+                        },
                     };
                 };
                 return Workload{
@@ -621,10 +659,12 @@ auto quadrature_of(const Compute_harness& harness, std::uint32_t count) -> std::
                 const auto frame = [&](id<MTLTexture> colors) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
                         Dispatch{.entry = "corner_colors", .grid = extent.size(), .textures = {{.index = 0, .texture = corner_out}, {.index = 1, .texture = colors}}},
-                        Dispatch{.entry = "grid_layer",
+                        Dispatch{
+                            .entry = "grid_layer",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = grid_buf}},
-                            .textures = {{.index = 0, .texture = grid_out}, {.index = 1, .texture = colors}}},
+                            .textures = {{.index = 0, .texture = grid_out}, {.index = 1, .texture = colors}},
+                        },
                     };
                 };
                 return Workload{
@@ -638,28 +678,16 @@ auto quadrature_of(const Compute_harness& harness, std::uint32_t count) -> std::
     });
 }
 
-[[gnu::aligned(128)]] auto relief_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Relief_kind kind) -> void {
+[[gnu::aligned(128)]] auto relief_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, const Relief_row& row) -> void {
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
         const Surface_parameters base_a{.scale = 0.06F, .time = 1.0F, .seed = default_seed(0U)};
         const Surface_parameters base_b{.scale = 0.08F, .time = 2.5F, .seed = default_seed(1U)};
-        const auto upload = [&](const Surface_parameters& base) {
-            return kind == Relief_kind::raindrops
-                       ? uploaded_value(harness,
-                             Surface_raindrops_parameters{
-                                 .surface = base, .density = 0.55F, .size = 0.6F, .variation = 0.35F, .softness = 0.25F, .lens = 0.8F, .trails = 0.5F, .direction = 0.0F, .fall = 0.4F})
-                   : kind == Relief_kind::frosted ? uploaded_value(harness, Surface_frosted_parameters{.surface = base, .octaves = {.detail = 4.0F, .roughness = 0.55F, .lacunarity = 2.0F}})
-                                                  : uploaded_value(harness, base);
-        };
-        const std::string_view entry = kind == Relief_kind::raindrops ? "surface_raindrops"
-                                       : kind == Relief_kind::blocks  ? "surface_blocks"
-                                       : kind == Relief_kind::canvas  ? "surface_canvas"
-                                       : kind == Relief_kind::frosted ? "surface_frosted"
-                                                                      : "surface_tiny_lens";
-        return joined(upload(base_a), upload(base_b), plane_of(harness, extent, MTLPixelFormatRGBA32Float)).transform([&](const auto& held) {
+        const auto entry = std::format("surface_{}", row.name);
+        return joined(row.upload(harness, base_a), row.upload(harness, base_b), plane_of(harness, extent, MTLPixelFormatRGBA32Float)).transform([&](const auto& held) {
             const auto& [buf_a, buf_b, output] = held;
             const auto frame = [&](id<MTLBuffer> settings) {
-                return Dispatch{.entry = std::string{entry}, .grid = extent.size(), .buffers = {{.index = 0, .buffer = settings}}, .textures = {{.index = 0, .texture = output}}};
+                return Dispatch{.entry = entry, .grid = extent.size(), .buffers = {{.index = 0, .buffer = settings}}, .textures = {{.index = 0, .texture = output}}};
             };
             return Workload{
                 .frames = {{frame(buf_a)}, {frame(buf_b)}},
@@ -703,15 +731,19 @@ auto quadrature_of(const Compute_harness& harness, std::uint32_t count) -> std::
                 const auto frame = [&](id<MTLBuffer> path_buf) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
                         Dispatch{.entry = "bolt_path", .grid = path_ext.size(), .buffers = {{.index = 0, .buffer = path_buf}}, .textures = {{.index = 0, .texture = paths}}},
-                        Dispatch{.entry = "bolt_field",
+                        Dispatch{
+                            .entry = "bolt_field",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = field_buf}},
                             .textures = {{.index = 0, .texture = distances}, {.index = 1, .texture = paths}},
-                            .threadgroup = tile_group},
-                        Dispatch{.entry = "shape_layer",
+                            .threadgroup = tile_group,
+                        },
+                        Dispatch{
+                            .entry = "shape_layer",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = shape_buf}},
-                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = distances}, {.index = 2, .texture = colors}}},
+                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = distances}, {.index = 2, .texture = colors}},
+                        },
                     };
                 };
                 return Workload{
@@ -787,7 +819,7 @@ auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std
     sized_with_param(*benchmark::RegisterBenchmark("imaging/procedural/particles", particles_case, context), "samples", shutter_samples);
     sized(*benchmark::RegisterBenchmark("imaging/procedural/patterns_ramp", patterns_ramp_case, context));
     sized(*benchmark::RegisterBenchmark("imaging/procedural/patterns_corners_grid", patterns_corners_grid_case, context));
-    std::ranges::for_each(relief_rows, [&](const Relief_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, relief_case, context, row.kind)); });
+    std::ranges::for_each(relief_rows, [&](const Relief_row& row) { sized(*benchmark::RegisterBenchmark(std::format("imaging/procedural/relief/{}", row.name), relief_case, context, row)); });
     sized(*benchmark::RegisterBenchmark("imaging/procedural/shapes_bolt", shapes_bolt_case, context));
     sized(*benchmark::RegisterBenchmark("imaging/procedural/noise_layer", noise_layer_case, context));
 }

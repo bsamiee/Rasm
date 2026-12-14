@@ -77,7 +77,7 @@ struct Extent {
 
     constexpr auto pixels() const noexcept -> std::size_t { return std::size_t{width} * height; }
 
-    constexpr auto halved() const noexcept -> Extent { return {.width = (width + 1U) / 2U, .height = (height + 1U) / 2U}; }
+    constexpr auto reduced(std::size_t level) const noexcept -> Extent { return {.width = 1U + ((width - 1U) >> level), .height = 1U + ((height - 1U) >> level)}; }
 
     auto size() const noexcept -> MTLSize { return MTLSizeMake(width, height, 1); }
 };
@@ -101,7 +101,7 @@ struct Workload {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto open_context(const std::filesystem::path& metallib, std::function<std::chrono::steady_clock::time_point()> clock) -> std::expected<std::shared_ptr<Bench_context>, std::string>;
+auto open_context(const std::filesystem::path& metallib, std::function<std::chrono::steady_clock::time_point()> now_fn) -> std::expected<std::shared_ptr<Bench_context>, std::string>;
 
 auto extent_of(const benchmark::State& state) -> Extent;
 
@@ -146,7 +146,9 @@ constexpr auto identity_frame() noexcept -> rasm_metal_packed_float3x2 { return 
 
 constexpr auto identity_mat4() noexcept -> rasm_metal_packed_float4x4 { return {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}; }
 
-constexpr auto identity_mat3() noexcept -> rasm_metal_packed_float3x3 { return {.c0 = {1.0F, 0.0F, 0.0F}, .c1 = {0.0F, 1.0F, 0.0F}, .c2 = {0.0F, 0.0F, 1.0F}}; }
+constexpr auto identity_mat3() noexcept -> rasm_metal_packed_float3x3 {
+    return {.c0 = {.x = 1.0F, .y = 0.0F, .z = 0.0F}, .c1 = {.x = 0.0F, .y = 1.0F, .z = 0.0F}, .c2 = {.x = 0.0F, .y = 0.0F, .z = 1.0F}};
+}
 
 constexpr auto default_seed(std::uint32_t frame) noexcept -> rasm_metal_seed_parameters {
     return {.seed = static_cast<std::int32_t>(imaging_seed ^ (frame * 0x9E37U)), .period = 1024U, .stream = frame + 1U};
@@ -198,13 +200,13 @@ constexpr auto default_style() noexcept -> Grading_style_parameters {
         .style = grading_style_code_video,
         .encoding =
             {
-                .log2_slope = {1.0F, 1.0F, 1.0F},
-                .log_side_offset = {0.0F, 0.0F, 0.0F},
-                .lin_side_slope = {1.0F, 1.0F, 1.0F},
-                .lin_side_offset = {0.0F, 0.0F, 0.0F},
+                .log2_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+                .log_side_offset = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
+                .lin_side_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+                .lin_side_offset = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
                 .has_camera = 0U,
-                .lin_side_break = {0.0F, 0.0F, 0.0F},
-                .linear_slope = {1.0F, 1.0F, 1.0F},
+                .lin_side_break = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
+                .linear_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
             },
     };
 }

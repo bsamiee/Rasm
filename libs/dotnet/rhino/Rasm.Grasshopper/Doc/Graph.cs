@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using Eto.Drawing;
 using Eto.Forms;
-using GraphShape.Algorithms;
 using GraphShape.Algorithms.Layout;
 using Grasshopper2.Doc;
 using Grasshopper2.Doc.Attributes;
@@ -78,10 +77,7 @@ public sealed class WireGraph {
     public string Dot()
         => Graph.ToGraphviz(algorithm => {
             algorithm.GraphFormat.RankDirection = GraphvizRankDirection.LR;
-            algorithm.FormatVertex += (_, args) => {
-                _ = _connectivity.Find(args.Vertex, out ConnectiveObject node);
-                args.VertexFormat.Label = node.Description;
-            };
+            algorithm.FormatVertex += (_, args) => args.VertexFormat.Label = _connectivity.Find(args.Vertex, out ConnectiveObject node) ? node.Description : null;
         });
 
     // --- [LAYERS]
@@ -167,17 +163,18 @@ public static class ObjectSelections {
     // --- [SELECTION]
 
     public static IO<int> Select(Document document, Relationship relation, int depth, SelectionMode mode)
-        => IO.lift(() => (
-            Prior: toHashSet(toSeq(document.Objects.PrimaryAndSecondary).Filter(static member => member.Selected).Map(static member => member.InstanceId)),
-            Reached: toHashSet(relation.Reach(document, toSeq(document.Objects.SelectedObjects).Map(static member => Connectivity.GetConnectiveId(member)).Distinct(), depth, static _ => true)
-                .Map(static member => member.InstanceId))) switch {
-                    var (prior, reached) => Selected(document, mode switch {
-                        SelectionMode.Promote => reached,
-                        SelectionMode.Include => prior.Union(reached),
-                        SelectionMode.Exclude => prior.Except(reached),
-                        SelectionMode.Inverse => prior.SymmetricExcept(reached),
-                    }),
-                });
+        => IO.lift(() => {
+            (LanguageExt.HashSet<Guid> prior, LanguageExt.HashSet<Guid> reached) = (
+                toHashSet(toSeq(document.Objects.PrimaryAndSecondary).Filter(static member => member.Selected).Map(static member => member.InstanceId)),
+                toHashSet(relation.Reach(document, toSeq(document.Objects.SelectedObjects).Map(static member => Connectivity.GetConnectiveId(member)).Distinct(), depth, static _ => true)
+                    .Map(static member => member.InstanceId)));
+            return Selected(document, mode switch {
+                SelectionMode.Promote => reached,
+                SelectionMode.Include => prior.Union(reached),
+                SelectionMode.Exclude => prior.Except(reached),
+                SelectionMode.Inverse => prior.SymmetricExcept(reached),
+            });
+        });
 
     public static Seq<IDocumentObject> Find(Document document, string pattern) {
         string wildcard = pattern.AsSpan().ContainsAny('*', '?') ? pattern : $"*{pattern}*";
@@ -190,8 +187,9 @@ public static class ObjectSelections {
     public static IO<Unit> Search(Canvas canvas)
         => from document in IO.lift(() => canvas.Document)
            from prior in IO.lift(() => toHashSet(toSeq(document.Objects.SelectedObjects).Map(static member => member.InstanceId)))
-           from anchor in IO.lift(() => (Frame: canvas.VisibleFrame, Size: new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.ParameterMinHeight)) switch {
-               var (frame, size) => new RectangleF(new PointF(frame.MiddleX - (size.Width / 2f), frame.Top + size.Height), size),
+           from anchor in IO.lift(() => {
+               (RectangleF frame, SizeF size) = (canvas.VisibleFrame, new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.ParameterMinHeight));
+               return new RectangleF(new PointF(frame.MiddleX - size.Width / 2f, frame.Top + size.Height), size);
            })
            from shown in IO.lift(() => canvas.ShowInlineEditor(
                anchor,

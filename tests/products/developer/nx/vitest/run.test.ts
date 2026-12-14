@@ -65,13 +65,21 @@ describe('test runs', () => {
         expect(existsSync(join(workspace.root, 'b-ran'))).toBe(false);
     });
 
-    it('returns the test result of a standalone configuration with a root outside its package', async ({ workspace }) => {
+    it('keeps the package as the working directory when the suite lives outside it', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...ROOT,
                 'libs/a/package.json': '{"name":"a","type":"module"}',
                 'libs/a/vitest.config.ts': "export default { root: '../../suite' };\n",
-                'suite/sum.test.ts': passing,
+                'suite/directory.test.ts': `import { resolve } from 'node:path';
+import { cwd, env } from 'node:process';
+import { expect, test } from 'vitest';
+
+test('resolves relative paths from the package', () => {
+    const directory = resolve(import.meta.dirname, '../libs/a');
+    expect([cwd(), env.PWD]).toEqual([directory, directory]);
+});
+`,
             })
             .graph(plugin);
 

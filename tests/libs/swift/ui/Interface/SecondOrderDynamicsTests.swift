@@ -9,16 +9,11 @@ internal import Testing
 
 @Suite struct SecondOrderDynamicsTests {
     @Test func invalidParametersReturnNil() {
-        let zeroFreq = SecondOrderDynamicsParameters(frequency: 0, damping: 1) == nil
-        let negFreq = SecondOrderDynamicsParameters(frequency: -2, damping: 1) == nil
-        let nanFreq = SecondOrderDynamicsParameters(frequency: .nan, damping: 1) == nil
-        let negDamping = SecondOrderDynamicsParameters(frequency: 2, damping: -0.1) == nil
-        let infResponse = SecondOrderDynamicsParameters(frequency: 2, damping: 1, response: .infinity) == nil
-        #expect(zeroFreq)
-        #expect(negFreq)
-        #expect(nanFreq)
-        #expect(negDamping)
-        #expect(infResponse)
+        expectNoDifference(SecondOrderDynamicsParameters(frequency: 0, damping: 1), nil)
+        expectNoDifference(SecondOrderDynamicsParameters(frequency: -2, damping: 1), nil)
+        expectNoDifference(SecondOrderDynamicsParameters(frequency: .nan, damping: 1), nil)
+        expectNoDifference(SecondOrderDynamicsParameters(frequency: 2, damping: -0.1), nil)
+        expectNoDifference(SecondOrderDynamicsParameters(frequency: 2, damping: 1, response: .infinity), nil)
     }
 
     @Test func dynamicsConvergesAcrossLargeTimeSteps() throws {
@@ -32,8 +27,7 @@ internal import Testing
             #expect(isFinite)
             return sample
         }
-        let positionConverged = abs(finalState.position - 1.0) < 0.01
-        #expect(positionConverged)
+        #expect(abs(finalState.position - 1.0) < 0.01)
     }
 
     @Test func underdampedOvershootsWhileOverdampedDoesNot() throws {
@@ -48,10 +42,8 @@ internal import Testing
             }.peak
         }
 
-        let underdampedOvershot = peakPosition(underdamped) > 1.15
-        let overdampedMonotonic = peakPosition(overdamped) <= 1.0001
-        #expect(underdampedOvershot)
-        #expect(overdampedMonotonic)
+        #expect(peakPosition(underdamped) > 1.15)
+        #expect(peakPosition(overdamped) <= 1.0001)
     }
 
     @Test func unitScaleAvoidsEarlySnapAndReachesRest() throws {
@@ -59,8 +51,7 @@ internal import Testing
         let system = SecondOrderDynamics(parameters: parameters)
 
         let earlyState = (1...6).reduce(SecondOrderDynamics.State<Double>()) { state, step in system.sample(target: 1, at: Double(step) / 120, from: state) }
-        let stillRunning = !earlyState.isAtRest
-        #expect(stillRunning)
+        #expect(!earlyState.isAtRest)
 
         let finalState = (7...366).reduce(earlyState) { state, step in system.sample(target: 1, at: Double(step) / 120, from: state) }
         let atRest = finalState.isAtRest
@@ -112,16 +103,14 @@ internal import Testing
         let spring = BallisticSpring(spring: .smooth, initialVelocity: -2, initialVelocityScale: 0.5)
         let start = spring.sample(target: 80.0, at: 0, from: .init())
         #expect(start.isActive)
-        let initialVelocityMatched = abs(start.velocity - (-160)) < 1e-6
-        #expect(initialVelocityMatched)
+        #expect(abs(start.velocity - (-160)) < 1e-6)
         let interruption = spring.sample(target: 80, at: 0.05, from: start)
         #expect(interruption.isActive)
         let handoff = try #require(spring.handoff(position: interruption.position, velocity: 48, at: 0.05))
         let retargeted = spring.sample(target: -20, at: 0.05, from: handoff)
         #expect(retargeted.isActive)
         expectNoDifference(retargeted.position, interruption.position)
-        let handoffVelocityMatched = abs(retargeted.velocity - 24) < 1e-6
-        #expect(handoffVelocityMatched)
+        #expect(abs(retargeted.velocity - 24) < 1e-6)
     }
 
     @Test func secondOrderDynamicsSupportsTwoDimensionalVectorArithmetic() {

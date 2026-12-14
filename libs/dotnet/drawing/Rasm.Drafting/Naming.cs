@@ -196,17 +196,19 @@ public sealed record StandardName : IComparable<StandardName> {
     public static Fin<Seq<(TSheet Sheet, StandardName Number)>> Renumber<TSheet>(Seq<(TSheet Sheet, StandardName Number)> ordered, Seq<StandardName> others) {
         Dictionary<((NamingStandard Standard, string Prefix) Series, int Value), int> places = ordered.Choose(static entry => entry.Number.Place).Distinct()
             .GroupBy(static place => place.Series)
-            .SelectMany(static series => series.Min(static place => place.Value) switch { var least => series.Select((place, index) => (place, least + index)) })
+            .SelectMany(static series => {
+                int least = series.Min(static place => place.Value);
+                return series.Select((place, index) => (place, least + index));
+            })
             .ToDictionary();
-        return ordered.Map(entry => entry.Number.Place.Map(place => entry.Number.Numbered(places[place])).IfNone(entry.Number).Map(number => (entry.Sheet, Number: number))).Partition() switch {
-            ( { IsEmpty: false } faults, _) => Error.Many(faults),
-            var (_, renumbered) => renumbered.Map(static entry => entry.Number).Concat(in others).CountBy(static number => number).ToDictionary() switch {
-                var taken => renumbered.Choose((index, entry) => taken[entry.Number] is 1 ? None : Some<Error>(Fault.Of(DraftingReason.NumberTaken, entry.Number, index))) switch {
-                    { IsEmpty: true } => renumbered,
-                    var faults => Error.Many(faults),
-                },
-            },
-        };
+        (Seq<Error> faults, Seq<(TSheet Sheet, StandardName Number)> renumbered) = ordered.Map(entry => entry.Number.Place.Map(place => entry.Number.Numbered(places[place])).IfNone(entry.Number).Map(number => (entry.Sheet, Number: number))).Partition();
+        Dictionary<StandardName, int> taken = renumbered.Map(static entry => entry.Number).Concat(in others).CountBy(static number => number).ToDictionary();
+        return faults.IsEmpty
+            ? renumbered.Choose((index, entry) => taken[entry.Number] is 1 ? None : Some<Error>(Fault.Of(DraftingReason.NumberTaken, entry.Number, index))) switch {
+                { IsEmpty: true } => renumbered,
+                var conflicts => Error.Many(conflicts),
+            }
+            : Error.Many(faults);
     }
 
     public static Seq<(TSheet Sheet, int Ordinal, int Count)> Positions<TSheet>(Seq<(TSheet Sheet, StandardName Number)> sheets)

@@ -32,18 +32,17 @@ internal sealed record FilmDamage(
     public Option<ShortSideLength> WeaveX { get; init; }
     public Option<ShortSideLength> WeaveY { get; init; }
 
-    public static Fin<Option<PixelPass>> Pass(FilmDamage state, PixelPass input, PassContext context)
-        => state.Timing.At(context) switch {
-            var time => (Clock: (float)time.TotalSeconds, Marked: Seq(state.Specks.Mark, state.Dirt.Mark, state.Blotches.Mark, state.Scratches, state.Hairs).Exists(static mark => mark.Likelihood > 0f)) switch {
-                var (clock, marked) => (marked ? Some<PixelPass>(state.Marked(input, context.Extent, time, clock)) : None) switch {
-                    var film when state.WeaveX.IsNone && state.WeaveY.IsNone => film,
-                    var film => PoseShake.Validated(
-                            state.WeaveRate, new Vector2(state.WeaveX.Share, state.WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, NoiseStream.FilmWeave.Seed(state.Seed))
-                        .Map(shake => Some(film.IfNone(input).Through(
-                            new CoordinateMap.Shaken(shake, clock, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))))),
-                },
-            },
+    public static Fin<Option<PixelPass>> Pass(FilmDamage state, PixelPass input, PassContext context) {
+        NodaTime.Duration time = state.Timing.At(context);
+        (float clock, bool marked) = ((float)time.TotalSeconds, Seq(state.Specks.Mark, state.Dirt.Mark, state.Blotches.Mark, state.Scratches, state.Hairs).Exists(static mark => mark.Likelihood > 0f));
+        return (marked ? Some<PixelPass>(state.Marked(input, context.Extent, time, clock)) : None) switch {
+            var film when state.WeaveX.IsNone && state.WeaveY.IsNone => film,
+            var film => PoseShake.Validated(
+                    state.WeaveRate, new Vector2(state.WeaveX.Share, state.WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, NoiseStream.FilmWeave.Seed(state.Seed))
+                .Map(shake => Some(film.IfNone(input).Through(
+                    new CoordinateMap.Shaken(shake, clock, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))))),
         };
+    }
 
     private PixelPass.Generated Marked(PixelPass input, PixelExtent extent, NodaTime.Duration time, float clock)
         => new(extent, new ProceduralField.FilmDamage(

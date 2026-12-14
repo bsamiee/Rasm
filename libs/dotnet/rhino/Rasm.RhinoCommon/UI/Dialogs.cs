@@ -82,16 +82,14 @@ public static partial class Showing {
             .Map(values => rows.Zip(toSeq(values), static (row, value) => (row.Name, Value: value)).Strict());
 
     public static IO<T> ShowContextMenu<T>(Seq<Seq<(ChoiceItem<T> Item, bool Enabled, bool Checked)>> groups, System.Drawing.Point screen) where T : notnull
-        => from rows in IO.lift(() => groups
+        => IO.lift(() => groups
                .Map(static choices => choices.Map(static choice => (
                    Text: choice.Item.ToString(),
                    Mode: (choice.Checked ? 2 : 0) + (choice.Enabled ? 0 : 1),
                    Value: Some(choice.Item.Value))))
                .Intersperse(Seq((Text: Conversions.Unset(Option<string>.None), Mode: 0, Value: Option<T>.None)))
                .Flatten()
-               .Strict())
-           from picked in Ask(() => Conversions.Present(Dialogs.ShowContextMenu(rows.Map(static row => row.Text), screen, rows.Map(static row => row.Mode))).Bind(index => rows[index].Value))
-           select picked;
+               .Strict()).Bind(rows => Ask(() => Conversions.Present(Dialogs.ShowContextMenu(rows.Map(static row => row.Text), screen, rows.Map(static row => row.Mode))).Bind(index => rows[index].Value)));
 
     // --- [VALUES]
 

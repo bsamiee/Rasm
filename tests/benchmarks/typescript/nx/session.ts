@@ -37,12 +37,12 @@ const NxSession = {
         const fs = yield* FileSystem.FileSystem;
         const data = yield* fs.makeTempDirectoryScoped({ prefix: 'nx-bench-' });
         const socket = yield* fs.makeTempDirectoryScoped({ prefix: 'nxb-', ...(platform !== 'win32' && { directory: '/tmp' }) });
-        yield* fs.copy(NxWorkspace.dataDirectory(workspace, 'cpp'), join(data, 'workspace/cpp')).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
+        const directories = NxWorkspace.isolatedDirectories(data);
+        yield* fs.copy(NxWorkspace.dataDirectory(workspace, 'cpp'), join(directories.NX_WORKSPACE_DATA_DIRECTORY, 'cpp')).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
         const variables = {
             ...Record.filter(env, (_, key) => !INHERITED.test(key)),
             NX_DAEMON: daemon,
-            NX_WORKSPACE_DATA_DIRECTORY: join(data, 'workspace'),
-            NX_CACHE_DIRECTORY: join(data, 'cache'),
+            ...directories,
             NX_SOCKET_DIR: socket,
             NX_TUI: 'false',
             NX_NO_CLOUD: 'true',

@@ -10,7 +10,7 @@ public static class Capture {
     // --- [TARGETS]
 
     private static readonly SKSurfaceProperties s_scaled = new(SKSurfacePropsFlags.UseDeviceIndependentFonts, SKPixelGeometry.Unknown);
-    private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_encoded = new();
+    private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_encoded = [];
     private static readonly SKImageInfo s_document = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, SKColorSpace.CreateSrgb());
 
     internal static SKSizeI Pixels(SKSize size, float scale) => SKRectI.Ceiling(SKRect.Create(size.Width * scale, size.Height * scale), outwards: true).Size;
@@ -24,8 +24,8 @@ public static class Capture {
 
     public static Fin<SKImage> Image(Mount mount, float scale, SKImageInfo format) {
         SKImageInfo info = Info(mount.Scene.Layout.Frame.Size, scale, mount.Scene.Extended, format);
-        return Optional(SKSurface.Create(info, s_scaled)).ToFin(Fault.Of(UIReason.Refused, info)).Bind(surface => {
-            using SKSurface owned = surface;
+        using SKSurface? surface = SKSurface.Create(info, s_scaled);
+        return Optional(surface).ToFin(Fault.Of(UIReason.Refused, info)).Bind(owned => {
             owned.Canvas.Scale(scale);
             return Painted(owned.Canvas, mount, scale, format).Map(_ => owned.Snapshot());
         });

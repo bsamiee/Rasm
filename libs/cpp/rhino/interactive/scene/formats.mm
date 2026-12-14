@@ -88,7 +88,7 @@ auto decimal_of(const Stated& stated, int digits) {
     };
 }
 
-auto angle_text(ON_DimStyle& style, int resolution, double value) -> ON_wString {
+auto angle_text(ON_DimStyle style, int resolution, double value) -> ON_wString {
     style.SetAngleResolution(style.AngleFormat() == ON_DimStyle::angle_format::DegMinSec ? digits_of(value * ON_RADIANS_TO_DEGREES, resolution, sexagesimal) : resolution);
     ON_wString text;
     ON_TextContent::FormatAngleMeasurement(value, &style, nullptr, text);
@@ -98,26 +98,24 @@ auto angle_text(ON_DimStyle& style, int resolution, double value) -> ON_wString 
 auto length_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
     ON_3dmUnitsAndTolerances units = units_of(stated.document);
     units.SetDistanceDisplayPrecision(stated.digits >= 0 ? stated.digits : units.DistanceDisplayPrecision());
-    const auto powered = [&] {
-        return [write = decimal_of(stated, units.DistanceDisplayPrecision()), power = power_of(stated.format.get().dimension, units.m_unit_system)](double value) { return write(value) + power; };
-    };
-    const auto linear = [&] {
-        return [units](double value) {
+    const auto plain = decimal_of(stated, stated.digits);
+    const auto powered = decimal_of(stated, units.DistanceDisplayPrecision());
+    const auto power = power_of(stated.format.get().dimension, units.m_unit_system);
+    return [document = stated.document.has_value(), dimension = stated.format.get().dimension, units, plain, powered, power](double value) -> std::optional<ON_wString> {
+        const auto linear = [&] {
             ON_wString text;
             RhinoFormatNumber(value, units, text, true);
             return text;
         };
+        return !document ? plain(value) : dimension > 1 ? powered(value) + power : linear();
     };
-    return !stated.document                    ? std::function<std::optional<ON_wString>(double)>{decimal_of(stated, stated.digits)}
-           : stated.format.get().dimension > 1 ? std::function<std::optional<ON_wString>(double)>{powered()}
-                                               : std::function<std::optional<ON_wString>(double)>{linear()};
 }
 
 auto angle_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
     ON_DimStyle angled{dimstyle_of(stated.document)};
     angled.SetAngleFormat(ON_DimStyle::AngleFormatFromUnsigned(stated.format.get().angle));
     const int resolution = stated.digits >= 0 ? stated.digits : angled.AngleResolution();
-    return [style = std::move(angled), resolution](double value) mutable { return angle_text(style, resolution, value); };
+    return [angled, resolution](double value) { return angle_text(angled, resolution, value); };
 }
 
 auto number_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
@@ -310,7 +308,7 @@ auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> docum
         const std::size_t across = (axis + 1U) % from.size();
         const double angle = std::atan2(ON_CrossProduct(from[across], to[across]) * from[axis], from[across] * to[across]);
         const double by = equal(angle, 0.0) ? 0.0 : angle;
-        ON_DimStyle style{dimstyle_of(document)};
+        const ON_DimStyle style{dimstyle_of(document)};
         return signed_text(by, angle_text(style, style.AngleResolution(), by));
     };
     const auto joined = [](ON_wString text, const ON_wString& part) {
@@ -332,7 +330,16 @@ auto formatting_of(std::optional<const CRhinoDoc&> document) -> Formatting {
 }
 
 auto scale_of(const rasm_rhino_format& format) -> double {
-    return format.kind == rasm_rhino_format_kind_angle ? ON::AngleUnitScale(ON::AngleUnitSystem::Radians, angle_unit_of(format)) : format.kind == rasm_rhino_format_kind_number ? format.factor : 1.0;
+    switch (format.kind) {
+    case rasm_rhino_format_kind_angle:
+        return ON::AngleUnitScale(ON::AngleUnitSystem::Radians, angle_unit_of(format));
+    case rasm_rhino_format_kind_number:
+        return format.factor;
+    case rasm_rhino_format_kind_length:
+    case rasm_rhino_format_kind_split:
+    case rasm_rhino_format_kind_item:
+        return 1.0;
+    }
 }
 
 auto format(const Rows& rows, const rasm_rhino_format& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
@@ -385,9 +392,14 @@ auto readout_digest_of(const Reader& reader, rasm_rhino_range readout) -> std::u
 auto readout_text_of(const Reader& reader, rasm_rhino_range readout, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const Rows& rows = reader.rows();
     const auto written = [&](const rasm_rhino_readout_run& run) {
-        return run.kind == rasm_rhino_readout_kind_text    ? text_of(rows, run.text)
-               : run.kind == rasm_rhino_readout_kind_value ? format(rows, rows.formats[run.format], evaluate(reader, run.value), document)
-                                                           : displacement_of(reader, document);
+        switch (run.kind) {
+        case rasm_rhino_readout_kind_text:
+            return text_of(rows, run.text);
+        case rasm_rhino_readout_kind_value:
+            return format(rows, rows.formats[run.format], evaluate(reader, run.value), document);
+        case rasm_rhino_readout_kind_displacement:
+            return displacement_of(reader, document);
+        }
     };
     return std::ranges::fold_left(slice(rows.readout_runs, readout) | std::views::transform(written), ON_wString{}, [](ON_wString text, const ON_wString& part) {
         text += part;

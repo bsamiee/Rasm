@@ -125,7 +125,7 @@ static inline rasm_vector_tile_range rasm_vector_tiles_covered(const simd_float4
     const simd_float2 high = (bounds.xy + bounds.zw + rasm_vector_pad(stroke_width)) / __builtin_convertvector(side, simd_float2);
     const simd_float2 first = __builtin_elementwise_minnum(__builtin_elementwise_maxnum(__builtin_elementwise_ceil(low) - 1.0F, none), grid);
     const simd_float2 end = __builtin_elementwise_minnum(__builtin_elementwise_maxnum(__builtin_elementwise_floor(high) + 1.0F, first), grid);
-    const rasm_vector_tile_range range = {__builtin_convertvector(first, simd_uint2), __builtin_convertvector(end - first, simd_uint2)};
+    const rasm_vector_tile_range range = {.first = __builtin_convertvector(first, simd_uint2), .extent = __builtin_convertvector(end - first, simd_uint2)};
     return range;
 }
 #else

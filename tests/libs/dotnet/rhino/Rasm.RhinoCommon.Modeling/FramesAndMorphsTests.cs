@@ -189,7 +189,8 @@ public sealed class FramesAndMorphsTests {
     [Fact]
     public async Task AlongMorphCarriesAParallelLineWithoutJumpingWhereItsStationFramesTurn() {
         using LineCurve source = new(Point3d.Origin, new Point3d(60d, 0d, 0d));
-        using NurbsCurve target = NurbsCurve.CreateSpiral(Point3d.Origin, Vector3d.ZAxis, new Point3d(10d, 0d, 0d), 8d, 2d, 10d, 10d);
+        using Curve target = Curve.CreateInterpolatedCurve(Enumerable.Range(0, 33)
+            .Select(static i => new Point3d(10d * double.CosPi(i / 8d), 10d * double.SinPi(i / 8d), i / 2d)), degree: 3);
         MorphKind kind = new MorphKind.Along(new SweepRail(source), new SweepRail(target) { Alignment = new Alignment.Roadlike(Vector3d.ZAxis) }, new Spacing.Count(9));
         Seq<Point3d> moved = await RhinoHost.RunAsync(Morphs.MorphPoint(ModelGrid.Model, toSeq(Enumerable.Range(0, 601)).Map(static step => new Point3d(step / 10d, 2d, 1d)), kind));
         double[] steps = [.. moved.Zip(moved.Tail, static (from, to) => from.DistanceTo(to))];

@@ -273,6 +273,7 @@
               apple = {
                 requires = [
                   "ts"
+                  "wasm"
                   "cpp-llvm"
                   "swift"
                 ];

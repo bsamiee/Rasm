@@ -19,10 +19,8 @@ public static class Annotations {
     public static IO<T> Create<T>(
         RhinoDoc doc, Option<ComponentRef<DimensionStyle>> style, Seq<Step<DimensionStyle>> overrides, Func<DimensionStyle, T?> create, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         where T : AnnotationBase
-        => from parent in style.Match(Some: address => Rows.Find(doc.DimStyles, address), None: () => IO.lift(() => doc.DimStyles.Current))
-           from annotation in Products.Transfer(() => create(parent), made =>
-               Products.Of(() => made, member, line).Bind(valid => unless(overrides.IsEmpty, DimensionStyles.Override(doc, valid, overrides)).As().Map(_ => valid)), member, line)
-           select annotation;
+        => style.Match(Some: address => Rows.Find(doc.DimStyles, address), None: () => IO.lift(() => doc.DimStyles.Current)).Bind(parent => Products.Transfer(() => create(parent), made =>
+               Products.Of(() => made, member, line).Bind(valid => unless(overrides.IsEmpty, DimensionStyles.Override(doc, valid, overrides)).As().Map(_ => valid)), member, line));
 
     [SupportedOSPlatform("macos")]
     public static unsafe Preference<Option<Guid>> DimensionLayer(RhinoDoc doc)

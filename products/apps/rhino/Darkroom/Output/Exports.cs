@@ -104,7 +104,7 @@ internal static class Exports {
            from graph in state.Graph(new PixelPass.Frame(), context)
            let colors = graph.Steps.Filter(step => graph.Context.Formed || step.Stage is PostEffectType.Early)
                .Choose(static step => step.Pass is PixelPass.Point point && ReferenceEquals(point.Input, step.Input) && point.Transform.Statistics.IsEmpty ? Some((point.Transform, step.Mix)) : None)
-           from chosen in Getters.Menu<LutChoice, LutChoice>(doc, "LUT to export", LutChoice.Default, (choice, transitions) => [
+           from chosen in Getters.Menu(doc, "LUT to export", LutChoice.Default, (choice, transitions) => [
                OptionSpec.Of(nameof(choice.Size), OptionType.Integer(2, 256), choice.Size, size => transitions.Advance(choice with { Size = size })),
                OptionSpec.Of(nameof(choice.Low), OptionType.Number(-24d, 16d), choice.Low, low => transitions.Advance(choice with { Low = (float)low })),
                OptionSpec.Of(nameof(choice.Span), OptionType.Number(1d, 40d), choice.Span, span => transitions.Advance(choice with { Span = (float)span })),
@@ -127,7 +127,7 @@ internal static class Exports {
            select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
 
     private static IO<ExportFile> Reference(RhinoDoc doc, PixelExtent extent, FileMetadata metadata)
-        => from chosen in Getters.Menu<ReferenceChoice, ReferenceChoice>(doc, "Reference image to export", ReferenceChoice.Default, (choice, transitions) => [
+        => from chosen in Getters.Menu(doc, "Reference image to export", ReferenceChoice.Default, (choice, transitions) => [
             OptionSpec.Of(nameof(choice.Preset), OptionType.List(toSeq(ReferencePreset.Items), static preset => preset.Key), choice.Preset, preset => transitions.Advance(choice with { Preset = preset, Distribution = None })),
             OptionSpec.Of(nameof(choice.Distribution), OptionType.List(Option<ReferenceDistribution>.None.Cons(toSeq(ReferenceDistribution.Items).Map(Some)), static distribution => distribution.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
                 choice.Distribution, distribution => transitions.Advance(choice with { Distribution = distribution })),
@@ -158,7 +158,7 @@ internal static class Exports {
 
     private static IO<Unit> Captured(RhinoDoc doc)
         => from capture in OutputCapture.Read(doc)
-           from edited in Getters.Menu<OutputEdit, OutputCapture>(doc, "Output targets", new OutputEdit(capture, 0), (edit, transitions) => edit.Options(doc, transitions), static edit => edit.Capture)
+           from edited in Getters.Menu(doc, "Output targets", new OutputEdit(capture, 0), (edit, transitions) => edit.Options(doc, transitions), static edit => edit.Capture)
            from written in edited.Written(doc)
            select written;
 

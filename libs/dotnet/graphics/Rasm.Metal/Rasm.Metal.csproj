@@ -8,7 +8,6 @@
 
     <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-        <ClosedTypes>true</ClosedTypes>
     </PropertyGroup>
 
     <PropertyGroup Label="Metal">
@@ -21,6 +20,10 @@
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Compiler">
+        <PackageReference Include="PolySharp" PrivateAssets="all" />
+    </ItemGroup>
 
     <ItemGroup Label="Platform References">
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />

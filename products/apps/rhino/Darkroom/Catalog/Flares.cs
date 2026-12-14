@@ -114,7 +114,7 @@ internal sealed record LightRays(
                source.Anchor, new PixelPass.Positional(input, new PositionalOperation.BrightPass(state.Threshold, state.Softness)), source.Depth, state.Tint, context.Encoding,
                float.Truncate(state.Size * context.Extent.ShortSide), state.Jitter, float.Exp2(state.Layer.Exposure),
                NoiseStream.LightRays.Seed(state.Seed, BitConverter.SingleToUInt32Bits((float)state.Timing.At(context).TotalSeconds))))))
-           from staged in shafts.Traverse(shaft => Glare.Spread(input, state.Threshold, state.Softness, _ => shaft.Rays, state.Layer.Mode, 1f, shaft.Anchor.Switch(
-               screen: static _ => Seq<Mask>(), projected: _ => Seq(new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(shaft.Rays), Inverted: false))))).As()
+           from staged in shafts.Traverse(shaft => Glare.Spread(input, state.Threshold, state.Softness, _ => shaft.Rays, state.Layer.Mode, 1f, shaft.Anchor.Switch(shaft.Rays,
+               screen: static (_, _) => Seq<Mask>(), projected: static (rays, _) => Seq(new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(rays), Inverted: false))))).As()
            select staged.Flatten();
 }

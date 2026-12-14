@@ -27,10 +27,12 @@ auto rasm::bench::register_benchmarks() -> void {
         5000,
         10);
     family(interactive::pick,
-        std::array{std::pair{"interactive/pick/perspective", std::pair{interactive::Projection::perspective, ON_PickType::PointPick}},
-            std::pair{"interactive/pick/parallel", std::pair{interactive::Projection::parallel, ON_PickType::PointPick}},
-            std::pair{"interactive/crossing_pick/perspective", std::pair{interactive::Projection::perspective, ON_PickType::CrossingPick}},
-            std::pair{"interactive/crossing_pick/parallel", std::pair{interactive::Projection::parallel, ON_PickType::CrossingPick}}},
+        std::array{
+            std::pair{"interactive/pick/perspective", interactive::Pick_query{.projection = interactive::Projection::perspective, .kind = ON_PickType::PointPick}},
+            std::pair{"interactive/pick/parallel", interactive::Pick_query{.projection = interactive::Projection::parallel, .kind = ON_PickType::PointPick}},
+            std::pair{"interactive/crossing_pick/perspective", interactive::Pick_query{.projection = interactive::Projection::perspective, .kind = ON_PickType::CrossingPick}},
+            std::pair{"interactive/crossing_pick/parallel", interactive::Pick_query{.projection = interactive::Projection::parallel, .kind = ON_PickType::CrossingPick}},
+        },
         "parts",
         200,
         20000,

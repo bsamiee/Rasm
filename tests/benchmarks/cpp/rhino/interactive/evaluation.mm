@@ -1,7 +1,6 @@
 #include <benchmark/state.h>
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <ranges>
 #include <vector>
@@ -30,59 +29,63 @@ struct Program_row {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr std::array program_rows{
-    Program_row{
-        .origin =
-            [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
-                return std::vector{
-                    operation(rasm_rhino_operation_kind_component, first),
-                    operation(rasm_rhino_operation_kind_initial, second),
-                    operation(rasm_rhino_operation_kind_add),
-                    constant(0.75 + (0.01 * static_cast<double>(part % 19U))),
-                    operation(rasm_rhino_operation_kind_multiply),
-                    operation(rasm_rhino_operation_kind_requested, first),
-                    operation(rasm_rhino_operation_kind_minimum),
-                };
-            },
-        .odd_frame = rasm_rhino_frame_kind_model,
-    },
-    Program_row{
-        .origin =
-            [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
-                return part == 0U ? std::vector{constant(1.0)}
-                                  : std::vector{
-                                        operation(rasm_rhino_operation_kind_placed, parent_of(part), part % 3U),
-                                        operation(rasm_rhino_operation_kind_component, first),
-                                        operation(rasm_rhino_operation_kind_cosine),
-                                        operation(rasm_rhino_operation_kind_requested, second),
-                                        operation(rasm_rhino_operation_kind_initial, first),
-                                        operation(rasm_rhino_operation_kind_sine),
-                                        operation(rasm_rhino_operation_kind_arctangent),
-                                        constant(2.0),
-                                        operation(rasm_rhino_operation_kind_component, second),
-                                        operation(rasm_rhino_operation_kind_logarithm),
-                                        operation(rasm_rhino_operation_kind_add),
-                                    };
-            },
-        .odd_frame = rasm_rhino_frame_kind_screen,
-    },
-};
+constexpr auto program_of(Program program) -> Program_row {
+    switch (program) {
+    case Program::arithmetic:
+        return {
+            .origin =
+                [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
+                    return std::vector{
+                        operation(rasm_rhino_operation_kind_component, first),
+                        operation(rasm_rhino_operation_kind_initial, second),
+                        operation(rasm_rhino_operation_kind_add),
+                        constant(0.75 + (0.01 * static_cast<double>(part % 19U))),
+                        operation(rasm_rhino_operation_kind_multiply),
+                        operation(rasm_rhino_operation_kind_requested, first),
+                        operation(rasm_rhino_operation_kind_minimum),
+                    };
+                },
+            .odd_frame = rasm_rhino_frame_kind_model,
+        };
+    case Program::trig_placed:
+        return {
+            .origin =
+                [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
+                    return part == 0U ? std::vector{constant(1.0)}
+                                      : std::vector{
+                                            operation(rasm_rhino_operation_kind_placed, parent_of(part), part % 3U),
+                                            operation(rasm_rhino_operation_kind_component, first),
+                                            operation(rasm_rhino_operation_kind_cosine),
+                                            operation(rasm_rhino_operation_kind_requested, second),
+                                            operation(rasm_rhino_operation_kind_initial, first),
+                                            operation(rasm_rhino_operation_kind_sine),
+                                            operation(rasm_rhino_operation_kind_arctangent),
+                                            constant(2.0),
+                                            operation(rasm_rhino_operation_kind_component, second),
+                                            operation(rasm_rhino_operation_kind_logarithm),
+                                            operation(rasm_rhino_operation_kind_add),
+                                        };
+                },
+            .odd_frame = rasm_rhino_frame_kind_screen,
+        };
+    }
+}
 
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto evaluate(benchmark::State& state, Program program) -> void {
-    const auto& row = program_rows[std::to_underlying(program)];
+    const auto row = program_of(program);
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
     const auto fixture = display_list_of(count, list_components, lcg, row.origin, marker_of, row.odd_frame);
     const auto targets = fixture.values | std::views::transform([](double value) { return value + 0.5; }) | std::ranges::to<std::vector>();
     with_list(state, fixture, [&](auto* session, auto list) {
-        const auto initial = bounds_of(session, list);
+        const auto initial = bounds_of(*session, list);
         const auto frame = [&](const auto& values) {
             const bool changed = rasm_rhino_display_list_values_set(session, list, 0U, values.data(), values.size(), {}) == rasm_rhino_status_done;
-            return changed ? bounds_of(session, list) : ON_BoundingBox::EmptyBoundingBox;
+            return changed ? bounds_of(*session, list) : ON_BoundingBox::EmptyBoundingBox;
         };
         const auto last = measure_batch(state, 2, [&] { return std::pair{frame(targets), frame(fixture.values)}; });
         const auto& [updated, restored] = last;
@@ -90,7 +93,7 @@ constexpr std::array program_rows{
             updated.IsValid() && restored.IsValid() && initial.m_min == restored.m_min && initial.m_max == restored.m_max
                 && (std::abs(updated.m_min.x - restored.m_min.x) > ON_ZERO_TOLERANCE || std::abs(updated.m_max.x - restored.m_max.x) > ON_ZERO_TOLERANCE),
             "the component program did not change and restore its extents");
-        processed(state, count, static_cast<std::int64_t>(fixture.operations.size() * sizeof(rasm_rhino_operation)));
+        processed(state, count, fixture.operations.size() * sizeof(rasm_rhino_operation));
     });
 }
 
@@ -102,11 +105,11 @@ constexpr std::array program_rows{
     with_list(state, fixture, [&](auto* session, auto list) {
         const auto transition = motion == Motion::animating ? eased : rasm_rhino_transition{};
         const auto status = rasm_rhino_display_list_values_set(session, list, 0U, targets.data(), targets.size(), transition);
-        const auto warmed = bounds_of(session, list);
+        const auto warmed = bounds_of(*session, list);
         verify_oracle(state, status == rasm_rhino_status_done && warmed.IsValid(), "could not prepare sector animation");
-        const auto last = measure(state, [&] { return bounds_of(session, list); });
+        const auto last = measure(state, [&] { return bounds_of(*session, list); });
         verify_oracle(state, last.IsValid() && (motion == Motion::animating || (last.m_min == warmed.m_min && last.m_max == warmed.m_max)), "settled display extents drifted");
-        processed(state, count, static_cast<std::int64_t>(count * (sizeof(rasm_rhino_part) + sizeof(rasm_rhino_primitive))));
+        processed(state, count, count * (sizeof(rasm_rhino_part) + sizeof(rasm_rhino_primitive)));
     });
 }
 

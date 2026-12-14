@@ -79,9 +79,10 @@ public sealed class MotionHandle {
         => from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
            from moved in Transition(state => state.Phase is Phase.Paused ? state with { Phase = new Phase.Running(scope), Last = None } : state)
            from started in moved.Prior.Phase.Switch(
-               running: _ => IO.lift(scope.Dispose),
-               paused: _ => Framed(moved.Next.Viewports).Scoped(scope) | @catch(error => Halt(error) >> IO.fail<Unit>(error)),
-               stopped: _ => IO.lift(scope.Dispose) >> IO.fail<Unit>(Errors.Cancelled))
+               (Motion: this, Scope: scope, moved.Next.Viewports),
+               running: static (held, _) => IO.lift(held.Scope.Dispose),
+               paused: static (held, _) => held.Motion.Framed(held.Viewports).Scoped(held.Scope) | @catch(error => held.Motion.Halt(error) >> IO.fail<Unit>(error)),
+               stopped: static (held, _) => IO.lift(held.Scope.Dispose) >> IO.fail<Unit>(Errors.Cancelled))
            select unit;
 
     private IO<Unit> Framed(Seq<ViewportMotion> viewports)
@@ -108,26 +109,25 @@ public sealed class MotionHandle {
                 .Catch(error => Halt(error) >> IO.fail<bool>(error)).As(),
             failed: false, nameof(CameraMove));
 
-    private IO<bool> Shown(MotionState state)
-        => (state.Clock - state.Start) switch {
-            var elapsed =>
-                from shown in Commits.WithinRedraw(_document, _move.Redraw, Unrecorded(state.Viewports, state.Viewports
-                    .Filter(static leg => leg.Row.Viewport.ChangeCounter == leg.Written)
-                    .MapM(leg =>
-                        from pose in IO.lift(leg.Path(_move.Progress(elapsed < _move.Span ? elapsed / _move.Span : 1d)))
-                        from written in Written(leg.Row, pose)
-                        select leg with { Shown = pose, Written = leg.Row.Viewport.ChangeCounter })))
-                from updated in Transition(held => held with { Viewports = shown })
-                from ended in unless(elapsed < _move.Span, Halt(unit)).As()
-                select elapsed < _move.Span,
-        };
+    private IO<bool> Shown(MotionState state) {
+        NodaTime.Duration elapsed = state.Clock - state.Start;
+        return from shown in Commits.WithinRedraw(_document, _move.Redraw, Unrecorded(state.Viewports, state.Viewports
+                .Filter(static leg => leg.Row.Viewport.ChangeCounter == leg.Written)
+                .MapM(leg =>
+                    from pose in IO.lift(leg.Path(_move.Progress(elapsed < _move.Span ? elapsed / _move.Span : 1d)))
+                    from written in Written(leg.Row, pose)
+                    select leg with { Shown = pose, Written = leg.Row.Viewport.ChangeCounter })))
+               from updated in Transition(held => held with { Viewports = shown })
+               from ended in unless(elapsed < _move.Span, Halt(unit)).As()
+               select elapsed < _move.Span;
+    }
 
     private static IO<Unit> Written(ViewportRef row, CameraPose pose)
         => IO.lift(() => Cameras.Write(row.Viewport, pose)) >> row.Commit;
 
     private IO<T> Unrecorded<T>(Seq<ViewportMotion> viewports, IO<T> body)
         => viewports.Exists(static leg => leg.Row.Pending.IsSome)
-            ? SharedSetting<bool>.Hold(_document, nameof(RhinoDoc.UndoRecordingEnabled), () => _document.UndoRecordingEnabled,
+            ? SharedSetting.Hold(_document, nameof(RhinoDoc.UndoRecordingEnabled), () => _document.UndoRecordingEnabled,
                 value => IO.lift(() => { _document.UndoRecordingEnabled = value; }), value: false).Bind(_ => body).Bracket()
             : body;
 

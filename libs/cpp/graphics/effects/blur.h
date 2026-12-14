@@ -25,13 +25,6 @@ typedef enum shader_smear : uint32_t {
     shader_smear_spin = 2U,
 } shader_smear;
 
-typedef enum shader_texture_channel : uint32_t {
-    shader_texture_channel_red = 0U,
-    shader_texture_channel_green = 1U,
-    shader_texture_channel_blue = 2U,
-    shader_texture_channel_alpha = 3U,
-} shader_texture_channel;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 // --- [BLURS]
@@ -166,7 +159,6 @@ typedef struct shader_surface_blur {
 
 static_assert(sizeof(shader_blur_edge) == 4U);
 static_assert(sizeof(shader_smear) == 4U);
-static_assert(sizeof(shader_texture_channel) == 4U);
 static_assert(sizeof(shader_gaussian_blur) == 24U && alignof(shader_gaussian_blur) == 8U);
 static_assert(sizeof(shader_kawase_blur) == 16U && alignof(shader_kawase_blur) == 4U);
 static_assert(sizeof(shader_mask_blur) == 40U && alignof(shader_mask_blur) == 8U);

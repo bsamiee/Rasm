@@ -95,21 +95,19 @@ public abstract partial record ImageFile {
             let encoding = Optional(tiff.GetField(TiffTag.ICCPROFILE)).Filter(static held => held.Length > 1).Map(static held => new IccProfile(held[1].GetBytes()))
                 .Match(Some: ColorEncoding.Of, None: static () => Some(new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())))
             from frame in encoding.Traverse(held => PixelFrame.Filled(extent, new PixelContent.Colors(layout.Associated ? AlphaConvention.Associated : AlphaConvention.Straight, Some(held)), canvas =>
-                from opaque in IO.lift(() => canvas.Span.Fill(Vector4.UnitW))
-                from decoded in tiff.GetFieldDefaulted(TiffTag.BITSPERSAMPLE)[0].ToInt() switch {
+                IO.lift(() => canvas.Span.Fill(Vector4.UnitW)).Bind(_ => tiff.GetFieldDefaulted(TiffTag.BITSPERSAMPLE)[0].ToInt() switch {
                     16 => Blocks<Half>(path, layout, canvas),
                     32 => Blocks<float>(path, layout, canvas),
                     64 => Blocks<double>(path, layout, canvas),
                     var bits => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, (path, bits))),
-                }
-                select decoded)).As()
+                }))).As()
             from oriented in frame.Traverse(held => Oriented(held, (ushort)tiff.GetFieldDefaulted(TiffTag.ORIENTATION)[0].ToInt())).As()
             select oriented).Bracket();
 
     private static IO<PixelFrame> Oriented(PixelFrame frame, ushort orientation)
         => orientation is ExifOrientationMode.Unknown or ExifOrientationMode.TopLeft
             ? IO.pure(frame)
-            : (from image in use(() => SixLabors.ImageSharp.Image.LoadPixelData<RgbaVector>(MemoryMarshal.Cast<float, RgbaVector>(frame.Block), frame.Extent.Width, frame.Extent.Height))
+            : (from image in use(() => SixLabors.ImageSharp.Image.LoadPixelData(MemoryMarshal.Cast<float, RgbaVector>(frame.Block), frame.Extent.Width, frame.Extent.Height))
                from described in IO.lift(() => {
                    image.Metadata.ExifProfile = new ExifProfile();
                    image.Metadata.ExifProfile.SetValue(ExifTag.Orientation, orientation);
@@ -190,9 +188,10 @@ public abstract partial record ImageFile {
                             coded.Write(row);
                         });
                     },
-                    (strip, coded, _) => ValueTask.FromResult(coded.DangerousGetArray() switch {
-                        var bytes => Fault.Unless(tiff.WriteRawStrip(strip, bytes.Array, bytes.Offset, bytes.Count) >= 0, ImagingReason.Refused, nameof(Tiff), strip),
-                    }))
+                    (strip, coded, _) => {
+                        ArraySegment<byte> bytes = coded.DangerousGetArray();
+                        return ValueTask.FromResult(Fault.Unless(tiff.WriteRawStrip(strip, bytes.Array, bytes.Offset, bytes.Count) >= 0, ImagingReason.Refused, nameof(Tiff), strip));
+                    })
                 from flushed in IO.lift(() => Fault.Unless(tiff.Flush(), ImagingReason.Refused, frame.Extent))
                 select flushed).Bracket();
     }

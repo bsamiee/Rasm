@@ -51,8 +51,9 @@ public sealed record GrasshopperTheme(string Name) {
                 definition.Description = Optional(plugIn.Description).IfNone(plugIn.Name);
             })
             from skin in Refreshed(SkinServer.PathOf(Name), Encoding.UTF8.GetBytes(definition.ToText()), File.ReadAllBytes, IO.lift(() => SkinServer.Save(Name, definition)))
-            from styled in Preview.Map(static preview => preview(Defaults.GrasshopperDefault)).Traverse(guises => Path.Combine(Folders.DisplayStylesFolder, Name + ".ghstyle") switch {
-                var style => Refreshed(style, GrasshopperIO.IO.WriteStorableToByteArray(guises, "Value"), File.ReadAllBytes, IO.lift(() => GrasshopperIO.IO.WriteStorableToFile(guises, style))),
+            from styled in Preview.Map(static preview => preview(Defaults.GrasshopperDefault)).Traverse(guises => {
+                string style = Path.Combine(Folders.DisplayStylesFolder, Name + ".ghstyle");
+                return Refreshed(style, GrasshopperIO.IO.WriteStorableToByteArray(guises, "Value"), File.ReadAllBytes, IO.lift(() => GrasshopperIO.IO.WriteStorableToFile(guises, style)));
             }).As()
             let listed = fun(static (string[] lines) => Encoding.UTF8.GetBytes(string.Join('\n', lines.Where(static line => !line.StartsWith('#')))))
             let swatches = Path.Combine(Folders.ResourceFolder(ResourceFolder.Colours), Name + ".ghdic")

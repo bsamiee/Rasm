@@ -67,9 +67,10 @@ public static class Viewports {
         => set.Switch(
             doc,
             one: static (document, one) => Resolve(document, one.Target).Map(static row => Seq(row)),
-            every: static (document, every) => Products.Acquired(IO.lift(() => toSeq(document.Views.GetViewList(every.Filter)) switch {
-                var views => (views.Filter(static view => view is not RhinoPageView).Map(static view => new ViewportRef(view, view.MainViewport, None))
-                    + Members(Pages(views.Choose(static view => Optional(view as RhinoPageView))), every.Details)).Strict(),
+            every: static (document, every) => Products.Acquired(IO.lift(() => {
+                Seq<RhinoView> views = toSeq(document.Views.GetViewList(every.Filter));
+                return (views.Filter(static view => view is not RhinoPageView).Map(static view => new ViewportRef(view, view.MainViewport, None))
+                    + Members(Pages(views.Choose(static view => Optional(view as RhinoPageView))), every.Details)).Strict();
             })),
             group: static (document, grouped) =>
                 Rows.Find(document.PageViewGroups, grouped.Address).Bind(found => Products.Acquired(IO.lift(() => Members(Pages(found.GetMembers()), grouped.Details)))));
@@ -138,21 +139,21 @@ public static class Viewports {
         Subscriptions.On<PageViewSpaceChangeEventArgs>(static h => RhinoPageView.PageViewSpaceChange += h, static h => RhinoPageView.PageViewSpaceChange -= h)
             .Documents(static args => args.PageView?.Document);
 
-    public static HostEvent<Guid> Changed(RhinoDoc doc)
-        => doc.RuntimeSerialNumber switch {
-            var serial => Subscriptions.Merged(
-                Subscriptions.Merged(
-                        Subscriptions.On<ViewEventArgs>(static h => RhinoView.Rename += h, static h => RhinoView.Rename -= h),
-                        Subscriptions.On<ViewEventArgs>(static h => RhinoView.SetActive += h, static h => RhinoView.SetActive -= h),
-                        Subscriptions.On<ViewEventArgs>(static h => RhinoView.Modified += h, static h => RhinoView.Modified -= h))
-                    .Documents(static args => args.View.Document).In(serial).Choose(static args => Some(args.View.ActiveViewportID)),
-                ProjectionChanged.In(serial).Choose(static args => Some(args.Viewport.Id)),
-                DisplayModes.Switches.In(serial).Choose(static args => Optional(args.Viewport).Map(static viewport => viewport.Id)),
-                s_activeDetailChanged.In(serial)
-                    .Choose(static args => Conversions.Present(args.NewActiveDetailId) || Optional(args.PageView).Map(static page => page.MainViewport.Id)),
-                Subscriptions.On<PageViewPropertiesChangeEventArgs>(static h => RhinoPageView.PageViewPropertiesChange += h, static h => RhinoPageView.PageViewPropertiesChange -= h)
-                    .Documents(static args => args.DocumentSerialNumber).In(serial).Choose(static args => Optional(args.PageView).Map(static page => page.MainViewport.Id))),
-        };
+    public static HostEvent<Guid> Changed(RhinoDoc doc) {
+        uint serial = doc.RuntimeSerialNumber;
+        return Subscriptions.Merged(
+            Subscriptions.Merged(
+                    Subscriptions.On<ViewEventArgs>(static h => RhinoView.Rename += h, static h => RhinoView.Rename -= h),
+                    Subscriptions.On<ViewEventArgs>(static h => RhinoView.SetActive += h, static h => RhinoView.SetActive -= h),
+                    Subscriptions.On<ViewEventArgs>(static h => RhinoView.Modified += h, static h => RhinoView.Modified -= h))
+                .Documents(static args => args.View.Document).In(serial).Choose(static args => Some(args.View.ActiveViewportID)),
+            ProjectionChanged.In(serial).Choose(static args => Some(args.Viewport.Id)),
+            DisplayModes.Switches.In(serial).Choose(static args => Optional(args.Viewport).Map(static viewport => viewport.Id)),
+            s_activeDetailChanged.In(serial)
+                .Choose(static args => Conversions.Present(args.NewActiveDetailId) || Optional(args.PageView).Map(static page => page.MainViewport.Id)),
+            Subscriptions.On<PageViewPropertiesChangeEventArgs>(static h => RhinoPageView.PageViewPropertiesChange += h, static h => RhinoPageView.PageViewPropertiesChange -= h)
+                .Documents(static args => args.DocumentSerialNumber).In(serial).Choose(static args => Optional(args.PageView).Map(static page => page.MainViewport.Id)));
+    }
 
     public static HostEvent<RhinoView> Framed(RhinoDoc doc)
         => Subscriptions.On<ViewEventArgs>(static h => RhinoView.Modified += h, static h => RhinoView.Modified -= h)

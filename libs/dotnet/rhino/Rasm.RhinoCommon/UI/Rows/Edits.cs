@@ -61,11 +61,9 @@ public sealed class RowEditor<T> where T : notnull {
     private readonly IO<RowValue<T>> _latest;
     private readonly Ref<Option<IO<Unit>>> _restore;
 
-    private RowEditor(IO<RowValue<T>> latest, Ref<Option<IO<Unit>>> restore) => (_latest, _restore) = (latest, restore);
+    internal RowEditor(IO<RowValue<T>> latest, Ref<Option<IO<Unit>>> restore) => (_latest, _restore) = (latest, restore);
 
     public IO<Option<T>> Shown => _latest.Bind(static value => value.Shown);
-
-    public static IO<RowEditor<T>> Open(IO<RowValue<T>> latest) => IO.lift(() => new RowEditor<T>(latest, Ref(Option<IO<Unit>>.None)));
 
     public RowEditor<TPart> At<TPart>(Func<T, TPart> get, Func<T, TPart, Fin<T>> set) where TPart : notnull
         => new(_latest.Map(value => value.At(get, set)), _restore);
@@ -105,6 +103,9 @@ public sealed class RowEditor<T> where T : notnull {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RowValue {
+    public static IO<RowEditor<T>> Open<T>(IO<RowValue<T>> latest) where T : notnull
+        => IO.lift(() => new RowEditor<T>(latest, Ref(Option<IO<Unit>>.None)));
+
     public static RowValue<T> Of<T>(params Seq<Preference<T>> targets) where T : notnull
         => new(targets.Map(static target => new RowTarget<T>(target.Read.Map(Some), target.Swap, (_, value) => target.Write(value)))) {
             Changes = targets.Map(static target => target.Signal).Strict(),

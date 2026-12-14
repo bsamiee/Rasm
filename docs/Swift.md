@@ -54,7 +54,7 @@ Sources of each tool and variable:
 |  [05]   | Flake slice `release`           | `rclone` and Sparkle tools for `nx-release-publish`                                           |
 |  [06]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer`, and `swiftlint`, run with the shell environment   |
 
-Shells `default` and `ci-apple` compose slices `workspace`, `swift`, and `apple`, and `ci-release` composes `swift` and `release` without `apple`:
+On macOS the default shell includes `apple`. The same slice supplies `ci-apple` with Swift, C++, TypeScript and the WebAssembly tools the embedded servers need.
 - Slice `swift` declares variables alone and no Forge `swift` row, so builds run Xcode's Swift, and a Nix tool for Swift work goes in slice `apple`
 - `flake.lock` pins SwiftLint, Sparkle tools, `app-store-connect`, and `metal-analyzer` through Forge
 - Setup step `editor` links the default shell's `editorTools` into `.cache/editor-tools`
@@ -95,6 +95,7 @@ Declaration rules:
 - Manifests state no SwiftPM default: `.xcodeproj` folders, `.xcstrings` and `.xcassets` resources, and empty dependency lists take no row
 
 Benchmark and analyzer manifests:
+- `tests/support/swift/BenchmarkSupport` shares measurement code across benchmark packages
 - Benchmark packages reach root through `.package(name: "Rasm", path: <checkout root>)` and map package names to products (`"Rasm": ["Encoding"]`)
 - `swift-headless-benchmarks` and `swift-metal-benchmarks` declare one `BenchmarkPlugin` executable per `suites` key at `Benchmarks/<Suite>`
 - Benchmark manifests declare each remote package whose products a suite names (`swift-tagged`)
@@ -210,11 +211,13 @@ Inference rules:
 - `NX_SWIFT_REQUIRE_PROJECT_GRAPH=true` turns a missing toolchain or analyzer into a graph error in place of a warning
 
 Commands:
-- `nx build Rasm-Package` / `nx test Rasm-Package` -> builds or tests every root module, `-c asan` or `-c tsan` adding sanitizers
+- `hk check --all --step swiftlint --step swift-format` -> lints and checks formatting across Swift sources, including tests and manifests
+- `nx build Rasm-Package` -> compiles the root package and its test targets
+- `nx test Rasm-Package` -> runs the root test plan, with optional `-c asan` or `-c tsan`
 - `nx test Rasm-Package -- '-only-testing:<Target>/<Suite>/<test>()'` -> runs one test
 - `nx test-host <Target>Tests` -> runs one suite on a shader target through the default test plan, uncached
 - `nx analyze Rasm-Package` -> runs the Metal compiler, static analyzer, and recursion search over each shader group
-- `NX_METAL_BASE=<ref> nx analyze Rasm-Package` -> analyzes shaders changed since `<ref>` and the users of changed headers
+- `NX_METAL_INPUTS` takes a JSON array of workspace-relative paths to limit analysis to changed shaders and users of changed headers
 - `nx check Rasm-Package` -> runs `build` and `analyze` (Metal static analysis), avoiding a duplicate `xcodebuild analyze` pass
 - `nx build <App>` / `nx build <App> -c release` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
 - `nx install <App>` -> archives and installs the app, `-c debug` installing a Debug build
@@ -315,7 +318,7 @@ Cases that cost sessions time:
 - `swift build` or `swift test` at the root -> run Nx targets of `Rasm-Package`, as SwiftPM compiles every module again without `xcode.xcconfig`
 - App `.xcodeproj` opened alone -> open `.config/xcode/Rasm.xcworkspace`, as a lone project clones and compiles every package again
 - `xcodebuild` outside the Nix shell -> run inside `flakenv exec`, as package targets lose cache, arch, and Metal rows
-- Concurrent `xcodebuild` runs on one workspace -> run Xcode work through Nx targets, as the later run stops at a locked build database
+- Concurrent `xcodebuild` runs on one workspace -> Nx serializes access to shared DerivedData
 - Scheme entries, plan `testTargets`, or workspace `FileRef` edited by hand -> edit `Package.swift` and run `nx sync`
 - Compilation cache missing across DerivedData paths -> keep `{SWIFT,CLANG}_ENABLE_*PREFIX_MAPPING = YES` in `xcode.xcconfig` so CAS stays relocatable
 - `LiteralExpressions` enabled -> keep it off while the selected Swift rejects string raw values under it

@@ -3,9 +3,9 @@ public import CoreGraphics
 public import DarwinExportsABI
 internal import Dispatch
 internal import Foundation
-internal import Synchronization
 internal import VisionRecognition
 internal import notify
+internal import os
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,43 +39,6 @@ private enum WireOutcome<Success: Encodable>: Encodable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-private final class BlockingSlot<Value: Sendable>: Sendable {
-    private enum State {
-        case pending
-        case delivered(Value)
-        case consumed
-    }
-
-    private let ready = DispatchSemaphore(value: 0)
-    private let state = Mutex<State>(.pending)
-
-    private init() {}
-
-    @available(*, noasync, message: "Use a Swift continuation from asynchronous code") static func wait(_ start: (_ deliver: @escaping @Sendable (Value) -> Void) -> Void) -> Value {
-        let slot = BlockingSlot<Value>()
-        start(slot.deliver)
-        slot.ready.wait()
-        return slot.state.withLock { held in
-            switch exchange(&held, with: .consumed) {
-            case .delivered(let value): value
-            case .pending, .consumed: preconditionFailure("The callback signaled without delivering a value")
-            }
-        }
-    }
-
-    private func deliver(_ delivered: Value) {
-        let signal = state.withLock { held -> DispatchSemaphore? in
-            switch held {
-            case .pending:
-                held = .delivered(delivered)
-                return ready
-            case .delivered, .consumed: return nil
-            }
-        }
-        _ = signal?.signal()
-    }
-}
-
 private final class RecognitionJob: Sendable {
     enum State: Sendable {
         case pending
@@ -94,26 +57,16 @@ private final class RecognitionJob: Sendable {
         }
     }
 
-    private final class Completion: Sendable {
-        let state = Mutex<State>(.pending)
-        let notification: String
-
-        init(notification: String) { self.notification = notification }
-
-        func publish(_ response: String?) {
-            state.withLock { $0 = response.map(State.ready) ?? .failed }
-            _ = unsafe notify_post(notification)
-        }
-    }
-
-    private let completion: Completion
+    private let state = OSAllocatedUnfairLock(initialState: State.pending)
     private let task: Task<Void, Never>
-    var outcome: State { completion.state.withLock { $0 } }
+    var outcome: State { state.withLock { $0 } }
 
-    init(notification: String, work: @escaping @Sendable () async -> String?) {
-        let completion = Completion(notification: notification)
-        self.completion = completion
-        task = Task.detached(executorPreference: recognitionQueue) { completion.publish(await work()) }
+    init(signal: @escaping @Sendable () -> Void, work: @escaping @Sendable () async -> String?) {
+        task = Task.detached(executorPreference: recognitionQueue, priority: Task.currentPriority) { [state] in
+            let response = await work()
+            state.withLock { $0 = response.map(State.ready) ?? .failed }
+            signal()
+        }
     }
 
     deinit { task.cancel() }
@@ -157,8 +110,10 @@ private func exportRecognition<Parameters: Decodable & Sendable, Outcome: Encoda
     perform: @escaping @Sendable (CGImage, RecognitionOptions<Parameters>) async throws(VisionRecognitionError) -> Outcome
 ) -> RecognitionStatus {
     let json = unsafe Data(bytes: options, count: max(0, optionsCount))
-    let response = BlockingSlot<String?>.wait { deliver in Task.detached(executorPreference: recognitionQueue) { deliver(await recognitionResponse(to: json, image: image, perform: perform)) } }
-    return unsafe (response.map(RecognitionJob.State.ready) ?? .failed).copy(to: result)
+    let ready = DispatchSemaphore(value: 0)
+    let job = RecognitionJob(signal: { _ = ready.signal() }, work: { await recognitionResponse(to: json, image: image, perform: perform) })
+    ready.wait()
+    return unsafe job.outcome.copy(to: result)
 }
 
 private func startRecognition<Parameters: Decodable & Sendable, Outcome: Encodable & Sendable>(
@@ -168,7 +123,7 @@ private func startRecognition<Parameters: Decodable & Sendable, Outcome: Encodab
     switch unsafe String(validatingCString: notification) {
     case let name? where !name.isEmpty:
         let json = unsafe Data(bytes: options, count: max(0, optionsCount))
-        let job = RecognitionJob(notification: name) { await recognitionResponse(to: json, image: image, perform: perform) }
+        let job = RecognitionJob(signal: { _ = unsafe notify_post(name) }, work: { await recognitionResponse(to: json, image: image, perform: perform) })
         return unsafe OpaquePointer(Unmanaged.passRetained(job).toOpaque())
     default: return nil
     }
@@ -176,7 +131,7 @@ private func startRecognition<Parameters: Decodable & Sendable, Outcome: Encodab
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-private let recognitionQueue = DispatchSerialQueue(label: "DarwinExports.recognition")
+private let recognitionQueue = DispatchSerialQueue(label: String(reflecting: RecognitionJob.self), qos: .userInitiated)
 
 @_cdecl("darwin_vision_document_recognize") @implementation public func recognizeDocument(
     _ image: CGImage, _ options: UnsafePointer<UInt8>, _ optionsCount: Int, _ result: UnsafeMutablePointer<CFString?>

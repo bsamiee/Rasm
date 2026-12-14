@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Drawing;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -123,7 +124,7 @@ public abstract partial record ImageFile {
         private IO<ExrLane> Lane(Seq<Header> headers)
             => from lane in use(() => new ExrLane(new WriterOptions(s_limits, forceMultipart: Multipart)))
                from begun in IO.lift(() => headers.Iter(header => ignore(lane.Writer.AddPart(header))))
-                   .Catch(static error => error.HasException<ArgumentException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, headers.Map(static header => header.Name), inner: error))).As()
+                   .Catch(static error => error.HasException<ArgumentException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, headers.Map(static header => header.Name), inner: error)))
                from prefixed in IO.lift(() => {
                    lane.Encode(static writer => writer.Begin());
                    return lane.Outcome;
@@ -145,7 +146,10 @@ public abstract partial record ImageFile {
                 .Map(_ => new Header(
                     PartType.Scanline,
                     new Box2i(window.Left, window.Top, window.Right - 1, window.Bottom - 1),
-                    layers.Bind(layer => Stored(layer) switch { var stored => stored.Names.Map(name => new Channel(name, stored.Type)) }),
+                    layers.Bind(layer => {
+                        (Seq<string> Names, OutputDepth Depth, PixelType Type) stored = Stored(layer);
+                        return stored.Names.Map(name => new Channel(name, stored.Type));
+                    }),
                     compression: Codec == ExrCompression.Pxr24 && !layers.ForAll(Colored) ? Compression.ZIP : Codec.Method,
                     displayWindow: new Box2i(0, 0, canvas.Frame.Extent.Width - 1, canvas.Frame.Extent.Height - 1),
                     name: (Multipart ? layers[0].Name : None).Fold<string?>(state: null, static (_, name) => name),
@@ -219,8 +223,9 @@ public abstract partial record ImageFile {
             Reads(reader, chosen.Index, chosen.Layout.Channels.Exists(static held => held.Kept is not { XSampling: 1, YSampling: 1 })),
             use(() => ExrReader.OpenSource(new StreamDataSource(File.OpenRead(path)), new ReaderOptions(s_whole.Limits, leaveOpen: false)))
                 .Bind(static opened => IO.lift(Opened(opened.ParseHeader()).Map(_ => opened))),
-            (opened, read) => read(opened) switch {
-                var result => Opened(result.Operation).Bind(_ => Optional(result.Value).ToFin(Fault.Of(ImagingReason.Refused, result.Status))).Map(part => Painted(part, chosen.Layout, canvas)),
+            (opened, read) => {
+                ReaderResult<Part> result = read(opened);
+                return Opened(result.Operation).Bind(_ => Optional(result.Value).ToFin(Fault.Of(ImagingReason.Refused, result.Status))).Map(part => Painted(part, chosen.Layout, canvas));
             });
 
     private static Fin<Unit> Opened(ReaderResult result)
@@ -232,7 +237,7 @@ public abstract partial record ImageFile {
                 .Choose(group => ExrLayout.Of(toSeq(group.Select(static channel => (channel.Name[(channel.Name.LastIndexOf('.') + 1)..], channel))).Strict()).Map(layout => (group.Key, part.Index, part.Header, layout))))
             .Strict();
         Seq<(Option<string> Prefix, int Index, Header Header, ExrLayout Layout)> answering = layer.Match(
-            Some: name => held.Filter(row => row.Prefix == Some(name)) + held.Filter(row => row.Prefix != Some(name) && row.Header.Name == name),
+            Some: name => held.Filter(row => row.Prefix == Some(name)) + held.Filter(row => row.Prefix != Some(name) && string.Equals(row.Header.Name, name, StringComparison.Ordinal)),
             None: () => held);
         return answering.Find(static row => !row.Header.IsDeep).Map(static row => (row.Index, row.Header, row.Layout))
             .ToFin(answering.Head.Match(Some: static row => Fault.Of(ImagingReason.Unsupported, row.Header.Name), None: () => Fault.Of(ImagingReason.NoSamples, layer)));
@@ -298,8 +303,8 @@ internal sealed record ExrLayout(Seq<(Channel Kept, Func<PartLevel, ReadOnlySpan
     private static ExrLayout Placed(Seq<(int Family, int Component, Channel Channel)> filled, Option<Channel> lone)
         => new(
             Seq(0, 1, 2, 3).Map(component => (filled.Find(row => row.Component == component).Map(static row => row.Channel) | lone.Filter(_ => component < 3)).Match(
-                Some: channel => Renamed($"{component}", channel),
-                None: () => Constant($"{component}", component is 3 ? Half.One : Half.Zero))).Strict(),
+                Some: channel => Renamed(component.ToString(CultureInfo.InvariantCulture), channel),
+                None: () => Constant(component.ToString(CultureInfo.InvariantCulture), component is 3 ? Half.One : Half.Zero))).Strict(),
             filled.Exists(static row => row is { Family: 0, Component: < 3 }) || lone.Exists(static channel => channel.Name.EndsWith('Y')));
 
     private static (Channel Kept, Func<PartLevel, ReadOnlySpan<byte>> Samples) Renamed(string name, Channel channel)

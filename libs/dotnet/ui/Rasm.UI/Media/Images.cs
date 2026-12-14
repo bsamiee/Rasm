@@ -15,10 +15,10 @@ public sealed partial class ImageFit {
     [UseDelegateFromConstructor]
     public partial SKRect Fitted(SKRect content, SKSize natural);
 
-    internal static SKMatrix Mapping(SKRect from, SKRect to)
-        => (from.Width > 0f ? to.Width / from.Width : 0f, from.Height > 0f ? to.Height / from.Height : 0f) switch {
-            var (x, y) => SKMatrix.CreateScaleTranslation(x, y, to.Left - from.Left * x, to.Top - from.Top * y),
-        };
+    internal static SKMatrix Mapping(SKRect from, SKRect to) {
+        (float x, float y) = (from.Width > 0f ? to.Width / from.Width : 0f, from.Height > 0f ? to.Height / from.Height : 0f);
+        return SKMatrix.CreateScaleTranslation(x, y, to.Left - from.Left * x, to.Top - from.Top * y);
+    }
 }
 
 [SmartEnum]
@@ -56,22 +56,24 @@ public abstract partial record ImageSource {
         public SKData Data { get; }
         public int FrameCount { get; }
 
-        public static Fin<Encoded> Validated(SKData data)
-            => Optional(SKCodec.Create(data)).ToFin(Fault.Of(UIReason.Unreadable, data.Size)).Map(codec => codec.Using(read => new Encoded(data, read)));
+        public static Fin<Encoded> Validated(SKData data) {
+            using SKCodec? codec = SKCodec.Create(data);
+            return Optional(codec).ToFin(Fault.Of(UIReason.Unreadable, data.Size)).Map(read => new Encoded(data, read));
+        }
 
-        internal static (SKSizeI Shown, SKMatrix Matrix) Oriented(SKEncodedOrigin origin, SKSizeI stored)
-            => (new SKSizeI(stored.Height, stored.Width), (float)stored.Width, (float)stored.Height) switch {
-                var (transposed, width, height) => origin switch {
-                    SKEncodedOrigin.TopRight => (stored, new(-1f, 0f, width, 0f, 1f, 0f, 0f, 0f, 1f)),
-                    SKEncodedOrigin.BottomRight => (stored, new(-1f, 0f, width, 0f, -1f, height, 0f, 0f, 1f)),
-                    SKEncodedOrigin.BottomLeft => (stored, new(1f, 0f, 0f, 0f, -1f, height, 0f, 0f, 1f)),
-                    SKEncodedOrigin.LeftTop => (transposed, new(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)),
-                    SKEncodedOrigin.RightTop => (transposed, new(0f, -1f, height, 1f, 0f, 0f, 0f, 0f, 1f)),
-                    SKEncodedOrigin.RightBottom => (transposed, new(0f, -1f, height, -1f, 0f, width, 0f, 0f, 1f)),
-                    SKEncodedOrigin.LeftBottom => (transposed, new(0f, 1f, 0f, -1f, 0f, width, 0f, 0f, 1f)),
-                    _ => (stored, SKMatrix.Identity),
-                },
+        internal static (SKSizeI Shown, SKMatrix Matrix) Oriented(SKEncodedOrigin origin, SKSizeI stored) {
+            (SKSizeI transposed, float width, float height) = (new SKSizeI(stored.Height, stored.Width), stored.Width, stored.Height);
+            return origin switch {
+                SKEncodedOrigin.TopRight => (stored, new(-1f, 0f, width, 0f, 1f, 0f, 0f, 0f, 1f)),
+                SKEncodedOrigin.BottomRight => (stored, new(-1f, 0f, width, 0f, -1f, height, 0f, 0f, 1f)),
+                SKEncodedOrigin.BottomLeft => (stored, new(1f, 0f, 0f, 0f, -1f, height, 0f, 0f, 1f)),
+                SKEncodedOrigin.LeftTop => (transposed, new(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)),
+                SKEncodedOrigin.RightTop => (transposed, new(0f, -1f, height, 1f, 0f, 0f, 0f, 0f, 1f)),
+                SKEncodedOrigin.RightBottom => (transposed, new(0f, -1f, height, -1f, 0f, width, 0f, 0f, 1f)),
+                SKEncodedOrigin.LeftBottom => (transposed, new(0f, 1f, 0f, -1f, 0f, width, 0f, 0f, 1f)),
+                _ => (stored, SKMatrix.Identity),
             };
+        }
     }
 }
 

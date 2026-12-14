@@ -22,12 +22,13 @@ Shared tools and package selection belong to the workspace root.
 - Root `package.json` sets `"nx": { "includedScripts": [] }` so `prepare` never becomes an Nx target
 - Upstream artifact aggregates (`build`, `codegen`, `typegen`) omit `params: 'forward'` so heterogeneous tools never leak CLI flags
 
-| [INDEX] | [SPECIFIER]     | [PUBLISHED_AS]        | [USE]                                                         |
-| :-----: | :-------------- | :-------------------- | :------------------------------------------------------------ |
-|  [01]   | `workspace:*`   | Exact sibling version | `dependencies` of packages released together, private members |
-|  [02]   | `workspace:^`   | Caret range           | Sibling `peerDependencies`, consumers stay unpinned           |
-|  [03]   | `catalog:`      | Catalog version       | Every external dependency                                     |
-|  [04]   | `catalog:peers` | Catalog range         | Peer dependency on host packages (`effect`, frameworks)       |
+| [INDEX] | [SPECIFIER]       | [PUBLISHED_AS]        | [USE]                                                         |
+| :-----: | :---------------- | :-------------------- | :------------------------------------------------------------ |
+|  [01]   | `workspace:*`     | Exact sibling version | `dependencies` of packages released together, private members |
+|  [02]   | `workspace:^`     | Caret range           | Sibling `peerDependencies`, consumers stay unpinned           |
+|  [03]   | `catalog:`        | Catalog version       | Default for external dependencies                             |
+|  [04]   | `catalog:peers`   | Catalog range         | Peer dependency on host packages (`effect`, frameworks)       |
+|  [05]   | `catalog:workers` | Patch range           | Stable Vitest releases supported by the Cloudflare pool       |
 
 - Default catalog entries pin versions. The `peers` catalog holds ranges. `catalogMode: strict` enforces catalog use on `pnpm add`
 - Aliases replaced by a workspace package use `workspace:<package>@*` while keeping original import names
@@ -116,6 +117,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - Root `vitest.config.ts` discovers portable suites through `@rasm/testing/vitest` under `tests/{libs,products,tools,e2e}/`
 - `tests/benchmarks/typescript/vitest.config.ts` discovers benchmark packages and preserves their names, roots, and Nx targets
 - Suites with a local `vitest.config.ts` run separately from root discovery. Keep theme, Cloudflare and container setup local
+- Nx loads Vitest beside each config. For a direct Workers run, use `pnpm --dir <suite> exec vitest run .workers.test.ts` so the suite selects its own runner
 - `withBrowser` prebundles Effect UI testing modules for Chromium
 - Browser and Worker projects select `**/*.browser.test.ts` and `**/*.workers.test.ts` respectively
 - Both configs select packages with a `vitest` development dependency and skip peers, fixtures, and packages with a local Vitest config

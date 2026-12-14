@@ -45,13 +45,13 @@ public static class FilePublication {
     // --- [JSON]
 
     public static IO<Option<TValue>> Read<TRecord, TValue>(string path, JsonTypeInfo<TRecord> info, Func<TRecord, Fin<TValue>> decode) where TRecord : class
-        => use(() => new FileStream(path, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan }))
+        => (use(() => new FileStream(path, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan }))
             .Bind(stream => IO.liftVAsync(environment => JsonSerializer.DeserializeAsync(stream, info, environment.Token)))
             .Bracket()
             .Bind(static record => IO.lift(Conversions.Required(record).Map(Some)))
-            .Catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Option<TRecord>.None))
+            | @catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Option<TRecord>.None)))
             .Bind(found => found.Traverse(record => IO.lift(() => decode(record))).As())
-            .Catch(static error => error.IsExpected || error.HasException<JsonException>(),
+            | @catch(static error => error.IsExpected || error.HasException<JsonException>(),
                 error => IO.fail<Option<TValue>>(Fault.Of(RhinoReason.Unreadable, path, inner: error)));
 
     public static IO<Unit> Write<TRecord>(OutputPath path, TRecord value, JsonTypeInfo<TRecord> info, bool overwrite)

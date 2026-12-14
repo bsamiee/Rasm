@@ -350,7 +350,7 @@ private:
 
     explicit Defined_drag(Subject& subject);
 
-    auto get() -> std::expected<Drag_result, Refusal>;
+    auto get(decltype(scene::Clock::now)& clock) -> std::expected<Drag_result, Refusal>;
 
     auto sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, scene::Clock::time_point now) const -> std::expected<Sampled, Refusal>;
 
@@ -467,9 +467,7 @@ auto gear_of(std::uint32_t modifiers) -> double;
 
 // --- [POINTERS]
 
-auto monitor_of(NSEventMask mask, std::function<bool(NSEvent* event)> consumes) -> boost::scope::unique_resource<id, Remove_monitor>;
-
-auto time_of(NSEvent* event) -> scene::Clock::time_point;
+auto monitor_of(NSEventMask mask, std::function<bool(NSEvent* event, scene::Clock::time_point now)> consumes) -> boost::scope::unique_resource<id, Remove_monitor>;
 
 auto modifiers() -> std::uint32_t;
 

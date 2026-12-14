@@ -67,7 +67,7 @@ const test = it
             rmSync(folder, { recursive: true, force: true });
         });
         const calls = () => (existsSync(join(folder, 'calls.log')) ? readFileSync(join(folder, 'calls.log'), 'utf-8').split('\n').filter(Boolean) : []);
-        return { shim, calls, described: () => calls().filter((call) => call.startsWith('package ') && call.includes(' describe ')) };
+        return { shim, calls, compiles: () => calls().filter((call) => call.startsWith('build ') && !call.includes('--help') && !call.includes('--show-bin-path')), described: () => calls().filter((call) => call.startsWith('package ') && call.includes(' describe ')) };
     })
     .extend('warned', ({}) => vi.spyOn(console, 'warn').mockReturnValue(undefined))
     .extend('core', ({}, { onCleanup }) => {
@@ -231,7 +231,7 @@ describe('an analyzer built inside the workspace', () => {
 
         const graph = await workspace.graph(plugin);
 
-        expect([graph.nodes['Proj']?.data.root, swift.calls().filter((call) => call.startsWith('build ')), existsSync(join(workspace.root, 'analyzed'))]).toStrictEqual(['proj', [], false]);
+        expect([graph.nodes['Proj']?.data.root, swift.compiles(), existsSync(join(workspace.root, 'analyzed'))]).toStrictEqual(['proj', [], false]);
     });
 });
 
@@ -247,6 +247,7 @@ describe('hosts lacking a tool the plugin reads', () => {
 
     test('presents no project and warns once where swift is absent', async ({ workspace, warned }) => {
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
+        vi.stubEnv('npm_config_user_agent', undefined);
         workspace.write({ 'proj/Package.swift': PACKAGE, 'other/Package.swift': PACKAGE.replace('"Proj"', '"Other"') });
         Workspace.replacePath(join(workspace.root, 'empty'), {});
 
@@ -276,7 +277,7 @@ describe('hosts lacking a tool the plugin reads', () => {
             swiftTargets: 'build' in (viewer?.targets ?? {}),
             technologies: viewer?.metadata?.technologies,
             xcodeOnly: 'Other' in graph.nodes,
-            compiles: swift.calls().filter((call) => call.startsWith('build') && !call.includes('--show-bin-path')),
+            compiles: swift.compiles(),
             ran: existsSync(join(workspace.root, 'analyzed')),
             warnings: warned.mock.calls,
         }).toStrictEqual({

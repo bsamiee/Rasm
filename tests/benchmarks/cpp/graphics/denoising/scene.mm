@@ -6,8 +6,8 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <optional>
 #include <ranges>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -15,67 +15,6 @@
 #include "bench/oracle.hpp"
 #include "metal/buffer.hpp"
 #include "metal/gpu_case.hpp"
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@interface RASMCapturingQueue ()
-@property (nonatomic, strong, readwrite) id<MTLCommandQueue> upstream;
-@property (nonatomic, strong) NSMutableArray<id<MTLCommandBuffer>>* commands;
-@end
-
-@implementation RASMCapturingQueue
-
-- (instancetype)configureWithQueue:(id<MTLCommandQueue>)queue {
-    self.upstream = queue;
-    self.commands = [NSMutableArray new];
-    return self;
-}
-
-- (instancetype)initWithQueue:(id<MTLCommandQueue>)queue {
-    self = [super init];
-    return self == nil ? nil : [self configureWithQueue:queue];
-}
-
-- (id<MTLCommandBuffer>)captured:(id<MTLCommandBuffer>)command {
-    std::ranges::for_each(command != nil ? std::optional{command} : std::nullopt, [self](id<MTLCommandBuffer> held) { [self.commands addObject:held]; });
-    return command;
-}
-
-- (NSArray<id<MTLCommandBuffer>>*)drainCommands {
-    NSArray<id<MTLCommandBuffer>>* const drained = self.commands;
-    self.commands = [NSMutableArray new];
-    return drained;
-}
-
-- (void)clearCommands {
-    [self.commands removeAllObjects];
-}
-
-- (id<MTLCommandBuffer>)commandBuffer {
-    return [self captured:[self.upstream commandBuffer]];
-}
-
-- (id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor*)descriptor {
-    return [self captured:[self.upstream commandBufferWithDescriptor:descriptor]];
-}
-
-- (id<MTLCommandBuffer>)commandBufferWithUnretainedReferences {
-    return [self captured:[self.upstream commandBufferWithUnretainedReferences]];
-}
-
-- (id)forwardingTargetForSelector:(SEL)selector {
-    return [self.upstream respondsToSelector:selector] ? self.upstream : [super forwardingTargetForSelector:selector];
-}
-
-- (BOOL)respondsToSelector:(SEL)selector {
-    return [super respondsToSelector:selector] || [self.upstream respondsToSelector:selector];
-}
-
-- (BOOL)conformsToProtocol:(Protocol*)protocol {
-    return [super conformsToProtocol:protocol] || [self.upstream conformsToProtocol:protocol];
-}
-
-@end
 
 namespace rasm::bench::denoising {
 
@@ -137,24 +76,28 @@ auto surface_of(float across, float down) noexcept -> Surface {
 auto target_texel(const Surface& surface, Fixture_spec spec) noexcept -> std::array<float, 4> {
     const bool ldr = (spec.flags & rasm_metal_denoise_flags_ldr_srgb) != 0U;
     const bool directional = (spec.flags & rasm_metal_denoise_flags_directional) != 0U;
-    const auto clamped = [](const std::array<float, 4>& val) { return std::array{std::clamp(val[0], 0.0F, 1.0F), std::clamp(val[1], 0.0F, 1.0F), std::clamp(val[2], 0.0F, 1.0F), 1.0F}; };
-    return spec.kind == rasm_metal_denoise_kind_albedo                    ? surface.albedo
-           : spec.kind == rasm_metal_denoise_kind_normal                  ? std::array{surface.normal[0], surface.normal[1], surface.normal[2], 1.0F}
-           : spec.kind == rasm_metal_denoise_kind_lightmap && directional ? std::array{surface.normal[0] * 0.8F, surface.normal[1] * 0.8F, surface.normal[2] * 0.8F, 1.0F}
-           : ldr                                                          ? clamped(surface.clean)
-                                                                          : surface.clean;
+    const auto beauty = [&] {
+        return ldr ? std::array{std::clamp(surface.clean[0], 0.0F, 1.0F), std::clamp(surface.clean[1], 0.0F, 1.0F), std::clamp(surface.clean[2], 0.0F, 1.0F), 1.0F} : surface.clean;
+    };
+    const auto normal = [&surface](float scale) { return std::array{surface.normal[0] * scale, surface.normal[1] * scale, surface.normal[2] * scale, 1.0F}; };
+    switch (spec.kind) {
+    case rasm_metal_denoise_kind_albedo:
+        return surface.albedo;
+    case rasm_metal_denoise_kind_normal:
+        return normal(1.0F);
+    case rasm_metal_denoise_kind_lightmap:
+        return directional ? normal(0.8F) : beauty();
+    case rasm_metal_denoise_kind_beauty:
+        return beauty();
+    }
 }
 
 auto write_texel(id<MTLBuffer> _Nonnull buffer, std::size_t pixel_index, const std::array<float, 4>& values, rasm_metal_pixel_format format) -> void {
     const std::size_t offset = pixel_index * channels_per_pixel;
-    std::ranges::for_each(format == rasm_metal_pixel_format_half4 ? std::optional{0} : std::nullopt, [&](int) {
-        const auto dst = buffer_span<_Float16>(buffer).subspan(offset, channels_per_pixel);
-        std::ranges::transform(values, dst.begin(), [](float level) { return static_cast<_Float16>(level); });
-    });
-    std::ranges::for_each(format == rasm_metal_pixel_format_float4 ? std::optional{0} : std::nullopt, [&](int) {
-        const auto dst = buffer_span<float>(buffer).subspan(offset, channels_per_pixel);
-        std::ranges::copy(values, dst.begin());
-    });
+    const auto write = [&]<typename Channel>(std::span<Channel> channels) {
+        std::ranges::transform(values, channels.subspan(offset, channels_per_pixel).begin(), [](float level) { return static_cast<Channel>(level); });
+    };
+    format == rasm_metal_pixel_format_half4 ? write(buffer_span<_Float16>(buffer)) : write(buffer_span<float>(buffer));
 }
 
 auto read_output_floats(const Scene& scene) -> std::vector<float> {
@@ -169,12 +112,12 @@ auto scene_of(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t 
     const std::size_t floats = pixels * channels_per_pixel;
     const std::size_t bpp = spec.format == rasm_metal_pixel_format_half4 ? channels_per_pixel * sizeof(_Float16) : channels_per_pixel * sizeof(float);
     const std::size_t plane_bytes = pixels * bpp;
-    return test::metal::collected(std::views::iota(0UZ, 3U + count) | std::views::transform([device, plane_bytes](std::size_t) -> std::expected<id<MTLBuffer>, std::string> {
+    return test::metal::collected(std::views::indices(3U + count) | std::views::transform([device, plane_bytes](std::size_t) -> std::expected<id<MTLBuffer>, std::string> {
         const id<MTLBuffer> plane = [device newBufferWithLength:plane_bytes options:MTLResourceStorageModeShared];
         return plane == nil ? std::expected<id<MTLBuffer>, std::string>{std::unexpect, "Cannot allocate shared HDR and AOV buffers"} : std::expected<id<MTLBuffer>, std::string>{plane};
     })).transform([&](const std::vector<id<MTLBuffer>>& planes) {
         const auto plane = [&planes](std::size_t at) { return static_cast<id<MTLBuffer> _Nonnull>(planes[at]); };
-        auto noise = std::views::iota(0UZ, count)
+        auto noise = std::views::indices(count)
                      | std::views::transform([&](std::size_t frame) { return Deterministic_lcg{denoising_seed ^ static_cast<std::uint32_t>(frame * 0x9E37U) ^ ((width * 31U) + height)}; })
                      | std::ranges::to<std::vector>();
         std::vector<float> clean(floats);
@@ -359,3 +302,67 @@ auto verify(benchmark::State& state, const Fixture& fixture, std::size_t per_ite
 }
 
 }
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+@interface RASMCapturingQueue ()
+@property (nonatomic, strong, readwrite) id<MTLCommandQueue> upstream;
+@property (nonatomic, strong) NSMutableArray<id<MTLCommandBuffer>>* commands;
+@end
+
+@implementation RASMCapturingQueue
+
+- (instancetype)configureWithQueue:(id<MTLCommandQueue>)queue {
+    self.upstream = queue;
+    self.commands = [NSMutableArray new];
+    return self;
+}
+
+- (instancetype)initWithQueue:(id<MTLCommandQueue>)queue {
+    self = [super init];
+    return self == nil ? nil : [self configureWithQueue:queue];
+}
+
+- (id<MTLCommandBuffer>)captured:(id<MTLCommandBuffer>)command {
+    const auto record = [self](id<MTLCommandBuffer> held) {
+        [self.commands addObject:held];
+        return held;
+    };
+    return command == nil ? nil : record(command);
+}
+
+- (NSArray<id<MTLCommandBuffer>>*)drainCommands {
+    NSArray<id<MTLCommandBuffer>>* const drained = self.commands;
+    self.commands = [NSMutableArray new];
+    return drained;
+}
+
+- (void)clearCommands {
+    [self.commands removeAllObjects];
+}
+
+- (id<MTLCommandBuffer>)commandBuffer {
+    return [self captured:[self.upstream commandBuffer]];
+}
+
+- (id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor*)descriptor {
+    return [self captured:[self.upstream commandBufferWithDescriptor:descriptor]];
+}
+
+- (id<MTLCommandBuffer>)commandBufferWithUnretainedReferences {
+    return [self captured:[self.upstream commandBufferWithUnretainedReferences]];
+}
+
+- (id)forwardingTargetForSelector:(SEL)selector {
+    return [self.upstream respondsToSelector:selector] ? self.upstream : [super forwardingTargetForSelector:selector];
+}
+
+- (BOOL)respondsToSelector:(SEL)selector {
+    return [super respondsToSelector:selector] || [self.upstream respondsToSelector:selector];
+}
+
+- (BOOL)conformsToProtocol:(Protocol*)protocol {
+    return [super conformsToProtocol:protocol] || [self.upstream conformsToProtocol:protocol];
+}
+
+@end

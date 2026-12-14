@@ -67,12 +67,12 @@ constexpr std::array<Lut_row, 3> lut_rows{
 };
 
 constexpr Primary_parameters default_primary{
-    .offset = {0.01F, 0.0F, -0.01F},
+    .offset = {.x = 0.01F, .y = 0.0F, .z = -0.01F},
     .anchor = 0.18F,
-    .scale = {1.08F, 1.02F, 0.96F},
+    .scale = {.x = 1.08F, .y = 1.02F, .z = 0.96F},
     .black = 0.0F,
     .white = 1.0F,
-    .power = {1.05F, 1.0F, 0.98F},
+    .power = {.x = 1.05F, .y = 1.0F, .z = 0.98F},
     .luminance = rec709_luminance,
     .saturation = 1.12F,
     .vibrance = 0.25F,
@@ -81,8 +81,8 @@ constexpr Primary_parameters default_primary{
 };
 
 constexpr Gamut_compression_parameters default_gamut{
-    .threshold = {0.815F, 0.803F, 0.880F},
-    .scale = {0.332F, 0.311F, 0.266F},
+    .threshold = {.x = 0.815F, .y = 0.803F, .z = 0.880F},
+    .scale = {.x = 0.332F, .y = 0.311F, .z = 0.266F},
     .power = 1.2F,
     .inverted = 0U,
 };
@@ -94,8 +94,8 @@ constexpr Transfer_gamma_parameters default_gamma{
 };
 
 constexpr Aces_rendering default_aces_rendering{
-    .aab_from_cone = {.c0 = {0.46F, 0.46F, 0.08F}, .c1 = {0.2F, 0.7F, 0.1F}, .c2 = {0.05F, 0.15F, 0.8F}},
-    .cone_from_aab = {.c0 = {2.0F, -1.2F, 0.2F}, .c1 = {-0.5F, 1.8F, -0.3F}, .c2 = {0.0F, -0.2F, 1.3F}},
+    .aab_from_cone = {.c0 = {.x = 0.46F, .y = 0.46F, .z = 0.08F}, .c1 = {.x = 0.2F, .y = 0.7F, .z = 0.1F}, .c2 = {.x = 0.05F, .y = 0.15F, .z = 0.8F}},
+    .cone_from_aab = {.c0 = {.x = 2.0F, .y = -1.2F, .z = 0.2F}, .c1 = {.x = -0.5F, .y = 1.8F, .z = -0.3F}, .c2 = {.x = 0.0F, .y = -0.2F, .z = 1.3F}},
     .reach_to_cone = identity_mat3(),
     .reach_from_cone = identity_mat3(),
     .limit_to_cone = identity_mat3(),
@@ -160,7 +160,8 @@ auto cube_texture_of(const Compute_harness& harness, std::uint32_t size) -> std:
     const auto entries = std::views::indices(total) | std::views::transform([size, inv](std::uint32_t idx) {
         const float red = static_cast<float>(idx % size) * inv;
         const float green = static_cast<float>((idx / size) % size) * inv;
-        const float blue = static_cast<float>(idx / (size * size)) * inv;
+        const auto layer = idx / (size * size);
+        const float blue = static_cast<float>(layer) * inv;
         return std::array{std::pow(red, 0.95F), green * 1.02F, std::pow(blue, 1.05F), 1.0F};
     }) | std::ranges::to<std::vector>();
     return harness.texture(MTLSizeMake(width, height, 1), MTLPixelFormatRGBA32Float, sampled_usage, std::as_bytes(std::span{entries}));
@@ -236,9 +237,9 @@ auto zone_table_of(const Compute_harness& harness) -> std::expected<id<MTLTextur
             const Cdl_parameters cdl_params{
                 .forward = 1U,
                 .clamps = 1U,
-                .slope = {1.04F, 1.0F, 0.97F},
-                .offset = {0.01F, 0.0F, -0.01F},
-                .power = {1.02F, 1.0F, 0.99F},
+                .slope = {.x = 1.04F, .y = 1.0F, .z = 0.97F},
+                .offset = {.x = 0.01F, .y = 0.0F, .z = -0.01F},
+                .power = {.x = 1.02F, .y = 1.0F, .z = 0.99F},
                 .saturation = 1.08F,
                 .luma = rec709_luminance,
             };
@@ -254,16 +255,23 @@ auto zone_table_of(const Compute_harness& harness) -> std::expected<id<MTLTextur
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
         const Log_curve_parameters log_curve{
-            .log2_slope = {0.15F, 0.15F, 0.15F},
-            .log_side_offset = {0.5F, 0.5F, 0.5F},
-            .lin_side_slope = {1.0F, 1.0F, 1.0F},
-            .lin_side_offset = {0.01F, 0.01F, 0.01F},
+            .log2_slope = {.x = 0.15F, .y = 0.15F, .z = 0.15F},
+            .log_side_offset = {.x = 0.5F, .y = 0.5F, .z = 0.5F},
+            .lin_side_slope = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .lin_side_offset = {.x = 0.01F, .y = 0.01F, .z = 0.01F},
             .has_camera = 1U,
-            .lin_side_break = {0.02F, 0.02F, 0.02F},
-            .linear_slope = {5.0F, 5.0F, 5.0F},
+            .lin_side_break = {.x = 0.02F, .y = 0.02F, .z = 0.02F},
+            .linear_slope = {.x = 5.0F, .y = 5.0F, .z = 5.0F},
         };
         const Log_parameters log_params{.curve = log_curve, .inverted = 0U};
-        const Exponent_parameters exp_params{.mon_curve = 1U, .mirror = 1U, .pass_thru = 0U, .forward = 1U, .power = {2.2F, 2.2F, 2.2F}, .offset = {0.055F, 0.055F, 0.055F}};
+        const Exponent_parameters exp_params{
+            .mon_curve = 1U,
+            .mirror = 1U,
+            .pass_thru = 0U,
+            .forward = 1U,
+            .power = {.x = 2.2F, .y = 2.2F, .z = 2.2F},
+            .offset = {.x = 0.055F, .y = 0.055F, .z = 0.055F},
+        };
         const Transfer_pq_parameters pq_params{.transfer = {.inverted = 0U}, .range = {.white = 100.0F, .peak = 10000.0F}};
         const Transfer_hlg_parameters hlg_params{.transfer = {.inverted = 0U}, .range = {.white = 100.0F, .peak = 1000.0F}, .luminance = rec709_luminance};
         const Transfer_parameters aces_cc_params{.inverted = 0U};
@@ -301,9 +309,9 @@ auto zone_table_of(const Compute_harness& harness) -> std::expected<id<MTLTextur
             const Rgb_curve_parameters rgb_params{.curves = table_handle(rgb_curves), .style = default_style(), .preserve_hue = 0.25F};
             const Hue_curve_parameters hue_params{.curves = table_handle(hue_curves), .style = default_style(), .luminance = rec709_luminance};
             const Hue_range_parameters hue_range_params{
-                .center = {0.5F, 0.5F, 0.5F},
-                .width = {0.25F, 0.4F, 0.4F},
-                .softness = {0.1F, 0.1F, 0.1F},
+                .center = {.x = 0.5F, .y = 0.5F, .z = 0.5F},
+                .width = {.x = 0.25F, .y = 0.4F, .z = 0.4F},
+                .softness = {.x = 0.1F, .y = 0.1F, .z = 0.1F},
                 .style = default_style(),
                 .luminance = rec709_luminance,
                 .shift = 0.04F,
@@ -312,10 +320,10 @@ auto zone_table_of(const Compute_harness& harness) -> std::expected<id<MTLTextur
                 .isolated = 0U,
             };
             const Wheels_parameters wheels_params{
-                .global = {1.0F, 1.0F, 1.0F},
-                .shadows = {0.98F, 1.0F, 1.03F},
-                .midtones = {1.02F, 1.0F, 0.99F},
-                .highlights = {1.03F, 1.01F, 0.97F},
+                .global = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+                .shadows = {.x = 0.98F, .y = 1.0F, .z = 1.03F},
+                .midtones = {.x = 1.02F, .y = 1.0F, .z = 0.99F},
+                .highlights = {.x = 1.03F, .y = 1.01F, .z = 0.97F},
                 .shadows_end = 0.35F,
                 .highlights_start = 0.65F,
                 .highlights_end = 1.0F,
@@ -349,12 +357,28 @@ auto zone_table_of(const Compute_harness& harness) -> std::expected<id<MTLTextur
                 const auto& [stat, log_mean, log_max, log_min, mean_col] = held;
                 const Tone_curve_sigmoid_parameters sigmoid{.tone_curve = {.preserve_hue = 0.2F}, .white = 4.0F, .offset = 0.0F, .exponent = 1.2F, .skew = 1.0F, .middle_gray = 0.18F};
                 const Tone_curve_segmented_parameters segmented{
-                    .tone_curve = {.preserve_hue = 0.0F}, .toe = {0.15F, 0.12F}, .shoulder = 0.65F, .end = 1.5F, .top = 1.0F, .gamma = 1.05F, .white = 2.0F};
+                    .tone_curve = {.preserve_hue = 0.0F},
+                    .toe = {0.15F, 0.12F},
+                    .shoulder = 0.65F,
+                    .end = 1.5F,
+                    .top = 1.0F,
+                    .gamma = 1.05F,
+                    .white = 2.0F,
+                };
                 const Tone_curve_drago_parameters drago{.statistic = table_handle(stat), .tone_curve = {.preserve_hue = 0.1F}, .white = 4.0F, .bias = 0.85F, .scale = 1.0F};
                 const Tone_curve_parameters reinhard{.preserve_hue = 0.1F};
                 const Tone_curve_reinhard_extended_parameters reinhard_ext{.statistic = table_handle(stat), .tone_curve = {.preserve_hue = 0.1F}, .white = 4.0F};
                 const Tone_curve_hable_parameters hable{
-                    .statistic = table_handle(stat), .tone_curve = {.preserve_hue = 0.0F}, .white = 11.2F, .a = 0.15F, .b = 0.50F, .c = 0.10F, .d = 0.20F, .e = 0.02F, .f = 0.30F};
+                    .statistic = table_handle(stat),
+                    .tone_curve = {.preserve_hue = 0.0F},
+                    .white = 11.2F,
+                    .a = 0.15F,
+                    .b = 0.50F,
+                    .c = 0.10F,
+                    .d = 0.20F,
+                    .e = 0.02F,
+                    .f = 0.30F,
+                };
                 const Eetf_parameters eetf{.source = 4000.0F, .peak = 1000.0F, .black = 0.001F, .knee_offset = 0.5F, .signal = {.white = 100.0F, .peak = 10000.0F}};
                 const Photoreceptor_parameters photo{
                     .intensity = 0.2F,
@@ -370,21 +394,21 @@ auto zone_table_of(const Compute_harness& harness) -> std::expected<id<MTLTextur
                 };
                 const Film_parameters film{
                     .pre_exposure = 0.0F,
-                    .pre_filter = {1.0F, 1.0F, 1.0F},
-                    .scale = {1.0F, 1.0F, 1.0F},
-                    .rotation = {0.0F, 0.0F, 0.0F},
-                    .multiplier = {1.0F, 1.0F, 1.0F},
+                    .pre_filter = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+                    .scale = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+                    .rotation = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
+                    .multiplier = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
                     .log_range = {-6.0F, 6.0F},
                     .toe = {0.15F, 0.12F},
                     .shoulder = {0.75F, 0.85F},
                     .negative_exposure = 0.0F,
                     .negative_density = 1.6F,
-                    .backlight = {1.0F, 1.0F, 1.0F},
+                    .backlight = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
                     .print_exposure = 0.0F,
                     .print_density = 1.4F,
                     .has_black_point = 0U,
                     .black_point = 0.0F,
-                    .post_filter = {1.0F, 1.0F, 1.0F},
+                    .post_filter = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
                     .weights = rec709_luminance,
                     .midtone_saturation = 1.1F,
                     .midtone_window = {0.5F, 0.35F},

@@ -31,7 +31,10 @@ public class SamplesBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        ImmutableArray<float> steps = new DeterministicLcg(351u).Generate(Values, static (rng, _) => rng.NextSigned() switch { var (step, next) => ((float)step, next) }).Items;
+        ImmutableArray<float> steps = new DeterministicLcg(351u).Generate(Values, static (rng, _) => {
+            (double step, DeterministicLcg next) = rng.NextSigned();
+            return ((float)step, next);
+        }).Items;
         float[] values = Regime switch {
             SamplesRegime.Walk => [.. toSeq(steps).Scan(0f, static (sum, step) => sum + step).Tail],
             SamplesRegime.Spikes => [.. steps.Select(static (step, index) => index % SpikeEvery is 0 ? step * 1e3f : step * 0.05f)],

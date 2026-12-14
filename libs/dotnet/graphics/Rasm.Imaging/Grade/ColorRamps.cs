@@ -59,19 +59,20 @@ public sealed record RampStop(Unicolour Color, float Position) {
     public static Option<Func<float, Vector4>> Across(Seq<RampStop> ramp, Gamut gamut) {
         (float Position, bool Eased, Vector4 Light)[] stops = [.. ramp.OrderBy(static stop => stop.Position).Select(stop => (stop.Position, stop.Eased, gamut.Linear(stop.Color)))];
         float[] edges = [.. stops.Select(static stop => stop.Position), float.PositiveInfinity];
-        return Some<Func<float, Vector4>>(position => edges.AsSpan().IndexOfAnyExceptInRange(float.NegativeInfinity, position) switch {
-            var next => (Low: stops[int.Max(next - 1, 0)], High: stops[int.Min(next, stops.Length - 1)]) switch {
-                var (low, high) when high.Position > low.Position => Mixed(low.Light, high.Light, (position - low.Position) / (high.Position - low.Position) switch {
-                    var progress => high.Eased ? (float)s_ease.Evaluate(progress) : progress,
-                }),
+        return Some<Func<float, Vector4>>(position => {
+            int next = edges.AsSpan().IndexOfAnyExceptInRange(float.NegativeInfinity, position);
+            return (Low: stops[int.Max(next - 1, 0)], High: stops[int.Min(next, stops.Length - 1)]) switch {
+                var (low, high) when high.Position > low.Position => Mixed(low.Light, high.Light, (position - low.Position) / (high.Position - low.Position), high.Eased),
                 var (low, _) => low.Light,
-            },
+            };
         }).Filter(_ => stops.Length > 0);
     }
 
-    private static Vector4 Mixed(Vector4 low, Vector4 high, float progress)
-        => float.Lerp(low.W, high.W, progress) switch {
+    private static Vector4 Mixed(Vector4 low, Vector4 high, float fraction, bool eased) {
+        float progress = eased ? (float)s_ease.Evaluate(fraction) : fraction;
+        return float.Lerp(low.W, high.W, progress) switch {
             0f => low,
             var alpha => new(Vector3.Lerp(low.AsVector3(), high.AsVector3(), high.W * progress / alpha), alpha),
         };
+    }
 }

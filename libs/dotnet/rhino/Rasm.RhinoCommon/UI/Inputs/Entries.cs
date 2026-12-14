@@ -28,7 +28,7 @@ public sealed record EntryRow(RowValue<string> Value, EntryForm Form) : IRow<Ent
 
     static IO<RowCells> IRow<EntryRow>.Realize(IO<EntryRow> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-           from editor in RowEditor<string>.Open(latest.Map(static row => row.Value))
+           from editor in RowValue.Open(latest.Map(static row => row.Value))
            from entry in first.Form.Switch(
                singleLine: static _ =>
                    from box in use(static () => new TextBox())

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Rasm.Traversals;
 using Rhino.Runtime;
 using Xunit;
 
@@ -75,7 +76,7 @@ public sealed class SessionEventsAndReadModelTests {
             ("a", 1), ("b", 1), ("a", 1), ("a", 2), ("b", 1), ("a", 1), ("b", 2),
         ];
         await RhinoHost.RunAsync(RhinoHost.Bound(source.Observe(row => atomic(() => delivered.Swap(held => held.Add(row.Value))))
-            .Bind(_ => events.TraverseM(input.Emit).As()).Bracket()));
+            .Bind(_ => events.MapM(input.Emit)).Bracket()));
         Assert.Equal([("a", 1), ("b", 1), ("a", 2), ("a", 1), ("b", 2)], delivered.Value);
         await RhinoHost.RunAsync(input.Emit(("a", 77)));
         Assert.Equal(5, delivered.Value.Count);

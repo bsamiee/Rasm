@@ -339,6 +339,10 @@ const plugin = Plugin({
                           built: Predicate.isTupleOf(workspaces, 1) ? workspaces[0].path : path,
                       };
                   });
+                  const builtPaths = Array.dedupe(analyzedContainers.flatMap(Struct.get('buildFiles'))).filter(NxWorkspace.isWorkspacePath);
+                  const nativeGlobs = builtPaths.map((at) => join(escapeGlob(at), `**/*{${[...C_FAMILY_EXTENSIONS].join(',')}}`));
+                  const nativeFiles = yield* nativeGlobs.length > 0 ? glob(nativeGlobs) : Effect.succeed(Array.empty<readonly string[]>());
+                  const nativeInputs = new Set(builtPaths.filter((at, index) => C_FAMILY_EXTENSIONS.has(extname(at)) || (nativeFiles[index]?.length ?? 0) > 0));
                   const xcodeFailures = Record.toEntries(analyzer.report.failures).map(([containerPath, reason]) => [marker(containerPath), new Cause.UnknownError(containerPath, reason)] as const);
                   const packageEntries = Array.isReadonlyArrayEmpty(reader.installed)
                       ? []
@@ -772,7 +776,7 @@ const plugin = Plugin({
                           const variants = (runs: readonly Array.NonEmptyReadonlyArray<string>[]) => Record.mapEntries(configured, (added, variant) => [variant.toLowerCase(), { runs: runs.map((argv) => [...argv, ...added]) }]);
                           const modules = new Set(buildScope.packageMembers.flatMap((member) => ('at' in member ? [member.at] : [])));
                           const ownsMetal = metal.some((group) => group.root !== undefined && modules.has(group.root));
-                          const shaders = extname(path) === '.xcworkspace' && ownsMetal ? metal.filter(({ root: moduleRoot, units }) => units.length > 0 && moduleRoot !== undefined && modules.has(moduleRoot)) : [];
+                          const shaders = extname(path) === '.xcworkspace' && ownsMetal ? metal.filter(({ root: moduleRoot, units }) => units.length > 0 && (moduleRoot === undefined || modules.has(moduleRoot))) : [];
                           const runner = relativize(Metal.file);
                           const triggers = packages.map(({ file: manifest }) => manifest);
                           const shaderAnalyses = Array.fromNullishOr(options.metalConfig).flatMap((config) =>
@@ -794,14 +798,14 @@ const plugin = Plugin({
                                       target: {
                                           executor: `${NxWorkspace.library.name}:run`,
                                           cache: analyses.every(Struct.get('cacheable')),
-                                          inputs: Array.dedupe([Metal.version, ...Metal.environment, ...analyses.flatMap(Struct.get('inputs'))]),
+                                          inputs: Array.dedupe([Metal.version, Metal.scope, ...Metal.environment, ...analyses.flatMap(Struct.get('inputs'))]),
                                           options: { commands: analyses.map(Struct.get('command')), parallel: true },
                                           metadata: { description: `Runs the Metal static analyzer over the shaders of every shader module ${name} builds` },
                                       },
                                   },
                               ],
                           });
-                          const hasNativeAnalysis = checkScope.projects.some(({ buildFiles: projectBuildFiles }) => projectBuildFiles.some((at) => C_FAMILY_EXTENSIONS.has(extname(at))));
+                          const hasNativeAnalysis = checkScope.buildFiles.some((at) => nativeInputs.has(at));
                           const archives = schemes.flatMap(({ name: scheme, archive, launch }) => Array.fromNullishOr(archive).map((held) => ({ scheme, launch, ...held, run: invoke('archive', scheme, ...generic, '-configuration', held.configuration) })));
                           const archived = Array.cartesianWith(Array.fromNullishOr(resolvedOutput), archives, (at, { scheme, configuration, feed, run: development }) => {
                               const archive = join(at, 'archives', scheme, `${scheme}.xcarchive`);
@@ -854,7 +858,7 @@ const plugin = Plugin({
                               ];
                           };
                           const buildInputs = buildsForTesting ? actionInputs('test', archived.length > 0 ? [buildScope, testScope, archiveScope] : [buildScope, testScope]) : actionInputs('build', archived.length > 0 ? [buildScope, archiveScope] : [buildScope]);
-                          const checkInputs = actionInputs('analyze', [checkScope]);
+                          const checkInputs = Array.dedupe([...(hasNativeAnalysis ? actionInputs('analyze', [checkScope]) : buildInputs), ...shaderAnalyses.flatMap(Struct.get('inputs'))]);
                           const testInputs = actionInputs('test', [testScope]);
                           const packInputs = actionInputs('archive', [archiveScope]);
 
@@ -1094,7 +1098,7 @@ const plugin = Plugin({
                       { concurrency: 'unbounded' },
                   );
                   const metalListings = metal.flatMap(({ headers }) => headers).filter(NxWorkspace.isWorkspacePath);
-                  const linked = { sources: Array.dedupe(symlinks.map(({ entry }) => escapeGlob(entry))), listings: Array.dedupe([...listed, ...shaderPatterns, ...metalListings, ...cmakeMarkers, ...clangHeaderGlobs]) };
+                  const linked = { sources: Array.dedupe(symlinks.map(({ entry }) => escapeGlob(entry))), listings: Array.dedupe([...listed, ...nativeGlobs, ...shaderPatterns, ...metalListings, ...cmakeMarkers, ...clangHeaderGlobs]) };
                   const matched = new Map<string, readonly (typeof symlinks)[number][]>();
                   const assembled = validGroups.map(([root, group]) => {
                       const owner = group.find(({ technology }) => technology === 'xcode') ?? group[0];

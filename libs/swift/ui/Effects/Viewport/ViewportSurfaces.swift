@@ -18,7 +18,7 @@ public struct ViewportSurfaces: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 func viewportComputePass(
-    _ pipeline: any MTLComputePipelineState, to target: any MTLTexture, from screen: [any MTLTexture], uniforms: [SIMD4<Float>], device: any MTLDevice, tables: [any MTLTexture] = [],
+    _ pipeline: any MTLComputePipelineState, to target: any MTLTexture, from screen: [any MTLTexture], uniforms: Pass.Argument?, device: any MTLDevice, tables: [any MTLTexture] = [],
     optionalScreen: [any MTLTexture] = [], acceleration: ViewportAcceleration? = nil
 ) throws(RenderingError) -> Pass {
     let images = screen + optionalScreen
@@ -27,12 +27,12 @@ func viewportComputePass(
     try RenderingError.require(images.allSatisfy { $0.width == target.width && $0.height == target.height }, .matchingExtent)
     try RenderingError.require(pipeline.device === target.device && (acceleration?.structure.device ?? target.device) === target.device, .sameDevice)
     let textureBindings = ([target] + screen + tables + optionalScreen).enumerated().map { index, texture in (Pass.Binding.texture(index), Pass.Argument.texture(texture)) }
-    let uniformBinding: [(Pass.Binding, Pass.Argument)] = uniforms.isEmpty ? [] : [(.buffer(0), .array(uniforms))]
+    let uniformBinding: [(Pass.Binding, Pass.Argument)] = uniforms.map { [(.buffer(0), $0)] } ?? []
     let accelerationBinding: [(Pass.Binding, Pass.Argument)] =
         acceleration.map { scene in
             [
                 (
-                    .accelerationStructure(uniforms.isEmpty ? 0 : 1),
+                    .accelerationStructure(uniformBinding.count),
                     .accelerationStructure(scene.structure, accesses: scene.dependencies.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) })
                 )
             ]

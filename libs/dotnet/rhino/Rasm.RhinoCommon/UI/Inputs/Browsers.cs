@@ -29,7 +29,7 @@ public sealed record BrowserRow<TItem, TKey>(Func<TItem, TKey> Key, Func<TItem, 
         from keep in atomIO<Func<TItem, bool>>(static _ => true)
         from loads in IO.lift(static () => Ref(Option<Owned<HashSet<(TKey Key, TItem Item, Size Size)>>>.None))
         from failed in atomIO(HashSet<(TKey Key, TItem Item, Size Size)>())
-        from chosen in RowEditor<TKey>.Open(latest.Map(static row => row.Current))
+        from chosen in RowValue.Open(latest.Map(static row => row.Current))
         from grid in Containers.Frame(static () => new ControlGridLayout { Wrap = true, GridWrapMode = GridWrapMode.Horizontal, ItemPadding = RhinoLayout.Padding(RhinoLayout.PaddingType.ButtonRow) })
         from scroll in Containers.Frame(() => new Scrollable { Border = BorderType.None, ExpandContentWidth = true, ExpandContentHeight = false, Content = grid })
         let offered = from current in latest from kept in keep.ValueIO select current.Items.Filter(kept).Strict()
@@ -91,14 +91,16 @@ public sealed record BrowserRow<TItem, TKey>(Func<TItem, TKey> Key, Func<TItem, 
 
     private static IO<Unit> Loaded(
         BrowserRow<TItem, TKey> current, Ref<HashMap<(TKey Key, TItem Item, Size Size), Owned<Image>>> tiles, Atom<HashSet<(TKey Key, TItem Item, Size Size)>> failed,
-        Seq<(TKey Key, TItem Item, Size Size)> requests, RowScope scope, EnvIO owned, Func<TKey, (TKey Key, TItem Item, Size Size), IO<Unit>> post)
-        => from prior in tiles.ValueIO
-           let missing = requests.Filter(request => !prior.ContainsKey(request)).Strict()
-           let lanes = int.Min(missing.Count, Environment.ProcessorCount)
-           from forked in toSeq(Range(0, lanes)).MapM(lane => Products.Forked(
-               toSeq(missing.Where((_, at) => at % lanes == lane)).MapM(request =>
-                   Products.Replace(tiles, request, Products.Acquired(current.Tile(scope, request.Item, request.Size))).Scoped(owned.Resources)
-                       .Bind(_ => post(request.Key, request))
-                       .Catch(static error => !error.IsCancellation, error => failed.SwapIO(held => held.TryAdd(request)).Bind(_ => IO.lift(() => Session.Failed(error, nameof(BrowserRow<,>)))))).Map(unit)))
-           select unit;
+        Seq<(TKey Key, TItem Item, Size Size)> requests, RowScope scope, EnvIO owned, Func<TKey, (TKey Key, TItem Item, Size Size), IO<Unit>> post) {
+        return from prior in tiles.ValueIO
+               let missing = requests.Filter(request => !prior.ContainsKey(request)).Strict()
+               let lanes = int.Min(missing.Count, Environment.ProcessorCount)
+               from forked in toSeq(Range(0, lanes)).MapM(lane => Products.Forked(toSeq(missing.Where((_, at) => at % lanes == lane)).MapM(Load).Map(unit)))
+               select unit;
+
+        IO<Unit> Load((TKey Key, TItem Item, Size Size) request)
+            => Products.Replace(tiles, request, Products.Acquired(current.Tile(scope, request.Item, request.Size))).Scoped(owned.Resources)
+                .Bind(_ => post(request.Key, request))
+                | @catch(static error => !error.IsCancellation, error => failed.SwapIO(held => held.TryAdd(request)).Bind(_ => IO.lift(() => Session.Failed(error, nameof(BrowserRow<,>)))));
+    }
 }

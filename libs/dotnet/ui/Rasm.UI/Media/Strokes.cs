@@ -8,7 +8,7 @@ namespace Rasm.UI.Media;
 public abstract partial record PathEffect {
     internal virtual bool Timed => false;
 
-    internal abstract Option<SKPathEffect> Effect(float width, float clock);
+    internal abstract SKPathEffect? Effect(float width, float clock);
 
     public sealed record Dash : PathEffect {
         private Dash(Seq<float> rhythm) => Rhythm = rhythm;
@@ -22,19 +22,19 @@ public abstract partial record PathEffect {
             => Fault.Unless(rhythm.Count >= 2 && int.IsEvenInteger(rhythm.Count) && rhythm.ForAll(static beat => float.IsFinite(beat) && beat >= 0f) && rhythm.Exists(static beat => beat > 0f), UIReason.Range, rhythm)
                 .Map(_ => new Dash(rhythm));
 
-        internal override Option<SKPathEffect> Effect(float width, float clock) => Optional(SKPathEffect.CreateDash([.. Rhythm.Map(beat => beat * width)], Drift * width * clock));
+        internal override SKPathEffect? Effect(float width, float clock) => SKPathEffect.CreateDash([.. Rhythm.Map(beat => beat * width)], Drift * width * clock);
     }
 
     public sealed record Trim(Fraction From, Fraction To) : PathEffect {
-        internal override Option<SKPathEffect> Effect(float width, float clock) => Optional(SKPathEffect.CreateTrim((float)From, (float)To));
+        internal override SKPathEffect? Effect(float width, float clock) => SKPathEffect.CreateTrim((float)From, (float)To);
     }
 
     public sealed record Stamp(Shape.Outlined Mark, Factor Advance) : PathEffect {
-        internal override Option<SKPathEffect> Effect(float width, float clock) => Optional(SKPathEffect.Create1DPath(Mark.Path, (float)Advance, 0f, SKPath1DPathEffectStyle.Rotate));
+        internal override SKPathEffect? Effect(float width, float clock) => SKPathEffect.Create1DPath(Mark.Path, (float)Advance, 0f, SKPath1DPathEffectStyle.Rotate);
     }
 
     public sealed record Corner(Factor Radius) : PathEffect {
-        internal override Option<SKPathEffect> Effect(float width, float clock) => Optional(SKPathEffect.CreateCorner((float)Radius));
+        internal override SKPathEffect? Effect(float width, float clock) => SKPathEffect.CreateCorner((float)Radius);
     }
 }
 

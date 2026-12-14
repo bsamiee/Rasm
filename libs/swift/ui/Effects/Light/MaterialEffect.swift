@@ -233,7 +233,7 @@ public struct MaterialEffect: DrawnEffect {
         ) throws(RenderingError) {
             try RenderingError.require(field.image == nil || image != nil, .requiredInput)
             try RenderingError.require((source.width, source.height) == (destination.width, destination.height), .matchingExtent)
-            try material.encode(.layered, to: destination, source: source, image: image, masked: field, context: context, into: &graph)
+            try material.encode(.layered, to: destination, context: context, into: &graph, source: source, image: image, masked: field)
         }
     }
 
@@ -244,7 +244,7 @@ public struct MaterialEffect: DrawnEffect {
     {
         try RenderingError.require(channels.isColor || !output.pixelFormat.appliesSRGBTransfer, .pixelFormat(output.pixelFormat))
         try RenderingError.require(positions.map { ($0.width, $0.height) == (output.width, output.height) } ?? true, .matchingExtent)
-        try encode(positions == nil ? .planar : .projected, to: output, positions: positions, channels: channels, context: context, into: &graph)
+        try encode(positions == nil ? .planar : .projected, to: output, context: context, into: &graph, positions: positions, channels: channels)
     }
 
     public func encode(
@@ -268,8 +268,8 @@ public struct MaterialEffect: DrawnEffect {
     // --- [RECORDS]
 
     private func encode(
-        _ placement: MaterialFunction.Placement, to output: any MTLTexture, source: (any MTLTexture)? = nil, image: (any MTLTexture)? = nil, positions: (any MTLTexture)? = nil,
-        masked field: CoverageField = CoverageField(), channels: Output = .litColor, context: EffectContext, into graph: inout PassGraph
+        _ placement: MaterialFunction.Placement, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph, source: (any MTLTexture)? = nil, image: (any MTLTexture)? = nil,
+        positions: (any MTLTexture)? = nil, masked field: CoverageField = CoverageField(), channels: Output = .litColor
     ) throws(RenderingError) {
         try output.validateField(inputs: [source, image, positions].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         let record = draw(masked: field, layered: placement == .layered, context: context).record

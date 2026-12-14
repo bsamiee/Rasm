@@ -61,6 +61,13 @@ endforeach()
 
 # --- [FUNCTIONS] ------------------------------------------------------------------------
 
+function(reuse_rhino_headers target)
+    get_target_property(disabled rasm-rhino-core DISABLE_PRECOMPILE_HEADERS)
+    if(NOT disabled)
+        target_precompile_headers(${target} REUSE_FROM rasm-rhino-core)
+    endif()
+endfunction()
+
 function(add_rhino_subsystem target)
     file(GLOB_RECURSE units CONFIGURE_DEPENDS "*.mm")
     file(GLOB public_headers CONFIGURE_DEPENDS "*.h")
@@ -69,5 +76,5 @@ function(add_rhino_subsystem target)
     set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_sources(${target} PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES ${public_headers} PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES ${private_headers})
     target_link_libraries(${target} PRIVATE rasm-rhino-core ${ARGN})
-    target_precompile_headers(${target} REUSE_FROM rasm-rhino-core)
+    reuse_rhino_headers(${target})
 endfunction()

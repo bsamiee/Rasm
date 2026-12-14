@@ -3,10 +3,8 @@
 #endif
 
 #include <CoreFoundation/CFRunLoop.h>
-#include <Foundation/NSBundle.h>
 #include <Foundation/NSException.h>
 #include <Foundation/NSString.h>
-#include <Foundation/NSTask.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -106,7 +104,7 @@ auto callbacks(Callback_state& state) -> Callbacks {
 
 auto prepare() -> void { REQUIRE(Protected_region::prepare().has_value()); }
 
-auto drain_one() -> SInt32 { return CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, Boolean{1U}); }
+auto drain_one() -> SInt32 { return CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, Boolean{1U}); }
 
 [[noreturn]] auto allocation_failure() -> void { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); }
 
@@ -115,20 +113,6 @@ auto drain_one() -> SInt32 { return CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.
 [[noreturn]] auto unknown_failure() -> void { std::rethrow_exception(std::make_exception_ptr(79)); }
 
 auto objc_failure() -> void { [[NSException exceptionWithName:@"TestFailure" reason:@"foreign failure" userInfo:nil] raise]; }
-
-auto isolated_case(NSString* name) -> void {
-    @autoreleasepool {
-        NSTask* const task = [[NSTask alloc] init];
-        task.executableURL = NSBundle.mainBundle.executableURL;
-        task.arguments = @[ name, @"--warn", @"NoAssertions", @"--warn", @"UnmatchedTestSpec" ];
-        NSError* error = nil;
-        REQUIRE([task launchAndReturnError:&error]);
-        [task waitUntilExit];
-        CAPTURE(task.terminationReason, task.terminationStatus);
-        CHECK(task.terminationReason == NSTaskTerminationReasonExit);
-        CHECK(task.terminationStatus == 0);
-    }
-}
 
 // --- [TESTS] ----------------------------------------------------------------------------
 
@@ -267,9 +251,7 @@ TEST_CASE("callback unregistration keeps the adopted context alive through ask a
     CHECK(state.releases == 1);
 }
 
-TEST_CASE("retirements queued before run-loop preparation wake and drain after preparation", "[unit][concurrency]") { isolated_case(@"retirement before prepare in fresh process"); }
-
-TEST_CASE("retirement before prepare in fresh process", "[.]") {
+TEST_CASE("retirements queued before run-loop preparation wake and drain after preparation", "[unit][concurrency]") {
     const auto observed = std::make_shared<Retirement>();
     std::jthread worker{[observed] { Protected_region::end(std::make_shared<Retired>(observed, 137)); }};
     worker.join();
@@ -280,9 +262,7 @@ TEST_CASE("retirement before prepare in fresh process", "[.]") {
     CHECK(observed->on_main_thread);
 }
 
-TEST_CASE("concurrent preparation and worker retirement cannot lose a wake", "[unit][concurrency]") { isolated_case(@"concurrent preparation in fresh process"); }
-
-TEST_CASE("concurrent preparation in fresh process", "[.]") {
+TEST_CASE("concurrent preparation and worker retirement cannot lose a wake", "[unit][concurrency]") {
     const auto observed = std::make_shared<Retirement>();
     std::latch start{2};
     std::jthread worker{[&] {
@@ -353,7 +333,7 @@ TEST_CASE("concurrent worker publications conserve every distinct retirement exa
 
     CHECK(observed->ids.empty());
     CHECK(drain_one() == kCFRunLoopRunHandledSource);
-    const auto expected = std::views::iota(0, static_cast<int>(producers) * items) | std::ranges::to<std::vector>();
+    const auto expected = std::views::indices(static_cast<int>(producers) * items) | std::ranges::to<std::vector>();
     CHECK_THAT(observed->ids, UnorderedRangeEquals(expected));
     CHECK(observed->on_main_thread);
 }
@@ -378,12 +358,11 @@ TEST_CASE("posted work runs on the main loop in order even when an earlier task 
             const std::scoped_lock guard{observed->lock};
             observed->on_main_thread = observed->on_main_thread && CFRunLoopGetCurrent() == CFRunLoopGetMain();
             observed->ids.push_back(137);
-            CFRunLoopStop(CFRunLoopGetMain());
         });
     }};
     worker.join();
     CHECK(observed->ids.empty());
-    CHECK(CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, Boolean{0U}) == kCFRunLoopRunStopped);
+    CHECK(drain_one() == kCFRunLoopRunHandledSource);
     CHECK(observed->ids == std::vector{29, 137});
     CHECK(observed->on_main_thread);
 }
@@ -409,7 +388,7 @@ TEST_CASE("concurrent retirements of shared owners still release each object onc
     constexpr std::size_t producers = 4;
     constexpr int items = 32;
     const auto observed = std::make_shared<Retirement>();
-    auto owners = std::views::iota(0, items) | std::views::transform([&observed](int item) { return std::make_shared<Retired>(observed, item); }) | std::ranges::to<std::vector>();
+    auto owners = std::views::indices(items) | std::views::transform([&observed](int item) { return std::make_shared<Retired>(observed, item); }) | std::ranges::to<std::vector>();
 
     std::latch start{static_cast<std::ptrdiff_t>(producers + 1U)};
     std::array<std::jthread, producers> workers;
@@ -426,7 +405,7 @@ TEST_CASE("concurrent retirements of shared owners still release each object onc
     std::ranges::for_each(workers, &std::jthread::join);
     CHECK(drain_one() != kCFRunLoopRunFinished);
 
-    const auto expected = std::views::iota(0, items) | std::ranges::to<std::vector>();
+    const auto expected = std::views::indices(items) | std::ranges::to<std::vector>();
     CHECK_THAT(observed->ids, UnorderedRangeEquals(expected));
     CHECK(observed->on_main_thread);
 }

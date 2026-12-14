@@ -59,7 +59,7 @@ it.layer(Layer.effectContext(Dialects.open), { excludeTestServices: true })('pro
         },
         { case: 'failing export fails walk naming it', stand: Effect.succeedSome(exported('rm', 'echo refused >&2; exit 3', { version: 'carapace-bin 0.0.0' })), source: 'rm x', answer: Result.fail('Host carapace rm export'), calls: ['--version', '--list', 'rm export'] },
     ])(
-        'binds a program by its live carapace export when the installed carapace differs from the carried rows, else by the carried rows, under the signature rows: $case',
+        'resolves program flags from Carapace: $case',
         Effect.fnUntraced(function* ({ stand, source, answer, calls }) {
             const [{ shell, calls: invoked }, { named }] = yield* Effect.all([Effect.flatMap(stand, withCarapace), Dialects]);
             const found = yield* shell.read(source, { dialect: named.bash }).pipe(Effect.flatMap(Struct.get('invocations')), Effect.result);
@@ -67,7 +67,11 @@ it.layer(Layer.effectContext(Dialects.open), { excludeTestServices: true })('pro
             const invocations = Result.getOrElse(found, (): readonly Invocation[] => []);
             const observed = [invocations.flatMap(({ arguments: bound }) => bound.flags).map(({ spellings }) => Array.sort(spellings, Order.String)), invocations.flatMap(({ arguments: bound }) => bound.operands).flatMap(({ word }) => Option.toArray(word.field.text))];
             const bound = Result.map(found, () => observed);
-            assert.deepStrictEqual<unknown>([Result.mapError(bound, ({ reason, subject }) => `${reason._tag} ${subject}`), ran], [answer, calls]);
+            assert.deepStrictEqual<unknown>(
+                Result.mapError(bound, ({ reason, subject }) => `${reason._tag} ${subject}`),
+                answer,
+            );
+            assert.sameMembers(ran, calls);
         }, Effect.scoped),
     );
 

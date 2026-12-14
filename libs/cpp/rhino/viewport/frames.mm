@@ -149,9 +149,9 @@ auto read_depth(CRhinoDisplayPipeline& pipeline, int frame_height, rasm_rhino_vi
         });
 }
 
-template <std::invocable Restore>
-auto restore_when(bool active, Restore restore_state) noexcept -> std::expected<void, Refusal> {
-    return active ? unpooled_catch(outcome_of, std::move(restore_state)) : std::expected<void, Refusal>{};
+template <std::invocable Action>
+auto apply_when(bool active, Action action) noexcept -> std::expected<void, Refusal> {
+    return active ? unpooled_catch(outcome_of, std::move(action)) : std::expected<void, Refusal>{};
 }
 
 }
@@ -174,7 +174,7 @@ auto push(CRhinoDisplayPipeline& pipeline, const Frame_change& change) -> std::e
                     pushed.depth = saves_depth && pipeline.SaveDepthBuffer();
                     return require(pushed.depth == saves_depth, Refusal::unsupported);
                 })
-                .transform([&] {
+                .and_then([&] {
                     std::ranges::for_each(change.projection, [&](const ON_Viewport& viewport) {
                         pipeline.PushProjection(viewport);
                         pushed.projection = true;
@@ -187,8 +187,7 @@ auto push(CRhinoDisplayPipeline& pipeline, const Frame_change& change) -> std::e
                         engine.PushColorWriting(writes);
                         pushed.color_write = true;
                     });
-                    std::ranges::for_each(
-                        std::views::single(change.depth) | std::views::filter(std::bind_front(std::not_equal_to{}, Depth_buffer::unchanged)), [&](Depth_buffer) { engine.ClearDepthBuffer(); });
+                    return apply_when(change.depth != Depth_buffer::unchanged, [&] { return std::expected<void, Refusal>{}.transform([&] { engine.ClearDepthBuffer(); }); });
                 });
         }).or_else([&](Refusal reason) {
               return restore(pipeline, pushed).and_then([reason] -> std::expected<void, Refusal> { return std::unexpected{reason}; });
@@ -199,11 +198,11 @@ auto push(CRhinoDisplayPipeline& pipeline, const Frame_change& change) -> std::e
 auto restore(CRhinoDisplayPipeline& pipeline, const Pushed& pushed) noexcept -> std::expected<void, Refusal> {
     return try_for_each(
         std::array{
-            restore_when(pushed.color_write, [&] { return present(pipeline.Engine(), Refusal::declined).transform([](CRhinoDisplayEngine& held) static { held.PopColorWriting(); }); }),
-            restore_when(pushed.lights.has_value(), [&] { return present(pipeline.Engine(), Refusal::declined).transform([&](CRhinoDisplayEngine& held) { replace_lights(held, *pushed.lights); }); }),
-            restore_when(pushed.projection, [&] { return std::expected<void, Refusal>{}.transform([&] { pipeline.PopProjection(); }); }),
-            restore_when(pushed.depth, [&] { return require(pipeline.RestoreDepthBuffer(), Refusal::declined); }),
-            restore_when(pushed.back_buffer, [&] { return require(pipeline.RestoreBackBuffer(), Refusal::declined); }),
+            apply_when(pushed.color_write, [&] { return present(pipeline.Engine(), Refusal::declined).transform([](CRhinoDisplayEngine& held) static { held.PopColorWriting(); }); }),
+            apply_when(pushed.lights.has_value(), [&] { return present(pipeline.Engine(), Refusal::declined).transform([&](CRhinoDisplayEngine& held) { replace_lights(held, *pushed.lights); }); }),
+            apply_when(pushed.projection, [&] { return std::expected<void, Refusal>{}.transform([&] { pipeline.PopProjection(); }); }),
+            apply_when(pushed.depth, [&] { return require(pipeline.RestoreDepthBuffer(), Refusal::declined); }),
+            apply_when(pushed.back_buffer, [&] { return require(pipeline.RestoreBackBuffer(), Refusal::declined); }),
         },
         std::identity{});
 }
@@ -244,7 +243,7 @@ auto push_frame(CRhinoDisplayPipeline& target, std::optional<const ON_Viewport&>
 
 auto pop_frame(std::unique_ptr<rasm_rhino_prior_frame> frame) noexcept -> std::expected<void, Refusal> {
     CRhinoDisplayPipeline& pipeline = frame->pipeline.get();
-    const auto attributes = restore_when(
+    const auto attributes = apply_when(
         frame->attributes.has_value(), [&] { return present(pipeline.m_pDisplayAttrs, Refusal::declined).transform([&](CDisplayPipelineAttributes& target) { target = *frame->attributes; }); });
     const auto state = restore(pipeline, frame->pushed);
     return attributes ? state : attributes;

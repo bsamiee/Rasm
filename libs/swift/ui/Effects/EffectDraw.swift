@@ -38,7 +38,7 @@ extension DrawnEffect {
     public func encode(source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
     {
         let size = CGSize(width: CGFloat(destination.width) * context.pixelLength, height: CGFloat(destination.height) * context.pixelLength)
-        try draw(in: size, context: context, budget: budget).encode(source: source, image: image, destination: destination, context: context, into: &graph)
+        try draw(in: size, context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image)
     }
 }
 
@@ -96,7 +96,7 @@ public struct EffectDraw: Sendable {
         return converted * SIMD4(converted.w, converted.w, converted.w, 1)
     }
 
-    internal func encode(source: any MTLTexture, image texture: (any MTLTexture)? = nil, destination: any MTLTexture, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) {
+    internal func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, into graph: inout PassGraph, image texture: (any MTLTexture)? = nil) throws(RenderingError) {
         try destination.validateWrite(inputs: [source, texture].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
         try RenderingError.require(!source.isFramebufferOnly && !destination.isFramebufferOnly, .framebufferAccess)
@@ -104,7 +104,8 @@ public struct EffectDraw: Sendable {
         try RenderingError.require(image == nil || texture != nil, .requiredInput)
         let frame = EffectFrameRecord(pixel: Float(context.pixelLength), encoding: context.destination.stored(in: destination.pixelFormat).displayEncoding, size: Int32(record.count))
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: context, for: destination.pixelFormat)) }
-        let pass = EffectLibrary.pass(function.kernel, textures: [destination, source] + (function.kernelReadsImage ? [texture] : []), buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette)])
+        let pass = EffectLibrary.pass(
+            function.kernel, textures: [destination, source] + (function.kernelReadsImage ? [texture] : []), buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette)])
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(function.name)")
     }
 }

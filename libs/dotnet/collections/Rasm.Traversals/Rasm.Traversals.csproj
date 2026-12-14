@@ -11,8 +11,4 @@
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
-
-    <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="SuperLinq" />
-    </ItemGroup>
 </Project>

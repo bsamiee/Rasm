@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Rasm.RhinoCommon.Document.Units;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
@@ -49,9 +48,13 @@ public static class SolidTopology {
     // --- [SPLITS]
 
     public static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitDisjointPieces(Brep brep)
-        => Products.OnGeometry([brep], Products.Many(() => (Brep.SplitDisjointPieces(brep, out List<int[]>? origins), Conversions.Rows(origins)), required: false))
-            .Map(static split => split.Values.Zip(split.Out, static (piece, faces) =>
-                new Grouped<Brep, ComponentIndex>(piece, toSeq(faces).Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict())).Strict());
+        => Products.OnGeometry([brep],
+            from groups in IO.lift(() => TopologySource.Of(brep, Adjacency.Dual).ConnectedComponents())
+            let parts = groups.Count > 1 ? groups : Seq<Seq<int>>()
+            from pieces in Products.Transfer(parts.Map(faces => Products.Of(() => brep.DuplicateSubBrep(faces))))
+            from oriented in IO.lift(() => pieces.Filter(static piece => piece.SolidOrientation is BrepSolidOrientation.Inward).Iter(static piece => piece.Flip()))
+            select pieces.Zip(parts, static (piece, faces) =>
+                new Grouped<Brep, ComponentIndex>(piece, faces.Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict())).Strict());
 
     public static IO<(Seq<Brep> Pieces, Option<bool> ToleranceWasRaised)> Split(Tolerances tolerances, Brep brep, BrepCut cut)
         => cut.Switch(

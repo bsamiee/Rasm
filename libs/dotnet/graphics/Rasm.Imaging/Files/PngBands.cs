@@ -20,16 +20,14 @@ internal static class PngBands {
 
     private const int Frame = 3 * sizeof(uint);
     private const uint AdlerModulus = 65521;
-    private static readonly uint s_header = Name("IHDR"u8);
-    private static readonly uint s_data = Name("IDAT"u8);
-    private static readonly uint s_end = Name("IEND"u8);
-    private static readonly uint s_standard = Name("sRGB"u8);
-    private static readonly uint s_primaries = Name("cHRM"u8);
-    private static readonly uint s_gamma = Name("gAMA"u8);
+    private static readonly uint s_header = BinaryPrimitives.ReadUInt32BigEndian("IHDR"u8);
+    private static readonly uint s_data = BinaryPrimitives.ReadUInt32BigEndian("IDAT"u8);
+    private static readonly uint s_end = BinaryPrimitives.ReadUInt32BigEndian("IEND"u8);
+    private static readonly uint s_standard = BinaryPrimitives.ReadUInt32BigEndian("sRGB"u8);
+    private static readonly uint s_primaries = BinaryPrimitives.ReadUInt32BigEndian("cHRM"u8);
+    private static readonly uint s_gamma = BinaryPrimitives.ReadUInt32BigEndian("gAMA"u8);
 
     private static ReadOnlySpan<byte> Signature => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-
-    private static uint Name(ReadOnlySpan<byte> name) => BinaryPrimitives.ReadUInt32BigEndian(name);
 
     private static byte[] Read(Stream stream, long offset, int count) {
         byte[] held = new byte[count];
@@ -39,7 +37,7 @@ internal static class PngBands {
 
     private static Seq<(uint Name, long Data, uint Length)> Chunks(Stream stream)
         => toSeq(LanguageExt.List.unfold((long)Signature.Length, at => Read(stream, at, 2 * sizeof(uint)) switch {
-            { Length: 2 * sizeof(uint) } head => Some(((Name: Name(head.AsSpan(sizeof(uint))), Data: at + head.Length, Length: Name(head)), at + Frame + Name(head))),
+            { Length: 2 * sizeof(uint) } head => Some(((Name: BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(sizeof(uint))), Data: at + head.Length, Length: BinaryPrimitives.ReadUInt32BigEndian(head)), at + Frame + BinaryPrimitives.ReadUInt32BigEndian(head))),
             _ => None,
         }).TakeWhile(static chunk => chunk.Name != s_end)).Strict();
 
@@ -59,7 +57,7 @@ internal static class PngBands {
     private static Option<Seq<double>> Stated(Stream stream, Seq<(uint Name, long Data, uint Length)> chunks, uint name, int count)
         => chunks.Find(chunk => chunk.Name == name && chunk.Length == count * sizeof(uint)).Map(chunk => Read(stream, chunk.Data, (int)chunk.Length))
             .Filter(data => data.Length == count * sizeof(uint))
-            .Map(data => toSeq(Range(0, count)).Map(at => Name(data.AsSpan(at * sizeof(uint))) / 100_000d).Strict());
+            .Map(data => toSeq(Range(0, count)).Map(at => BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(at * sizeof(uint))) / 100_000d).Strict());
 
     private static Option<Gamut> Primaries(Seq<double> at)
         => Gamut.Of(new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]), new WhitePoint(at[0], at[1])).ToOption();
@@ -125,12 +123,11 @@ internal static class PngBands {
         return sum.GetCurrentHashAsUInt32();
     }
 
-    private static uint Joined(uint left, uint right, long length)
-        => ((ulong)(length % AdlerModulus), left & ushort.MaxValue, right & ushort.MaxValue) switch {
-            var (span, first, second) => ((first + second + AdlerModulus - 1) % AdlerModulus) switch {
-                var low => (uint)((((left >> 16) + (right >> 16) + span * (first + AdlerModulus - 1)) % AdlerModulus) << 16) | low,
-            },
-        };
+    private static uint Joined(uint left, uint right, long length) {
+        (ulong span, uint first, uint second) = ((ulong)(length % AdlerModulus), left & ushort.MaxValue, right & ushort.MaxValue);
+        uint low = (first + second + AdlerModulus - 1) % AdlerModulus;
+        return (uint)((((left >> 16) + (right >> 16) + span * (first + AdlerModulus - 1)) % AdlerModulus) << 16) | low;
+    }
 
     private static uint Chunked(MemoryStream chunk, Func<Stream, (uint Checksum, long Length)> deflated) {
         chunk.SetLength(0);
@@ -178,7 +175,7 @@ internal static class PngBands {
 
         int Weight(ReadOnlySpan<byte> differences) {
             TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, sbyte>(differences), magnitudes.Span);
-            return TensorPrimitives.SumOfMagnitudes<int>(magnitudes.Span);
+            return TensorPrimitives.SumOfMagnitudes(magnitudes.Span);
         }
     }
 }

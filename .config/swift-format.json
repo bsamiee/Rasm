@@ -1,5 +1,4 @@
 {
-    "version": 1,
     "indentation": { "spaces": 4 },
     "lineBreakBeforeEachGenericRequirement": true,
     "lineLength": 200,
@@ -9,7 +8,6 @@
     "rules": {
         "AlwaysUseLiteralForEmptyCollectionInit": true,
         "AlwaysUseLowerCamelCase": true,
-        "AmbiguousTrailingClosureOverload": false,
         "AvoidRetroactiveConformances": true,
         "DoNotUseSemicolons": true,
         "DontRepeatTypeInStaticProperties": true,
@@ -32,9 +30,7 @@
         "OneVariableDeclarationPerLine": true,
         "OnlyOneTrailingClosureArgument": true,
         "OrderedImports": true,
-        "ReplaceForEachWithForLoop": false,
         "ReturnVoidInsteadOfEmptyTuple": true,
-        "SwiftTestingNamingConventions": true,
         "TypeNamesShouldBeCapitalized": true,
         "UseExplicitNilCheckInConditions": true,
         "UseLetInEveryBoundCaseVariable": true,

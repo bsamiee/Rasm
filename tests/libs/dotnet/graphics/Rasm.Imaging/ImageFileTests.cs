@@ -20,7 +20,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe) : IDisposable {
     // --- [INTERCHANGE]
 
     [Fact]
-    public async Task FilesOfOtherProgramsReadToTheirKnownColorsAndKeepThemWhenRewritten() {
+    public async Task FilesOfOtherProgramsReadToTheirKnownColorsAndKeepThemWhenRewrittenAsync() {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         ImmutableArray<SampleReport> samples = await probe.WriteSamplesAsync(_folder.FullName, cancellation);
         Seq<(string Extension, Func<PixelFrame, ImageFile> Built)> writers = [
@@ -36,7 +36,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe) : IDisposable {
             Assert.Equal(new PixelContent.Colors(sample.Associated ? AlphaConvention.Associated : AlphaConvention.Straight, encoding), read.Content);
             AssertClose([.. sample.Pixels.Select(static pixel => new Vector4(pixel.AsSpan()))], MemoryMarshal.Cast<float, Vector4>(read.Block), sample.Tolerance);
 
-            Option<PixelFrame>[] rewritten = [.. await Task.WhenAll(writers.Map(writer => Rewritten(writer.Built(read), $"{sample.Name}{writer.Extension}", cancellation)))];
+            Option<PixelFrame>[] rewritten = [.. await Task.WhenAll(writers.Map(writer => RewrittenAsync(writer.Built(read), sample.Name + writer.Extension, cancellation)))];
             Assert.Contains(rewritten, static frame => frame.IsSome);
             Assert.All(toSeq(rewritten).Somes(), frame => {
                 Assert.Equal(Some(encoding), frame.Content.Encoding);
@@ -45,10 +45,10 @@ public sealed class ImageFileTests(ImageProbeFixture probe) : IDisposable {
         });
     }
 
-    private Task<Option<PixelFrame>> Rewritten(ImageFile file, string name, CancellationToken cancellation)
+    private Task<Option<PixelFrame>> RewrittenAsync(ImageFile file, string name, CancellationToken cancellation)
         => (use(() => new FileStream(Path.Combine(_folder.FullName, name), FileMode.Create, FileAccess.ReadWrite)).Bind(stream => file.Write(s_metadata, stream)).Bracket()
                 .Bind(_ => ImageFile.Read(Path.Combine(_folder.FullName, name))).Map(Some)
-            | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.Unsupported, static _ => IO.pure(Option<PixelFrame>.None))).As()
+            | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.Unsupported, static _ => IO.pure(Option<PixelFrame>.None)))
             .RunAsync(cancellation).AsTask();
 
     // --- [WRITING]
@@ -72,7 +72,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe) : IDisposable {
         int channels = alpha ? 4 : 3;
         double levels = wide ? ushort.MaxValue : byte.MaxValue;
         Assert.Equal((extent.Width, extent.Height, channels, "Codec"), (report.Width, report.Height, report.ChannelNames.Length, report.Attributes["Note"].GetString()));
-        Assert.Equal(samples.Where((_, at) => at % 4 < channels).Select(sample => double.Round(sample * levels)), report.Pixels);
+        Assert.Equal(samples.Where((_, at) => at % 4 < channels).Select(sample => double.Round(sample * levels, MidpointRounding.ToEven)), report.Pixels);
     }
 
     [Theory]
@@ -90,7 +90,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe) : IDisposable {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         PixelFrame frame = new(default, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, s_srgb), static block => MemoryMarshal.Cast<float, Vector4>(block).Fill(new(0.7f, 0.4f, 0.2f, 1f)));
 
-        PixelFrame read = (await Rewritten(new ImageFile.Raster(frame, Alpha: false, RasterCodec.Jpeg.Validated(95, JpegColor.Get(mode)).ThrowIfFail()), $"{mode}.jpg", cancellation)).IfNone(frame);
+        PixelFrame read = (await RewrittenAsync(new ImageFile.Raster(frame, Alpha: false, RasterCodec.Jpeg.Validated(95, JpegColor.Get(mode)).ThrowIfFail()), $"{mode}.jpg", cancellation)).IfNone(frame);
 
         Assert.NotSame(frame, read);
         AssertClose([.. Enumerable.Repeat(new Vector4(red, green, blue, 1f), 64)], MemoryMarshal.Cast<float, Vector4>(read.Block), 0.012f);
@@ -102,7 +102,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe) : IDisposable {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         PixelFrame frame = new(default, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, s_srgb), static block => ((float[])[1f, 1f, 1f, 0f, 1f, 1f, 1f, 0.5f]).CopyTo(block));
 
-        PixelFrame read = (await Rewritten(new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)), "flat.png", cancellation)).IfNone(frame);
+        PixelFrame read = (await RewrittenAsync(new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)), "flat.png", cancellation)).IfNone(frame);
 
         AssertClose([Vector4.UnitW, new(new Vector3(0.7353569f), 1f)], MemoryMarshal.Cast<float, Vector4>(read.Block), 2e-5f);
     }

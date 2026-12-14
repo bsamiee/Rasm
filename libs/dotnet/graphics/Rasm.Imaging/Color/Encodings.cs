@@ -102,7 +102,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         float[] signals = [.. Enumerable.Range(0, 33).Select(static step => step / 32f)];
         Seq<Seq<float>> lights = toSeq(curves.ToArray()).Map(curve => toSeq(signals).Map(curve).Strict()).Strict();
         Option<Transfer> measured = lights.Head.Bind(static held => held[16] is > 0f and < 1f and var middle
-            ? Transfer.Gamma.Of(float.Round(-float.Log2(middle), 4)).ToOption().Map(static Transfer (gamma) => gamma)
+            ? Transfer.Gamma.Of(float.Round(-float.Log2(middle), 4, MidpointRounding.ToEven)).ToOption().Map(static Transfer (gamma) => gamma)
             : None);
         return (Seq<Transfer>(new Transfer.Linear(), Transfer.Gamma.Srgb, Transfer.Gamma.Rec709) + measured.ToSeq()).Find(candidate => IccCurve.Of(candidate).Exists(curve =>
             lights.ForAll(held => held.Zip(toSeq(signals)).ForAll(pair => float.Abs(pair.First - curve.Light(pair.Second)) < CurveTolerance))));
@@ -120,12 +120,16 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
     private static Option<Gamut> Stated(IccTags tags, Vector3 red, Vector3 green, Vector3 blue)
         => from adapted in tags.Matrix(IccProfileTag.ChromaticAdaptation) | tags.Xyz(IccProfileTag.MediaWhitePoint).Map(static white => Adapted(new WhitePoint(white.X, white.Y, white.Z)))
            from native in Matrix4x4.Invert(adapted, out Matrix4x4 inverse) ? Some(inverse) : None
+           let white = Vector3.Transform(s_d50, native)
            from gamut in Gamut.Of(
                Chroma(Vector3.Transform(red, native)), Chroma(Vector3.Transform(green, native)), Chroma(Vector3.Transform(blue, native)),
-               Vector3.Transform(s_d50, native) switch { var white => new WhitePoint(white.X, white.Y, white.Z) }).ToOption()
+               new WhitePoint(white.X, white.Y, white.Z)).ToOption()
            select gamut;
 
-    private static Chromaticity Chroma(Vector3 xyz) => Vector3.Dot(xyz, Vector3.One) switch { var sum => new(xyz.X / sum, xyz.Y / sum) };
+    private static Chromaticity Chroma(Vector3 xyz) {
+        float sum = Vector3.Dot(xyz, Vector3.One);
+        return new(xyz.X / sum, xyz.Y / sum);
+    }
 
     private static float Apart(Vector4 known, Vector3 stated) => Vector3.Dot(Vector3.Abs(known.AsVector3() - stated), Vector3.One);
 
@@ -194,11 +198,12 @@ internal sealed record IccCurve(float Gamma, float Scale = 1f, float Offset = 0f
     public static Option<IccCurve> Of(Transfer transfer)
         => transfer.Switch(
             linear: static _ => Some(new IccCurve(1f)),
-            gamma: static gamma => Some(gamma.Offset is 0f
-                ? new IccCurve(gamma.Exponent)
-                : ExponentStyle.Joint(new Vector3(gamma.Exponent), new Vector3(gamma.Offset)) switch {
-                    var (knee, slope) => new IccCurve(gamma.Exponent, 1f / (1f + gamma.Offset), gamma.Offset / (1f + gamma.Offset), slope.X, knee.X),
-                }),
+            gamma: static gamma => {
+                (Vector3 knee, Vector3 slope) = ExponentStyle.Joint(new(gamma.Exponent), new(gamma.Offset));
+                return Some(gamma.Offset is 0f
+                    ? new IccCurve(gamma.Exponent)
+                    : new IccCurve(gamma.Exponent, 1f / (1f + gamma.Offset), gamma.Offset / (1f + gamma.Offset), slope.X, knee.X));
+            },
             pq: static _ => None,
             hlg: static _ => None,
             acesCc: static _ => None,
@@ -252,8 +257,9 @@ internal sealed record IccTags(HashMap<uint, ReadOnlyMemory<byte>> Elements) {
         return last switch {
             < 0 => static signal => signal,
             0 => signal => float.Pow(signal, Entry(0) / 256f),
-            _ => signal => float.Min(signal * last, last - 1) switch {
-                var position => float.Lerp(Entry((int)position), Entry((int)position + 1), signal * last - (int)position) / ushort.MaxValue,
+            _ => signal => {
+                float position = float.Min(signal * last, last - 1);
+                return float.Lerp(Entry((int)position), Entry((int)position + 1), signal * last - (int)position) / ushort.MaxValue;
             },
         };
     }

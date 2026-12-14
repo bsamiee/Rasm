@@ -37,7 +37,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
     private static IO<Seq<Guid>> Added(RhinoDoc doc, HistoryRecord record, ObjectAttributes? attributes, Seq<GeometryBase> built)
         => built.Map(static (geometry, index) => (Geometry: geometry, Index: index)).FoldM(Seq<Guid>(), (placed, row) =>
             (IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(row.Geometry, attributes, record, reference: false)), row.Index))
-                | @catch(error => RhinoObjects.Withdrawn<Guid>(doc, placed, error))).As().Map(placed.Add));
+                | @catch(error => RhinoObjects.Withdrawn<Guid>(doc, placed, error))).Map(placed.Add));
 
     // --- [REPLAY]
 

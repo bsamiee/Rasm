@@ -1,7 +1,6 @@
 using Rasm.UI.Automation;
 using Rasm.UI.Layout;
 using Rasm.UI.Plotting;
-using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SuperLinq;
 
@@ -18,8 +17,9 @@ internal static class Acts {
             => perform.Target.Switch(
                 (Mount: mount, Perform: perform, Gesture: new Gesture.Perform(perform.Act) { Modifiers = perform.Modifiers }),
                 focused: static (held, _) => held.Mount.Bubbled(held.Gesture),
-                at: static (held, at) => held.Mount.Scene.Hit(at.Point) switch {
-                    var hits => held.Mount.Chained(held.Mount.Scene.Chain(hits), hits.Head, held.Perform.Act, at.Point, (owner, over) => held.Mount.Performed(owner, over, held.Gesture)),
+                at: static (held, at) => {
+                    Seq<Seq<Key>> hits = held.Mount.Scene.Hit(at.Point);
+                    return held.Mount.Chained(held.Mount.Scene.Chain(hits), hits.Head, held.Perform.Act, at.Point, (owner, over) => held.Mount.Performed(owner, over, held.Gesture));
                 },
                 element: static (held, element) => held.Mount.Addressed(held.Gesture, element.Id),
                 surface: static (held, _) => held.Perform.Act.SwitchPartially(

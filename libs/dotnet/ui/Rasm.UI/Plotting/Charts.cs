@@ -42,8 +42,8 @@ public sealed record Plotted(Key Key, string Label, Figure Figure) {
     public static Fin<Plotted> Density(Key key, string label, Samples samples, Option<Factor> bandwidth = default, Option<AxisRange> domain = default, int count = 256)
         => from _ in (Fault.Unless(count > 1, UIReason.Range, count), Fault.Unless(samples.Extent.IsSome, UIReason.Missing, samples.Values.Length)).Apply(static (_, _) => unit).As()
            let ordered = Ordered(samples)
-           from smoothing in bandwidth.Match(Some: static held => Pure(held), None: () => Factor.Validated((float)Smoothing(ordered)))
-           from across in domain.Match(Some: static held => Pure(held), None: () => AxisRange.Validated((float)(ordered[0] - Tail * (float)smoothing), (float)(ordered[^1] + Tail * (float)smoothing)))
+           from smoothing in bandwidth.Match(Some: static held => held, None: () => Factor.Validated((float)Smoothing(ordered)))
+           from across in domain.Match(Some: static held => held, None: () => AxisRange.Validated((float)(ordered[0] - Tail * (float)smoothing), (float)(ordered[^1] + Tail * (float)smoothing)))
            select new Plotted(key, label, new Figure.Curve(across, new Samples(Generate.LinearSpacedMap(count, across.From, across.To, at => (float)Estimated(ordered, at, (float)smoothing)))) {
                Fill = new Floor.Baseline(0f),
                Interpolation = Interpolation.Monotone,
@@ -52,7 +52,7 @@ public sealed record Plotted(Key Key, string Label, Figure Figure) {
     public static Fin<Plotted> Regression(Key key, string label, Seq<Vector2> points, int order) {
         Seq<Vector2> placed = points.Filter(static point => float.IsFinite(point.X) && float.IsFinite(point.Y)).Strict();
         float[] across = [.. placed.Map(static point => point.X)];
-        return from _ in Fault.Unless(order >= 0 && order < across.Distinct().Count(), UIReason.Range, (order, points.Count))
+        return from _ in Fault.Unless(order >= 0 && across.Distinct().Skip(order).Any(), UIReason.Range, (order, points.Count))
                from domain in Reach.Of(across).Range.ToFin(Fault.Of(UIReason.Missing, points.Count))
                let fit = Fit.PolynomialFunc([.. across.Select(x => Centered(domain, x))], [.. placed.Map(static point => (double)point.Y)], order)
                select new Plotted(key, label, new Figure.Graph(domain, at => (float)fit(Centered(domain, at))));
@@ -80,7 +80,7 @@ public sealed record Plotted(Key Key, string Label, Figure Figure) {
         TensorPrimitives.Multiply(weights.Span, weights.Span, weights.Span);
         TensorPrimitives.Multiply(weights.Span, -0.5d / (bandwidth * bandwidth), weights.Span);
         TensorPrimitives.Exp(weights.Span, weights.Span);
-        return TensorPrimitives.Sum<double>(weights.Span) * Constants.InvSqrt2Pi / (ordered.Length * bandwidth);
+        return TensorPrimitives.Sum(weights.Span) * Constants.InvSqrt2Pi / (ordered.Length * bandwidth);
     }
 
     private static Fin<Figure> Binned(Samples samples, float[] edges) {
@@ -288,8 +288,10 @@ public sealed record Chart(Seq<Plotted> Series) {
                         from y in Y(Reached(arranged, PhysicalAxis.Vertical))
                         select ((PlotPlane)new PlotPlane.Cartesian(x, y), arranged));
 
-    private Reach Reached(Seq<Plotted> series, PhysicalAxis along)
-        => Swatches.Visible switch { var visible => series.Filter(plotted => visible.Holds(plotted.Key)).Fold(Reach.Empty, (held, plotted) => held.Joined(plotted.Figure.Reached(along))) };
+    private Reach Reached(Seq<Plotted> series, PhysicalAxis along) {
+        Selection visible = Swatches.Visible;
+        return series.Filter(plotted => visible.Holds(plotted.Key)).Fold(Reach.Empty, (held, plotted) => held.Joined(plotted.Figure.Reached(along)));
+    }
 
     public Fin<View> Drawn(CultureInfo culture)
         => Laid.Map(laid => {

@@ -81,7 +81,7 @@ public sealed class Samples : IInterpolated<Samples> {
     public float Distance(Samples to) {
         using SpanOwner<float> apart = SpanOwner<float>.Allocate(int.Min(Values.Length, to.Values.Length));
         TensorPrimitives.Subtract(to.Values.Span[..apart.Length], Values.Span[..apart.Length], apart.Span);
-        return apart.Length is 0 ? 0f : MathF.Abs(TensorPrimitives.MaxMagnitudeNumber<float>(apart.Span));
+        return apart.Length is 0 ? 0f : MathF.Abs(TensorPrimitives.MaxMagnitudeNumber(apart.Span));
     }
 
     internal Samples On(Option<Axis> axis)
@@ -127,7 +127,11 @@ public sealed class Samples : IInterpolated<Samples> {
     internal Seq<(int Start, int End)> Runs((int Start, int End) window) {
         int end = int.Min(window.End, Values.Length);
         int Next(int from, bool finite) => System.Array.IndexOf(_finite.Value, finite, from, end - from) switch { < 0 => end, var at => at };
-        (int Start, int End) Run(int from) => Next(from, finite: true) switch { var start => (start, Next(start, finite: false)) };
+        (int Start, int End) Run(int from) {
+            int start = Next(from, finite: true);
+            return (start, Next(start, finite: false));
+        }
+
         return toSeq(SuperEnumerable.Generate(Run(int.Min(window.Start, end)), run => Run(run.End)).TakeWhile(static run => run.Start < run.End)).Strict();
     }
 
@@ -144,14 +148,19 @@ public sealed class Samples : IInterpolated<Samples> {
 
     private Vector2[] Kept(AxisRange domain, int start, int end) {
         Vector2 Sample(int index) => new(Across(domain, index), Values.Span[index]);
-        (Vector2 opening, Vector2 closing, float middle) = (Sample(start), Sample(end - 1), Across(domain, start + (end - start) / 2));
         return (end - start) switch {
             <= 4 => [.. Enumerable.Range(start, end - start).Select(Sample)],
             <= Block => [.. Seq(start, start + TensorPrimitives.IndexOfMin(Values.Span[start..end]), start + TensorPrimitives.IndexOfMax(Values.Span[start..end]), end - 1).Distinct().Order().Select(Sample)],
-            _ => Spread(start, end, _levels.Value.Count - 1) switch {
-                var (low, high) => opening.Y <= closing.Y ? [opening, new(middle, low), new(middle, high), closing] : [opening, new(middle, high), new(middle, low), closing],
-            },
+            _ => Envelope(),
         };
+
+        Vector2[] Envelope() {
+            Vector2 opening = Sample(start);
+            Vector2 closing = Sample(end - 1);
+            float middle = Across(domain, start + (end - start) / 2);
+            (float low, float high) = Spread(start, end, _levels.Value.Count - 1);
+            return opening.Y <= closing.Y ? [opening, new(middle, low), new(middle, high), closing] : [opening, new(middle, high), new(middle, low), closing];
+        }
     }
 
     private (float Low, float High) Spread(int start, int end, int level) {
@@ -199,12 +208,13 @@ public sealed partial class Summary : IInterpolated<Summary> {
         => Fault.Unless(float.IsFinite(minimum) && float.IsFinite(maximum) && minimum <= firstQuartile && firstQuartile <= median && median <= thirdQuartile && thirdQuartile <= maximum, UIReason.Order, (minimum, firstQuartile, median, thirdQuartile, maximum))
             .Map(_ => new Summary(minimum, firstQuartile, median, thirdQuartile, maximum));
 
-    public static Fin<Summary> Of(Samples samples)
-        => samples.Finite switch {
-            var finite => Fault.Unless(finite.Length > 0, UIReason.Missing, nameof(samples)).Map(_ => ArrayStatistics.FiveNumberSummaryInplace(finite) switch {
-                var five => new Summary((float)five[0], (float)five[1], (float)five[2], (float)five[3], (float)five[4]),
-            }),
-        };
+    public static Fin<Summary> Of(Samples samples) {
+        double[] finite = samples.Finite;
+        return Fault.Unless(finite.Length > 0, UIReason.Missing, nameof(samples)).Map(_ => {
+            double[] five = ArrayStatistics.FiveNumberSummaryInplace(finite);
+            return new Summary((float)five[0], (float)five[1], (float)five[2], (float)five[3], (float)five[4]);
+        });
+    }
 
     public Option<Summary> Toward(Summary to, float progress)
         => Validated(float.Lerp(Minimum, to.Minimum, progress), float.Lerp(Lower, to.Lower, progress), float.Lerp(Median, to.Median, progress), float.Lerp(Upper, to.Upper, progress), float.Lerp(Maximum, to.Maximum, progress)).ToOption();

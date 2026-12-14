@@ -80,8 +80,9 @@ public static partial class Arrangements {
             where held.Start < items.Length && space.Width > 0f && space.Height > 0f
             let along = space.Width >= space.Height ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical
             let side = (double)along.Cross.Of(space.Size)
-            let worst = fun((int count) => (Sum: Area(held.Start, count), Side: side * side) switch {
-                var (sum, square) => double.Max(square * Area(held.Start, 1) / (sum * sum), sum * sum / (square * Area(held.Start + count - 1, 1))),
+            let worst = fun((int count) => {
+                (double sum, double square) = (Area(held.Start, count), side * side);
+                return double.Max(square * Area(held.Start, 1) / (sum * sum), sum * sum / (square * Area(held.Start + count - 1, 1)));
             })
             let taken = Enumerable.Range(1, items.Length - held.Start).TakeWhile(count => count is 1 || worst(count) <= worst(count - 1)).Last()
             let thickness = Area(held.Start, taken) / side
@@ -90,6 +91,8 @@ public static partial class Arrangements {
                 (held.Start + taken, along.Spanned(space, along.Of(space.Location) + (float)thickness, along.Of(space.Size) - (float)thickness))))).Flatten();
     }
 
-    private static SKRect Deflated(SKRect rect, float by)
-        => SKRect.Inflate(rect, -by, -by) switch { var inset => new SKRect(float.Min(inset.Left, rect.MidX), float.Min(inset.Top, rect.MidY), float.Max(inset.Right, rect.MidX), float.Max(inset.Bottom, rect.MidY)) };
+    private static SKRect Deflated(SKRect rect, float by) {
+        SKRect inset = SKRect.Inflate(rect, -by, -by);
+        return new SKRect(float.Min(inset.Left, rect.MidX), float.Min(inset.Top, rect.MidY), float.Max(inset.Right, rect.MidX), float.Max(inset.Bottom, rect.MidY));
+    }
 }

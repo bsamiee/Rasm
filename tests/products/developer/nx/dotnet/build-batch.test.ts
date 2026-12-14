@@ -136,7 +136,9 @@ describe('batch order', () => {
     ])('runs a batch only after the batches holding the tasks it depends on, in as many runs as the order needs ($label input)', async ({ order }, { workspace, scratch }) => {
         const folder = scratch('dotnet-batches-');
         const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] })).graph({});
-        Workspace.replacePath(folder, { dotnet: `case "$2" in *.csproj) exec /bin/echo MsbuildAnalyzer.dll ;; esac\n[ "$2" = results ] && exec /usr/bin/printf '{"projects":{},"batchErrors":""}'\necho $(/usr/bin/sed 's#.*/##' "\${2%/*}/projects") >> ${folder}/runs.log` });
+        Workspace.replacePath(folder, {
+            dotnet: `[ "$1" = --version ] && exec /bin/echo 10.0.100\ncase "$2" in *.csproj) exec /bin/echo MsbuildAnalyzer.dll ;; esac\n[ "$2" = results ] && exec /usr/bin/printf '{"projects":{},"batchErrors":""}'\necho $(/usr/bin/sed 's#.*/##' "\${2%/*}/projects") >> ${folder}/runs.log`,
+        });
 
         await Array.fromAsync(
             build(

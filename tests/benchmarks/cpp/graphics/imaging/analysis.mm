@@ -23,7 +23,6 @@ namespace rasm::bench::imaging {
 
 namespace {
 
-using test::metal::Compute_error;
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
 using test::metal::Fill;
@@ -246,22 +245,30 @@ constexpr std::array<std::int64_t, 2> patch_counts{24, 140};
                 const auto& [color_p, stat_p, meter_p, clip_p, col_out, stat_out, meter_out, clip_out, bounds, first, second] = held;
                 const auto frame = [&](id<MTLTexture> source) -> std::vector<std::variant<Dispatch, Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
-                        Dispatch{.entry = "color_samples",
+                        Dispatch{
+                            .entry = "color_samples",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = color_p}},
-                            .textures = {{.index = 0, .texture = col_out}, {.index = 1, .texture = source}}},
-                        Dispatch{.entry = "statistic_texel",
+                            .textures = {{.index = 0, .texture = col_out}, {.index = 1, .texture = source}},
+                        },
+                        Dispatch{
+                            .entry = "statistic_texel",
                             .grid = MTLSizeMake(1, 1, 1),
                             .buffers = {{.index = 0, .buffer = stat_p}},
-                            .textures = {{.index = 0, .texture = stat_out}, {.index = 1, .texture = bounds}}},
-                        Dispatch{.entry = "metering_samples",
+                            .textures = {{.index = 0, .texture = stat_out}, {.index = 1, .texture = bounds}},
+                        },
+                        Dispatch{
+                            .entry = "metering_samples",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = meter_p}},
-                            .textures = {{.index = 0, .texture = meter_out}, {.index = 1, .texture = col_out}, {.index = 2, .texture = bounds}}},
-                        Dispatch{.entry = "clipping_samples",
+                            .textures = {{.index = 0, .texture = meter_out}, {.index = 1, .texture = col_out}, {.index = 2, .texture = bounds}},
+                        },
+                        Dispatch{
+                            .entry = "clipping_samples",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = clip_p}},
-                            .textures = {{.index = 0, .texture = clip_out}, {.index = 1, .texture = meter_out}}},
+                            .textures = {{.index = 0, .texture = clip_out}, {.index = 1, .texture = meter_out}},
+                        },
                     };
                 };
                 return Workload{
@@ -345,10 +352,12 @@ constexpr std::array<std::int64_t, 2> patch_counts{24, 140};
                 const auto& [lvl_p, grad_p, band_p, ranks, levels, grads, bands, across, down, first, second] = held;
                 const auto frame = [&](id<MTLTexture> sample) -> std::vector<std::variant<Dispatch, Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
-                        Dispatch{.entry = "lighting_levels",
+                        Dispatch{
+                            .entry = "lighting_levels",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = lvl_p}},
-                            .textures = {{.index = 0, .texture = levels}, {.index = 1, .texture = sample}}},
+                            .textures = {{.index = 0, .texture = levels}, {.index = 1, .texture = sample}},
+                        },
                         Dispatch{
                             .entry = "lighting_gradients",
                             .grid = extent.size(),
@@ -377,28 +386,35 @@ constexpr std::array<std::int64_t, 2> patch_counts{24, 140};
 [[gnu::aligned(128)]] auto scope_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Scope_kind kind) -> void {
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
-        const auto params = kind == Scope_kind::waveform      ? uploaded_value(harness, Waveform_parameters{.width = 256, .height = 256, .luminance = rec709_luminance})
-                            : kind == Scope_kind::vectorscope ? uploaded_value(harness, Vectorscope_parameters{.width = 256, .height = 256, .to_ypbpr = identity_mat4(), .reach = 0.5F})
-                                                              : uploaded_value(harness, Chromaticity_parameters{.width = 256, .height = 256, .to_xyz = identity_mat4()});
-        const std::string_view entry = kind == Scope_kind::waveform ? "waveform" : kind == Scope_kind::vectorscope ? "vectorscope" : "chromaticity";
-        return joined(params, plane_of(harness, extent, MTLPixelFormatRGBA32Float), image_of(harness, extent, 0U), image_of(harness, extent, 1U)).transform([&](const auto& held) {
-            const auto& [settings, output, first, second] = held;
-            const auto frame = [&](id<MTLTexture> source) {
-                return Dispatch{
-                    .entry = std::string{entry},
-                    .grid = extent.size(),
-                    .buffers = {{.index = 0, .buffer = settings}},
-                    .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}},
-                };
-            };
-            return Workload{
-                .frames = {{frame(first)}, {frame(second)}},
-                .output = output,
-                .pixels = extent.pixels(),
-                .bytes = extent.pixels() * texel_bytes * 2U,
-                .complexity = extent.pixels(),
-            };
-        });
+        const auto scope = [&](std::string_view entry, const auto& parameters) {
+            return joined(uploaded_value(harness, parameters), plane_of(harness, extent, MTLPixelFormatRGBA32Float), image_of(harness, extent, 0U), image_of(harness, extent, 1U))
+                .transform([&](const auto& held) {
+                    const auto& [settings, output, first, second] = held;
+                    const auto frame = [&](id<MTLTexture> source) {
+                        return Dispatch{
+                            .entry = std::string{entry},
+                            .grid = extent.size(),
+                            .buffers = {{.index = 0, .buffer = settings}},
+                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}},
+                        };
+                    };
+                    return Workload{
+                        .frames = {{frame(first)}, {frame(second)}},
+                        .output = output,
+                        .pixels = extent.pixels(),
+                        .bytes = extent.pixels() * texel_bytes * 2U,
+                        .complexity = extent.pixels(),
+                    };
+                });
+        };
+        switch (kind) {
+        case Scope_kind::waveform:
+            return scope("waveform", Waveform_parameters{.width = 256, .height = 256, .luminance = rec709_luminance});
+        case Scope_kind::vectorscope:
+            return scope("vectorscope", Vectorscope_parameters{.width = 256, .height = 256, .to_ypbpr = identity_mat4(), .reach = 0.5F});
+        case Scope_kind::chromaticity:
+            return scope("chromaticity", Chromaticity_parameters{.width = 256, .height = 256, .to_xyz = identity_mat4()});
+        }
     });
 }
 
@@ -442,7 +458,7 @@ constexpr std::array<std::int64_t, 2> patch_counts{24, 140};
 [[gnu::aligned(128)]] auto reference_scene_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
-        const Reference_scene params{.tint = {1.0F, 0.96F, 0.92F}, .level = 0.45F, .gradient = {0.2F, 0.35F}, .rim = 0.5F, .vignette = 0.3F, .blinds = 0.25F};
+        const Reference_scene params{.tint = {.x = 1.0F, .y = 0.96F, .z = 0.92F}, .level = 0.45F, .gradient = {0.2F, 0.35F}, .rim = 0.5F, .vignette = 0.3F, .blinds = 0.25F};
         return joined(uploaded_value(harness, params),
             uploaded_value(harness, rasm_metal_grid_origin{}),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
@@ -472,37 +488,41 @@ constexpr std::array<std::int64_t, 2> patch_counts{24, 140};
 [[gnu::aligned(128)]] auto texture_op_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Texture_op_kind kind) -> void {
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
-        const Extent prefix_ext{.width = 64U, .height = extent.height};
-        const Extent in_ext = kind == Texture_op_kind::row_prefix ? prefix_ext : extent;
-        const Extent out_ext = kind == Texture_op_kind::sum_columns ? Extent{.width = extent.width, .height = 1U}
-                               : kind == Texture_op_kind::minimum   ? Extent{.width = (extent.width + 7U) / 8U, .height = (extent.height + 7U) / 8U}
-                                                                    : in_ext;
-        const MTLPixelFormat out_fmt = kind == Texture_op_kind::seed_distance || kind == Texture_op_kind::minimum ? MTLPixelFormatR32Float : MTLPixelFormatRGBA32Float;
-        const std::uint32_t param_val = kind == Texture_op_kind::minimum ? 4U : 1U;
-        return joined(uploaded_value(harness, param_val), plane_of(harness, out_ext, out_fmt), image_of(harness, in_ext, 0U), image_of(harness, in_ext, 1U)).transform([&](const auto& held) {
-            const auto& [param_buf, output, first, second] = held;
-            const std::string_view entry = kind == Texture_op_kind::row_prefix      ? "image_row_prefix"
-                                           : kind == Texture_op_kind::seed_distance ? "image_seed_distance"
-                                           : kind == Texture_op_kind::sum_columns   ? "image_sum_columns"
-                                                                                    : "image_minimum";
-            const auto frame = [&](id<MTLTexture> input) {
-                return Dispatch{
-                    .entry = std::string{entry},
-                    .grid = out_ext.size(),
-                    .buffers = kind == Texture_op_kind::row_prefix || kind == Texture_op_kind::minimum ? std::vector<test::metal::Buffer_binding>{{.index = 0, .buffer = param_buf}}
-                                                                                                       : std::vector<test::metal::Buffer_binding>{},
-                    .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = input}},
-                    .threadgroup = kind == Texture_op_kind::row_prefix ? std::optional{MTLSizeMake(64U, 1U, 1U)} : std::nullopt,
+        const auto prepare = [&](std::string_view entry, Extent in_ext, Extent out_ext, MTLPixelFormat out_fmt) {
+            const std::uint32_t param_val = kind == Texture_op_kind::minimum ? 4U : 1U;
+            return joined(uploaded_value(harness, param_val), plane_of(harness, out_ext, out_fmt), image_of(harness, in_ext, 0U), image_of(harness, in_ext, 1U)).transform([&](const auto& held) {
+                const auto& [param_buf, output, first, second] = held;
+
+                const auto frame = [&](id<MTLTexture> input) {
+                    return Dispatch{
+                        .entry = std::string{entry},
+                        .grid = out_ext.size(),
+                        .buffers = kind == Texture_op_kind::row_prefix || kind == Texture_op_kind::minimum ? std::vector<test::metal::Buffer_binding>{{.index = 0, .buffer = param_buf}}
+                                                                                                           : std::vector<test::metal::Buffer_binding>{},
+                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = input}},
+                        .threadgroup = kind == Texture_op_kind::row_prefix ? std::optional{MTLSizeMake(64U, 1U, 1U)} : std::nullopt,
+                    };
                 };
-            };
-            return Workload{
-                .frames = {{frame(first)}, {frame(second)}},
-                .output = output,
-                .pixels = in_ext.pixels(),
-                .bytes = (in_ext.pixels() * texel_bytes) + (out_ext.pixels() * (out_fmt == MTLPixelFormatR32Float ? sizeof(float) : texel_bytes)),
-                .complexity = in_ext.pixels(),
-            };
-        });
+                return Workload{
+                    .frames = {{frame(first)}, {frame(second)}},
+                    .output = output,
+                    .pixels = in_ext.pixels(),
+                    .bytes = (in_ext.pixels() * texel_bytes) + (out_ext.pixels() * (out_fmt == MTLPixelFormatR32Float ? sizeof(float) : texel_bytes)),
+                    .complexity = in_ext.pixels(),
+                };
+            });
+        };
+        const Extent prefix{.width = 64U, .height = extent.height};
+        switch (kind) {
+        case Texture_op_kind::row_prefix:
+            return prepare("image_row_prefix", prefix, prefix, MTLPixelFormatRGBA32Float);
+        case Texture_op_kind::seed_distance:
+            return prepare("image_seed_distance", extent, extent, MTLPixelFormatR32Float);
+        case Texture_op_kind::sum_columns:
+            return prepare("image_sum_columns", extent, Extent{.width = extent.width, .height = 1U}, MTLPixelFormatRGBA32Float);
+        case Texture_op_kind::minimum:
+            return prepare("image_minimum", extent, Extent{.width = (extent.width + 7U) / 8U, .height = (extent.height + 7U) / 8U}, MTLPixelFormatR32Float);
+        }
     });
 }
 

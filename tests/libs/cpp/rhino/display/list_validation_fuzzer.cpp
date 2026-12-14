@@ -120,7 +120,14 @@ constexpr auto parse = [](this const auto& self, std::span<const Token> tokens) 
                 return self(rest.first(right.unused)).transform([right](Parsed left) { return Parsed{.unused = left.unused, .stack = std::max(left.stack, 1U + right.stack)}; });
             });
         };
-        return token == Token::literal ? std::optional{Parsed{.unused = rest.size(), .stack = 1U}} : token == Token::add ? added() : std::nullopt;
+        switch (token) {
+        case Token::literal:
+            return std::optional{Parsed{.unused = rest.size(), .stack = 1U}};
+        case Token::add:
+            return added();
+        case Token::unknown:
+            return std::nullopt;
+        }
     });
 };
 

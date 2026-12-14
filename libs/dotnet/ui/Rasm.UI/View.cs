@@ -98,9 +98,9 @@ public abstract partial record View {
         => SwitchPartially(
             @default: static _ => None,
             flex: static flex => Some(flex.Axis),
+            collapsing: static collapsing => Some(collapsing.Axis),
             lazy: static lazy => Some(lazy.Axis),
             choice: static choice => Some(choice.Axis),
-            collapsing: static collapsing => Some(collapsing.Axis),
             scroll: static scroll => Some(scroll.Axis));
 
     internal Option<PlotPlane> Plotted => SwitchPartially(@default: static _ => None, plot: static plot => Some(plot.Plane));

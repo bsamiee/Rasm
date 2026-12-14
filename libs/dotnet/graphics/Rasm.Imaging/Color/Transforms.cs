@@ -48,12 +48,13 @@ public sealed class Lut1D {
         return CurveInversion.Monotonic(entries, channel).Map(Func<float, float> (run) => {
             float sign = run.Rising ? 1f : -1f;
             float[] held = [.. entries[run.Start..(run.End + 1)].Select(entry => sign * entry)];
-            return value => float.Clamp(sign * value, held[0], held[^1]) switch {
-                var target => ~held.AsSpan().BinarySearch(new AtLeast(target)) switch {
+            return value => {
+                float target = float.Clamp(sign * value, held[0], held[^1]);
+                return ~held.AsSpan().BinarySearch(new AtLeast(target)) switch {
                     0 => s_halves[s_ascending[run.Start]],
                     var above => float.Lerp(
                         s_halves[s_ascending[run.Start + above - 1]], s_halves[s_ascending[run.Start + above]], (target - held[above - 1]) / (held[above] - held[above - 1])),
-                },
+                };
             };
         });
     }
@@ -116,8 +117,10 @@ public sealed partial class ExponentStyle {
 
     internal ExponentStyle Inverse => Items.First(item => (item.MonCurve, item.Mirror, item.PassThru, item.Forward) == (MonCurve, Mirror, PassThru, !Forward));
 
-    internal static (Vector3 Knee, Vector3 Slope) Joint(Vector3 power, Vector3 offset)
-        => (offset / (power - Vector3.One)) switch { var knee => (knee, Vector3.Exp(power * Vector3.Log(knee * power / (Vector3.One + offset))) / knee) };
+    internal static (Vector3 Knee, Vector3 Slope) Joint(Vector3 power, Vector3 offset) {
+        Vector3 knee = offset / (power - Vector3.One);
+        return (knee, Vector3.Exp(power * Vector3.Log(knee * power / (Vector3.One + offset))) / knee);
+    }
 }
 
 [SmartEnum<string>]

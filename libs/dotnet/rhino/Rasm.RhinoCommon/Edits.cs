@@ -36,7 +36,10 @@ public static class Step {
         => Derived<T>(target => write(target).Map(_ => target), member, line);
 
     public static Step<T> Count<T>(Func<T, long> call, Func<long, bool> accepts, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => Derived<T>(target => IO.lift(() => call(target) switch { var count => Fault.Unless(accepts(count), RhinoReason.Declined, count).Map(_ => target) }), member, line);
+        => Derived<T>(target => IO.lift(() => {
+            long count = call(target);
+            return Fault.Unless(accepts(count), RhinoReason.Declined, count).Map(_ => target);
+        }), member, line);
 
     public static Step<T> At<T>(ComponentIndexType kind, Seq<int> indices, Func<T, Seq<int>, bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase
         => Derived<T>(target => IO.lift(() => target.Within(kind, indices).Bind(held => Fault.Unless(call(target, held), RhinoReason.Declined, (member, line))).Map(_ => target)), member, line);
@@ -51,12 +54,13 @@ public static class Step {
 
     private static Fin<Seq<T>> Held<T>(GeometryBase geometry, Seq<T> items, Func<T, ComponentIndex> indexed) {
         Func<ComponentIndexType, Option<Func<int, bool>>> tests = memoUnsafe((ComponentIndexType kind) => Tested(geometry, kind));
-        return Products.Each(items, (item, at) => indexed(item) switch {
-            var component => tests(component.ComponentIndexType).Match(
+        return Products.Each(items, (item, at) => {
+            ComponentIndex component = indexed(item);
+            return tests(component.ComponentIndexType).Match(
                 Some: holds => holds(component.Index)
                     ? Fin.Succ(item)
                     : Fault.Of(RhinoReason.OutOfRange, (Component: component, Geometry: geometry.ObjectType), at),
-                None: () => Fault.Of(RhinoReason.Mismatched, (Component: component.ComponentIndexType, Geometry: geometry.ObjectType), at)),
+                None: () => Fault.Of(RhinoReason.Mismatched, (Component: component.ComponentIndexType, Geometry: geometry.ObjectType), at));
         });
     }
 

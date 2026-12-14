@@ -303,33 +303,21 @@ public sealed class WidenedProductRule() : RuleSource(Descriptors.s_widenedProdu
 public sealed class NamedValueRule() : RuleSource(Descriptors.s_namedValue) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) => [new Rule.Operations<ISwitchExpressionOperation>([OperationKind.SwitchExpression], static (switched, _) =>
         switched is { Arms: [{ Pattern: var pattern, Guard: null, Value: var result } arm], Value: var subject } && CatchAllArmRule.CatchesAll(pattern, guard: null)
-            ? [Edit.Report(
-                Descriptors.s_namedValue, switched.Syntax.GetLocation(),
-                Stable(subject) && Reads(arm) is { } reads
-                    ? [(switched.Syntax.GetLocation(), $"{result}"), .. reads.Select(read => (read.Syntax.GetLocation(), (FormattableString)$"{subject}"))]
-                    : [],
-                subject.Syntax,
-                arm.Locals switch {
-                    [] => "write the arm",
-                    [var sole] when References(arm, sole).ToImmutableArray() is [var read] && Immediate(read, arm) => $"write the value where `{sole.Name}` is read",
-                    _ => $"declare {string.Join(", ", arm.Locals.Select(static local => $"`{local.Name}`"))} in a local or a query `let`",
-                })]
+            ? [arm switch {
+                { Pattern: IDiscardPatternOperation } when subject is ILocalReferenceOperation or IParameterReferenceOperation or IInstanceReferenceOperation or ILiteralOperation =>
+                    Edit.Report(Descriptors.s_namedValue, switched.Syntax.GetLocation(), $"{result}", subject.Syntax, "write the arm"),
+                { Pattern: IDeclarationPatternOperation, Locals: [var named] } when References(arm, named).ToImmutableArray() is [var read] && FirstRead(read, arm) =>
+                    Edit.Report(Descriptors.s_namedValue, switched.Syntax.GetLocation(),
+                        [(switched.Syntax.GetLocation(), $"{result}"), (read.Syntax.GetLocation(), $"{subject}")],
+                        subject.Syntax, $"write the value where `{named.Name}` is read"),
+                _ => Diagnostic.Create(Descriptors.s_namedValue, switched.Syntax.GetLocation(), subject.Syntax, arm.Locals.IsEmpty
+                    ? "preserve evaluation of the subject before the arm"
+                    : $"declare {string.Join(", ", arm.Locals.Select(static local => $"`{local.Name}`"))} in a local or a query `let`"),
+            }]
             : [])];
 
-    private static ImmutableArray<IOperation>? Reads(ISwitchExpressionArmOperation arm)
-        => arm switch {
-            { Locals.IsEmpty: true, Pattern: IDiscardPatternOperation } => [],
-            { Locals: [var named], Pattern: IDeclarationPatternOperation } when References(arm, named).ToImmutableArray() is [var read] && Immediate(read, arm) => [read],
-            _ => null,
-        };
-
-    private static bool Immediate(IOperation read, IOperation arm)
-        => Chain(read.Parent, static held => held.Parent).TakeWhile(held => held != arm)
-            .All(static held => held is not (IAnonymousFunctionOperation or IConditionalOperation or ISwitchExpressionOperation or ICoalesceOperation or IConditionalAccessOperation
-                or INameOfOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr }));
-
-    private static bool Stable(IOperation value)
-        => value.DescendantsAndSelf().All(static part => part is ILocalReferenceOperation or IParameterReferenceOperation or IInstanceReferenceOperation or ILiteralOperation
-            or IFieldReferenceOperation { Field.IsReadOnly: true } or IFieldReferenceOperation { Field.IsConst: true } or IPropertyReferenceOperation { Property.SetMethod: null, Arguments.IsEmpty: true }
-            or ITupleOperation or IUnaryOperation or IBinaryOperation or IConversionOperation { OperatorMethod: null });
+    private static bool FirstRead(IOperation read, ISwitchExpressionArmOperation arm)
+        => Chain(read, static held => held.Parent).TakeWhile(held => held.Parent != arm)
+            .All(static held => held.Parent is { } parent && parent.ChildOperations.First() == held
+                && parent is not (IAnonymousFunctionOperation or INameOfOperation or IAssignmentOperation or IIncrementOrDecrementOperation or IArgumentOperation { Parameter.RefKind: not RefKind.None }));
 }

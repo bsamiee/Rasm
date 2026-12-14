@@ -39,18 +39,18 @@ internal sealed record Grid(
     public static Grid Default { get; } = new(
         GridPattern.Lines, FieldPlacement.Default, ShortSideLength.Create(1f / 3f), 1f, 0f, new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d),
         new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), GeneratedLayer.Default, 0) {
-        LineWidth = ShortSideLength.Create(2f * (0.02f + (0.18f * 0.2f)) * (0.1f + (0.4f * 0.1f)) / 3f),
+        LineWidth = ShortSideLength.Create(2f * (0.02f + 0.18f * 0.2f) * (0.1f + 0.4f * 0.1f) / 3f),
     };
 
-    public static Fin<Option<PixelPass>> Pass(Grid state, PixelPass input, PassContext context)
-        => state.Placement.Frame(context.Extent) switch {
-            var frame => new BrickPattern(
-                    state.Cell, state.Cell * state.Aspect, state.Offset, 2, 1f, 0, state.LineWidth.Share,
-                    state.Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide)
-                .Fitted(frame, context.Extent)
-                .Map(lattice => Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Grid(
-                    state.Pattern, lattice, frame, state.LineColor, state.CellColor, state.AlternateColor, context.Encoding, NoiseStream.Grid.Seed(state.Seed)))))),
-        };
+    public static Fin<Option<PixelPass>> Pass(Grid state, PixelPass input, PassContext context) {
+        Matrix3x2 frame = state.Placement.Frame(context.Extent);
+        return new BrickPattern(
+                state.Cell, state.Cell * state.Aspect, state.Offset, 2, 1f, 0, state.LineWidth.Share,
+                state.Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide)
+            .Fitted(frame, context.Extent)
+            .Map(lattice => Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Grid(
+                state.Pattern, lattice, frame, state.LineColor, state.CellColor, state.AlternateColor, context.Encoding, NoiseStream.Grid.Seed(state.Seed))))));
+    }
 }
 
 internal sealed record Stripes(
@@ -62,7 +62,7 @@ internal sealed record Stripes(
         => from colors in RampTables.Levels(state.Colors, context.Working)
            let time = state.Timing.At(context).TotalSeconds
            let travel = state.Speed * time
-           let start = (state.Phase % 1f) + (travel % 1d) + (double.FusedMultiplyAdd(state.Speed, time, -travel) % 1d)
+           let start = state.Phase % 1f + travel % 1d + double.FusedMultiplyAdd(state.Speed, time, -travel) % 1d
            select Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Stripes(
                colors, context.Encoding, state.Profile, state.Placement.Frame(context.Extent), state.Bend, state.Wavelength, (float)(start - double.Floor(start))))));
 }

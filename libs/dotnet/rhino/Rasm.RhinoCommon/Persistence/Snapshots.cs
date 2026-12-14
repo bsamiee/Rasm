@@ -18,7 +18,7 @@ namespace Rasm.RhinoCommon.Persistence;
 public enum SnapshotRestoration {
     None = 0,
     Animate = 1,
-    WarnUnsaved = 2,
+    WarnUnsaved = 1 << 1,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -191,12 +191,10 @@ public sealed class Snapshots : NamedTable {
             let serial = doc.RuntimeSerialNumber
             from hold in Products.Owned(Native.Acquire(serial, (native, value) => NativeMethods.rasm_rhino_document_snapshot_hold(native, serial, value)))
             from closing in Products.Owned(
-                from source in doc.IsHeadless
+                (doc.IsHeadless
                     ? use(static () => new EventWatcher(includeHeadlessDocuments: true)).Map(static watcher =>
                         Subscriptions.On<DocumentEventArgs>(handler => watcher.CloseDocument += handler, handler => watcher.CloseDocument -= handler))
-                    : IO.pure(Subscriptions.On<DocumentEventArgs>(static handler => RhinoDoc.CloseDocument += handler, static handler => RhinoDoc.CloseDocument -= handler))
-                from attached in source.Choose(args => Conversions.Present(args.DocumentSerialNumber == serial, unit)).Within(_ => hold.Release.OnUiThread())
-                select attached).Catch(error => hold.Release >> IO.fail<Owned<Unit>>(error))
+                    : IO.pure(Subscriptions.On<DocumentEventArgs>(static handler => RhinoDoc.CloseDocument += handler, static handler => RhinoDoc.CloseDocument -= handler))).Bind(source => source.Choose(args => Conversions.Present(args.DocumentSerialNumber == serial, unit)).Within(_ => hold.Release.OnUiThread()))).Catch(error => hold.Release >> IO.fail<Owned<Unit>>(error))
             select new NamedWrite(
                 session.Call<Unit, Unit>((native, _) => NativeMethods.rasm_rhino_document_snapshot_hold_restore(native, hold.Value), (status, _) => status.ToFin(serial, unit)),
                 closing.Release.Finally(hold.Release).OnUiThread())).OnUiThread();

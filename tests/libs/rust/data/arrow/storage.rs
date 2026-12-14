@@ -12,10 +12,10 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::arrow::{AsyncArrowWriter, ParquetRecordBatchStreamBuilder};
 use parquet::file::properties::WriterProperties;
 use parquet::schema::types::ColumnPath;
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::arbitrary::any;
+use proptest::strategy::Strategy;
+use proptest::{prop_assert_eq, property_test};
 use rasm_arrow::{Record, TablesError, properties, read, write};
-use rstest::rstest;
 use serde::Deserialize;
 use tokio::runtime::Builder;
 use uom::si::f64::Length;
@@ -38,7 +38,7 @@ impl Record for Projection {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn sample_strategy() -> impl Strategy<Value = Result<Sample, jiff::Error>> {
-    (any::<[u8; 16]>(), 0_i64..2_000_000_000_000_i64, -1_000.0_f64..1_000.0_f64, prop::option::of("[a-z0-9]{0,8}"), prop::collection::vec(-100_i32..100, 0..4)).prop_map(
+    (any::<[u8; 16]>(), 0_i64..2_000_000_000_000_i64, -1_000.0_f64..1_000.0_f64, proptest::option::of("[a-z0-9]{0,8}"), proptest::collection::vec(-100_i32..100, 0..4)).prop_map(
         |(bytes, millis, meters, label, tags)| Ok(Sample { id: ItemUuid::from_bytes(bytes), recorded_at: Timestamp::from_millisecond(millis)?, span: Length::new::<meter>(meters), label, tags }),
     )
 }
@@ -75,33 +75,6 @@ async fn write_returns_failed_input_stream_item_unchanged() -> Result<(), Failur
     let chunks = stream::iter([Ok(Vec::<Sample>::new()), Err(rejected)]);
     let got = write::<Sample, _, _, Failure>(&mut buffer, chunks, None).await;
     assert_matches!(got, Err(Failure::Tables(TablesError::KeyColumn { column })) if column == "input failure");
-    Ok(())
-}
-
-#[rstest]
-#[case::empty_stream(vec![])]
-#[case::empty_chunk_only(vec![vec![]])]
-#[case::mixed_empty_and_non_empty(vec![vec![], vec![0], vec![], vec![1, 2]])]
-#[tokio::test]
-async fn parquet_write_and_read_preserves_rows_across_empty_and_multi_chunks(#[case] chunks: Vec<Vec<u8>>) -> Result<(), Failure> {
-    let make_row = |seed: u8| -> Result<Sample, jiff::Error> {
-        Ok(Sample {
-            id: ItemUuid::from_bytes([seed; 16]),
-            recorded_at: Timestamp::from_millisecond(1_700_000_000_000 + i64::from(seed))?,
-            span: Length::new::<meter>(f64::from(seed) * 1.25),
-            label: (seed % 2 == 0).then(|| format!("row-{seed}")),
-            tags: vec![i32::from(seed), i32::from(seed) + 1],
-        })
-    };
-    let grouped = chunks.iter().map(|group| group.iter().copied().map(make_row).try_collect::<Vec<_>>()).try_collect::<Vec<_>>()?;
-    let expected = grouped.iter().flatten().cloned().collect::<Vec<_>>();
-
-    let mut buffer = Vec::new();
-    write::<Sample, _, _, TablesError>(&mut buffer, stream::iter(grouped.into_iter().map(Ok)), None).await?;
-
-    let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
-    let loaded = read::<Sample, _>(builder)?.try_collect::<Vec<_>>().await?.into_iter().flatten().collect::<Vec<_>>();
-    assert_eq!(loaded, expected);
     Ok(())
 }
 
@@ -142,7 +115,7 @@ async fn write_produces_canonical_uuid_bytes_timestamp_quantity_and_nulls_for_ex
     let id = [0xF0, 0x01, 0x24, 0x97, 0x02, 0x13, 0x84, 0x35, 0x16, 0x07, 0x18, 0x29, 0x3A, 0x4B, 0x5C, 0x6D];
     let rows = vec![Sample { id: ItemUuid::from_bytes(id), recorded_at: "1970-01-01T00:00:00.123456789Z".parse()?, span: Length::new::<meter>(-3.75), label: None, tags: vec![12, -8] }];
     let mut bytes = Vec::new();
-    let metadata = write::<Sample, _, _, TablesError>(&mut bytes, stream::iter([Ok(rows)]), None).await?;
+    let metadata = write::<Sample, _, _, TablesError>(&mut bytes, stream::iter([Ok(&[][..]), Ok(rows.as_slice()), Ok(&[][..])]), None).await?;
     assert_eq!(metadata.file_metadata().num_rows(), 1);
     assert_matches!(metadata.row_group(0).column(0).bloom_filter_offset(), Some(_), "default write creates UUID bloom filter");
     assert_eq!(metadata.row_group(0).column(3).bloom_filter_offset(), None);
@@ -157,20 +130,18 @@ async fn write_produces_canonical_uuid_bytes_timestamp_quantity_and_nulls_for_ex
 }
 
 #[property_test]
-fn parquet_round_trip_preserves_arbitrary_rows_and_chunkings(
-    #[strategy = prop::collection::vec(sample_strategy(), 0..24)] rows: Vec<Result<Sample, jiff::Error>>,
-    #[strategy = 1_usize..=7] chunk_size: usize,
-) -> Result<(), TestCaseError> {
-    let rows = rows.into_iter().try_collect::<Vec<_>>()?;
-    let chunks = rows.chunks(chunk_size).map(<[Sample]>::to_vec).collect::<Vec<_>>();
+fn parquet_preserves_row_order_across_uneven_and_empty_chunks(
+    #[strategy = proptest::collection::vec(proptest::collection::vec(sample_strategy(), 0..7), 0..8)] chunks: Vec<Vec<Result<Sample, jiff::Error>>>,
+) -> proptest::test_runner::TestCaseResult {
+    let chunks = chunks.into_iter().map(|chunk| chunk.into_iter().try_collect::<Vec<_>>()).try_collect::<Vec<_>>()?;
     let runtime = Builder::new_current_thread().build()?;
     let loaded = runtime.block_on(async {
         let mut buffer = Vec::new();
-        write::<Sample, _, _, TablesError>(&mut buffer, stream::iter(chunks.into_iter().map(Ok)), None).await?;
+        write::<Sample, _, _, TablesError>(&mut buffer, stream::iter(chunks.iter().map(|chunk| Ok(chunk.as_slice()))), None).await?;
         let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
         let batches = read::<Sample, _>(builder)?.try_collect::<Vec<_>>().await?;
         Ok::<_, Failure>(batches.into_iter().flatten().collect::<Vec<_>>())
     })?;
-    prop_assert_eq!(loaded, rows);
+    prop_assert_eq!(loaded, chunks.into_iter().flatten().collect::<Vec<_>>());
     Ok(())
 }

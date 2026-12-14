@@ -16,6 +16,7 @@
 #include <ranges>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -64,9 +65,7 @@ auto measure_batch(benchmark::State& state, benchmark::IterationCount batch, std
         std::views::iota(0ULL) | std::views::take_while([&](auto) { return state.KeepRunningBatch(batch); }), std::invoke_result_t<Run&>{}, [&](auto, auto) -> std::invoke_result_t<Run&> {
             auto result = std::invoke(run);
             benchmark::DoNotOptimize(result);
-            (std::ranges::for_each(
-                 std::views::single(std::ref(refill)) | std::views::filter([&state](const auto&) { return !state.skipped(); }), [&measurement](Refill& work) { measurement.outside(work); }),
-                ...);
+            (measurement.outside(refill), ...);
             return result;
         }));
 }
@@ -86,22 +85,22 @@ auto measure(benchmark::State& state, Run run, Refill... refill) -> std::invoke_
     return measure_batch(state, 1, std::move(run), std::move(refill)...);
 }
 
-template <Gpu_submission Submit>
-auto measure_gpu(benchmark::State& state, Submit submit) -> void {
+template <Gpu_submission Submit, std::invocable Clock = decltype(&std::chrono::steady_clock::now)>
+auto measure_gpu(benchmark::State& state, Submit submit, Clock now = std::chrono::steady_clock::now) -> std::expected<void, std::string> {
     std::chrono::duration<double, std::nano> elapsed{};
-    measure(state, [&] {
-        const auto start = std::chrono::steady_clock::now();
+    const auto wall = measure(state, [&] {
+        const auto start = std::invoke(now);
         const auto seconds = std::invoke(submit);
-        elapsed += std::chrono::steady_clock::now() - start;
+        elapsed += std::invoke(now) - start;
         seconds ? state.SetIterationTime(*seconds) : state.SkipWithError(seconds.error());
-        return seconds.has_value();
+        return seconds.transform([&](double) { return elapsed; });
     });
-    state.counters["wall_ns"] = benchmark::Counter{elapsed.count(), benchmark::Counter::kAvgIterations};
+    return wall.transform([&](auto duration) { state.counters["wall_ns"] = benchmark::Counter{duration.count(), benchmark::Counter::kAvgIterations}; });
 }
 
-inline auto processed(benchmark::State& state, std::int64_t items, std::int64_t bytes) -> void {
+inline auto processed(benchmark::State& state, std::int64_t items, std::integral auto bytes) -> void {
     state.SetItemsProcessed(state.iterations() * items);
-    state.SetBytesProcessed(state.iterations() * bytes);
+    state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(bytes));
     state.SetComplexityN(items);
 }
 
@@ -123,6 +122,6 @@ auto add(Case<Prepare, Run, Expected, Counts> measured) -> benchmark::Benchmark&
 
 auto register_benchmarks() -> void;
 
-auto run(std::span<char*> arguments) noexcept -> int;
+auto run(std::span<char*> arguments, const std::function<void(std::string_view)>& report) noexcept -> int;
 
 }

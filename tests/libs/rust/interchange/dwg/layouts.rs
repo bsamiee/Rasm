@@ -92,7 +92,7 @@ fn multiple_viewports_roundtrip_independent_placements_clips_and_frozen_layers(#
         let mut doc = drawing(vec![(Arc::from("Composite"), page)], &AUTHORING)?;
         pages(&mut doc, &PROJECTION, None).map_err(Into::into)
     };
-    let out = arrangement().map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let out = arrangement()?;
     let [(name, page)] = out.as_array().ok_or_else(|| TestCaseError::fail("one paper layout"))?;
     prop_assert_eq!(name.as_ref(), "Composite");
     let [first, second] = page.viewports.as_array().ok_or_else(|| TestCaseError::fail("two independent viewports"))?;

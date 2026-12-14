@@ -4,8 +4,7 @@ use approx::assert_abs_diff_eq;
 use kurbo::Shape as _;
 use linesweeper::BinaryOp;
 use nalgebra::{Isometry3, Orthographic3, Perspective3, Point3, Unit, Vector3};
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::{prop_assert, prop_oneof, property_test};
 use rasm_drawing::{Deflection, Region, regions};
 use rasm_drawing_views::{Body, Projection, View, faces, shadows};
 use rstest::rstest;
@@ -81,8 +80,11 @@ fn grazing_sun_self_shadows_the_visible_tower(#[case] elevation: f64) -> Result<
     Ok(())
 }
 
-#[property_test(config = ProptestConfig { cases: 24, ..ProptestConfig::default() })]
-fn cast_shadows_are_geometric_subset_of_visible_faces(#[strategy = prop_oneof![1.7_f64..3.0, -1.4_f64..-0.2]] azimuth: f64, #[strategy = 0.3_f64..1.3] elevation: f64) -> Result<(), TestCaseError> {
+#[property_test(config = proptest::test_runner::Config::with_cases(24))]
+fn cast_shadows_are_geometric_subset_of_visible_faces(
+    #[strategy = prop_oneof![1.7_f64..3.0, -1.4_f64..-0.2]] azimuth: f64,
+    #[strategy = 0.3_f64..1.3] elevation: f64,
+) -> proptest::test_runner::TestCaseResult {
     let ground = box_solid([-3.0, -3.0, -0.5], [6.0, 6.0, 0.5])?;
     let tower = box_solid([0.0, 0.0, 0.0], [1.0, 1.0, 1.5])?;
     let eye = Isometry3::look_at_rh(&Point3::new(5.0, 5.0, 6.0), &Point3::new(0.5, 0.5, 0.5), &Vector3::z());
@@ -113,11 +115,11 @@ fn almost_tangent_sun_casts_perspective_shadow_to_the_camera_window() -> Result<
     Ok(())
 }
 
-#[property_test(config = ProptestConfig { cases: 12, ..ProptestConfig::default() })]
+#[property_test(config = proptest::test_runner::Config::with_cases(12))]
 fn jointly_rotating_camera_scene_and_sun_preserves_cast_shadow_area(
     #[strategy = proptest::array::uniform3(-4.0_f64..4.0)] shift: [f64; 3],
     #[strategy = proptest::array::uniform3(-1.0_f64..1.0)] axis: [f64; 3],
-) -> Result<(), TestCaseError> {
+) -> proptest::test_runner::TestCaseResult {
     let ground = box_solid([-4.0, -4.0, -0.5], [8.0, 8.0, 0.5])?;
     let plate = box_solid([0.0, 0.0, 0.0], [0.1, 1.0, 2.0])?;
     let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 10.0), &Point3::origin(), &Vector3::y());

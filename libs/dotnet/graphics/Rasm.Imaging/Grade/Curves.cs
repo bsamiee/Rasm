@@ -20,7 +20,10 @@ public sealed partial class PointCurve {
 }
 
 public sealed record GradingRgbCurve(PointCurve Red, PointCurve Green, PointCurve Blue, PointCurve Master) {
-    public static GradingRgbCurve Neutral(GradingStyle style) => HueCurveKind.LumLum.Neutral(style) switch { var diagonal => new(diagonal, diagonal, diagonal, diagonal) };
+    public static GradingRgbCurve Neutral(GradingStyle style) {
+        PointCurve diagonal = HueCurveKind.LumLum.Neutral(style);
+        return new(diagonal, diagonal, diagonal, diagonal);
+    }
 
     public Option<ColorTransform> Graded(GradingStyle style, float preserveHue)
         => Seq(Red, Green, Blue, Master).ForAll(HueCurveKind.LumLum.IsIdentity) ? None : Some<ColorTransform>(new ColorTransform.RgbCurve(

@@ -1,3 +1,4 @@
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import simd
@@ -96,11 +97,20 @@ public enum ChartVisualization: Sendable {
     }
 
     public struct ScatterMark: Sendable {
-        public enum Shape: UInt32, Sendable {
+        public enum Shape: Sendable {
             case disk
             case square
             case triangle
             case diamond
+
+            fileprivate var tag: ScatterShape {
+                switch self {
+                case .disk: .disk
+                case .square: .square
+                case .triangle: .triangle
+                case .diamond: .diamond
+                }
+            }
         }
 
         public let location: SIMD2<Float>
@@ -117,9 +127,7 @@ public enum ChartVisualization: Sendable {
             self.opacity = opacity
         }
 
-        fileprivate var packed: [SIMD4<Float>] {
-            [SIMD4(location.x, location.y, max(0, radius), Float(bitPattern: shape.rawValue)), SIMD4(Float(bitPattern: category), VisualizationStorage.unit(opacity), 0, 0)]
-        }
+        fileprivate var packed: ScatterMarkRecord { ScatterMarkRecord(location: location, radius: radius, shape: shape.tag, category: category, opacity: VisualizationStorage.unit(opacity)) }
     }
 
     public struct TreemapNode: Sendable {
@@ -162,13 +170,13 @@ public enum ChartVisualization: Sendable {
         try RenderingError.require(!requested.isEmpty && requested.lowerBound >= 0 && requested.upperBound <= samples.count, .parameters)
         let count = min(target.width, requested.count)
         let reduced = try samples.reduce(requested, columns: count)
-        let uniforms = [SIMD4(extent.x, extent.y, bounds.x, bounds.y), SIMD4(width * 0.5, baseline, VisualizationStorage.unit(fillOpacity), 0), color]
+        let uniforms = SeriesStyleRecord(viewport: SIMD4(extent.x, extent.y, bounds.x, bounds.y), style: SIMD4(width * 0.5, baseline, VisualizationStorage.unit(fillOpacity), 0), line: color)
         let draw = Pass(
             vertex: "chart_fullscreen", fragment: "series_line", into: target, vertexCount: 4, primitive: .triangleStrip, blend: .premultipliedAlpha, load: load,
             library: .bundle(EffectLibrary.bundle),
             [
-                "columns": .buffer(reduced.output), "config": .buffer(try VisualizationStorage.shared(uniforms, on: target.device, label: "SeriesStyle")),
-                "ramp": .buffer(try VisualizationStorage.shared(fill.stops, on: target.device, label: "SeriesRamp")), "counts": .value(SIMD2(UInt32(count), fill.count))
+                "columns": .buffer(reduced.output), "config": .value(uniforms), "ramp": .buffer(try VisualizationStorage.shared(fill.stops, on: target.device, label: "SeriesRamp")),
+                "counts": .value(SIMD2(UInt32(count), fill.count))
             ])
         return [reduced.pass, draw]
     }
@@ -193,14 +201,15 @@ public enum ChartVisualization: Sendable {
         let stride = 1 << (Int.bitWidth - (bucketMinimum - 1).leadingZeroBitCount)
         let aligned = (max(0, requested.lowerBound) / stride) * stride
         let extent = VisualizationStorage.extent(target)
-        let uniforms = [SIMD4(extent.x, extent.y, peak, envelope), SIMD4(VisualizationStorage.unit(playhead), gap, width, VisualizationStorage.unit(rmsContrast)), played, remaining]
+        let uniforms = WaveformStyleRecord(
+            viewport: SIMD4(extent.x, extent.y, peak, envelope), settings: SIMD4(VisualizationStorage.unit(playhead), gap, width, VisualizationStorage.unit(rmsContrast)), played: played,
+            remaining: remaining)
         try RenderingError.require(stride <= Int(UInt32.max), .capacity(stride, limit: Int(UInt32.max)))
         let count = (requested.upperBound - aligned - 1) / stride + 1
         let reduced = try samples.reduce(aligned..<requested.upperBound, columns: count, block: stride)
         let draw = Pass(
             vertex: "chart_fullscreen", fragment: "waveform_strip", into: target, vertexCount: 4, primitive: .triangleStrip, blend: .premultipliedAlpha, load: load,
-            library: .bundle(EffectLibrary.bundle),
-            ["columns": .buffer(reduced.output), "config": .buffer(try VisualizationStorage.shared(uniforms, on: target.device, label: "WaveformStyle")), "count": .value(UInt32(count))])
+            library: .bundle(EffectLibrary.bundle), ["columns": .buffer(reduced.output), "config": .value(uniforms), "count": .value(UInt32(count))])
         return [reduced.pass, draw]
     }
 
@@ -214,12 +223,11 @@ public enum ChartVisualization: Sendable {
         try RenderingError.require(points.device === target.device, .sameDevice)
         try RenderingError.require(referenceCount.isFinite && referenceCount > 0, .parameters)
         let reduced = try grid.accumulate(points, count: count)
-        let uniforms = [grid.packed, viewport.packed, SIMD4(referenceCount, max(0, cellGap), VisualizationStorage.unit(sizeByCount), 0)]
+        let uniforms = DensityStyleRecord(grid: grid.packed, view: viewport.packed, style: SIMD4(referenceCount, max(0, cellGap), VisualizationStorage.unit(sizeByCount), 0))
         let render = Pass(
             "density_resolve",
             [
-                "output": .texture(target), "bins": .buffer(reduced.bins), "config": .buffer(try VisualizationStorage.shared(uniforms, on: target.device, label: "DensityStyle")),
-                "counts": .value(SIMD4(grid.dimensions.x, grid.dimensions.y, ramp.count, scale.rawValue)),
+                "output": .texture(target), "bins": .buffer(reduced.bins), "config": .value(uniforms), "counts": .value(SIMD4(grid.dimensions.x, grid.dimensions.y, ramp.count, scale.rawValue)),
                 "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "DensityRamp"))
             ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
         return reduced.passes + [render]
@@ -232,18 +240,16 @@ public enum ChartVisualization: Sendable {
         try VisualizationStorage.check(target, reading: [], usage: .renderTarget)
         try RenderingError.require(
             marks.allSatisfy { mark in mark.radius.isFinite && mark.radius >= 0 && mark.category < palette.count && mark.location.x.isFinite && mark.location.y.isFinite }, .parameters)
-        let ordered = marks.enumerated().sorted { first, second in first.element.radius == second.element.radius ? first.offset < second.offset : first.element.radius > second.element.radius }.map(
-            \.element)
+        let ordered = marks.sorted { lhs, rhs in lhs.radius > rhs.radius }
         let positions = try VisualizationStorage.shared(ordered.map(\.location), on: target.device, label: "ScatterPositions")
         let reduced = try grid.accumulate(positions, count: ordered.count)
         let extent = VisualizationStorage.extent(target)
-        let uniforms = [SIMD4(extent.x, extent.y, max(0, outlineWidth), max(0, crowding)), viewport.packed, grid.packed, outline]
+        let uniforms = ScatterStyleRecord(style: SIMD4(extent.x, extent.y, max(0, outlineWidth), max(0, crowding)), view: viewport.packed, grid: grid.packed, outline: outline)
         let render = Pass(
             vertex: "scatter_vertex", fragment: "scatter_marks", into: target, vertexCount: 4, primitive: .triangleStrip, instances: ordered.count, blend: .premultipliedAlpha, load: load,
             library: .bundle(EffectLibrary.bundle),
             vertexArguments: [
-                "points": .buffer(try VisualizationStorage.shared(ordered.flatMap(\.packed), on: target.device, label: "ScatterMarks")),
-                "config": .buffer(try VisualizationStorage.shared(uniforms, on: target.device, label: "ScatterStyle")),
+                "points": .buffer(try VisualizationStorage.shared(ordered.map(\.packed), on: target.device, label: "ScatterMarks")), "config": .value(uniforms),
                 "palette": .buffer(try VisualizationStorage.shared(palette.stops, on: target.device, label: "ScatterPalette")), "bins": .buffer(reduced.bins), "extent": .value(grid.dimensions)
             ])
         return reduced.passes + [render]

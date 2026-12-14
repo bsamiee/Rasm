@@ -4,7 +4,6 @@ using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
-using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Standard;
 using Grasshopper2.UI;
 using Rasm.Grasshopper.Components;

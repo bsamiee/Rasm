@@ -27,7 +27,7 @@ public class SceneBatchBenchmarks {
     [GlobalCleanup]
     public void Verify() {
         SceneBatch merged = Combine();
-        DigestValidator.Require(nameof(Combine), merged.Transforms.Count == Instances + (Instances / 2)
+        DigestValidator.Require(nameof(Combine), merged.Transforms.Count == Instances + Instances / 2
             && merged.Materials.Count == merged.Transforms.Count
             && _updates.Transforms.ForAll(pair => merged.Transforms[pair.Key] == pair.Value)
             && _updates.Materials.ForAll(pair => merged.Materials[pair.Key] == pair.Value));
@@ -35,6 +35,6 @@ public class SceneBatchBenchmarks {
 
     private SceneBatch Frame(int first) => new() {
         Transforms = toHashMap(Range(first, Instances).Select(index => ((uint)index, Transform.Translation(index % 64, index / 64, first * 0.01)))),
-        Materials = toHashMap(Range(first, Instances).Select(index => ((uint)index, (uint)((index + (first / 64)) % 19)))),
+        Materials = toHashMap(Range(first, Instances).Select(index => ((uint)index, (uint)((index + first / 64) % 19)))),
     };
 }

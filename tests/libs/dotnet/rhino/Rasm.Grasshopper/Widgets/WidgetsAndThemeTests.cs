@@ -6,7 +6,6 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Parameters;
 using Rasm.Grasshopper.Widgets;
-using Rasm.RhinoCommon;
 using Rasm.Grasshopper.Components;
 using Rasm.RhinoCommon.Widgets;
 using Grasshopper2.Eto.Drawing;
@@ -97,7 +96,7 @@ public sealed class WidgetsAndThemeTests {
     [Fact]
     public async Task AttachedPreferenceChangesUndoAndRedoWithTheOwningDocumentWithoutCreatingNoOpRecords() {
         Atom<Seq<int>> observed = Atom(Seq<int>());
-        (int actual, int reverted, int restored, int count) = await RhinoHost.RunAsync((
+        (int actual, int reverted, int restored, int count) = await RhinoHost.RunAsync(RhinoHost.Bound(
             from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
             from relay in DocumentEdits.Add(document, new Relay())
             let preference = GrasshopperPreferences.Object(relay, "Count", 7, new Nomen("Count", "Test count"))
@@ -110,7 +109,7 @@ public sealed class WidgetsAndThemeTests {
             from undone in preference.Read
             from forward in IO.lift(document.Undo.Redo)
             from redone in preference.Read
-            select (changed, undone, redone, history)).Bracket().OnUiThread());
+            select (changed, undone, redone, history)));
         Assert.Equal((29, 7, 29, 1), (actual, reverted, restored, count));
         Assert.Equal(Seq(29, 7, 29), observed.Value);
     }

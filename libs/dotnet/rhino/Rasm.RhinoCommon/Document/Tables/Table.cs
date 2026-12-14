@@ -86,9 +86,7 @@ public abstract class Table<T> where T : ModelComponent {
             select added).Bracket().OnUiThread();
 
     public IO<ComponentIdentity> Remove(RhinoDoc doc, T row, Prune prune)
-        => from unused in IO.lift(() => Fault.Unless(!InUse(doc)(row), RhinoReason.Taken, Key(row)))
-           from removed in Removed(doc, row, prune)
-           select removed;
+        => IO.lift(() => Fault.Unless(!InUse(doc)(row), RhinoReason.Taken, Key(row))).Bind(_ => Removed(doc, row, prune));
 
     private IO<ComponentIdentity> Removed(RhinoDoc doc, T row, Prune prune)
         => from removal in IO.lift(() => Removal(prune))
@@ -117,11 +115,12 @@ public abstract class Table<T> where T : ModelComponent {
             let removed = toHashMap(matched.Choose(static step => step is RowPlan<T, RowSpec<T>>.Remove remove ? Some((remove.Row.Id, step)) : None))
             let keys = rows.Map(Key)
             let order = prune.IsSome ? arranged : toSeq(arranged.Union(keys, Names))
-            select (matched.Filter(step => step switch {
-                RowPlan<T, RowSpec<T>>.Create => true,
-                RowPlan<T, RowSpec<T>>.Change change => !Placed(doc, Some(change.Row), change.Spec.Key).Exists(placed => Edits.Held(change.Row, placed + change.Spec.Edits)),
-                _ => false,
-            })
+            select (matched.Filter(step => step.Switch(
+                (Table: this, Document: doc),
+                create: static (_, _) => true,
+                change: static (held, change) => !held.Table.Placed(held.Document, Some(change.Row), change.Spec.Key).Exists(placed => Edits.Held(change.Row, placed + change.Spec.Edits)),
+                remove: static (_, _) => false,
+                order: static (_, _) => false))
                 + (removed.IsEmpty ? [] : Nested(rows).Choose(row => removed.Find(row.Id)))
                 + Sort.Filter(_ => !order.SequenceEqual(keys, Names)).Map<RowPlan<T, RowSpec<T>>>(_ => new RowPlan<T, RowSpec<T>>.Order(order)).ToSeq()).Strict());
 
@@ -139,15 +138,16 @@ public abstract class Table<T> where T : ModelComponent {
     internal Seq<IO<RowChanges>> Steps(RhinoDoc doc, Seq<RowPlan<T, RowSpec<T>>> plan) {
         Lazy<Func<T, bool>> used = new(() => InUse(doc));
         return plan.Map(step => step.Switch(
-            create: create => Add(doc, Some(create.Spec.Key), create.Spec.Edits).Map(static row => new RowChanges { Created = [ComponentIdentity.Of(row)] }),
-            change: change =>
-                from placed in IO.lift(() => Placed(doc, Some(change.Row), change.Spec.Key))
-                from edited in Edit(doc, new ComponentRef<T>.ById(change.Row.Id), placed + change.Spec.Edits)
+            (Table: this, Document: doc, Used: used),
+            create: static (held, create) => held.Table.Add(held.Document, Some(create.Spec.Key), create.Spec.Edits).Map(static row => new RowChanges { Created = [ComponentIdentity.Of(row)] }),
+            change: static (held, change) =>
+                from placed in IO.lift(() => held.Table.Placed(held.Document, Some(change.Row), change.Spec.Key))
+                from edited in held.Table.Edit(held.Document, new ComponentRef<T>.ById(change.Row.Id), placed + change.Spec.Edits)
                 select new RowChanges { Changed = [ComponentIdentity.Of(edited)] },
-            remove: remove => IO.lift(() => used.Value(remove.Row)).Bind(kept => kept
+            remove: static (held, remove) => IO.lift(() => held.Used.Value(remove.Row)).Bind(kept => kept
                 ? IO.pure(new RowChanges())
-                : Removed(doc, remove.Row, remove.Prune).Map(static removed => new RowChanges { Removed = [removed] })),
-            order: order => Sorted(doc, order.Keys).Map(static _ => new RowChanges()))).Strict();
+                : held.Table.Removed(held.Document, remove.Row, remove.Prune).Map(static removed => new RowChanges { Removed = [removed] })),
+            order: static (held, order) => held.Table.Sorted(held.Document, order.Keys).Map(static _ => new RowChanges()))).Strict();
     }
 
     private IO<Unit> Sorted(RhinoDoc doc, Seq<string> keys)

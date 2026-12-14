@@ -16,4 +16,4 @@ add_executable(
     picking.mm
 )
 target_link_libraries(rasm-rhino-interactive-bench PRIVATE rasm-rhino-bench rasm-bench)
-target_precompile_headers(rasm-rhino-interactive-bench REUSE_FROM rasm-rhino-core)
+reuse_rhino_headers(rasm-rhino-interactive-bench)

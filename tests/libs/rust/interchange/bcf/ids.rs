@@ -1,7 +1,6 @@
 use std::assert_matches;
 
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::{prop_assert_eq, property_test};
 use rasm_bcf::{Alphabet, AspectRatio, BcfError, Constraint, FieldOfView, IfcGuid, Image, ImageFormat, Text, Uuid};
 use rstest::rstest;
 use uom::si::angle::degree;
@@ -58,7 +57,7 @@ fn ifc_guid_refuses_non_uuid_lengths(#[case] input: &str) {
 }
 
 #[property_test]
-fn ifc_guid_is_bijection_over_arbitrary_uuids(#[strategy = any::<[u8; 16]>()] bytes: [u8; 16]) {
+fn ifc_guid_is_bijection_over_arbitrary_uuids(bytes: [u8; 16]) {
     let uuid = Uuid::from_bytes(bytes);
     let guid = IfcGuid::from(uuid);
     let number = u128::from_be_bytes(bytes);

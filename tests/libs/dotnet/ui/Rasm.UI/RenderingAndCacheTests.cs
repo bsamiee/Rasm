@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text;
+using System.Xml.Linq;
 using Rasm.Testing;
 using Rasm.UI.Hosting;
 using Rasm.UI.Layout;
@@ -139,18 +140,20 @@ public sealed class RenderingAndCacheTests {
     public async Task CaptureDrawsOneMountAsImagePdfSvgWithPlotSpritesAndPicture() {
         using Shaping shaping = new();
         Host host = CoreStateTests.DefaultHost(size: new SKSize(120f, 80f));
-        View view = new View.Flex(PhysicalAxis.Vertical, [
-            new View.Text(["Capture Check"]) { Role = StyleRole.Headline },
-            new View.Plot(PlotPlane.Cartesian.Unit, [new View.Mark(new Figure.Points([new Vector2(0.5f, 0.5f)])) { Role = StyleRole.Series }]) { Width = new Sizing.Fixed(60f), Height = new Sizing.Fixed(24f) },
-        ]) { Role = StyleRole.Panel };
+        float[] sizes = [1f];
+        Figure.Points points = new([new Vector2(0.5f, 0.5f)]) { Sizes = new Samples(sizes) };
+        View view = new View.Plot(PlotPlane.Cartesian.Unit, [new View.Mark(points) { Role = StyleRole.Series }]);
+        StyleSheet sheet = new(HashMap((StyleRole.Series, new ViewStyle { Strokes = Seq(new Stroke(new ColorValue.Host(Token.CanvasText))) })));
 
         using SKColorSpace srgb = SKColorSpace.CreateSrgb();
         SKImageInfo format = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, srgb);
 
-        Mount mounted = Mount.Create(host, StyleSheet.Base, view, shaping).ThrowIfFail();
+        Mount mounted = Mount.Create(host, sheet, view, shaping).ThrowIfFail();
         using SKImage raster = Capture.Image(mounted, 1f, format).ThrowIfFail();
         Assert.Equal(120, raster.Width);
         Assert.Equal(80, raster.Height);
+        using SKPixmap captured = raster.PeekPixels();
+        Assert.NotEqual(captured.GetPixelColor(0, 0), captured.GetPixelColor(60, 40));
 
         await using MemoryStream pdfStream = new();
         await Capture.Pdf(mounted, pdfStream, SKDocumentPdfMetadata.Default, 1f).RunAsync(TestContext.Current.CancellationToken);
@@ -158,8 +161,9 @@ public sealed class RenderingAndCacheTests {
 
         await using MemoryStream svgStream = new();
         await Capture.Svg(mounted, svgStream).RunAsync(TestContext.Current.CancellationToken);
-        string svgText = Encoding.UTF8.GetString(svgStream.ToArray());
-        Assert.Contains("<image", svgText, StringComparison.Ordinal);
+        svgStream.Position = 0;
+        XElement svg = await XElement.LoadAsync(svgStream, LoadOptions.None, TestContext.Current.CancellationToken);
+        Assert.Single(svg.Descendants(svg.GetDefaultNamespace() + "image"));
 
         using SKPicture picture = Capture.Picture(mounted, format).ThrowIfFail();
         Assert.False(picture.CullRect.IsEmpty);

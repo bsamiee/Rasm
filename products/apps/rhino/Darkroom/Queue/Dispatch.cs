@@ -12,8 +12,8 @@ using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Telemetry;
+using Rasm.Traversals;
 using Rhino;
-using Rhino.Input.Custom;
 using Rhino.PlugIns;
 using Rhino.Render;
 
@@ -35,7 +35,6 @@ internal abstract partial record QueueTarget {
 
     public Option<Packaged> Package => Switch(local: static _ => Option<Packaged>.None, packaged: Some);
     public bool RendersHere => Package.ForAll(static packaged => packaged.Use.Quits);
-    public bool Quits => Package.Exists(static packaged => packaged.Use.Quits);
 
     public static OutputFolder Jobs(OutputFolder folder)
         => folder.Switch<OutputFolder>(
@@ -86,7 +85,7 @@ internal static partial class Dispatch {
                new QueueTarget.Local(),
                new QueueTarget.Packaged(QueueTarget.Jobs(capture.Folder), capture.Stem, PackageUse.JobFile),
                new QueueTarget.Packaged(QueueTarget.Jobs(capture.Folder), capture.Stem, PackageUse.Handoff))
-           from send in Getters.Menu<QueueRequest, IO<Unit>>(doc, "Add or send render queue entries", QueueRequest.Default, (request, transitions) => [
+           from send in Getters.Menu(doc, "Add or send render queue entries", QueueRequest.Default, (request, transitions) => [
                Added("ActiveView", IO.pure(Seq(QueuePlacement.Active)), doc, request, transitions),
                Added(
                    "NamedViews",
@@ -173,14 +172,14 @@ internal static partial class Dispatch {
            let files = toSeq(PackageFile.Items)
            from placed in Destinations.Resolve(doc, folder, stem, overwrite: false, OutputConvention.Default, files.Map(file => file.Name(date)))
            let paths = toHashMap(files.Zip(placed, static (file, row) => (file, row.Path)))
-           from written in files.TraverseM(file => file.Write(doc, batch, paths[file], paths[PackageFile.Copy])).As()
+           from written in files.MapM(file => file.Write(doc, batch, paths[file], paths[PackageFile.Copy]))
            select paths;
 
     // --- [HANDOFF]
 
     private static IO<Unit> Handed(QueueContext context, RhinoDoc doc, QueuePlan plan, LocalDateTime stamp, bool resume, OutputFolder folder, Stem stem)
         => (from lease in QueueProgress.Acquire(context.Record)
-            from saved in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())).Bind(static open => open.TraverseM(Exchange.Save).As()).OnUiThread()
+            from saved in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())).Bind(static open => open.MapM(Exchange.Save)).OnUiThread()
             from resumed in Resume(context, doc, resume)
             from paths in Packed(doc, plan, resumed, folder, stem, stamp).OnUiThread()
             from moved in resumed.Traverse(record => QueueProgress.Write(
@@ -206,10 +205,10 @@ internal static partial class Dispatch {
         })
             from traced in IO.lift(() => ProcessEnvironment.Inject(variables, Some(Session.Activities.Name)))
             from installed in IO.lift(RhinoApp.GetInstallDirectory)
-            from relay in use(Products.Of(() => Process.Start("open", [
+            from relay in use(Products.Of(() => Process.Start(new ProcessStartInfo("open", [
                 "-n", "-g", "-a", installed.FullName,
                 .. variables.SelectMany(static variable => Seq("--env", $"{variable.Key}={variable.Value}")), "--args", "-nosplash", $"-runscript=_{s_renderJob.EnglishName}",
-            ])))
+            ]) { UseShellExecute = false })))
             from exited in IO.liftAsync(environment => relay.WaitForExitAsync(environment.Token).ToUnit())
             from opened in IO.lift(() => guard<Error>(relay.ExitCode is 0, () => Fault.Of(DarkroomReason.SystemCall, (installed.FullName, relay.ExitCode))).ToFin())
             select opened).Bracket();

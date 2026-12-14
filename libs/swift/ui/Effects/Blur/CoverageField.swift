@@ -13,13 +13,6 @@ public struct CoverageField: Equatable, Sendable {
     }
 
     public struct Raster: Sendable {
-        public enum Channel: UInt32, Sendable {
-            case red
-            case green
-            case blue
-            case alpha
-        }
-
         public enum Values: Sendable {
             case coverage
             case signedDistance(featherInTexels: Float = 1)
@@ -28,15 +21,15 @@ public struct CoverageField: Equatable, Sendable {
         public let texture: any MTLTexture
         public let pixelExtent: CGRect
         public let fit: ImageFit
-        public let channel: Channel
+        public let channel: TextureComponent
         public let values: Values
 
-        public init(_ texture: any MTLTexture, pixelExtent: CGRect, fit: ImageFit = .stretch, channel: Channel? = nil, values: Values = .coverage) {
+        public init(_ texture: any MTLTexture, pixelExtent: CGRect, fit: ImageFit = .stretch, channel: TextureComponent? = nil, values: Values = .coverage) {
             self.texture = texture
             self.pixelExtent = pixelExtent
             self.fit = fit
             self.values = values
-            let defaultChannel: Channel =
+            let defaultChannel: TextureComponent =
                 switch values {
                 case .signedDistance: .red
                 case .coverage: texture.pixelFormat.defaultCoverageChannel
@@ -70,7 +63,7 @@ public struct CoverageField: Equatable, Sendable {
 }
 
 extension MTLPixelFormat {
-    internal var defaultCoverageChannel: CoverageField.Raster.Channel {
+    internal var defaultCoverageChannel: TextureComponent {
         switch self {
         case .r8Unorm, .r8Unorm_srgb, .r8Snorm, .r16Unorm, .r16Snorm, .r16Float, .r32Float, .rg8Unorm, .rg8Unorm_srgb, .rg8Snorm, .rg16Unorm, .rg16Snorm, .rg16Float, .rg32Float: .red
         default: .alpha

@@ -135,7 +135,7 @@ constexpr auto agrees = [](const auto& left, const auto& right) static {
     verify_oracle(state,
         last == rasm_rhino_status_done && agrees(morphed | std::views::take(32), reference) && !agrees(morphed, points),
         "batch morph disagrees with single-point results or left all points unchanged");
-    processed(state, static_cast<std::int64_t>(count), static_cast<std::int64_t>(count * 2U * sizeof(rasm_rhino_point)));
+    processed(state, static_cast<std::int64_t>(count), count * 2U * sizeof(rasm_rhino_point));
 }
 
 }

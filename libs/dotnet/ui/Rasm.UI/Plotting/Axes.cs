@@ -130,10 +130,9 @@ public abstract partial record Axis : IInterpolated<Axis> {
     internal static float Bounded(float fraction) => float.IsInfinity(fraction) ? MathF.CopySign(Beyond, fraction) : fraction;
 
     internal static Option<(double Step, int Divisions, int Places)> Nice(float least)
-        => from decade in Some(Math.Floor(Math.Log10(least))).Filter(double.IsFinite).Map(static held => (int)held)
-           from nice in s_decade.Map(row => (Step: row.Mantissa * Math.Pow(10d, int.Max(0, decade + row.Shift)) / Math.Pow(10d, int.Max(0, -decade - row.Shift)), row.Divisions, Places: int.Max(0, -decade - row.Shift)))
-               .Find(held => (float)held.Step >= least && (float)held.Step is > 0f and < float.PositiveInfinity)
-           select nice;
+        => Some(Math.Floor(Math.Log10(least))).Filter(double.IsFinite).Map(static held => (int)held)
+            .Bind(decade => s_decade.Map(row => (Step: row.Mantissa * Math.Pow(10d, int.Max(0, decade + row.Shift)) / Math.Pow(10d, int.Max(0, -decade - row.Shift)), row.Divisions, Places: int.Max(0, -decade - row.Shift)))
+               .Find(held => (float)held.Step >= least && (float)held.Step is > 0f and < float.PositiveInfinity));
 
     internal virtual float Snapped(float value, int steps, float least) {
         float[] ticks = [.. Ticks(least).Map(static tick => tick.Value)];
@@ -144,7 +143,10 @@ public abstract partial record Axis : IInterpolated<Axis> {
 
     internal string Formatted(float value, CultureInfo culture) => Formatter(culture)(value);
 
-    internal virtual Func<float, string> Formatter(CultureInfo culture) => Pattern(Decimals) switch { var pattern => value => value.ToString(pattern, culture) };
+    internal virtual Func<float, string> Formatter(CultureInfo culture) {
+        string pattern = Pattern(Decimals);
+        return value => value.ToString(pattern, culture);
+    }
 
     internal bool Resolves(float pixels) {
         float largest = MathF.Abs(float.MaxMagnitude(Domain.From, Domain.To));
@@ -173,10 +175,10 @@ public abstract partial record Axis : IInterpolated<Axis> {
         using SpanOwner<double> rented = SpanOwner<double>.Allocate(width > Pocket ? 2 * width : 0);
         Span<double> room = width > Pocket ? rented.Span : stackalloc double[2 * Pocket];
         Span<double> wide = room[..width];
-        TensorPrimitives.ConvertTruncating<float, double>(values, wide);
+        TensorPrimitives.ConvertTruncating(values, wide);
         (wide[^2], wide[^1]) = (Domain.From, Domain.To);
         map(this, wide, room.Slice(width, width));
-        TensorPrimitives.ConvertTruncating<double, float>(wide[..^2], values);
+        TensorPrimitives.ConvertTruncating(wide[..^2], values);
         return values;
     }
 
@@ -437,8 +439,10 @@ public abstract partial record Axis : IInterpolated<Axis> {
                 (_, var low, _) => [(low, 1f)],
             };
 
-        internal override float Snapped(float value, int steps, float least)
-            => Snap > 0 ? (Domain.Span / Snap) switch { var step => Constrained(Domain.From + (MathF.Round((value - Domain.From) / step, MidpointRounding.ToEven) + steps) * step) } : value;
+        internal override float Snapped(float value, int steps, float least) {
+            float step = Domain.Span / Snap;
+            return Snap > 0 ? Constrained(Domain.From + (MathF.Round((value - Domain.From) / step, MidpointRounding.ToEven) + steps) * step) : value;
+        }
 
         internal override bool Contains(AxisRange band, float value) => band.Contains(band.Low + Euclid.Modulus(value - band.Low, Period));
     }

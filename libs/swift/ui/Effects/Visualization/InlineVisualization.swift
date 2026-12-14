@@ -1,5 +1,6 @@
 internal import Algorithms
 public import CoreGraphics
+internal import EffectsLayout
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -214,7 +215,7 @@ public struct ImageComparisonEffect: InlineSurfaceEffect {
         let traits = mode.traits
         let radius = min(traits.radius, budget == .full ? 12 : 4)
         let pixel = Float(context.pixelLength)
-        let flags = traits.mode | (traits.axis << 2) | (radius << 3)
+        let flags = traits.mode.rawValue | (traits.axis << 2) | (radius << 3)
         let reach = CGFloat(radius) * context.pixelLength
         let style = traits.style
         return .layer(

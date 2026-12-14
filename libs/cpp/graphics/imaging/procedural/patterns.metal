@@ -75,10 +75,16 @@ inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point
         const float2 reach = metal::abs(point / extent);
         return reach.x >= reach.y ? float2(reach.x, 1.0F / extent.x) : float2(reach.y, 1.0F / extent.y);
     };
-    return kind == gradient_kind_code_linear    ? float2(0.5F + point.x / (2.0F * extent.x), 1.0F / (2.0F * extent.x))
-           : kind == gradient_kind_code_radial  ? radial()
-           : kind == gradient_kind_code_angular ? float2(metal::precise::atan2(point.y, point.x) / math_tau + 0.5F, 1.0F / (math_tau * metal::fast::length(point)))
-                                                : box();
+    switch (kind) {
+    case gradient_kind_code_linear:
+        return float2(0.5F + point.x / (2.0F * extent.x), 1.0F / (2.0F * extent.x));
+    case gradient_kind_code_radial:
+        return radial();
+    case gradient_kind_code_angular:
+        return float2(metal::precise::atan2(point.y, point.x) / math_tau + 0.5F, 1.0F / (math_tau * metal::fast::length(point)));
+    case gradient_kind_code_box:
+        return box();
+    }
 }
 
 // --- [GRID]

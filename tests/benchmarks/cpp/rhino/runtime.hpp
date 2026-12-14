@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 #include "bench/oracle.hpp"
@@ -31,22 +32,25 @@ inline auto with_document(benchmark::State& state, auto work) -> void {
     options.SetCreateHeadless(true);
     const auto serial = CRhinoDoc::CreateDocument(L"", &options);
     const auto cleanup = boost::scope::make_scope_exit([serial] { CRhinoDoc::CloseDocument(serial); }, serial != CRhinoDoc::NullRuntimeSerialNumber);
-    auto* const doc = CRhinoDoc::FromRuntimeSerialNumber(serial);
-    verify_oracle(state, doc != nullptr && doc->IsHeadless(), "Rhino could not open a headless document");
-    std::ranges::for_each(state.skipped() ? std::nullopt : std::optional<CRhinoDoc&>{*doc}, [&](auto& document) { work(document, serial); });
+    auto* const found = CRhinoDoc::FromRuntimeSerialNumber(serial);
+    const auto headless = found != nullptr && found->IsHeadless() ? std::optional<CRhinoDoc&>{*found} : std::nullopt;
+    verify_oracle(state, headless.has_value(), "Rhino could not open a headless document");
+    std::ranges::for_each(headless, [&](CRhinoDoc& document) { work(document, serial); });
 }
 
 inline auto with_curves(benchmark::State& state, std::uint32_t count, auto work) -> void {
     with_document(state, [&](CRhinoDoc& doc, std::uint32_t serial) {
         const auto objects = std::views::indices(count) | std::views::transform([&](auto index) {
-            const ON_3dPoint start{2.5 * (index % 64U), 3.0 * (index / 64U), 0.25 * (index % 7U)};
+            const auto row = index / 64U;
+            const ON_3dPoint start{2.5 * (index % 64U), 3.0 * row, 0.25 * (index % 7U)};
             return doc.AddCurveObject(ON_Line{start, start + ON_3dVector{1.0, 2.0, 0.75}});
         }) | std::ranges::to<std::vector>();
-        const auto ids = objects | std::views::filter([](const auto* object) { return object != nullptr; }) | std::views::transform([](const auto* object) {
+        auto ids = objects | std::views::filter([](const auto* object) { return object != nullptr; }) | std::views::transform([](const auto* object) {
             return std::bit_cast<rasm_rhino_uuid>(object->ModelObjectId());
         }) | std::ranges::to<std::vector>();
-        verify_oracle(state, ids.size() == count, "Rhino refused one or more model curves");
-        std::ranges::for_each(state.skipped() ? std::nullopt : std::optional{serial}, [&](auto number) { work(doc, number, objects, ids); });
+        const auto accepted = ids.size() == count ? std::optional{std::move(ids)} : std::nullopt;
+        verify_oracle(state, accepted.has_value(), "Rhino refused one or more model curves");
+        std::ranges::for_each(accepted, [&](const auto& identifiers) { work(doc, serial, objects, identifiers); });
     });
 }
 

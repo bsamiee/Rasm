@@ -9,7 +9,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
-#include <memory>
 #include <ranges>
 #include <string_view>
 
@@ -17,25 +16,19 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto written(std::integral auto number) noexcept -> bool {
-    std::array<char, std::numeric_limits<decltype(number)>::digits10 + 3> digits{};
-    const auto result = std::to_chars(digits.begin(), digits.end(), number);
-    return result && std::ranges::all_of(digits.begin(), result.ptr, [](char digit) { return std::putchar(digit) != EOF; }) && std::putchar('\n') != EOF && std::fflush(stdout) == 0;
+template <std::integral Number>
+auto written(Number number) noexcept -> bool {
+    std::array<char, std::numeric_limits<Number>::digits10 + 2> digits{};
+    const std::to_chars_result result = std::to_chars(digits.data(), digits.end(), number);
+    const auto size = static_cast<std::size_t>(result.ptr - digits.data());
+    return result && std::fwrite(digits.data(), 1, size, stdout) == size && std::putchar('\n') != EOF && std::fflush(stdout) == 0;
 }
 
-auto read_line() -> bool {
-    std::unique_ptr<char, decltype(&std::free)> line{nullptr, std::free};
-    std::size_t capacity{};
-    const auto read = [&] {
-        std::clearerr(stdin);
-        errno = 0;
-        return ::getline(std::inout_ptr(line), &capacity, stdin);
-    };
-    auto size = read();
-    while (size < 0 && errno == EINTR) {
-        size = read();
-    }
-    return size >= 0;
+auto next_step() -> bool {
+    std::clearerr(stdin);
+    errno = 0;
+    const int signal = std::getchar();
+    return signal == '\n' || (signal == EOF && errno == EINTR && next_step());
 }
 
 }
@@ -45,7 +38,7 @@ auto read_line() -> bool {
 auto main(int argc, char** const argv) -> int {
     constexpr std::array names{"ada", "grace", "linus"};
     const bool paced = std::ranges::contains(std::views::counted(argv, argc), std::string_view{"--paced"});
-    const auto steps = std::views::iota(0UZ) | std::views::take_while([paced](std::size_t) { return !paced || read_line(); });
+    const auto steps = std::views::iota(0UZ) | std::views::take_while([paced](std::size_t) { return !paced || next_step(); });
     const auto write = [&](std::size_t value) {
         const std::size_t following = value + names.size();
         return written(following); // @breakpoint

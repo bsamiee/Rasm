@@ -58,6 +58,8 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelRule> {
                 internal static CountEntry Zero() => new(default);
                 internal static CountEntry EarliestYear() => new(DateTime.MinValue.Year);
                 internal static NumericEntry Ordinary() => new(Unsettled);
+                internal static NumericEntry InvalidInput() => new(double.NaN);
+                internal static NumericEntry Missing(double? value) => {|#4:new(value ?? double.NaN)|};
                 internal static ConvertedEntry Converted() => new(Guid.Empty);
                 internal static Entry Reassigned() {
                     Guid held = Guid.Empty;
@@ -71,6 +73,7 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelRule> {
             s_recorded.WithLocation(1).WithArguments("Entry", "default"),
             s_recorded.WithLocation(2).WithArguments("Entry", "Guid.Empty"),
             s_recorded.WithLocation(3).WithArguments("Entry", "Guid.Empty"),
+            s_recorded.WithLocation(4).WithArguments("NumericEntry", "double.NaN"),
             s_recorded.WithLocation(6).WithArguments("Entry", "Guid.Empty"),
             s_recorded.WithLocation(7).WithArguments("Entry", "Guid.Empty"),
             s_recorded.WithLocation(8).WithArguments("Entry", "Guid.Empty"),

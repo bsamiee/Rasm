@@ -1,2 +1,6 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
-rules!(imports, modules);
+
+rules! {
+    mod imports;
+    mod modules;
+}

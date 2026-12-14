@@ -4,4 +4,4 @@
 name    = "refurb-taraz-tests"
 version = "0.1.0"
 
-dependencies = ["expression", "fake-bpy-module-latest", "hypothesis", "msgspec", "mypy", "pytest", "refurb", "refurb-taraz", "structlog"]
+dependencies = ["anyio", "expression", "fake-bpy-module-latest", "hypothesis", "msgspec", "mypy", "pytest", "refurb", "refurb-taraz", "structlog"]

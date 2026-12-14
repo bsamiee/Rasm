@@ -50,7 +50,7 @@ const runCargo = executor.batch(
                 expectTestSuites: Schema.optionalKey(Schema.Boolean),
             }),
         ).annotate({
-            description: 'Cargo invocations run sequentially up to the first failure, with --package flags placed between args and passthroughArgs',
+            description: 'Runs Cargo commands in order, placing --package flags between args and passthroughArgs. Read-only checks with --keep-going collect diagnostics across commands',
         }),
         packages: Schema.Record(Schema.String, Schema.String)
             .annotate({ description: 'Folder of each selected package by name, relative to the Nx workspace root' })
@@ -77,7 +77,7 @@ const runCargo = executor.batch(
             Effect.cached,
             Effect.map((rustFiles) =>
                 Stream.paginate(
-                    tasks.map(({ id, project, options }) => ({ ...options, id, project: project.name, at: resolve(root, project.data.root), said: Array.empty<string>(), startTime: Number.POSITIVE_INFINITY })),
+                    tasks.map(({ id, project, options }) => ({ ...options, id, project: project.name, at: resolve(root, project.data.root), rejected: false, said: Array.empty<string>(), startTime: Number.POSITIVE_INFINITY })),
                     Effect.fnUntraced(function* (planned) {
                         const clock = yield* Clock.Clock;
                         const first = planned.reduce(Order.max(Order.mapInput(Order.Number, (task) => task.commands.length)), yield* Effect.fromOption(Array.head(planned)));
@@ -129,16 +129,18 @@ const runCargo = executor.batch(
                             };
                         });
                         const attributed = results.some(Struct.get('failed'));
+                        const keepGoing = !command.args.includes('--fix') && (command.passthroughArgs ?? command.args).includes('--keep-going');
                         const [left, settled] = Array.partition(results, ({ failed, passed, endTime, ...task }) => {
-                            const success = passed && !failed;
+                            const rejected = task.rejected || failed;
+                            const success = passed && !rejected;
                             const next = Array.tailNonEmpty(task.commands);
-                            return success && Array.isReadonlyArrayNonEmpty(next)
-                                ? Result.succeed({ ...task, commands: next })
+                            return (failed ? keepGoing : passed) && Array.isReadonlyArrayNonEmpty(next)
+                                ? Result.succeed({ ...task, rejected, commands: next })
                                 : Result.fail<BatchExecutorTaskResult>({
                                       task: task.id,
                                       result:
-                                          attributed && !failed && !passed
-                                              ? { success, status: 'skipped', terminalOutput: '' }
+                                          attributed && !rejected && !passed
+                                              ? { success, status: 'skipped', terminalOutput: task.said.join('') }
                                               : { success, terminalOutput: (failed || passed ? task.said : [...task.said, `${CommandLine.display(['cargo', ...command.args])} exited ${code}\n`]).join(''), startTime: task.startTime, endTime },
                                   });
                         });

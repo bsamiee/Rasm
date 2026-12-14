@@ -190,7 +190,7 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
                 list.Emit(held.Right);
                 return list._operations.Add(new rasm_rhino_operation { kind = held.Operation });
             },
-            uniform: static (list, held) => list._operations.Add(new rasm_rhino_operation { kind = held.Kind, component = (uint)held.Modifier.AppKitMask }));
+            uniform: static (list, held) => list._operations.Add(new rasm_rhino_operation { kind = held.Kind, component = held.Modifier.AppKitMask }));
 
     private uint Index(Part part) => _lowering.Indices.TryGetValue(part, out uint at) ? at : Settled(Fin.Fail<uint>(Fault.Of(RhinoReason.Missing, typeof(Part))));
 
@@ -215,7 +215,7 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
                 part.Input is PartInput.Carry ? Requested(sheet, WidgetRole.Candidate, part.Series, panel) : style));
         });
         _keys.Add(toSeq(widget.Pressed.AsIterable()), pressed => Settled(Fault.Unless(pressed.Key.IsSupported, RhinoReason.Unsupported, pressed.Key)
-            .Map(_ => new rasm_rhino_key_edit { key = pressed.Key.Character, modifiers = (uint)pressed.Key.Modifiers.AppKitMask, edit = pressed.Value.Index })));
+            .Map(_ => new rasm_rhino_key_edit { key = pressed.Key.Character, modifiers = pressed.Key.Modifiers.AppKitMask, edit = pressed.Value.Index })));
         widget.Panels.AsEnumerable().ForEach(held => _lowering.Panels.Add(Lay(held, sheet, chain, over)));
     }
 

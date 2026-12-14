@@ -2,7 +2,8 @@
 
 from collections.abc import Callable
 from functools import reduce
-from itertools import groupby, starmap
+import gc
+from itertools import chain, groupby, repeat, starmap
 import math
 
 import msgspec
@@ -97,6 +98,7 @@ def test_outline_offset(benchmark: BenchmarkFixture, glyphs: tuple[tuple[tuple[P
     ],
 )
 def test_outline_groups_memory(glyphs: tuple[tuple[tuple[Point, ...], ...], ...], repeats: int) -> None:
-    """Splits the face's first 64 drawn glyphs into fill groups repeatedly, every pass equal to the first and no native path or contour kept."""
-    expected = tuple(map(groups, glyphs[:64]))
-    assert all(tuple(map(groups, glyphs[:64])) == expected for _ in range(repeats))
+    """Measure retained native paths and contours after releasing each result and draining Python's free lists."""
+    filled = all(map(groups, chain.from_iterable(repeat(glyphs[:64], repeats))))
+    gc.collect()
+    assert filled

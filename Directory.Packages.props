@@ -30,7 +30,7 @@
         <PackageVersion Include="Microsoft.CodeAnalysis.CSharp"                           Version="5.12.0" />                            <!-- C# syntax trees, semantic models, and compilation for analyzers and generators -->
         <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces"                Version="5.12.0" />                            <!-- C# formatting, simplification, and editing that code fixes apply -->
         <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.Common"                Version="5.12.0" />                            <!-- Solution and document model code fixes and refactorings edit -->
-        <PackageVersion Include="PolySharp"                                               Version="1.17.1" />                            <!-- Compiler attributes records, init accessors, and required members need on the older target Roslyn components build for -->
+        <PackageVersion Include="PolySharp"                                               Version="1.17.1" />                            <!-- Compiler types for closed hierarchies, unions, and Roslyn components targeting older frameworks -->
         <PackageVersion Include="Roslynator.CodeAnalysis.Analyzers"                       Version="5.0.1" />                             <!-- Reports slow or incorrect Roslyn API calls in analyzer code -->
     </ItemGroup>
 

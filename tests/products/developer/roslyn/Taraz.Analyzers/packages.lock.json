@@ -417,6 +417,9 @@
       "taraz.analyzers.rhino": {
         "type": "Project"
       },
+      "taraz.analyzers.rhino.codefixes": {
+        "type": "Project"
+      },
       "Humanizer.Core": {
         "type": "CentralTransitive",
         "requested": "[3.0.10, )",

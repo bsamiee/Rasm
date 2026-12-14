@@ -368,6 +368,23 @@ def test_benchmark_plugin_collects_cyclic_garbage_around_cases(pytester: pytest.
     pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--benchmark-disable").assert_outcomes(passed=1)
 
 
+def test_benchmark_smoke_runs_a_single_use_workload_once(pytester: pytest.Pytester) -> None:
+    """A smoke run exercises the oracle without replaying the workload for measurement."""
+    pytester.makepyfile("""
+        from rasm.testing.bench import allocated, counted, traced, written
+
+        def records():
+            yield b"payload"
+            raise AssertionError("replayed the workload")
+
+        def test_consumed(benchmark):
+            consume = records().__next__
+            assert benchmark(consume) == b"payload"
+            benchmark.extra_info |= {**counted(consume, calls=2), **written(consume, calls=2), **traced(consume), **allocated(consume, calls=2)}
+    """)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--benchmark-disable").assert_outcomes(passed=1)
+
+
 def test_benchmark_plugin_fails_skipped_measured_cases_and_modules(pytester: pytest.Pytester) -> None:
     """A measured session fails a skipped benchmark case and a module skipped at import, and keeps a skipped case that measures nothing."""
     pytester.makepyfile(

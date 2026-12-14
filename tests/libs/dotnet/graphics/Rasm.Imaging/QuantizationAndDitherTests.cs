@@ -91,12 +91,12 @@ public sealed class QuantizationAndDitherTests {
 
     private static void VerifyBitPacking(OutputDepth depth, float[] samples, uint[] expectedCodes) {
         int bits = depth.Bits;
-        byte[] packed = new byte[((samples.Length * bits) + 7) / 8];
+        byte[] packed = new byte[(samples.Length * bits + 7) / 8];
         depth.Encode(samples, packed);
 
         Assert.All(Enumerable.Range(0, samples.Length), sampleIndex => {
             uint actual = Enumerable.Range(0, bits).Aggregate(0u, (acc, bit) => {
-                int cursor = (sampleIndex * bits) + bit;
+                int cursor = sampleIndex * bits + bit;
                 return (acc << 1) | (uint)((packed[cursor >> 3] >> (7 - (cursor & 7))) & 1);
             });
             Assert.Equal(expectedCodes[sampleIndex], actual);

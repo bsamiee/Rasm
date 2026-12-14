@@ -69,11 +69,13 @@ internal abstract partial record QueueEdit {
 
     private (QueueState Queue, Seq<QueuedEntry> Touched) Applied(Seq<QueuedEntry> prior)
         => Switch(prior,
-            add: static (held, add) => toSeq(add.Entries.Except(held, new ProjectionEqualityComparer<QueuedEntry, QueuedEntry>(static entry => entry with { Renders = false }))).Strict() switch {
-                var fresh => (new QueueState(held + fresh), fresh),
+            add: static (held, add) => {
+                Seq<QueuedEntry> fresh = toSeq(add.Entries.Except(held, new ProjectionEqualityComparer<QueuedEntry, QueuedEntry>(static entry => entry with { Renders = false }))).Strict();
+                return (new QueueState(held + fresh), fresh);
             },
-            remove: static (held, remove) => held.Map(static (entry, index) => (Entry: entry, Index: index)).Partition(row => remove.Indices.Contains(row.Index)) switch {
-                var (removed, remaining) => (new QueueState(remaining.Map(static row => row.Entry)), removed.Map(static row => row.Entry)),
+            remove: static (held, remove) => {
+                (Seq<(QueuedEntry Entry, int Index)> removed, Seq<(QueuedEntry Entry, int Index)> remaining) = held.Map(static (entry, index) => (Entry: entry, Index: index)).Partition(row => remove.Indices.Contains(row.Index));
+                return (new QueueState(remaining.Map(static row => row.Entry)), removed.Map(static row => row.Entry));
             },
             toggle: static (held, toggle) => (
                 new QueueState(held.Map((entry, index) => index == toggle.Index ? entry with { Renders = toggle.Renders } : entry)),
@@ -94,7 +96,8 @@ internal sealed record QueueOutput<TPath>(OutputTarget Target, OutputName Name, 
 internal sealed record QueueEntry<TPath>(
     QueuedEntry Queued, RenderSettings Settings, string Folder, NamePart Stem, bool Overwrite, FrameSpan Frames, Seq<QueueOutput<TPath>> Outputs) {
     public UInt128 Key { get; } = ContentKeys.Of("queue-entry", hash => hash.Bytes(JsonSerializer.SerializeToUtf8Bytes(
-        QueueJob.Identity(Queued, Folder, Stem, Overwrite, Outputs), ArchivableDictionaries.Options)));
+        new QueueJob.Entry(Queued, Folder, Stem, Overwrite, [.. Outputs.Map(static output =>
+            new QueueJob.Output(SequenceNumber.MinValue, output.Target, output.Name.Scope, None, output.Name.Parts)).Distinct()]), ArchivableDictionaries.Options)));
 
     public Fin<OverscanFrame> Rendered => PixelExtent.Validated(Queued.Extent.Width, Queued.Extent.Height).Bind(extent => OverscanFrame.Around(extent, Queued.Overscan));
 
@@ -138,8 +141,9 @@ internal sealed record QueuePlan {
            select new QueuePlan(capture, unique);
 
     public IO<RenderBatch> Resolved(RhinoDoc doc, Option<QueueProgress> resumed)
-        => RenderBatch.Placed(doc, Entries.Map(entry => resumed.Bind(record => record.Entries.Find(entry.Key)) switch {
-            var prior => entry.Placed(
+        => RenderBatch.Placed(doc, Entries.Map(entry => {
+            Option<EntryProgress> prior = resumed.Bind(record => record.Entries.Find(entry.Key));
+            return entry.Placed(
                 from frame in entry.Frames.Numbers
                 from output in entry.Outputs
                 select output with {
@@ -148,6 +152,6 @@ internal sealed record QueuePlan {
                         Version = prior.Bind(held => held.Versions.Find(row => row.Scope == output.Name.Scope))
                             .Match<OutputVersioning>(Some: static row => new OutputVersioning.Pinned(row.Number), None: static () => new OutputVersioning.Next()),
                     },
-                }),
+                });
         }), resumed.IsSome);
 }

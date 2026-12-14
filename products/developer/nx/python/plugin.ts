@@ -1,14 +1,14 @@
-import { lstatSync, opendirSync, readlinkSync } from 'node:fs';
 import { basename, join, posix, resolve } from 'node:path';
-import { argv, env } from 'node:process';
+import { env } from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { escapeGlob, hashArray, type TargetConfiguration } from '@nx/devkit';
-import { hashObject, quoteShellArg } from '@nx/devkit/internal';
+import { quoteShellArg } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
-import { Array, Effect, FileSystem, Function, Glob, identity, Iterable, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Function, Glob, identity, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,6 +31,7 @@ const METADATA_VERSION = 'preview';
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         ...Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
+        typeCheckFiles: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.Array(Schema.NonEmptyString))),
     }),
 ) {}
 
@@ -193,10 +194,12 @@ const plugin = Plugin({
                 const shared = UndefinedOr.map(workspaceProject, ({ id }) => resolution[id]?.dependency_groups) ?? [];
                 const workspaceGroups = members.flatMap(({ id }) => resolution[id]?.dependency_groups ?? []);
                 const groupClosures = new Map<string, ReadonlySet<string>>();
+                const interpreter = ['uv', 'python', 'find', '--project', root, ...(env['UV_PYTHON_PREFERENCE'] === 'only-system' ? ['--system'] : []), ...Array.fromNullishOr(env['UV_PYTHON']).filter(String.isNonEmpty)].map(quoteShellArg).join(' ');
                 const resolutionInputs = [
                     ...['.python-version', '.python-versions', 'uv.toml'].map((file) => NxWorkspace.fileset(root, file)),
                     NxWorkspace.fileset(lock),
-                    { runtime: 'python --version' },
+                    { runtime: `${interpreter} --resolve-links` },
+                    { runtime: `${interpreter} --show-version` },
                     { runtime: 'uv --color never --project . self version --short' },
                     context.platformInput,
                     ...RESOLUTION_ENVIRONMENT.map((name) => ({ env: name })),
@@ -268,7 +271,7 @@ const plugin = Plugin({
                                 const groups = group === undefined ? [] : (allPackages ? workspaceGroups : [group]).filter(({ name }) => name === group.name).map(Struct.get('id'));
                                 const selected = shadowed ? members.map(Struct.get('id')).flatMap(extras) : entryIds;
                                 const editables = Array.dedupe(Iterator.from(reach([...selected, ...groups])).flatMap((id) => manifests[id]?.editables ?? [])).toSorted();
-                                const importInputs = [...editables.map((directory) => NxWorkspace.fileset(directory, '**', '*')), ...(editables.length > 0 ? [{ runtime: ['node', context.relativize(import.meta.filename), ...editables].map(quoteShellArg).join(' ') }] : [])];
+                                const importInputs = [...editables.map((directory) => NxWorkspace.fileset(directory, '**', '*')), ...(editables.length > 0 ? [{ runtime: ['node', context.relativize(fileURLToPath(import.meta.resolve('#/links'))), ...editables].map(quoteShellArg).join(' ') }] : [])];
                                 const loads = Array.some<string>((kind) => !kind.endsWith('.plugins') || kind === `${tool}.plugins`);
                                 const plugins = groups.flatMap(dependencies).filter((id) => {
                                     const declaring = manifests[id]?.project;
@@ -281,6 +284,7 @@ const plugin = Plugin({
                             {
                                 cwd = base,
                                 folders = leaves,
+                                extraFiles = Array.empty<string>(),
                                 list = identity<readonly string[]>,
                                 matches = PYTHON,
                                 ignore = Array.empty<string>(),
@@ -303,21 +307,21 @@ const plugin = Plugin({
                                 const prefix = ['uv', 'run', venv === undefined ? '--isolated' : '--exact', ...uvBase];
                                 const noSyncPrefix = ['uv', 'run', '--no-sync', ...uvBase];
                                 const sync = UndefinedOr.map(venv, (at) => ({
-                                    key: `${root}\0${at}`,
+                                    key: posix.join(root, at),
                                     entry: {
                                         command: ['uv', 'sync', locked ? '--locked' : '--frozen', '--no-active', '--exact', '--compile-bytecode', '--project', '.', ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)],
                                         cwd: root,
                                         env: { UV_PROJECT_ENVIRONMENT: at },
                                     },
                                 }));
-                                const globs = Array.cartesianWith(folders, matches, (at, file) => posix.join(escapeGlob(at), '**', file));
+                                const globs = [...extraFiles.map(escapeGlob), ...Array.cartesianWith(folders, matches, (at, file) => posix.join(escapeGlob(at), '**', file))];
                                 const ignored = Array.cartesianWith(folders, ignore, (at, file) => posix.join(escapeGlob(at), '**', file));
                                 return {
                                     globs: [...globs, ...ignored],
                                     plan: (hits: ReadonlyMap<string, readonly string[]>, excluded: readonly string[]) => {
                                         const skipped = new Set(ignored.flatMap((pattern) => hits.get(pattern) ?? []));
                                         const outside = new Set(excluded);
-                                        const args = [...command, ...list(folders.map((at) => NxWorkspace.relativize(cwd, at))), ...(scoped ? excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(member.root, at)).replaceAll(' ', globalThis.String.raw`\ `)}/`]) : [])];
+                                        const args = [...command, ...list([...folders, ...extraFiles].map((at) => NxWorkspace.relativize(cwd, at))), ...(scoped ? excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(member.root, at)).replaceAll(' ', globalThis.String.raw`\ `)}/`]) : [])];
                                         return globs.flatMap((pattern) => hits.get(pattern) ?? []).some((file) => !skipped.has(file) && (!scoped || outside.isDisjointFrom(new Set(NxWorkspace.ancestors(file)))))
                                             ? Option.some({
                                                   prefix,
@@ -326,6 +330,7 @@ const plugin = Plugin({
                                                   noSyncEntry: { command: [...noSyncPrefix, ...args], cwd, env: entryEnv },
                                                   inputs: [
                                                       ...Array.cartesianWith(scoped ? [cwd] : folders, inputGlobs, (at, pattern) => NxWorkspace.fileset(at, '**', pattern)),
+                                                      ...extraFiles.map((file) => NxWorkspace.fileset(file)),
                                                       ...exclusions,
                                                       ...(scoped ? outermostRoots([...otherRoots].filter((at) => NxWorkspace.isContained(posix.relative(member.root, at)))).map(excluding) : []),
                                                       ...Array.cartesianWith(
@@ -359,6 +364,7 @@ const plugin = Plugin({
                                 .some((id) => id !== member.id && hosts.has(id));
                         const pytest = {
                             cwd: root,
+                            locked: true,
                             folders: hosted ? [] : leaves,
                             inputGlobs: ['*'],
                             configs: [...Record.keys(PYTEST), 'conftest.py'],
@@ -366,9 +372,10 @@ const plugin = Plugin({
                         };
                         const pytestCache = ['-o', `cache_dir=${posix.join('$NX_WORKSPACE_ROOT', cachePath('pytest'))}`];
                         const steps = Array.getSuccesses([
-                            check(['ty', 'check', '--exclude-scripts'], {
+                            check(['ty', 'check'], {
                                 cwd: root,
                                 folders: owner ? [root, ...outermostRoots(projects.map(Struct.get('root')).filter((at) => !NxWorkspace.isContained(posix.relative(root, at))))] : [],
+                                extraFiles: Array.dedupe(context.options.typeCheckFiles?.[root] ?? []),
                                 configs: ['ty.toml', MANIFEST],
                                 inputGlobs: [...TYPED_SOURCES, MANIFEST, '.ignore', '.gitignore'],
                                 variables: ['PYTHONPATH', 'TY_CONFIG_FILE', 'TY_UV', 'UV'],
@@ -380,8 +387,8 @@ const plugin = Plugin({
                                 assignments: { MYPY_NUM_WORKERS: '0' },
                             }),
                             check(['refurb'], {
-                                list: (folders) => [...option('--config-file', configuration('refurb')), ...python, ...folders, '--', '--cache-dir', cache('refurb'), '--follow-imports=silent'],
-                                assignments: { MYPY_NUM_WORKERS: '0' },
+                                list: (folders) => [...option('--config-file', configuration('refurb')), ...python, ...folders],
+                                assignments: { MYPY_CACHE_DIR: cache('refurb') },
                             }),
                             check(['vulture'], { list: (folders) => [...option('--config', configuration('vulture')), ...folders], matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
                         ]);
@@ -427,17 +434,15 @@ const plugin = Plugin({
                                 const synced = new Set(Record.keys(sharedSyncs));
                                 const syncCommands = Record.values(sharedSyncs).map((rows) => Array.headNonEmpty(rows).entry);
                                 const checkerCommands = checked.map((step) => (step.sync !== undefined && synced.has(step.sync.key) ? step.noSyncEntry : step.entry));
-                                const checkCommands =
-                                    synced.size > 0
-                                        ? [...(owner ? [{ command: ['uv', 'lock', '--check', '--project', '.'], cwd: member.root }] : []), ...syncCommands, ...(checkerCommands.length > 0 ? [{ executor: context.nxExecutor('run'), options: { commands: checkerCommands, parallel: true } }] : [])]
-                                        : [...(owner ? [{ command: ['uv', 'lock', '--check', '--project', '.'], cwd: member.root }] : []), ...checkerCommands];
+                                const checkCommands = [...(owner ? [{ command: ['uv', 'lock', '--check', '--project', '.'], cwd: member.root }] : []), ...syncCommands, ...(synced.size > 0 ? [{ executor: context.nxExecutor('run'), options: { commands: checkerCommands, parallel: true } }] : checkerCommands)];
                                 const checkInputs = [...(owner ? locking : []), ...checked.flatMap(Struct.get('inputs'))];
+                                const suites = Array.getSomes(Record.values(planned));
                                 const cachePatterns = [
                                     ...leaves.map((leaf) => posix.join(Glob.escape(leaf), '**', '__pycache__')),
                                     ...(owner ? [Glob.escape(posix.join(member.root, '.venv'))] : []),
                                     ...(checked.length > 0 ? ['mypy', 'refurb'].map((tool) => Glob.escape(cachePath(tool))) : []),
-                                    ...(Record.values(planned).some(Option.isSome) ? [Glob.escape(cachePath('pytest'))] : []),
-                                    ...((checked.length > 0 || Record.values(planned).some(Option.isSome)) && environmentPath !== undefined ? [Glob.escape(environmentPath)] : []),
+                                    ...(suites.length > 0 ? [Glob.escape(cachePath('pytest'))] : []),
+                                    ...Array.dedupe([...checked, ...suites].flatMap(({ sync }) => Array.fromNullishOr(sync?.key))).map((path) => Glob.escape(path)),
                                 ];
                                 const clean = {
                                     ...(member.root === shallowest && { commands: [Array.make('uv', '--project', '.', 'cache', 'prune')], cwd: member.root }),
@@ -581,25 +586,6 @@ const plugin = Plugin({
             );
     }),
 });
-
-if (import.meta.main) {
-    const links = argv.slice(2).flatMap((path) => {
-        const root = lstatSync(path, { throwIfNoEntry: false });
-        using directory = root?.isDirectory() === true ? opendirSync(path, { recursive: true }) : undefined;
-        return root?.isSymbolicLink() === true
-            ? [path]
-            : Iterator.from(
-                  Iterable.takeWhile(
-                      Iterable.makeBy(() => directory?.readSync()),
-                      Predicate.isNotNullish,
-                  ),
-              )
-                  .filter((entry) => entry.isSymbolicLink())
-                  .map((entry) => join(entry.parentPath, entry.name))
-                  .toArray();
-    });
-    process.stdout.write(hashObject(links.toSorted().map((path) => [path, readlinkSync(path)])));
-}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

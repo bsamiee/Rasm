@@ -55,14 +55,15 @@ public sealed class WidgetInput<TState> {
         return Garden.TreeFromTwigs(PathsAtLeast(prior.Paths, count), twigs);
     }
 
-    private static Paths PathsAtLeast(Paths prior, int count)
-        => (prior.Count, count - prior.Count) switch {
+    private static Paths PathsAtLeast(Paths prior, int count) {
+        return (prior.Count, count - prior.Count) switch {
             (_, 0) => prior,
             (0, _) => Paths.CreateConsecutive(count, Paths.Zero[0], 0),
-            (_, var added) => prior.Last switch {
-                var last => new Paths(prior.Concat(last.LastElement <= int.MaxValue - added
-                    ? Paths.CreateConsecutive(added, last.Offset(last.Length - 1, 1), last.Length - 1)
-                    : Paths.CreateConsecutive(added, last + 0, last.Length))),
-            },
+            (_, int added) => new Paths(prior.Concat(Next(prior.Last, added))),
         };
+
+        static Paths Next(Grasshopper2.Data.Path last, int added) => last.LastElement <= int.MaxValue - added
+            ? Paths.CreateConsecutive(added, last.Offset(last.Length - 1, 1), last.Length - 1)
+            : Paths.CreateConsecutive(added, last + 0, last.Length);
+    }
 }

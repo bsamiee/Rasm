@@ -87,11 +87,14 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
     private (SizeF Minimum, SizeF Maximum) Limits() {
         int rows = int.Max(_component.ModularInputs.VisibleCount, _component.ModularOutputs.VisibleCount);
         (SizeF low, SizeF high) = _limits();
-        SizeF minimum = SizeF.Max(low, new SizeF(0f, (StandardLayout.ParameterMinHeight * rows) - (2f * StandardLayout.IconPadding)));
+        SizeF minimum = SizeF.Max(low, new SizeF(0f, StandardLayout.ParameterMinHeight * rows - 2f * StandardLayout.IconPadding));
         return (minimum, SizeF.Max(minimum, high));
     }
 
-    private SizeF Limited(SizeF size) => Range switch { var (minimum, maximum) => SizeF.Max(minimum, SizeF.Min(size, maximum)) };
+    private SizeF Limited(SizeF size) {
+        (SizeF minimum, SizeF maximum) = Range;
+        return SizeF.Max(minimum, SizeF.Min(size, maximum));
+    }
 
     private PaddingF Margins => new(ContentBox.Left - Bounds.Left, ContentBox.Top - Bounds.Top, Bounds.Right - ContentBox.Right, Bounds.Bottom - ContentBox.Bottom);
 

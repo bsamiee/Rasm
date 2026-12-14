@@ -32,8 +32,9 @@ struct Input_request {
     void* context;
     void (*receive)(void*, const rasm_rhino_history_input*);
 
-    auto deliver(const void* elements, std::size_t count) const -> void {
-        const rasm_rhino_history_input input{.kind = kind, .slot = slot, .elements = elements, .count = count};
+    template <typename Value>
+    auto deliver(std::span<const Value> elements) const -> void {
+        const rasm_rhino_history_input input{.kind = kind, .slot = slot, .elements = elements.data(), .count = elements.size()};
         receive(context, &input);
     }
 };
@@ -44,14 +45,14 @@ template <typename Encoded, typename Native, int (ON_HistoryRecord::*Get)(int, O
     requires Same_layout<Encoded, Native>
 auto read_values(const Input_request& request) -> std::expected<void, Refusal> {
     ON_SimpleArray<Native> values;
-    return require(std::invoke(Get, request.record.get(), request.slot, values) > 0, Refusal::missing).transform([&] { request.deliver(values.Array(), values.UnsignedCount()); });
+    return require(std::invoke(Get, request.record.get(), request.slot, values) > 0, Refusal::missing).transform([&] { request.deliver(std::span<const Native>{values}); });
 }
 
 auto read_colors(const Input_request& request) -> std::expected<void, Refusal> {
     ON_SimpleArray<ON_Color> values;
     return require(request.record.get().GetColorValues(request.slot, values) > 0, Refusal::missing).transform([&] {
         const auto rows = values | std::views::transform(argb_of) | std::ranges::to<std::vector>();
-        request.deliver(rows.data(), rows.size());
+        request.deliver(std::span{rows});
     });
 }
 
@@ -60,7 +61,7 @@ auto read_strings(const Input_request& request) -> std::expected<void, Refusal> 
     return require(request.record.get().GetStringValues(request.slot, values) > 0, Refusal::missing).transform([&] {
         Text_arena arena;
         const auto rows = values | std::views::transform([&arena](const ON_wString& value) { return arena.text_of(value); }) | std::ranges::to<std::vector>();
-        request.deliver(rows.data(), rows.size());
+        request.deliver(std::span{rows});
     });
 }
 

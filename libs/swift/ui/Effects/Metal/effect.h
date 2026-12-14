@@ -162,7 +162,7 @@ template <typename Effect>
 [[kernel]] void image_effect(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
     const metal::texture2d<half> source [[texture(1)]],
     constant shader_effect_frame& frame [[buffer(0)]],
-    const device void* const record [[buffer(1)]],
+    const device Effect* const record [[buffer(1)]],
     const device half4* const colors [[buffer(2)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const Layer_site at = texture_site<Effect>(pixel, uint2(output.get_width(), output.get_height()), source, frame, record, colors);
@@ -174,20 +174,9 @@ template <typename Effect>
     const metal::texture2d<half> source [[texture(1)]],
     const metal::texture2d<half> image [[texture(2)]],
     constant shader_effect_frame& frame [[buffer(0)]],
-    const device void* const record [[buffer(1)]],
+    const device Effect* const record [[buffer(1)]],
     const device half4* const colors [[buffer(2)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const Layer_site at = texture_site<Effect>(pixel, uint2(output.get_width(), output.get_height()), source, frame, record, colors);
     output.write(load_record<Effect>(record, frame.size, [&] { return at.site.color; }, [&](const Effect effect) { return effect(at, image); }), pixel);
-}
-
-template <typename Effect>
-[[kernel]] void image_warp(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<half> source [[texture(1)]],
-    constant shader_effect_frame& frame [[buffer(0)]],
-    const device void* const record [[buffer(1)]],
-    const device half4* const colors [[buffer(2)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
-    const Layer_site at = texture_site<Effect>(pixel, uint2(output.get_width(), output.get_height()), source, frame, record, colors);
-    output.write(load_record<Effect>(record, frame.size, [&] { return at.site.color; }, [&](const Effect effect) { return at.sample(effect(at)); }), pixel);
 }

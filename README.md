@@ -140,7 +140,7 @@ Ecosystem details where a host or tool decides:
 ## [05]-[COMMANDS]
 
 hk checks changed files and Nx runs project targets:
-- `hk check` / `hk fix` -> checks or fixes uncommitted files
+- `hk check` / `hk fix` -> checks or fixes uncommitted files, named paths when supplied, or all eligible files with `--all`
 - `nx affected -t <target>` -> runs targets whose inputs changed since `origin/main`, uncommitted edits included
 - `nx <target> <project>` / `nx run-many -t <target>` -> runs a target, `-c` selecting a configuration the target declares
 - `nx show project <project>` -> lists targets and configurations, and `nx show projects --withTarget=<target>` lists projects with a target
@@ -149,11 +149,19 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `check` reports and `fix` applies checker diagnostics, and root project `rasm` runs workspace-wide checkers under both
 - `build` compiles or bundles outputs, and `pack` writes release archives
 - `test` runs portable suites, `test-host` runs suites inside a host application, and `bench` runs benchmarks
-- `configure` writes CMake preset trees and compile databases. Xcode `check` runs Metal `analyze` before `xcodebuild analyze`
+- `configure` writes CMake preset trees and compile databases
 - `typegen` writes declarations, and `codegen` generates SDKs, bindings, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
 - `upgrade` moves dependency pins and lockfiles forward
 - `clean` removes declared outputs, root `rasm` clears `ARTIFACTS_DIR`, and its `cache` configuration clears `CACHE_DIR` and resets Nx
+
+For C#, `hk check` checks formatting and file rules. Run `nx check <project>` for compiler, style, and Taraz diagnostics, including unused imports and implicit locals. It shares the compilation with `nx build`. See [the .NET commands](docs/DotNet.md#05-targets) for editor-only suggestions.
+
+For C++ and Objective-C, `hk check` checks file rules and formatting, validates the clang-tidy configuration, and runs clang-tidy on standalone debugger fixtures and macOS test templates. Run `nx run rasm:configure` before selecting CMake projects on a fresh checkout. `nx check <project>` runs clang-tidy with the project's compiler flags. Metal edits and header changes reach the same shader analyzer through hk and Nx.
+
+For Rust, `hk check` runs rustfmt on selected files. `nx check <crate>` runs Clippy, Taraz through Dylint on macOS and Linux, and rustdoc for libraries and binaries. `nx run rasm:check--rust` runs Cargo Shear across the workspace. Run `nx test <suite>` for nextest and `nx test taraz_tests` for lint fixtures that deliberately trigger diagnostics.
+
+For Swift, `hk check` runs SwiftLint and swift-format on selected files. `nx run-many -p Rasm-Package -t check test` compiles the package and its suites, analyzes Metal, and runs the test plan. Use `nx affected -t build check test` to include affected apps and standalone packages.
 
 Root workspace commands:
 - `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, and tsconfig `references` (never `--skip-sync`)

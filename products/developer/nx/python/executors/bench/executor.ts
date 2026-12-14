@@ -44,7 +44,7 @@ const bench = executor(
                 args: ['--benchmark-only', '--benchmark-save-data', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=12', '--benchmark-json', outFile],
             },
             smoke: { gated: false, files: 'python_files=bench_*.py', args: ['--benchmark-disable'] },
-            memory: { gated: false, files: 'python_files=bench_*.py test_mem_*.py', args: ['--benchmark-disable', '-m', 'limit_memory or limit_leaks', ...(platform === 'win32' ? [] : ['--memray', '--trace-python-allocators'])] },
+            memory: { gated: false, files: 'python_files=bench_*.py test_mem_*.py', args: ['--benchmark-disable', '-m', 'limit_memory or limit_leaks or limit_leaked_objects', ...(platform === 'win32' ? [] : ['--memray', '--trace-python-allocators'])] },
         }[mode];
         const gate = yield* BenchGate.open({ root, ecosystem: 'python', suite: suiteName, diagnostic: !gated, words, artifact: join(outFolder, `${suiteName}.suite.json`), ...gating });
         const pytest = executor.Command.run(

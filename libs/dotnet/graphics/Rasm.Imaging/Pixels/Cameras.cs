@@ -43,12 +43,19 @@ public sealed partial class LensDistortion {
     public double P2 { get; }
     public double K3 { get; }
 
-    public double Fold
-        => 1d / toSeq<Complex>(K3 is 0d
-            ? FindRoots.Quadratic(5d * K2, 3d * K1, 1d) switch { var (near, far) => [near, far] }
-            : FindRoots.Polynomial([7d * K3, 5d * K2, 3d * K1, 1d]))
+    public double Fold {
+        get {
+            Complex[] roots = K3 is 0d ? Quadratic() : FindRoots.Polynomial([7d * K3, 5d * K2, 3d * K1, 1d]);
+            return 1d / roots
             .Where(static root => root.Real > Precision.PositiveSinglePrecision && double.Abs(root.Imaginary) <= Precision.PositiveSinglePrecision * root.Real)
             .Select(static root => root.Real).Append(0d).Max();
+
+            Complex[] Quadratic() {
+                (Complex near, Complex far) = FindRoots.Quadratic(5d * K2, 3d * K1, 1d);
+                return [near, far];
+            }
+        }
+    }
 
     public static Fin<LensDistortion> Validated(double k1, double k2, double p1, double p2, double k3)
         => TryCreate(k1, k2, p1, p2, k3, out LensDistortion? lens, out Fault<ImagingReason>? fault) ? lens : fault;

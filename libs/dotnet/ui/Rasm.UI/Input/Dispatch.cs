@@ -1,4 +1,3 @@
-using Rasm.UI.Automation;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -48,13 +47,11 @@ internal static class Dispatch {
                 .Map(reply => mount.WithEffects(reply.Effects).Handled.Then(next => gesture is Gesture.Perform { Act.Activates: true } ? next.Picked(owner.Path) : next));
 
         internal Option<Mount> Chained(Seq<(PartOwner Owner, Seq<Key> Hit)> chain, Option<Seq<Key>> over, Act act, Option<SKPoint> at, Func<PartOwner, Seq<Key>, Option<Mount>> ask)
-            => (from target in over
-                from anchored in (from prefix in target.Inits.Rev()
-                                  where mount.Scene.Index.Find(prefix).Exists(static layout => !layout.Style.States.Contains(StyleState.Disabled))
-                                  from held in mount.Scene.Anchoring(prefix)
-                                  where held.Acts.Exists(opens => opens == act)
-                                  select (Layer: held, Depth: prefix.Count)).Head
-                select anchored).Match(
+            => over.Bind(target => (from prefix in target.Inits.Rev()
+                                    where mount.Scene.Index.Find(prefix).Exists(static layout => !layout.Style.States.Contains(StyleState.Disabled))
+                                    from held in mount.Scene.Anchoring(prefix)
+                                    where held.Acts.Exists(opens => opens == act)
+                                    select (Layer: held, Depth: prefix.Count)).Head).Match(
                 Some: anchored => chain.TakeWhile(link => link.Owner.Path.Count > anchored.Depth).Choose(link => ask(link.Owner, link.Hit)).Head || Some(mount.Toggled(anchored.Layer, at)),
                 None: () => chain.Choose(link => ask(link.Owner, link.Hit)).Head);
     }

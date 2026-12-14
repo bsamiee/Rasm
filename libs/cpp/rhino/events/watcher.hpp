@@ -156,13 +156,11 @@ protected:
 
     template <std::invocable Make>
     auto deliver(rasm_rhino_event_kind kind, Make make, Delivery mode = Delivery::posted) const -> void {
-        std::ranges::for_each(std::views::single(kind) | std::views::filter(std::bind_front(&Watcher::covers, this)), [&](rasm_rhino_event_kind raised) {
-            contain([&] {
-                const Protected_region region;
-                const auto listeners = receiving(raised);
-                auto payload = listeners ? std::optional<Event>{std::invoke(make)} : std::nullopt;
-                std::ranges::for_each(payload, [&](Event& event) { deliver_to(listeners, raised, std::move(event), mode); });
-            });
+        contain([&] {
+            const Protected_region region;
+            const auto listeners = receiving(kind);
+            auto payload = listeners ? std::optional<Event>{std::invoke(make)} : std::nullopt;
+            std::ranges::for_each(payload, [&](Event& event) { deliver_to(listeners, kind, std::move(event), mode); });
         });
     }
 

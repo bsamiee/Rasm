@@ -50,7 +50,7 @@ public enum MotionPolicy: Comparable, Hashable, CaseIterable, Sendable {
     package func resolving(_ transaction: Transaction, animation: Animation?, fallback: MotionFallback, isTracking: Bool, reducedAnimation: Animation) -> Transaction {
         var resolved = transaction
         resolved.animation = resolve(animation, fallback: fallback, isTracking: isTracking, reducedAnimation: reducedAnimation)
-        resolved.disablesAnimations = self == .disabled
+        resolved.disablesAnimations = effectivePolicy(for: fallback) == .disabled
         return transaction.disablesAnimations ? transaction : resolved
     }
 }

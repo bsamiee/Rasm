@@ -59,10 +59,10 @@ internal sealed partial class Hold {
 
     public NodaTime.Duration Held(NodaTime.Duration clock) => NodaTime.Duration.FromNanoseconds(_value.ToInt128Nanoseconds() * Periods(clock));
 
-    private Int128 Periods(NodaTime.Duration clock)
-        => Int128.DivRem(clock.ToInt128Nanoseconds(), _value.ToInt128Nanoseconds()) switch {
-            var (period, remainder) => remainder < 0 ? period - 1 : period,
-        };
+    private Int128 Periods(NodaTime.Duration clock) {
+        (Int128 period, Int128 remainder) = Int128.DivRem(clock.ToInt128Nanoseconds(), _value.ToInt128Nanoseconds());
+        return remainder < 0 ? period - 1 : period;
+    }
 
     static partial void ValidateFactoryArguments(ref Fault<DarkroomReason>? validationError, ref NodaTime.Duration value)
         => validationError = value >= s_shortest && value <= s_longest ? null
@@ -96,12 +96,6 @@ internal sealed record GeneratedLayer(BlendingMode Mode, float Exposure) {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class LayerPasses {
-    extension(PixelPass pass) {
-        public PixelPass Times(PixelPass light) => BlendingMode.Multiply.Composite(pass.Opaque, light.Opaque, 1f, []).WithAlpha(pass);
-    }
-}
 
 internal static class OptionalLengths {
     extension(Option<ShortSideLength> length) {

@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import CoreGraphics
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import SwiftUI
@@ -94,7 +95,7 @@ public enum PathVisualization: Sendable {
                 return [
                     bounds + SIMD4(-1, -1, 2, 2), SIMD4(load.x, load.y, 0, 0), SIMD4(VisualizationStorage.unit(progress), -1, max(0.001, radius), Float(bitPattern: medium.seed)), medium.color,
                     SIMD4(tilt.x, tilt.y, 0, 0)
-                ] + medium.uniforms
+                ] + [medium.uniforms.grain, medium.uniforms.paper]
             case .link(let color, let highlight, let spacing, let pulseLength, let speed, let time, let arrow, let reduced):
                 let repeatLength = spacing.isFinite ? max(spacing, 1) : 1
                 let travel = Double(speed) * Double(time)

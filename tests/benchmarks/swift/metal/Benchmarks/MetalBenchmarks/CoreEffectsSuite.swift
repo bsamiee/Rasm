@@ -71,7 +71,7 @@ internal enum CoreEffectsSuite {
                 blackHole(
                     try await BlurEffect.prepareSource(
                         fixture.textures[benchmark.currentIteration % 2], colorSpace: .extendedLinearDisplayP3, revision: UInt64(benchmark.currentIteration + 1), using: fixture.ring))
-            } setup: { () async throws(RenderingError) in
+            } setup: {
                 let device = try Renderer.shared.device
                 let ring = try FrameRing(device: device, depth: .triple, label: "MetalBench.BlurPrepare")
                 let texA = try naturalTexture(device: device, width: width, height: height, frame: 0)
@@ -88,7 +88,7 @@ internal enum CoreEffectsSuite {
                     case let value? where value.isFinite: ()
                     default: benchmark.error("SurfaceLumaSensor returned no finite luminance")
                     }
-                } setup: { () async throws(RenderingError) in
+                } setup: {
                     let device = try Renderer.shared.device
                     let sensor = try SurfaceLumaSensor(device: device)
                     let texA = try naturalTexture(device: device, width: width, height: height, frame: 0)

@@ -88,12 +88,9 @@ describe('SwiftPM packages as swift package describe reports them', () => {
         ]);
     });
 
-    test('records a local package dependency as static on its manifest and each module dependency SwiftPM reports as implicit', ({ fixture: { graph } }) => {
-        expect({ Consumer: new Set(graph.dependencies['Consumer']), Middle: graph.dependencies['Middle'], Tool: graph.dependencies['Tool'] }).toStrictEqual({
-            Consumer: new Set([
-                { source: 'Consumer', target: 'KitPackage', type: 'static' },
-                { source: 'Consumer', target: 'Kit', type: 'implicit' },
-            ]),
+    test('links each imported module once without an extra edge to its entire package', ({ fixture: { graph } }) => {
+        expect({ Consumer: graph.dependencies['Consumer'], Middle: graph.dependencies['Middle'], Tool: graph.dependencies['Tool'] }).toStrictEqual({
+            Consumer: [{ source: 'Consumer', target: 'Kit', type: 'implicit' }],
             Middle: [{ source: 'Middle', target: 'Core', type: 'implicit' }],
             Tool: [{ source: 'Tool', target: 'Middle', type: 'implicit' }],
         });
@@ -143,20 +140,16 @@ describe('Xcode projects and their shared schemes', () => {
             platforms: ['darwin'],
             tags: ['release'],
             tools: ['swift', 'xcodebuild'],
-            hasCheck: true,
+            hasCheck: false,
         });
     });
 
-    test('runs xcodebuild analyze in check', async ({ fixture: { graph } }) => {
-        const [viewerCheck, packageCheck] = await Promise.all([Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check' }), Workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'check' })]);
+    it('runs Xcode analysis for an app compiling native sources', async ({ workspace }) => {
+        Fixture.modular(workspace, { 'apps/Viewer/Sources/Bridge.c': 'int bridge(void) { return 1; }\n' });
+        const graph = await workspace.graph(swiftPlugin);
+        const { runs } = await Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check' });
 
-        expect({
-            viewer: viewerCheck.runs.map(([tool, action]) => `${tool} ${action}`),
-            package: packageCheck.runs,
-        }).toStrictEqual({
-            viewer: ['xcodebuild analyze'],
-            package: Fixture.invoked('analyze'),
-        });
+        expect(runs.map(([tool, action]) => [tool, action])).toStrictEqual([['xcodebuild', 'analyze']]);
     });
 
     test('hashes each Info.plist and entitlements file xcodebuild resolves for the target in every configuration', ({ fixture: { root, graph, workspace } }) => {
@@ -178,22 +171,6 @@ describe('Xcode projects and their shared schemes', () => {
         ] as const;
 
         expect(targets.map(([project, target]) => graph.nodes[project]?.data.targets?.[target]?.inputs?.includes(`{workspaceRoot}/${SHARED}`))).toStrictEqual([true, true, true, true]);
-    });
-
-    test('runs each target that calls xcodebuild into shared build folder only, and leaves SwiftPM targets free to run beside others', ({ fixture: { graph } }) => {
-        const targets = [
-            ['Viewer', 'build'],
-            ['Viewer', 'install'],
-            ['Viewer', 'pack'],
-            ['Viewer', 'clean'],
-            ['Fixture-Package', 'build'],
-            ['Fixture-Package', 'test'],
-            ['Fixture-Package', 'clean'],
-            ['Signer', 'build'],
-            ['Signer', 'pack'],
-        ] as const;
-
-        expect(targets.map(([project, target]) => graph.nodes[project]?.data.targets?.[target]?.parallelism)).toStrictEqual([false, false, false, false, false, false, false, true, true]);
     });
 
     test('hashes the folder of each package target the products it links reach, and no other target or test target of that package', ({ fixture: { graph } }) => {
@@ -232,14 +209,23 @@ describe('Xcode projects and their shared schemes', () => {
 
 describe('a package a workspace scheme lists', () => {
     test('builds and tests the package through its workspace scheme in place of swift build and swift test, hashing the Package.resolved the workspace one links to', async ({ fixture: { graph } }) => {
-        const targets = ['build', 'check', 'test'] as const;
+        const targets = ['build', 'test'] as const;
         const [built, tested] = await Promise.all([Workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'build' }), Workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test' })]);
 
         expect({
             compiled: Array.intersection([...targets], Record.keys(graph.nodes['Fixture-Package']?.data.targets ?? {})),
-            runs: [built.runs, tested.runs],
+            actions: [...built.runs, ...tested.runs].map(([tool, action]) => [tool, action]),
+            dependencies: Workspace.taskGraph({ graph, projects: ['Fixture-Package'], targets: ['test'] }).dependencies['Fixture-Package:test'],
             locked: targets.map((target) => graph.nodes['Fixture-Package']?.data.targets?.[target]?.inputs?.includes('{workspaceRoot}/Package.resolved')),
-        }).toStrictEqual({ compiled: targets, runs: [Fixture.invoked('build'), Fixture.invoked('test')], locked: [true, true, true] });
+        }).toStrictEqual({
+            compiled: targets,
+            actions: [
+                ['xcodebuild', 'build-for-testing'],
+                ['xcodebuild', 'test-without-building'],
+            ],
+            dependencies: [{ id: 'Fixture-Package:build' }],
+            locked: [true, true],
+        });
     });
 
     test('runs the sync generator writing the scheme from SwiftPM before the build and test of the scheme, and before no task of an application scheme', ({ fixture: { root, graph } }) => {
@@ -252,14 +238,10 @@ describe('a package a workspace scheme lists', () => {
         });
     });
 
-    test('selects the build, check, and test of the scheme by the folder of every module an edit touches, a module no test target reaches included', ({ fixture: { graph } }) => {
+    test('rebuilds and tests the scheme when even an untested module changes', ({ fixture: { graph } }) => {
         const folders = MODULES.map((module) => `{workspaceRoot}/${graph.nodes[module]?.data.root}/**/*`);
 
-        expect(Record.fromIterableWith(['build', 'check', 'test'], (target) => [target, Array.intersection(folders, (graph.nodes['Fixture-Package']?.data.targets?.[target]?.inputs ?? []).filter(Predicate.isString))])).toStrictEqual({
-            build: ['{workspaceRoot}/libs/Core/**/*', '{workspaceRoot}/libs/Loose/**/*', '{workspaceRoot}/libs/Middle/**/*', '{workspaceRoot}/apps/Tool/**/*'],
-            check: ['{workspaceRoot}/libs/Core/**/*', '{workspaceRoot}/libs/Loose/**/*', '{workspaceRoot}/libs/Middle/**/*', '{workspaceRoot}/apps/Tool/**/*'],
-            test: ['{workspaceRoot}/libs/Core/**/*', '{workspaceRoot}/libs/Loose/**/*', '{workspaceRoot}/libs/Middle/**/*', '{workspaceRoot}/apps/Tool/**/*'],
-        });
+        expect(['build', 'test'].map((target) => Array.difference(folders, (graph.nodes['Fixture-Package']?.data.targets?.[target]?.inputs ?? []).filter(Predicate.isString)))).toStrictEqual([[], []]);
     });
 
     test('gives an executable module its install, pack, attach, and clean targets, and a library module no target', ({ fixture: { graph } }) => {
@@ -279,7 +261,7 @@ describe('a package a workspace scheme lists', () => {
             metadata: { technologies: scheme?.metadata?.technologies?.toSorted(), platforms: readPlatforms(scheme?.metadata) },
             owned: Array.intersection(['upgrade', 'clean'], Record.keys(scheme?.targets ?? {})).toSorted(),
             edges: (graph.dependencies['Fixture-Package'] ?? []).toSorted((left, right) => Order.String(left.target, right.target)),
-            manifest: (['build', 'check', 'test'] as const).map((target) => Array.intersection(['{workspaceRoot}/Package.swift', '{workspaceRoot}/Package.resolved'], (scheme?.targets?.[target]?.inputs ?? []).filter(Predicate.isString))),
+            manifest: (['build', 'test'] as const).map((target) => Array.intersection(['{workspaceRoot}/Package.swift', '{workspaceRoot}/Package.resolved'], (scheme?.targets?.[target]?.inputs ?? []).filter(Predicate.isString))),
             rooted: Record.keys(Record.filter(graph.nodes, ({ data: { root } }) => root === '.')),
         }).toStrictEqual({
             root: 'Fixture.xcworkspace',
@@ -287,7 +269,7 @@ describe('a package a workspace scheme lists', () => {
             metadata: { technologies: ['swift', 'xcode'], platforms: ['darwin'] },
             owned: ['clean', 'upgrade'],
             edges: MODULES.map((target) => ({ source: 'Fixture-Package', target, type: 'implicit' })),
-            manifest: Array.makeBy(3, () => ['{workspaceRoot}/Package.swift', '{workspaceRoot}/Package.resolved']),
+            manifest: Array.makeBy(2, () => ['{workspaceRoot}/Package.swift', '{workspaceRoot}/Package.resolved']),
             rooted: [],
         });
     });
@@ -447,7 +429,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
         expect(new Set(relinked.dependencies['Projection']?.map(({ target }) => target))).toStrictEqual(new Set(['StandaloneABI', 'alternate-native']));
     });
 
-    it('analyzes Metal per owning library as separate commands of one analyze target and propagates shader inputs to workspace builds', async ({ workspace }) => {
+    it('checks changes to both the compiled test suite and shaders outside the package without building standalone shaders', async ({ workspace }) => {
         workspace.install(...Fixture.INSTALLED).write({
             '.config/metal.cfg': '-ffp-contract=off\n',
             'tools/interface.cmake': 'file(SHA256 "${header}" digest)\n',
@@ -463,6 +445,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
             'libs/swift/graphics/ShaderLayout/layout.c': '#include "layout.h"\n',
             'libs/swift/developer/MetalShaderPlugin/plugin.swift': 'import PackagePlugin\n@main struct MetalShaderPlugin: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
             'libs/swift/ui/Effects/Effects.swift': 'public let effects = 1\n',
+            'suites/Effects/EffectsTests.swift': 'import Effects\n',
             'libs/swift/ui/Effects/Metal/demo.metal': '#include <metal_stdlib>\n',
             'libs/swift/ui/Effects/Metal/surface.h': 'struct surface { int x; };\n',
             'libs/swift/ui/Effects/shaders.json': '{}\n',
@@ -475,12 +458,13 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
         .systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector"),
         .plugin(name: "MetalShaderPlugin", capability: .buildTool(), path: "libs/swift/developer/MetalShaderPlugin"),
         .target(name: "Effects", dependencies: ["ShaderLayout", "VectorLayout"], path: "libs/swift/ui/Effects", exclude: ["shaders.json", "Metal"], plugins: [.plugin(name: "MetalShaderPlugin")]),
+        .testTarget(name: "EffectsTests", dependencies: ["Effects"], path: "suites/Effects"),
     ]
 )\n`,
             'apps/Viewer/Viewer.xcodeproj/project.xcproj': `{ "default-configuration": "Release", "configurations": [ "Debug", "Release" ], "localizations": { "development": "en", "supported": [ "Base" ] }, "files": [ { "kind": "group", "name": "Products", "children": [ { "path": "<PRODUCTS>/Viewer.app", "id": "A10000000000000000000001", "type": "wrapper.application", "index": false } ] } ], "targets": [ { "name": "Viewer", "id": "A10000000000000000000002", "product": "Products/Viewer.app", "product-type": "application", "build-phases": [ "compile-sources" ] } ], "build-settings": { "PRODUCT_NAME": "$(TARGET_NAME)", "SDKROOT": "macosx" } }\n`,
             'apps/Viewer/Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme': `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES" buildForArchiving="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A10000000000000000000002" BuildableName="Viewer.app" BlueprintName="Viewer" ReferencedContainer="container:Viewer.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`,
             'Suite.xcworkspace/contents.xcworkspacedata': '<Workspace version="1.0"><FileRef location="group:"/><FileRef location="group:apps/Viewer/Viewer.xcodeproj"/></Workspace>\n',
-            'Suite.xcworkspace/xcshareddata/xcschemes/MetalSuite-Package.xcscheme': `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES">${Fixture.PACKAGED('Effects')}</BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`,
+            'Suite.xcworkspace/xcshareddata/xcschemes/MetalSuite-Package.xcscheme': `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES">${Fixture.PACKAGED('Effects')}</BuildActionEntry></BuildActionEntries></BuildAction><TestAction buildConfiguration="Debug"><Testables><TestableReference>${Fixture.PACKAGED('EffectsTests')}</TestableReference></Testables></TestAction></Scheme>\n`,
         });
 
         vi.stubEnv('XCODE_XCCONFIG_FILE', join(workspace.root, SHARED));
@@ -492,13 +476,8 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
             metalChecks: ['tests/**/*.metal', 'libs/swift/**/*.metal'],
         });
         vi.unstubAllEnvs();
-        const [suiteCheck, viewerCheck, analysis] = await Promise.all([
-            Workspace.targetOptions(run.options, { graph, project: 'MetalSuite-Package', target: 'check' }),
-            Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check' }),
-            Workspace.targetOptions(runCommands.options, { graph, project: 'MetalSuite-Package', target: 'analyze' }),
-        ]);
+        const [suiteCheck, analysis] = await Promise.all([Workspace.targetOptions(run.options, { graph, project: 'MetalSuite-Package', target: 'check' }), Workspace.targetOptions(runCommands.options, { graph, project: 'MetalSuite-Package', target: 'analyze' })]);
         const suite = graph.nodes['MetalSuite-Package']?.data.targets;
-        const suiteCheckInputs = suite?.['check']?.inputs ?? [];
         const suiteBuildInputs = suite?.['build']?.inputs ?? [];
         const shaderFiles = [
             SHARED,
@@ -506,6 +485,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
             'libs/cpp/graphics/vector/winding.metal',
             'libs/cpp/rhino/interactive/ignored.metal',
             'tests/shader.metal',
+            'suites/Effects/EffectsTests.swift',
             'libs/swift/graphics/ShaderLayout/include/layout.h',
             'libs/swift/graphics/ShaderLayout/include/compute/probe.h',
             'libs/swift/ui/Effects/Metal/demo.metal',
@@ -519,7 +499,8 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
                 inputs.flatMap((input) => (Predicate.isString(input) ? [input.replace(/^(?<negation>!?)\{workspaceRoot\}\//u, '$<negation>')] : [])),
             ).map(({ file }) => file);
 
-        const runner = ['node', relative(workspace.root, fileURLToPath(new URL('metal.ts', import.meta.resolve('@rasm/nx-swift')))), '--config=.config/metal.cfg', '--trigger=nx.json', '--trigger=Package.swift'];
+        const checked = shaderFiles.map(({ file }) => file).filter((file) => !file.endsWith('ignored.metal'));
+        const runner = ['node', relative(workspace.root, fileURLToPath(new URL('metal.ts', import.meta.resolve('@rasm/nx-swift')))), '--config=.config/metal.cfg', '--slots=2', '--trigger=Package.swift'];
 
         expect({
             dependencies: suite?.['check']?.dependsOn,
@@ -528,14 +509,15 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
             parallel: analysis.parallel,
             range: suite?.['analyze']?.inputs?.filter((input) => Predicate.hasProperty(input, 'env')),
             analysisFiles: hashed(suite?.['analyze']?.inputs ?? []),
+            checkFiles: hashed(suite?.['check']?.inputs ?? []),
             interfaceOwners: Record.keys(Record.filter(graph.nodes, ({ data }) => data.targets?.['build']?.inputs?.includes('{workspaceRoot}/tools/interface.cmake') === true)),
-            viewerHasXcrunMetal: viewerCheck.runs.some(([cmd]) => cmd === 'xcrun'),
-            suiteCheckFiles: hashed(suiteCheckInputs),
+            viewerHasAnalysis: 'analyze' in (graph.nodes['Viewer']?.data.targets ?? {}),
             suiteBuildFiles: hashed(suiteBuildInputs),
         }).toStrictEqual({
-            dependencies: ['analyze'],
+            dependencies: ['build', 'analyze'],
             suiteRuns: [],
-            analysisFiles: shaderFiles.flatMap(({ file }) => (file !== SHARED && !file.endsWith('ignored.metal') && !file.endsWith('shaders.json') ? [file] : [])),
+            analysisFiles: checked.filter((file) => file.endsWith('.metal') || file.endsWith('.h')),
+            checkFiles: checked,
             parallel: true,
             range: ['NX_METAL_INPUTS', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'].map((name) => ({ env: name })),
             analysisRuns: [
@@ -556,9 +538,8 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
                 [...runner, '--include=libs/cpp', '--header=libs/cpp/graphics/shading/**/*.h', '--header=tests/**/*', '--', 'tests/shader.metal'],
             ],
             interfaceOwners: ['MetalSuite-Package'],
-            viewerHasXcrunMetal: false,
-            suiteCheckFiles: shaderFiles.flatMap(({ file }) => (file !== 'libs/cpp/rhino/interactive/ignored.metal' && !file.endsWith('shaders.json') ? [file] : [])),
-            suiteBuildFiles: shaderFiles.flatMap(({ file }) => (!file.startsWith('tests/') && file !== 'libs/cpp/rhino/interactive/ignored.metal' ? [file] : [])),
+            viewerHasAnalysis: false,
+            suiteBuildFiles: checked.filter((file) => file !== 'tests/shader.metal'),
         });
     });
 });

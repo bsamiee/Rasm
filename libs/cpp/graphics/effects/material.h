@@ -7,6 +7,7 @@
 #include <stdint.h>
 #endif
 
+#include "../shading/color.h"
 #include "coverage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

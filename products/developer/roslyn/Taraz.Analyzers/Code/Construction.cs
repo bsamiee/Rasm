@@ -90,7 +90,8 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
         Generated generated = Generated.For(compilation);
         ImmutableArray<ISymbol> missingTypes = Declared(compilation, "T:System.Guid", "T:System.DateTime", "T:System.DateTimeOffset");
         ImmutableArray<ISymbol> missingValues = Declared(compilation,
-            "F:System.Guid.Empty", "F:System.DateTime.MinValue", "F:System.DateTimeOffset.MinValue", "F:System.Double.NaN", "F:System.Single.NaN");
+            "F:System.Guid.Empty", "F:System.DateTime.MinValue", "F:System.DateTimeOffset.MinValue");
+        ImmutableArray<ISymbol> nan = Declared(compilation, "F:System.Double.NaN", "F:System.Single.NaN");
         INamedTypeSymbol text = compilation.GetSpecialType(SpecialType.System_String);
         ISymbol? empty = Declared(compilation, "F:System.String.Empty").FirstOrDefault();
         ISymbol? length = Declared(compilation, "P:System.String.Length").FirstOrDefault();
@@ -204,7 +205,8 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
             => ControlFlow.Trace<ControlFlow.Value, IOperation>([ControlFlow.At(source)], current => Stripped(current.Operation) switch {
                 var value when (Empty(value) && ((member is IParameterSymbol parameter && MembersOf(parameter, ledger.Bodies).Any(held => ledger.Seen.ContainsKey(held.OriginalDefinition)))
                         || (member is not (null or IParameterSymbol) && ledger.Seen.ContainsKey(member.OriginalDefinition))))
-                    || (value is IMemberReferenceOperation sentinel && Among(sentinel.Member, missingValues))
+                    || (value is IMemberReferenceOperation sentinel && (Among(sentinel.Member, missingValues)
+                        || (Among(sentinel.Member, nan) && Consumer(value) is ICoalesceOperation { WhenNull: var fallback } && Stripped(fallback) == value)))
                     || (value is IDefaultValueOperation or IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null } && Among(value.Type, missingTypes)) => ([], [value]),
                 (ILocalReferenceOperation or IFlowCaptureReferenceOperation) and var value => (flow.Values(current.With(value), token)
                     .Where(static definition => definition.HasValue).Select(static definition => definition.Value), []),

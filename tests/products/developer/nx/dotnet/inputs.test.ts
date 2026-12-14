@@ -90,15 +90,19 @@ describe('task hashes', () => {
     });
 
     test.for([
-        { file: 'libs/App/App.csproj', bases: ['libs/App/bin', 'libs/App/obj'], edited: 'libs/App/Code.cs', changes: true },
-        { file: 'libs/App/App.csproj', bases: ['libs/App/bin', 'libs/App/obj'], edited: 'libs/App/obj/App.AssemblyInfo.cs', changes: false },
-    ])('changes the build hash of $file ($changes) after an edit to $edited, as files under its base output folders are what MSBuild writes', async ({ file, bases, edited, changes }, { workspace, report }) => {
-        const before = await workspace.write({ [file]: PROJECT, [edited]: 'class Written;\n', ...report({ [file]: { bases } }) }).graph(plugin);
-        const built = await hashed(workspace, { graph: before, project: 'App', target: 'build' });
+        { edited: 'libs/App/Code.cs', changes: true },
+        { edited: 'libs/Other/Code.cs', changes: false },
+        { edited: 'libs/App/obj/App.AssemblyInfo.cs', changes: false },
+    ])('limits build and check hashes to source inputs after editing $edited', async ({ edited, changes }, { workspace, report }) => {
+        const file = 'libs/App/App.csproj';
+        const bases = ['libs/App/bin', 'libs/App/obj'];
+        const before = await workspace.write({ [file]: PROJECT, [edited]: 'class Written;\n', ...report({ [file]: { bases, enforceCodeStyle: true } }) }).graph(plugin);
+        const hashes = (graph: typeof before) => Promise.all(['build', 'check'].map((target) => hashed(workspace, { graph, project: 'App', target })));
+        const prior = await hashes(before);
 
-        const after = await workspace.write({ [edited]: 'class Rewritten;\n' }).graph(plugin);
+        const current = await hashes(await workspace.write({ [edited]: 'class Rewritten;\n' }).graph(plugin));
 
-        expect((await hashed(workspace, { graph: after, project: 'App', target: 'build' })) !== built).toBe(changes);
+        expect(current.map((hash, index) => hash !== prior[index])).toStrictEqual([changes, changes]);
     });
 });
 

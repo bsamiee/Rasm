@@ -36,8 +36,8 @@ internal sealed record Scene {
     private readonly ILookup<Seq<Key>, PlacedLayer> _anchors;
     private readonly Seq<LayoutNode> _reachable;
     private readonly Lazy<Unit> _swept;
-    private Lazy<(Seq<Hosted> Hosted, HashSet<Seq<Key>> Backdrops, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
-    private Lazy<(Seq<AutomationElement> Tree, HashMap<Seq<Key>, AutomationElement> Elements, Seq<Seq<AutomationElement>> Stops)> _automation;
+    private readonly Lazy<(Seq<Hosted> Hosted, HashSet<Seq<Key>> Backdrops, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
+    private readonly Lazy<(Seq<AutomationElement> Tree, HashMap<Seq<Key>, AutomationElement> Elements, Seq<Seq<AutomationElement>> Stops)> _automation;
 
     private Scene(Host host, LayoutPass pass, Slot<OutlineKey, Outline> outlines, LayoutNode root, Seq<LayoutNode> layers, Placements places, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, LayoutNode> fragments) {
         (Host, Shaping, Outlines, Layout, Layers, Places, Fragments, _opened) = (host, pass.Shaping, outlines, root, layers, places, fragments, pass.Opened);
@@ -72,8 +72,9 @@ internal sealed record Scene {
             field = value;
             Places = new Placements(Index, Open, value, Window);
             _hosting = new(Hosting);
-            _automation = new(() => AutomationElement.Projected(this) switch {
-                var tree => (tree, toHashMap(AutomationElement.Flattened(tree).Map(static element => (element.Id, element))), Routing.Stops(tree)),
+            _automation = new(() => {
+                Seq<AutomationElement> tree = AutomationElement.Projected(this);
+                return (tree, toHashMap(AutomationElement.Flattened(tree).Map(static element => (element.Id, element))), Routing.Stops(tree));
             });
         }
     }

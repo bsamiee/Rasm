@@ -1,7 +1,9 @@
 #include "bench/metric.hpp"
 
 #include <benchmark/benchmark_api.h>
-#include <glaze/json/write.hpp>
+#include <glaze/core/common.hpp>
+#include <glaze/exceptions/json_exceptions.hpp>
+#include <glaze/forward.hpp>
 
 #include <format>
 #include <map>
@@ -47,7 +49,7 @@ namespace rasm::bench {
 
 auto describe(std::string_view owner, std::span<const Metric> metrics) -> void {
     const auto named = metrics | std::views::transform([](const Metric& metric) static { return std::pair{metric.name, metric}; }) | std::ranges::to<std::map>();
-    benchmark::AddCustomContext(std::format("metrics/{}", owner), glz::write_json(named).value());
+    benchmark::AddCustomContext(std::format("metrics/{}", owner), glz::ex::write_json(named));
 }
 
 }

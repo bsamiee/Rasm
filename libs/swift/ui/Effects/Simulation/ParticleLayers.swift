@@ -1,3 +1,4 @@
+internal import EffectsLayout
 internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -139,7 +140,7 @@ public enum ParticleLayers: Sendable {
 
     fileprivate struct ImageLattice: Sendable {
         let pixels: SIMD2<Float>
-        let bounds: [SIMD4<Float>]
+        let bounds: ImagePlacementRecord
         let grids: SIMD4<UInt32>
         let count: UInt64
 
@@ -152,7 +153,7 @@ public enum ParticleLayers: Sendable {
                 let origin = (pixels - placed) * 0.5
                 return SIMD4(origin.x, origin.y, placed.x, placed.y)
             }
-            self.bounds = bounds
+            self.bounds = ImagePlacementRecord(source: bounds[0], target: bounds[1])
             let grids = bounds.map { frame in
                 let width = aligned ? extent.x : min(extent.x, Int(frame.z.rounded(.up)))
                 let height = aligned ? extent.y : min(extent.y, Int(frame.w.rounded(.up)))
@@ -255,7 +256,7 @@ public enum ParticleLayers: Sendable {
             let evaluate = Pass(
                 pipeline: pipeline,
                 bindings: [
-                    .texture(0): .texture(images[0]), .texture(1): .texture(images[1]), .buffer(0): .buffer(particles), .buffer(1): .value(layout.grids), .buffer(2): .array(layout.bounds),
+                    .texture(0): .texture(images[0]), .texture(1): .texture(images[1]), .buffer(0): .buffer(particles), .buffer(1): .value(layout.grids), .buffer(2): .value(layout.bounds),
                     .buffer(3): .value(motion), .buffer(4): .value(parameters), .buffer(5): pairing.argument
                 ], grid: dispatchGrid)
             try EffectLibrary.encode(sortPasses + [evaluate], into: &graph, label: function)
@@ -291,7 +292,7 @@ public enum ParticleLayers: Sendable {
         let ordering = SIMD4(UInt32(halfSlots), order.rawValue, UInt32(imageParticleVertices), groupWidth)
         let threshold = SIMD4(layout.pixels.x, layout.pixels.y, minimumAlpha, 0)
         let evaluate = EffectLibrary.pass(
-            "image_particle_keys", textures: images, buffers: [.buffer(keys.buffer), .value(layout.grids), .array(layout.bounds), .value(ordering), .value(threshold)],
+            "image_particle_keys", textures: images, buffers: [.buffer(keys.buffer), .value(layout.grids), .value(layout.bounds), .value(ordering), .value(threshold)],
             grid: .threads(MTLSize(width: 2 * halfSlots, height: 1, depth: 1)))
         let passes = DescendingKeySort.passes(keys.buffer, length: halfSlots, runs: 2) { kernel, buffers, grid in EffectLibrary.pass(kernel.function, buffers: buffers, grid: grid) }
         let coverageBindings: [Pass.Argument] = [
@@ -393,9 +394,9 @@ public enum ParticleLayers: Sendable {
         switch interval {
         case 0: ()
         default:
-            let integration = [SIMD4(domain.minimum, domain.curlScale), SIMD4(domain.extent, interval)]
+            let integration = RibbonDomainRecord(minimum: SIMD4(domain.minimum, domain.curlScale), extent: SIMD4(domain.extent, interval))
             let advance = EffectLibrary.pass(
-                "curl_ribbons_step", textures: flowTextures, buffers: [.buffer(cache.samples), .buffer(cache.head), .value(settings), .array(integration)], constants: constants,
+                "curl_ribbons_step", textures: flowTextures, buffers: [.buffer(cache.samples), .buffer(cache.head), .value(settings), .value(integration)], constants: constants,
                 grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
             let turn = EffectLibrary.pass(
                 "curl_ribbons_advance", buffers: [.buffer(cache.head), .value(settings), .buffer(cache.head, offset: drawOffset)], constants: constants,
@@ -404,9 +405,9 @@ public enum ParticleLayers: Sendable {
         }
         let settingsBinding = try graph.scratch.allocate(settings).binding
         let ring: [BufferBinding] = [.buffer(cache.samples), .buffer(cache.head), settingsBinding]
-        let style = [SIMD4(pixels.x, pixels.y, width.amount, width.worldSpace ? 1 : 0), root, tip]
-        let layout = try graph.scratch.allocate(style.span).binding
-        let view = try domain.camera.map { camera throws(RenderingError) in try graph.scratch.allocate(camera.uniforms.span).binding }
+        let style = RibbonStyleRecord(viewport: SIMD4(pixels.x, pixels.y, width.amount, width.worldSpace ? 1 : 0), root: root, tip: tip)
+        let layout = try graph.scratch.allocate(style).binding
+        let view = try domain.camera.map { camera throws(RenderingError) in try graph.scratch.allocate(camera.uniforms).binding }
         try draw(
             ("curl_ribbons", "curl_ribbons_ink"), destination: destination, vertices: (length - 1) * verticesPerSegment, instances: count, buffers: ring + [layout] + [view].compactMap(\.self),
             into: &graph, primitive: .triangle, constants: constants, indirect: (cache.head, drawOffset))

@@ -100,7 +100,7 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
                     + (host.AutoSaved ? [] : Seq<Error>(Fault.Of(DarkroomReason.Off, nameof(SupportOptions.AutoSaveRenderings))))
                 : [])
             + run.Bind(static state => state.Free.Match(Succ: static _ => Option<Error>.None, Fail: Some)).ToSeq()
-            + (target.Quits ? host.Untitled.Map<Error>(static serial => Fault.Of(DarkroomReason.Edited, serial)) : [])
+            + (target.Package.Exists(static packaged => packaged.Use.Quits) ? host.Untitled.Map<Error>(static serial => Fault.Of(DarkroomReason.Edited, serial)) : [])
             + (target.Package.IsSome && prompts ? Seq<Error>(Fault.Of(DarkroomReason.Unattended, LinkedInstanceDefinitionUpdateStyle.Prompt)) : [])
             + disk.Package.ToSeq().Bind(volume => volume.Match(Succ: held => held.Refusals(statistics.FileLength), Fail: static error => Seq(error))),
             links.Stale.Choose(static link => Stored(link.Target).Map<Error>(file => Fault.Of(DarkroomReason.Stale, (link.Name, file))))

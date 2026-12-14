@@ -58,7 +58,7 @@ const plugin = Plugin({
                 ? Effect.gen(function* () {
                       const declaredPackages = Option.match(readJson(posix.join(home, 'package.json'), NxWorkspace.Dependencies), { onNone: Array.empty<string>, onSome: (held) => NxWorkspace.Dependencies.names(held, ['dependencies', 'devDependencies']) });
                       const resolvedOutput = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, home));
-                      const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput }) } });
+                      const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput }) }, fresh: true });
                       const scripts = resolved.scripts.map(relativize).filter(NxWorkspace.isContained);
                       const loadedWithScripts = Array.dedupe([...resolved.loaded, ...scripts]);
                       const { packages, installed } = NxWorkspace.findPackages({ workspaceRoot, file, specifiers: ['@playwright/test', ...declaredPackages], loaded: loadedWithScripts });

@@ -28,11 +28,17 @@ public sealed record DraftingConvention {
 
     public static readonly DraftingConvention Iso = new(UnitsNet.Length.FromMillimeters(20), UnitsNet.Length.FromMillimeters(10), rowsFromTop: true, columnsFromRight: false,
         LetteringStandard.Iso3098, Terminator.ClosedArrow, RevisionAlphabet.Iso, IsoZoneLetters,
-        static (side, _, _) => (int)QuantityValue.Round(side / UnitsNet.Length.FromMillimeters(100), MidpointRounding.ToEven) switch { var half => Stepped(side / 2, UnitsNet.Length.FromMillimeters(50), 1 - half, half - 1) },
+        static (side, _, _) => {
+            int half = (int)QuantityValue.Round(side / UnitsNet.Length.FromMillimeters(100), MidpointRounding.ToEven);
+            return Stepped(side / 2, UnitsNet.Length.FromMillimeters(50), 1 - half, half - 1);
+        },
         topRightZonesUpTo: UnitsNet.Length.FromMillimeters(210), centering: (Reach: UnitsNet.Length.FromMillimeters(10), TitleBlock: UnitsNet.Length.FromMillimeters(180)));
     public static readonly DraftingConvention Asme = new(UnitsNet.Length.FromInches(0.5m), UnitsNet.Length.FromInches(0.5m), rowsFromTop: false, columnsFromRight: true,
         LetteringStandard.AsmeY142, Terminator.ClosedArrow, RevisionAlphabet.Asme, IsoZoneLetters,
-        static (side, _, _) => (2 * (int)QuantityValue.Round(side / UnitsNet.Length.FromInches(11), MidpointRounding.ToPositiveInfinity)) switch { var count => Stepped(UnitsNet.Length.Zero, side / count, 1, count - 1) });
+        static (side, _, _) => {
+            int count = 2 * (int)QuantityValue.Round(side / UnitsNet.Length.FromInches(11), MidpointRounding.ToPositiveInfinity);
+            return Stepped(UnitsNet.Length.Zero, side / count, 1, count - 1);
+        });
     public static readonly DraftingConvention Ncs = new(UnitsNet.Length.FromInches(1.5m), UnitsNet.Length.FromInches(0.75m), rowsFromTop: false, columnsFromRight: false,
         LetteringStandard.AsmeY142, Terminator.Oblique, RevisionAlphabet.Asme, IsoZoneLetters,
         static (_, first, last) => Stepped(first, UnitsNet.Length.FromInches(1.5m), 1, (int)QuantityValue.Round((last - first) / UnitsNet.Length.FromInches(1.5m), MidpointRounding.ToPositiveInfinity) - 1));
@@ -87,17 +93,17 @@ public abstract partial class SheetSize {
         private Custom(string name, (UnitsNet.Length Short, UnitsNet.Length Long) sides, DraftingConvention convention) : base(sides, convention) => Name = name;
         public override string Name { get; }
 
-        public static Fin<Custom> Validated(string name, UnitsNet.Length width, UnitsNet.Length height, DraftingConvention convention)
-            => name.Trim() switch {
-                var trimmed => (Fault.Unless(trimmed.Length > 0, DraftingReason.Blank, name),
-                     Fault.Unless(!Standard.TryGet(trimmed, out _), DraftingReason.Repeated, name),
-                     Fault.Unless(
-                         DraftingConvention.Measured(width) && DraftingConvention.Measured(height)
-                         && UnitMath.Min(width, height) > UnitMath.Max(convention.Binding + convention.Border, convention.Border * 2),
-                         DraftingReason.Measure,
-                         (width, height)))
-                    .Apply((_, _, _) => new Custom(trimmed, width <= height ? (width, height) : (height, width), convention)).As(),
-            };
+        public static Fin<Custom> Validated(string name, UnitsNet.Length width, UnitsNet.Length height, DraftingConvention convention) {
+            string trimmed = name.Trim();
+            return (Fault.Unless(trimmed.Length > 0, DraftingReason.Blank, name),
+                 Fault.Unless(!Standard.TryGet(trimmed, out _), DraftingReason.Repeated, name),
+                 Fault.Unless(
+                     DraftingConvention.Measured(width) && DraftingConvention.Measured(height)
+                     && UnitMath.Min(width, height) > UnitMath.Max(convention.Binding + convention.Border, convention.Border * 2),
+                     DraftingReason.Measure,
+                     (width, height)))
+                .Apply((_, _, _) => new Custom(trimmed, width <= height ? (width, height) : (height, width), convention)).As();
+        }
     }
 }
 
@@ -114,7 +120,10 @@ public sealed record PaperRectangle(UnitsNet.Length Left, UnitsNet.Length Bottom
 
 public sealed record ZoneGrid(Seq<UnitsNet.Length> Columns, Seq<UnitsNet.Length> Rows, DraftingConvention Convention, bool AllEdges) {
     public string Column(int index) => (Convention.ColumnsFromRight ? Columns.Count + 1 - index : index + 1).ToString(CultureInfo.InvariantCulture);
-    public string Row(int index) => int.DivRem(Convention.RowsFromTop ? Rows.Count - index : index, Convention.ZoneLetters.Length) switch { var (cycle, letter) => new(Convention.ZoneLetters[letter], cycle + 1) };
+    public string Row(int index) {
+        (int cycle, int letter) = int.DivRem(Convention.RowsFromTop ? Rows.Count - index : index, Convention.ZoneLetters.Length);
+        return new(Convention.ZoneLetters[letter], cycle + 1);
+    }
 }
 
 [RegularUnion]
@@ -131,10 +140,10 @@ public sealed record Sheet(SheetSize Size, SheetOrientation Orientation, Draftin
 
     public ZoneGrid Zones => Grid(Extent, Field);
 
-    private PaperRectangle Inset((UnitsNet.Length Width, UnitsNet.Length Height) extent)
-        => (Left: UnitMath.Min(Convention.Binding, extent.Width), Bottom: UnitMath.Min(Convention.Border, extent.Height)) switch {
-            var (left, bottom) => new(left, bottom, UnitMath.Max(left, extent.Width - Convention.Border), UnitMath.Max(bottom, extent.Height - Convention.Border)),
-        };
+    private PaperRectangle Inset((UnitsNet.Length Width, UnitsNet.Length Height) extent) {
+        (UnitsNet.Length left, UnitsNet.Length bottom) = (UnitMath.Min(Convention.Binding, extent.Width), UnitMath.Min(Convention.Border, extent.Height));
+        return new(left, bottom, UnitMath.Max(left, extent.Width - Convention.Border), UnitMath.Max(bottom, extent.Height - Convention.Border));
+    }
 
     private ZoneGrid Grid((UnitsNet.Length Width, UnitsNet.Length Height) extent, PaperRectangle field)
         => new(

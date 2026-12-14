@@ -95,6 +95,15 @@
         "resolved": "5.0.1",
         "contentHash": "sCZ0Di4B937wKa9pwKbdsE6Njr8A/FdCLw28+yDKyMaDZ/f8JWxcFn6NOCukzKhCG/eA6M2DbXlKkrPi0g0lIA=="
       },
+      "System.Drawing.Common": {
+        "type": "Direct",
+        "requested": "[10.0.15, 11.0.0)",
+        "resolved": "10.0.15",
+        "contentHash": "ecd2daLWqjQSGoMnvfITWsJkZWyUbrHyVwwVElLjcAO+POirHOVoM/ITrvj8UrdPXlY6Gb8IV3ZQARbEi4brCg==",
+        "dependencies": {
+          "Microsoft.Win32.SystemEvents": "10.0.15"
+        }
+      },
       "Verify.XunitV3": {
         "type": "Direct",
         "requested": "[33.9.0, )",
@@ -337,8 +346,7 @@
       "rasm.traversals": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
-          "SuperLinq": "[6.5.0, )"
+          "LanguageExt.Core": "[5.0.0-beta-78, )"
         }
       },
       "CommunityToolkit.HighPerformance": {
@@ -683,15 +691,6 @@
         "requested": "[6.5.0, )",
         "resolved": "6.5.0",
         "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA+hOE+zJkFHA=="
-      },
-      "System.Drawing.Common": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.15, 11.0.0)",
-        "resolved": "10.0.15",
-        "contentHash": "ecd2daLWqjQSGoMnvfITWsJkZWyUbrHyVwwVElLjcAO+POirHOVoM/ITrvj8UrdPXlY6Gb8IV3ZQARbEi4brCg==",
-        "dependencies": {
-          "Microsoft.Win32.SystemEvents": "10.0.15"
-        }
       },
       "System.IO.Hashing": {
         "type": "CentralTransitive",

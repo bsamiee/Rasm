@@ -1,19 +1,22 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include <simd/matrix_types.h>
+
 #include <metal_stdlib>
 #else
+#include <simd/types.h>
+#include <simd/vector_types.h>
 #include <stdint.h>
 #endif
-
-#include <simd/matrix_types.h>
-#include <simd/vector_types.h>
 
 #include "../shading/fields.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-#define shader_ink_plate_capacity 4
+enum {
+    shader_ink_plate_capacity = 4,
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

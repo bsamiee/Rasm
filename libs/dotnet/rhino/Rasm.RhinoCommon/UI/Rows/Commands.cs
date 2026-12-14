@@ -1,3 +1,4 @@
+using Eto.Drawing;
 using Eto.Forms;
 using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.UI.Styling;
@@ -186,7 +187,7 @@ public sealed class CommandHost {
         => choice.Members.Map(static (member, at) => (Member: member, At: at)).FoldM(Seq<RadioCommand>(), (made, held) =>
             from radio in IO.lift(() => new RadioCommand { Controller = made.Head.ValueUnsafe() })
             from bound in Bound(held.Member.Within(choice.Enabled), latest.Map(current => current.Members[held.At].Within(current.Enabled)), radio)
-            select made.Add(bound)).As();
+            select made.Add(bound));
 
     // --- [MENUS]
 
@@ -320,11 +321,9 @@ public sealed class CommandHost {
         => run.Invoke.SwitchPartially(
             (Host: this, Run: run, Latest: latest, Slot: slot),
             @default: static (at, _) =>
-                from command in at.Host.Commanded(at.Run, at.Latest)
-                from control in at.Run.Marked.IsSome
+                at.Host.Commanded(at.Run, at.Latest).Bind(command => at.Run.Marked.IsSome
                     ? Segmented(SegmentedSelectionMode.Multiple, at.Slot, (command, at.Run.Appearance.Drawn, None)).Map(static strip => (Control)strip)
-                    : Pushed(at.Run.Appearance, command, at.Slot)
-                select control,
+                    : Pushed(at.Run.Appearance, command, at.Slot)),
             popup: static (at, _) =>
                 from menu in at.Host.Opening(at.Latest.Bind(at.Host.Offered))
                 from command in at.Host.Gated(at.Run.Appearance, at.Run.Enabled, at.Latest.Map(static run => run.Enabled))
@@ -333,8 +332,8 @@ public sealed class CommandHost {
 
     private static IO<Control> Pushed(CommandAppearance appearance, Command command, IconSlot slot)
         => from button in appearance.Labeled
-               ? use(() => new Button { Text = command.ToolBarText, ToolTip = command.ToolTip, Command = command }).Map(static held => (Control: (Control)held, Paint: (Action<Eto.Drawing.Icon>)(frames => held.Image = frames)))
-               : use(() => new ImageButton { MaskImageWithBackgroundColorWhenDisabled = true, ToolTip = command.ToolTip, Command = command }).Map(static held => (Control: (Control)held, Paint: (Action<Eto.Drawing.Icon>)(frames => held.Image = frames)))
+               ? use(() => new Button { Text = command.ToolBarText, ToolTip = command.ToolTip, Command = command }).Map(static held => (Control: (Control)held, Paint: (Action<Icon>)(frames => held.Image = frames)))
+               : use(() => new ImageButton { MaskImageWithBackgroundColorWhenDisabled = true, ToolTip = command.ToolTip, Command = command }).Map(static held => (Control: (Control)held, Paint: (Action<Icon>)(frames => held.Image = frames)))
            from themed in appearance.Drawn.Traverse(icon => Icons.Themed(icon, slot, button.Control, button.Paint)).As()
            select button.Control;
 
@@ -372,8 +371,8 @@ public sealed class CommandHost {
         public static CommandFace Of(Command<Invoke> command)
             => command.Switch(
                 run: static run => new CommandFace(run.Appearance, run.Invoke.GetType(), run.Invoke.Shortcut, run.Marked.IsSome, [run.Alternate.ToSeq().Map(Of).Strict()]),
-                choice: static choice => new CommandFace(choice.Appearance, choice.GetType(), None, Marked: false, [choice.Members.Map(Of).Strict()]),
-                menu: static menu => new CommandFace(menu.Appearance, menu.GetType(), None, Marked: false, menu.Primary.ToSeq().Map(Of).Strict().Cons(menu.Groups.Map(static cluster => cluster.Map(Of).Strict())).Strict()));
+                choice: static choice => new CommandFace(choice.Appearance, typeof(Command<Invoke>.Choice), None, Marked: false, [choice.Members.Map(Of).Strict()]),
+                menu: static menu => new CommandFace(menu.Appearance, typeof(Command<Invoke>.Menu), None, Marked: false, menu.Primary.ToSeq().Map(Of).Strict().Cons(menu.Groups.Map(static cluster => cluster.Map(Of).Strict())).Strict()));
     }
 }
 
@@ -381,13 +380,13 @@ public sealed class CommandHost {
 
 public static class CommandRows {
     public static Command<Invoke>.Run Toggle(CommandAppearance appearance, Func<RowScope, RowValue<bool>> value)
-        => new(appearance, new Invoke.Effect(scope => RowEditor<bool>.Open(IO.pure(value(scope)))
+        => new(appearance, new Invoke.Effect(scope => RowValue.Open(IO.pure(value(scope)))
             .Bind(static editor => editor.Changed(new Edit<Func<Option<bool>, Fin<Option<bool>>>>.Changed(Applies: true, static held => Some(!held.IfNone(noneValue: false))))))) {
             Marked = Holding(value, held: true),
         };
 
     public static Command<Invoke>.Choice Choices<T>(CommandAppearance appearance, Func<RowScope, RowValue<T>> value, Seq<T> items, Func<T, CommandAppearance> member) where T : notnull
-        => new(appearance, items.Map(item => new Command<Invoke>.Run(member(item), new Invoke.Effect(scope => RowEditor<T>.Open(IO.pure(value(scope)))
+        => new(appearance, items.Map(item => new Command<Invoke>.Run(member(item), new Invoke.Effect(scope => RowValue.Open(IO.pure(value(scope)))
             .Bind(editor => editor.Edited(new Edit<T>.Changed(Applies: true, item))))) { Marked = Holding(value, item) }));
 
     private static RowRule Holding<T>(Func<RowScope, RowValue<T>> value, T held) where T : notnull

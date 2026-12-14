@@ -39,8 +39,8 @@ public struct FinishingColorMatch: ComputeEffect {
     public func applied(strength: Float, protection: (any MTLTexture)? = nil) -> Self { Self(lattice: lattice, strength: strength, protection: protection) }
 
     public static func fit(
-        source: any MTLTexture, reference: any MTLTexture, rounds: UInt8, size: UInt8, seed: UInt32 = 0, configuration: Configuration = .standard, session: ComputeEffectSession,
-        into graph: inout PassGraph
+        source: any MTLTexture, reference: any MTLTexture, rounds: UInt8, size: UInt8, session: ComputeEffectSession, into graph: inout PassGraph, seed: UInt32 = 0,
+        configuration: Configuration = .standard
     ) throws(RenderingError) -> Self {
         try RenderingError.require(2...128 ~= size, .parameters)
         let (side, bins) = (Int(size), configuration.histogramBins)

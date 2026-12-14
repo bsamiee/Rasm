@@ -1,4 +1,5 @@
 internal import AppKit
+internal import CustomDump
 internal import Interface
 internal import Testing
 
@@ -7,22 +8,17 @@ internal import Testing
 @Suite("Windowing Observation") struct ObservationTests {
     @Test func detachedWindowStateAndChromeHeightMath() {
         let detached = WindowState.detached
-        let detachedWindowNumberZero = detached.windowNumber == 0
-        let detachedChromeZero = detached.chromeHeight == 0
-        let detachedScreenZero = detached.availableScreenHeight == 0
-        #expect(detachedWindowNumberZero)
-        #expect(detachedChromeZero)
-        #expect(detachedScreenZero)
+        expectNoDifference(detached.windowNumber, 0)
+        expectNoDifference(detached.chromeHeight, 0)
+        expectNoDifference(detached.availableScreenHeight, 0)
         #expect(detached.isOccluded)
 
         let state = WindowState(
             windowNumber: 42, frame: CGRect(x: 0, y: 0, width: 800, height: 600), contentLayoutRect: CGRect(x: 0, y: 0, width: 800, height: 562),
             screenFrame: CGRect(x: 0, y: 0, width: 1440, height: 900), screenVisibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 876), backingScaleFactor: 2, isKey: true, isMain: true,
             isVisible: true, isOccluded: false, isActiveApplication: true)
-        let chromeHeight38 = state.chromeHeight == 38
-        let availableHeight838 = state.availableScreenHeight == 838
-        #expect(chromeHeight38)
-        #expect(availableHeight838)
+        expectNoDifference(state.chromeHeight, 38)
+        expectNoDifference(state.availableScreenHeight, 838)
     }
 
     @MainActor @Test func observerRegistryDeduplicatesPerWindowAndTearsDownOnClose() {
@@ -31,14 +27,10 @@ internal import Testing
         window.isReleasedWhenClosed = false
         let firstObserver = WindowObserver.for(window)
         let secondObserver = WindowObserver.for(window)
-        let sameIdentity = firstObserver === secondObserver
-        let existingMatches = WindowObserver.existing(for: window) === firstObserver
-        let contentSizeMatches = firstObserver.state.contentLayoutRect.size == CGSize(width: 400, height: 300)
-        let hasChromeHeight = firstObserver.state.chromeHeight > 0
-        #expect(sameIdentity)
-        #expect(existingMatches)
-        #expect(contentSizeMatches)
-        #expect(hasChromeHeight)
+        #expect(firstObserver === secondObserver)
+        #expect(WindowObserver.existing(for: window) === firstObserver)
+        expectNoDifference(firstObserver.state.contentLayoutRect.size, CGSize(width: 400, height: 300))
+        #expect(firstObserver.state.chromeHeight > 0)
 
         var recordedEvents: [WindowEvent] = []
         let token = firstObserver.addHandler { event, _ in recordedEvents.append(event) }
@@ -58,8 +50,7 @@ internal import Testing
         let countBeforeRemoved = recordedEvents.count
         window.setFrame(NSRect(x: 60, y: 80, width: 500, height: 320), display: false)
         firstObserver.synchronize()
-        let countUnchanged = recordedEvents.count == countBeforeRemoved
-        #expect(countUnchanged)
+        expectNoDifference(recordedEvents.count, countBeforeRemoved)
 
         var frameChangeObserved = false
         let frameToken = firstObserver.addHandler { event, state in
@@ -74,8 +65,7 @@ internal import Testing
         firstObserver.removeHandler(frameToken)
 
         window.close()
-        let observerCleared = WindowObserver.existing(for: window) == nil
-        #expect(observerCleared)
+        #expect(WindowObserver.existing(for: window) === nil)
     }
 
     @MainActor @Test func observerDeliversPretransitionEventsSynchronously() {
@@ -100,8 +90,7 @@ internal import Testing
         center.post(NSWindow.WillBeginSheetMessage(window: window), subject: window)
         center.post(NSApplication.WillResignActiveMessage(), subject: application)
         let expected: [WindowEvent] = [.willMiniaturize, .willEnterFullScreen, .willBeginSheet, .willResignActive]
-        let matched = events.filter(expected.contains) == expected
-        #expect(matched)
+        expectNoDifference(events.filter(expected.contains), expected)
     }
 
     @MainActor @Test(.timeLimit(.minutes(1))) func observerReceivesActiveSpaceChangesFromWorkspaceCenter() async {
@@ -116,8 +105,7 @@ internal import Testing
         workspaceCenter.post(NSWorkspace.ActiveSpaceDidChangeMessage(), subject: workspace)
 
         let received = await events.first { @Sendable event in event == .activeSpaceChanged }
-        let receivedActiveSpace = received == .activeSpaceChanged
-        #expect(receivedActiveSpace)
+        expectNoDifference(received, .activeSpaceChanged)
     }
 
     @MainActor @Test func chromeConfigurationAppliesPropertiesAndEditMenuInstallsOnce() {

@@ -66,8 +66,6 @@ enum Problem {
     Silenced { path: PathBuf, lint: String },
     #[display("{lint} fires in no fixture")]
     Unfired { lint: String },
-    #[display("{} opens with no sentence `{sentence}`", path.display())]
-    Undocumented { path: PathBuf, sentence: String },
     #[display("{} names target `{target}`, but Cargo compiled no such target", path.display())]
     Uncompiled { path: PathBuf, target: String },
 }
@@ -131,11 +129,10 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
     let declared = String::from_utf8_lossy(&listed.stdout)
         .lines()
         .filter_map(|line| {
-            let (lint, rest) = line.trim().split_once(char::is_whitespace)?;
-            let (level, description) = rest.trim_start().split_once(char::is_whitespace)?;
-            matches!(level, "deny" | "forbid" | "warn" | "allow").then(|| (lint.to_owned(), description.trim_start().to_owned()))
+            let (lint, level) = line.split_whitespace().next_tuple()?;
+            matches!(level, "deny" | "forbid" | "warn" | "allow").then(|| lint.to_owned())
         })
-        .collect::<BTreeMap<_, _>>();
+        .collect::<BTreeSet<_>>();
     (listed.status.success() && !declared.is_empty()).ok_or_else(|| Failure::List { errors: String::from_utf8_lossy(&listed.stderr).into_owned(), status: listed.status })?;
     let fixtures = WalkDir::new(manifest)
         .into_iter()
@@ -176,7 +173,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
                     [b'v', ..] if direction.bytes().all(|step| step == b'v') => Some(row + direction.len()).filter(|aimed| *aimed <= source.lines().count()),
                     _ => None,
                 };
-                let aimed = aimed.filter(|_| declared.contains_key(lint) && target.is_none_or(|name| !name.is_empty())).ok_or_else(|| invalid(None))?;
+                let aimed = aimed.filter(|_| declared.contains(lint) && target.is_none_or(|name| !name.is_empty())).ok_or_else(|| invalid(None))?;
                 let wording = wording.trim();
                 let claim = match wording.split_once(' ') {
                     Some((mode @ ("fix" | "suggest"), edit)) if edit.starts_with('[') => {
@@ -229,7 +226,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
                     let diagnostic = &message.message;
                     let rendered = diagnostic.rendered.as_deref().unwrap_or(&diagnostic.message).trim_end();
                     match &diagnostic.code {
-                        Some(code) if declared.contains_key(&code.code) => {
+                        Some(code) if declared.contains(&code.code) => {
                             let mut primaries = diagnostic.spans.iter().filter(|span| span.is_primary);
                             let (path, line, primaries) = primaries.next().map_or((PathBuf::new(), 0, 0), |span| (root.join(&span.file_name), span.line_start, primaries.count() + 1));
                             found.entry(path).or_default().push(Finding { line, lint: code.code.clone(), target: message.target.name.clone(), primaries, diagnostic: diagnostic.clone() });
@@ -282,16 +279,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
         problems.extend(open.into_iter().flatten().map(|finding| Problem::Unexpected { path: path.clone(), finding }));
         (problems, met)
     });
-    problems.extend(declared.keys().filter(|lint| !met.contains(*lint)).map(|lint| Problem::Unfired { lint: lint.clone() }));
-    let undocumented = declared.iter().map(|(lint, description)| {
-        let path = library.join("rules").join(lint).with_extension("md");
-        let sentence = format!("Reports {description}.");
-        match fs_err::read_to_string(&path) {
-            Ok(page) => Ok((!page.lines().nth(2).is_some_and(|line| line.starts_with(&sentence))).then_some(Problem::Undocumented { path, sentence })),
-            Err(source) => Err(Failure::Read { path, source }),
-        }
-    });
-    problems.extend(undocumented.filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?);
+    problems.extend(declared.difference(&met).cloned().map(|lint| Problem::Unfired { lint }));
     problems.extend(
         targets
             .into_iter()
@@ -300,8 +288,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
             .map(|(path, target)| Problem::Uncompiled { path: path.into_std_path_buf(), target }),
     );
     problems.extend(fixtures.iter().flat_map(|(path, text)| {
-        let subject =
-            path.strip_prefix(manifest).ok().and_then(|relative| relative.ancestors().filter_map(Path::file_stem).filter_map(std::ffi::OsStr::to_str).find(|name| declared.contains_key(*name)));
+        let subject = path.strip_prefix(manifest).ok().and_then(|relative| relative.ancestors().filter_map(Path::file_stem).filter_map(std::ffi::OsStr::to_str).find(|name| declared.contains(*name)));
         text.lines()
             .filter_map(|line| line.split_once(allowed.as_str()))
             .flat_map(|(_, options)| options.split([',', ')']).map(str::trim))

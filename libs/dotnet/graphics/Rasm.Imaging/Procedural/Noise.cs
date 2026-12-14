@@ -168,9 +168,12 @@ public sealed partial class WaveNoise {
 public abstract partial record NoiseBasis {
     public sealed record Perlin(PerlinNoise Noise) : NoiseBasis {
         public static Perlin Default { get; } = new(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(2f, 0.5f, 2f), 0f, Fractal.Fbm, 0f, 1f));
-        public static Perlin Plain { get; } = Default.Noise switch {
-            var noise => new(PerlinNoise.Create(noise.Dimensions, Octaves.Create(0f, noise.Octaves.Roughness, noise.Octaves.Lacunarity), noise.Distortion, noise.Fractal, noise.Offset, noise.Gain)),
-        };
+        public static Perlin Plain { get; }
+
+        static Perlin() {
+            PerlinNoise noise = Default.Noise;
+            Plain = new(PerlinNoise.Create(noise.Dimensions, Octaves.Create(0f, noise.Octaves.Roughness, noise.Octaves.Lacunarity), noise.Distortion, noise.Fractal, noise.Offset, noise.Gain));
+        }
     }
 
     public sealed record Voronoi(VoronoiNoise Noise) : NoiseBasis {
@@ -193,8 +196,10 @@ public abstract partial record NoiseBasis {
 public sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, float Tunnel, float Spin) {
     public static VortexField Default { get; } = new(1, Angle.FromRadians(2.8d), ShortSideLength.Create(0.5f), 0.6f, 1f / float.Tau);
 
-    public float Turns(double time)
-        => double.FusedMultiplyAdd(Spin, time, -double.Truncate(Spin * time)) switch { var phase => (float)(phase - double.Floor(phase)) };
+    public float Turns(double time) {
+        double phase = double.FusedMultiplyAdd(Spin, time, -double.Truncate(Spin * time));
+        return (float)(phase - double.Floor(phase));
+    }
 }
 
 public sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Height) {

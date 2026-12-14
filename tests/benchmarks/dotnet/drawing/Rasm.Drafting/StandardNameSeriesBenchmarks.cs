@@ -31,7 +31,7 @@ public class StandardNameSeriesBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         _ordered = toSeq(Range(0, Case.Sheets)).Map(index => (index, DraftingFixtures.Name(NamingStandard.Iso19650,
-            "P1", "RSM", "Z1", "L01", "DR", DraftingFixtures.Disciplines[index % Case.Series], DraftingFixtures.Number(10 + (3 * (index / Case.Series)))))).Strict();
+            "P1", "RSM", "Z1", "L01", "DR", DraftingFixtures.Disciplines[index % Case.Series], DraftingFixtures.Number(10 + 3 * (index / Case.Series))))).Strict();
         _shuffled = toSeq(new DeterministicLcg(67u).Shuffle(_ordered.AsSpan()).Shuffled);
         _others = _ordered.Map(static entry => DraftingFixtures.Name(NamingStandard.Iso19650, "P2", "RSM", "Z1", "L01", "DR", "X", DraftingFixtures.Number(entry.Sheet + 1))).Strict();
         _expected = Digests();

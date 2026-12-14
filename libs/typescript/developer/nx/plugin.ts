@@ -478,12 +478,14 @@ const Plugin = Object.assign(
                                                     },
                                                 })
                                               : Promise.resolve(cachedMemory);
-                                      const keyFor = (file: string) => hashObject({ file: normalizePath(file), options: raw ?? {} });
+                                      const scope = `${hashObject({ root: NxWorkspace.relativize(dirname(cachePath), workspaceRoot), options: raw ?? {} })}/`;
+                                      const keyFor = (file: string) => scope + normalizePath(file);
                                       const saveCache = (dirty: boolean) => {
                                           const activeKeys = new Set(files.map(keyFor));
                                           const { entries, accessOrder } = cache.toSerializable();
-                                          const pruned = Record.filter(entries, (_, key) => activeKeys.has(key));
-                                          const prunedOrder = accessOrder.filter((key) => activeKeys.has(key));
+                                          const keep = (key: string) => !key.startsWith(scope) || activeKeys.has(key);
+                                          const pruned = Record.filter(entries, (_, key) => keep(key));
+                                          const prunedOrder = accessOrder.filter(keep);
                                           const prunedAny = Struct.keys(pruned).length < Struct.keys(entries).length;
                                           ((dirty || prunedAny) && getDaemonClientEnvGeneration() === envGeneration ? [new PluginCache(cachePath, pruned, prunedOrder)] : []).forEach((held) => {
                                               held.writeToDisk();
@@ -831,13 +833,17 @@ const Plugin = Object.assign(
                                                                               ),
                                                                               Struct.get('verb'),
                                                                           ),
-                                                                          (verb) =>
+                                                                          (verb, members) =>
                                                                               [
                                                                                   resolveTargetName(raw, verb),
                                                                                   {
                                                                                       executor: 'nx:noop',
                                                                                       dependsOn: [{ target: `${verb}${TOOL_SEPARATOR}*`, ...(!NON_FORWARDING_VERBS.has(verb) && { params: 'forward' as const }) }],
-                                                                                      inputs: [],
+                                                                                      inputs: NxWorkspace.joinInputs([
+                                                                                          '...',
+                                                                                          { externalDependencies: [] },
+                                                                                          ...members.flatMap(({ target: { inputs = ['default', '^default'] } }) => inputs).map((input) => (Predicate.hasProperty(input, 'dependentTasksOutputFiles') ? { ...input, transitive: true } : input)),
+                                                                                      ]),
                                                                                   } satisfies TargetConfiguration,
                                                                               ] as const,
                                                                       );

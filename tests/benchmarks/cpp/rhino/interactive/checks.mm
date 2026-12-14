@@ -23,11 +23,11 @@ namespace rasm::bench::interactive {
     const auto fixture = display_list_of(count, list_components, lcg, chained, sector_of);
     const auto spec = fixture.spec();
     with_list(state, fixture, [&](auto* session, auto list) {
-        const auto original = bounds_of(session, list);
+        const auto original = bounds_of(*session, list);
         const auto status = measure(state, [&] { return rasm_rhino_display_list_define(session, list, &spec); });
-        const auto current = bounds_of(session, list);
+        const auto current = bounds_of(*session, list);
         verify_oracle(state, status == rasm_rhino_status_done && current.IsValid() && current.m_min == original.m_min && current.m_max == original.m_max, "a definition changed the model extents");
-        processed(state, count, static_cast<std::int64_t>(count * (sizeof(rasm_rhino_part) + sizeof(rasm_rhino_primitive)) + fixture.operations.size() * sizeof(rasm_rhino_operation)));
+        processed(state, count, count * (sizeof(rasm_rhino_part) + sizeof(rasm_rhino_primitive)) + fixture.operations.size() * sizeof(rasm_rhino_operation));
     });
 }
 
@@ -48,7 +48,7 @@ namespace rasm::bench::interactive {
         return published && releases == count;
     };
     verify_oracle(state, measure(state, run), "closing the session did not release all owned lists");
-    processed(state, count, static_cast<std::int64_t>(count * list_components * (sizeof(rasm_rhino_part) + sizeof(rasm_rhino_primitive))));
+    processed(state, count, std::size_t{count} * list_components * (sizeof(rasm_rhino_part) + sizeof(rasm_rhino_primitive)));
 }
 
 [[gnu::aligned(128)]] auto release(benchmark::State& state) -> void {
@@ -68,7 +68,7 @@ namespace rasm::bench::interactive {
     const auto last =
         measure_batch(state, 1, [&] { return std::ranges::count_if(handles, [&](auto handle) { return rasm_rhino_release(session.get(), handle) == rasm_rhino_status_done; }); }, populate);
     verify_oracle(state, last == std::ssize(handles) && retired == count * static_cast<std::size_t>(state.iterations()), "release did not retire each registration once");
-    processed(state, state.range(0), static_cast<std::int64_t>(count * sizeof(rasm_rhino_handle)));
+    processed(state, state.range(0), count * sizeof(rasm_rhino_handle));
 }
 
 }

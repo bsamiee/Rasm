@@ -14,7 +14,10 @@ public sealed record Guide(PhysicalAxis Along) {
     public Option<Func<float, string>> Format { get; init; }
     public float Angle { get; init; }
 
-    internal Seq<Vector2> Anchors(PlotPlane plane, Seq<float> values) => Along.Cross.With(Vector2.Zero, plane.Value(Along.Cross, (float)Edge)) switch { var edge => values.Map(value => Along.With(edge, value)) };
+    internal Seq<Vector2> Anchors(PlotPlane plane, Seq<float> values) {
+        Vector2 edge = Along.Cross.With(Vector2.Zero, plane.Value(Along.Cross, (float)Edge));
+        return values.Map(value => Along.With(edge, value));
+    }
 }
 
 internal sealed record PlacedLabel(LayoutNode Layout, SKRect Frame, SKRect Reach);
@@ -58,8 +61,9 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
         (Seq<LayoutNode> generated, Seq<LayoutNode> callers) = available.Layout.Members.Partition(static member => member.Path.Last.Exists(static last => last == s_grids || last == s_labels));
         return available.Along.Switch(
             (Shared: this, Room: available, Plot: plot, Content: available.Layout.ContentBox, Generated: generated, Callers: callers),
-            horizontal: static held => Layouts.Pins(held.Room, held.Content, held.Callers, held.Plot.Plane.In(held.Content).Point, Layouts.Filled) switch {
-                var provisional => held.Room.Layout with { Data = held.Content, Members = provisional + held.Generated, Children = provisional },
+            horizontal: static held => {
+                Seq<LayoutNode> provisional = Layouts.Pins(held.Room, held.Content, held.Callers, held.Plot.Plane.In(held.Content).Point, Layouts.Filled);
+                return held.Room.Layout with { Data = held.Content, Members = provisional + held.Generated, Children = provisional };
             },
             vertical: static held => {
                 RoleStyle tick = held.Room.Layout.Within(StyleRole.Tick);
@@ -133,10 +137,10 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
     private static HashMap<Seq<Key>, LayoutNode> Pathed(Seq<LayoutNode> layouts) => toHashMap(layouts.Map(static layout => (layout.Path, layout)));
 
-    private static LayoutNode Built(AvailableSpace available, Key layer, uint ordinal, View node, HashMap<Seq<Key>, LayoutNode> earlier)
-        => available.Layout.Path.Add(layer).Add(new Key.Ordinal(ordinal)) switch {
-            var path => Layouts.Built(available.Pass, available.Layout.Inner, path, node, earlier.Find(path) || available.Pass.Prior.Find(path)),
-        };
+    private static LayoutNode Built(AvailableSpace available, Key layer, uint ordinal, View node, HashMap<Seq<Key>, LayoutNode> earlier) {
+        Seq<Key> path = available.Layout.Path.Add(layer).Add(new Key.Ordinal(ordinal));
+        return Layouts.Built(available.Pass, available.Layout.Inner, path, node, earlier.Find(path) || available.Pass.Prior.Find(path));
+    }
 
     private static Seq<LayoutNode> Contained(AvailableSpace available, Key layer, Seq<(LayoutNode Layout, SKRect Frame)> placed) {
         (LayoutNode plot, SKRect content) = (available.Layout, available.Layout.ContentBox);

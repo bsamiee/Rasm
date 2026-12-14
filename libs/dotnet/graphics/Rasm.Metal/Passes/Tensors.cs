@@ -20,8 +20,11 @@ internal static class Tensors {
                 from outputs in Data(bound.Targets)
                 from encoded in IO.lift(() => {
                     using NSAutoreleasePool pool = new();
-                    scope.Settled().Spent(executable.Value.WorkUnits);
-                    toSeq(executable.Value.Compiled.Encode(scope.Settled(), [.. inputs], [.. outputs], executionDescriptor: null))
+                    CommandStream stream = scope.Settled();
+                    stream.Spent(executable.Value.WorkUnits);
+                    MPSGraphTensorData[] results = executable.Value.Compiled.Encode(stream, [.. inputs], [.. outputs], executionDescriptor: null);
+                    stream.CommitAndContinue();
+                    toSeq(results)
                         .Filter(result => !outputs.Exists(output => ReferenceEquals(output, result))).Iter(static result => result.Dispose());
                 })
                 select unit).Bracket();

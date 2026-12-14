@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Numerics;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
+using Rasm.Traversals;
 
 namespace Rasm.Imaging.Pixels;
 
@@ -45,7 +46,7 @@ internal static class Kernels {
             commit);
 
     public static IO<Unit> Ordered<TLane>(int count, IO<TLane> opened, Action<int, TLane> produce, Func<int, TLane, CancellationToken, ValueTask<Fin<Unit>>> commit)
-        => (from held in toSeq(Range(0, int.Clamp(count, 1, 2 * Environment.ProcessorCount))).TraverseM(_ => opened).As()
+        => (from held in toSeq(Range(0, int.Clamp(count, 1, 2 * Environment.ProcessorCount))).MapM(_ => opened)
             let lanes = held.ToArray()
             from outcome in IO.liftVAsync(environment => Enumerable.Range(0, count).Chunk(lanes.Length).ToAsyncEnumerable()
                 .SelectMany(wave => {

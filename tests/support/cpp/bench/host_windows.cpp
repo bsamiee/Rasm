@@ -3,9 +3,12 @@
 #include <psapi.h>
 #include <windows.h>
 
+#include <cstdio>
 #include <functional>
 #include <optional>
+#include <print>
 #include <ranges>
+#include <string_view>
 
 #include "bench/host.hpp"
 #include "bench/reading.hpp"
@@ -31,7 +34,7 @@ auto thread_meter() -> std::function<Reading()> {
     };
 }
 
-auto reset_footprint() noexcept -> void {}
+auto reset_footprint() noexcept -> bool { return true; }
 
 auto footprint() noexcept -> Reading {
     PROCESS_MEMORY_COUNTERS counters{};
@@ -44,4 +47,6 @@ auto footprint() noexcept -> Reading {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-auto main(int argc, char** const argv) -> int { return rasm::bench::run(std::views::counted(argv, argc)); }
+auto main(int argc, char** const argv) -> int {
+    return rasm::bench::run(std::views::counted(argv, argc), [](std::string_view message) static { std::println(stderr, "{}", message); });
+}

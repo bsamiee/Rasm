@@ -136,7 +136,7 @@ public static class AnalysisModes {
     public static unsafe Fin<Unit> Preview(DisplayPipeline pipeline, GeometryBase geometry, Color color, ZebraAnalysisSettingsState settings)
         => DrawPreview(pipeline, geometry, color, new rasm_rhino_zebra_preview {
             thickness = settings.StripeThickness,
-            stripe = settings.StripeColor,
+            stripe = Native.Argb(settings.StripeColor),
             vertical = settings.VerticalStripes,
             isocurves = settings.ShowIsoCurves,
         }, &NativeMethods.rasm_rhino_zebra_preview_draw);
@@ -164,7 +164,7 @@ public static class AnalysisModes {
     private static unsafe Fin<Unit> DrawPreview<T>(DisplayPipeline pipeline, GeometryBase geometry, Color color, T settings,
                                                    delegate* managed<void*, void*, T, rasm_rhino_color, rasm_rhino_status> draw) where T : unmanaged
         => Native.Invoke<Unit>((geometry.GetType(), typeof(T)), (_, _) => {
-            rasm_rhino_status status = draw((void*)Interop.NativeNonConstPointer(pipeline), (void*)Interop.NativeGeometryConstPointer(geometry), settings, color);
+            rasm_rhino_status status = draw((void*)Interop.NativeNonConstPointer(pipeline), (void*)Interop.NativeGeometryConstPointer(geometry), settings, Native.Argb(color));
             GC.KeepAlive(geometry);
             GC.KeepAlive(pipeline);
             return status;

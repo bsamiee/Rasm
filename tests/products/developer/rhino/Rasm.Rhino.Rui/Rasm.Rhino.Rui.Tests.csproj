@@ -5,18 +5,16 @@
         <Description>Tests of Rasm.Rhino.Rui toolbar XML generation and localization tables</Description>
     </PropertyGroup>
 
+    <PropertyGroup Label="Rhino Runtime Assets">
+        <RhinoRuntimeAssetsOnly>true</RhinoRuntimeAssetsOnly>
+    </PropertyGroup>
+
+    <Import Project="$(RepositoryRoot)tests/support/dotnet/RhinoHost/RhinoHost.props" />
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Localization">
         <EmbeddedResource Include="Localization.*.xml" WithCulture="false" />
-    </ItemGroup>
-
-    <ItemGroup Label="Rhino SDK">
-        <PackageReference Include="RhinoCommon" />
-    </ItemGroup>
-
-    <ItemGroup Label="Platform References">
-        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">

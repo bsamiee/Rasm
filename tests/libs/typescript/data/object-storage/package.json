@@ -19,6 +19,6 @@
         "google-auth-library": "catalog:",
         "testcontainers": "catalog:",
         "vite": "catalog:",
-        "vitest": "catalog:"
+        "vitest": "catalog:workers"
     }
 }

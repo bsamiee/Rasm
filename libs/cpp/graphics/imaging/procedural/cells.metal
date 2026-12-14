@@ -118,8 +118,15 @@ inline auto halftone_coverage(const rasm_metal_spot_function_code spot, const fl
     const float level = metal::saturate(metal::saturate(metal::dot(float3(parameters.luminance), mean)) + parameters.jitter * (gray.x - 0.5F));
     const uint2 glyph = uint2(ranks.read(uint2(metal::min(uint(level * float(ranks.get_width())), ranks.get_width() - 1U), 0U)).xy);
     const uint2 within = scaled % pixels * parameters.side / pixels;
-    const float3 text = parameters.coloring == glyph_coloring_code_text       ? colors.read(uint2(0U, 0U)).rgb
-                        : parameters.coloring == glyph_coloring_code_per_cell ? metal::mix(float3(gray.y), unit_draws(key, branch(field, 1U)).xyz, parameters.saturation)
-                                                                              : mean;
-    output.write(premultiply_translucent(float4(metal::mix(colors.read(uint2(1U, 0U)).rgb, text, atlas.read(glyph * parameters.side + within).a), input.read(position).a)), position);
+    const auto text = [&]() -> float3 {
+        switch (parameters.coloring) {
+        case glyph_coloring_code_input:
+            return mean;
+        case glyph_coloring_code_text:
+            return colors.read(uint2(0U, 0U)).rgb;
+        case glyph_coloring_code_per_cell:
+            return metal::mix(float3(gray.y), unit_draws(key, branch(field, 1U)).xyz, parameters.saturation);
+        }
+    };
+    output.write(premultiply_translucent(float4(metal::mix(colors.read(uint2(1U, 0U)).rgb, text(), atlas.read(glyph * parameters.side + within).a), input.read(position).a)), position);
 }

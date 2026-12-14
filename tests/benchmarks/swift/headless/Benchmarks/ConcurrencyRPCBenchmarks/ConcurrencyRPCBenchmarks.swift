@@ -69,7 +69,10 @@ let benchmarks: @Sendable () -> Void = {
                 return await group.reduce(0, +)
             }
             benchmark.stopMeasurement()
-            received == subscribers * payloads.count ? blackHole(received) : benchmark.error("Broadcast did not deliver every payload to every subscriber")
+            switch received {
+            case subscribers * payloads.count: blackHole(received)
+            default: benchmark.error("Broadcast delivered \(received) of \(subscribers * payloads.count) messages")
+            }
         } setup: {
             (0..<UInt64(load)).map { index in index &* 0x9E37_79B9_7F4A_7C15 }
         }
@@ -82,7 +85,10 @@ let benchmarks: @Sendable () -> Void = {
             benchmark.startMeasurement()
             let frames = try await JSONLines.chunks(source, maxBytes: 16_384).reduce(0) { framed, _ in framed + 1 }
             benchmark.stopMeasurement()
-            frames == load ? blackHole(frames) : benchmark.error("JSONLines did not frame every message across chunk boundaries")
+            switch frames {
+            case load: blackHole(frames)
+            default: benchmark.error("JSONLines framed \(frames) of \(load) messages")
+            }
         } setup: {
             try transportChunks(frames: load, chunkBytes: chunkBytes)
         }

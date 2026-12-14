@@ -214,6 +214,7 @@
           "LanguageExt.Core": "[5.0.0-beta-78, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
           "SixLabors.ImageSharp": "[4.1.4, )",
           "System.IO.Hashing": "[11.0.1, )",
           "System.Numerics.Tensors": "[11.0.1, )",
@@ -240,6 +241,12 @@
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "xunit.v3.assert": "[4.0.4, )",
           "xunit.v3.extensibility.core": "[4.0.4, )"
+        }
+      },
+      "rasm.traversals": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78, )"
         }
       },
       "BitFaster.Caching": {

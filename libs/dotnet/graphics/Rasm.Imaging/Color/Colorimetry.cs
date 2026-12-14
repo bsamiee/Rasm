@@ -29,14 +29,18 @@ public static class StandardObserver {
     }
 
     extension(Wacton.Unicolour.Temperature temperature) {
-        public WhitePoint WhitePoint => new Unicolour(Configuration.Default, temperature).Chromaticity switch { var (x, y) => new WhitePoint(x, y) };
+        public WhitePoint WhitePoint {
+            get {
+                (double x, double y) = new Unicolour(Configuration.Default, temperature).Chromaticity;
+                return new WhitePoint(x, y);
+            }
+        }
 
-        public Unicolour Emission(Gamut gamut)
-            => new Unicolour(gamut.Configuration, temperature).RgbLinear switch {
-                var rgb => double.Abs(TensorPrimitives.MaxMagnitude([rgb.R, rgb.G, rgb.B])) switch {
-                    var peak => new(gamut.Configuration, new Unicolour(gamut.Configuration, ColourSpace.RgbLinear, rgb.R / peak, rgb.G / peak, rgb.B / peak).MapToRgbGamut().Chromaticity),
-                },
-            };
+        public Unicolour Emission(Gamut gamut) {
+            RgbLinear rgb = new Unicolour(gamut.Configuration, temperature).RgbLinear;
+            double peak = double.Abs(TensorPrimitives.MaxMagnitude([rgb.R, rgb.G, rgb.B]));
+            return new(gamut.Configuration, new Unicolour(gamut.Configuration, ColourSpace.RgbLinear, rgb.R / peak, rgb.G / peak, rgb.B / peak).MapToRgbGamut().Chromaticity);
+        }
     }
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "cmf")]
@@ -45,11 +49,11 @@ public static class StandardObserver {
     private static Illuminant At(string name, Chromaticity xy) => new(new WhitePoint(xy.X, xy.Y), $"Illuminant {name}");
 
     private sealed record Spectrum(Arr<(float Wavelength, Vector3 Matching)> Rows, Arr<Vector2> Locus) {
-        public static Spectrum Of(Observer observer)
-            => Functions(observer).OrderBy(static row => row.Key).Select(static row => (Wavelength: (float)row.Key, Matching: new Vector3((float)row.Value.x, (float)row.Value.y, (float)row.Value.z))).ToArray() switch {
-                var rows => new(
-                    [.. rows],
-                    [.. rows.Select(static row => (row.Matching, Sum: Vector3.Dot(row.Matching, Vector3.One))).Where(static row => row.Sum > 0f).Select(static row => new Vector2(row.Matching.X, row.Matching.Y) / row.Sum)]),
-            };
+        public static Spectrum Of(Observer observer) {
+            (float Wavelength, Vector3 Matching)[] rows = [.. Functions(observer).OrderBy(static row => row.Key).Select(static row => (Wavelength: (float)row.Key, Matching: new Vector3((float)row.Value.x, (float)row.Value.y, (float)row.Value.z)))];
+            return new(
+                [.. rows],
+                [.. rows.Select(static row => (row.Matching, Sum: Vector3.Dot(row.Matching, Vector3.One))).Where(static row => row.Sum > 0f).Select(static row => new Vector2(row.Matching.X, row.Matching.Y) / row.Sum)]);
+        }
     }
 }

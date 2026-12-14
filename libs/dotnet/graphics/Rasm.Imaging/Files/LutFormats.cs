@@ -159,9 +159,12 @@ public sealed partial class LutFormat {
         float[] samples = GC.AllocateUninitializedArray<float>(rows.Length / 2);
         samples.AsSpan().Fill(float.NaN);
         _ = Parallel.For(0, rows.Length / 6, row => Node(row).Iter(node => rows.AsSpan(6 * row + 3, 3).CopyTo(samples.AsSpan(3 * node))));
-        return !TensorPrimitives.IsNaNAny(samples) ? samples : Enumerable.Range(0, rows.Length / 6).GroupBy(Node).SelectMany(static held => held.Skip(held.Key.IsSome ? 1 : 0)).Min() switch {
-            var row => Fault.Of(ImagingReason.Malformed, new Vector3(rows.AsSpan(6 * row, 3)), line(row + 2)),
-        };
+        return TensorPrimitives.IsNaNAny(samples) ? Malformed() : samples;
+
+        Error Malformed() {
+            int row = Enumerable.Range(0, rows.Length / 6).GroupBy(Node).SelectMany(static held => held.Skip(held.Key.IsSome ? 1 : 0)).Min();
+            return Fault.Of(ImagingReason.Malformed, new Vector3(rows.AsSpan(6 * row, 3)), line(row + 2));
+        }
 
         Option<int> Node(int row) => new Vector3(rows.AsSpan(6 * row, 3)) switch {
             var index when Vector3.Clamp(Vector3.Truncate(index), Vector3.Zero, new Vector3(size - 1)) == index => ((int)index.Z * size + (int)index.Y) * size + (int)index.X,
@@ -262,7 +265,7 @@ public sealed partial class LutFormat {
            let head = $"{CspLut}\n{(parts.Lattice.IsSome ? Csp3D : Csp1D)}\n\n{MetadataBegin}\n{name}\n{MetadataEnd}\n\n"
            select Seq(0, 1, 2).Bind(channel => {
                (float low, float high) = (bounds.Low[channel], bounds.High[channel]);
-               (float[] inputs, float[] outputs) = parts.Curve.Filter(_ => parts.Lattice.IsSome).Match<(float[], float[])>(
+               (float[] inputs, float[] outputs) = parts.Curve.Filter(_ => parts.Lattice.IsSome).Match(
                    Some: shaper => (
                        Generate.LinearSpacedMap(shaper.Length, shaper.DomainMinimum[channel], shaper.DomainMaximum[channel], static value => (float)value),
                        System.Array.ConvertAll(shaper.Channel(channel).ToArray(), value => (value - low) / (high - low))),
@@ -444,14 +447,15 @@ public sealed partial class LutFormat {
         public Option<int> Line(int row) => row < Rows.Length ? Some(LineOf(Text, Rows[row])) : None;
 
         public Fin<Option<T>> Stated<T>(string keyword, Func<string, Option<T>> parse)
-            => Keywords.Find(keyword).Traverse(line => Text.Span[line] switch {
-                var stated => parse(stated[Word(stated).Length..].TrimStart().ToString()).ToFin(Fault.Of(ImagingReason.Malformed, keyword, LineOf(Text, line))),
+            => Keywords.Find(keyword).Traverse(line => {
+                ReadOnlySpan<char> stated = Text.Span[line];
+                return parse(stated[Word(stated).Length..].TrimStart().ToString()).ToFin(Fault.Of(ImagingReason.Malformed, keyword, LineOf(Text, line)));
             }).As();
 
         public Fin<float[]> Table(int first, int width, Int128 count)
-            => Fault.Unless(Rows.Length - first == count, ImagingReason.Miscounted, (count, Rows.Length - first)).Bind(Fin<float[]> (counted) => {
+            => Fault.Unless(Rows.Length - first == count, ImagingReason.Miscounted, (count, Rows.Length - first)).Bind(Fin<float[]> (_) => {
                 float[] values = GC.AllocateUninitializedArray<float>(width * (Rows.Length - first));
-                _ = Parallel.For(first, Rows.Length, row => {
+                Parallel.For(first, Rows.Length, row => {
                     Span<System.Range> tokens = stackalloc System.Range[width];
                     ReadOnlySpan<char> line = Text.Span[Rows[row]];
                     tokens[line.SplitAny(tokens, ReadOnlySpan<char>.Empty, StringSplitOptions.RemoveEmptyEntries)..].Clear();

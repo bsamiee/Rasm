@@ -44,10 +44,10 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
 
     // --- [SKY]
 
-    private static Vector3d Polar(SunSite site)
-        => (Math.SinCos(site.North.Radians.ToDouble()), Math.SinCos(site.Place.Latitude.Radians.ToDouble())) switch {
-            var ((northSin, northCos), (latitudeSin, latitudeCos)) => new Vector3d(latitudeCos * northCos, latitudeCos * northSin, latitudeSin),
-        };
+    private static Vector3d Polar(SunSite site) {
+        ((double northSin, double northCos), (double latitudeSin, double latitudeCos)) = (Math.SinCos(site.North.Radians.ToDouble()), Math.SinCos(site.Place.Latitude.Radians.ToDouble()));
+        return new Vector3d(latitudeCos * northCos, latitudeCos * northSin, latitudeSin);
+    }
 
     private static Seq<Seq<Vector3d>> Arcs(Seq<Vector3d> loop)
         => toSeq(Enumerable.Range(0, loop.Count)).Find(index => loop[index].Z <= 0d).Match(

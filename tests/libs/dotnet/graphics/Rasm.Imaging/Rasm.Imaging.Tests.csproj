@@ -34,7 +34,7 @@
 
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
-        <None Update="image_probe.py" CopyToOutputDirectory="PreserveNewest" />
+        <None Update="image_probe.py;image_probe.py.lock" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

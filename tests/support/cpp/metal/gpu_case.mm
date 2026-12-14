@@ -282,11 +282,11 @@ auto Gpu_case::measure(benchmark::State& state) -> void {
                              .and_then([&](double) {
                                  const NSUInteger allocated_before = harness_.device().currentAllocatedSize;
                                  recorded_.emplace();
-                                 measure_gpu(state, submit);
+                                 const auto measured = measure_gpu(state, submit);
                                  const auto drained = drain();
                                  const NSUInteger allocated_after = harness_.device().currentAllocatedSize;
                                  allocated_delta = allocated_after > allocated_before ? allocated_after - allocated_before : 0U;
-                                 return drained;
+                                 return measured.and_then([&] { return drained; });
                              })
                              .and_then([this](std::size_t frame) { return digest_of(harness_, output_).transform([&](std::uint64_t value) { return value == expected_[frame]; }); });
     const bool ok = matched.value_or(false);

@@ -7,7 +7,6 @@ using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Helpers;
 using Darkroom.Chain;
 using Darkroom.Queue;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
@@ -15,6 +14,7 @@ using Rasm.Metal;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -77,9 +77,10 @@ internal sealed partial class SavedChannel {
         => Sources.Traverse(sources => source.Cropped(ids).Map(static crop => Present(crop.Pixels)).Map(present => toSeq(
             sources(doc).AsEnumerable().Select(static owner => (Id: (ushort)(owner.Hash & IdMask), owner.Shown)).Where(owner => present[owner.Id])
                 .GroupBy(static owner => owner.Id, static owner => owner.Shown()).OrderBy(static owners => owners.Key)
-                .Select(static owners => (Names: owners.SelectMany(static owner => Conversions.Present(owner.Name).ToSeq()), owners.First().Color) switch {
-                    var (names, color) => new IdentitySource(
-                        owners.Key, Conversions.Present(string.Join(", ", names)), ChainScene.Working.Gamut.Linear(new Unicolour(ColourSpace.Rgb255, color.R, color.G, color.B)).AsVector3()),
+                .Select(static owners => {
+                    (System.Collections.Generic.IEnumerable<string> names, Color color) = (owners.SelectMany(static owner => Conversions.Present(owner.Name).ToSeq()), owners.First().Color);
+                    return new IdentitySource(
+                        owners.Key, Conversions.Present(string.Join(", ", names)), ChainScene.Working.Gamut.Linear(new Unicolour(ColourSpace.Rgb255, color.R, color.G, color.B)).AsVector3());
                 })).Strict())).As().Map(static found => found.IfNone([]));
 
     private static bool[] Present(ReadOnlyMemory2D<Vector4> ids) {
@@ -117,8 +118,7 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
            let requested = toHashSet(state.Requested)
            from frames in toSeq(SavedChannel.Items)
                .Filter(channel => state.Available.Contains(channel.Key) && (requested.Contains(channel.Key) || (position && channel == SavedChannel.Distance)))
-               .TraverseM(channel => Held(channel.Key, Read(channel.Key, channel.Content)).Map(frame => (channel, frame)))
-               .As()
+               .MapM(channel => Held(channel.Key, Read(channel.Key, channel.Content)).Map(frame => (channel, frame)))
            select frames;
 
     public IO<PixelFrame> Rendered(PixelPass pass)

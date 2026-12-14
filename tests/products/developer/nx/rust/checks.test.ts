@@ -16,6 +16,13 @@ const crates = {
     'crates/app/Cargo.toml': '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n',
     'crates/app/src/main.rs': 'fn main() {\n    println!("{}", kit::one());\n}\n',
 };
+const lintWorkspace = {
+    ...crates,
+    'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*", "!{projectRoot}/**/*.md"] } }',
+    'Cargo.toml': `${crates['Cargo.toml']}\n[workspace.metadata.dylint]\nlibraries = [{ path = "crates/lints" }]\n`,
+    'crates/lints/Cargo.toml': '[package]\nname = "lints"\nedition = "2024"\npublish = false\n\n[lib]\npath = "lib.rs"\ncrate-type = ["cdylib"]\n',
+    'crates/lints/lib.rs': '',
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -40,21 +47,37 @@ describe('check', () => {
         expect(success).toBe(passed);
     });
 
-    test('fails the default check on an unresolved rustdoc link and passes the Clippy configuration', async ({ workspace }) => {
+    test.for([
+        { case: 'rustdoc alone', link: 'missing_item', body: '1', clippyPasses: true },
+        { case: 'Clippy alone', link: 'one', body: '1 + 0', clippyPasses: false },
+        { case: 'both tools', link: 'missing_item', body: '1 + 0', clippyPasses: false },
+    ])('retains failures from $case and limits the Clippy configuration to linting', async ({ link, body, clippyPasses }, { workspace }) => {
         const graph = await workspace
             .write({
                 ...crates,
-                'crates/kit/src/lib.rs': `#![deny(rustdoc::broken_intra_doc_links)]\n\n/// See [missing_item].\n${crates['crates/kit/src/lib.rs']}`,
+                '.cargo/config.toml': '[build]\nwarnings = "deny"\n',
+                'crates/kit/src/lib.rs': `/// See [${link}].\npub fn one() -> u32 { ${body} }\n`,
             })
             .graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const documentation = await workspace.batch(runCargo, { graph, projects: ['kit'], target: 'check' });
+        const checks = await workspace.batch(runCargo, { graph, projects: ['kit'], target: 'check' });
         const clippy = await workspace.execute(runCargo, { graph, project: 'kit', target: 'check', configuration: 'clippy' });
 
-        expect(clippy).toMatchObject({ success: true });
-        expect(documentation['kit:check']?.success).toBe(false);
-        expect(documentation['kit:check']?.terminalOutput).toContain('unresolved link to `missing_item`');
+        expect(checks['kit:check']?.success).toBe(false);
+        expect(checks['kit:check']?.terminalOutput.includes('identity_op')).toBe(!clippyPasses);
+        expect(checks['kit:check']?.terminalOutput.includes('unresolved link')).toBe(link === 'missing_item');
+        expect(clippy.success).toBe(clippyPasses);
+    });
+
+    test('uses the lint project inputs for checks of a crate outside its dependency graph', async ({ workspace }) => {
+        const hash = async (files: Record<string, string>) => workspace.hashed({ graph: await workspace.write(files).graph(rust), project: 'kit', target: 'check' });
+        const before = await hash(lintWorkspace);
+        const prose = await hash({ 'crates/lints/rules/rule.md': '# Rule\n' });
+        const source = await hash({ 'crates/lints/lib.rs': 'pub fn register() {}\n' });
+
+        expect(prose).toBe(before);
+        expect(source === before).toBe(process.platform === 'win32');
     });
 
     test.for([
@@ -62,14 +85,7 @@ describe('check', () => {
         { platform: 'win32' as const, check: ['clippy', 'doc'], fix: ['clippy'], hasDylintInput: false },
     ])('configures dylint commands and inputs appropriately on $platform', async ({ platform, check, fix, hasDylintInput }, { workspace }) => {
         vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
-        const graph = await workspace
-            .write({
-                ...crates,
-                'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n\n[workspace.metadata.dylint]\nlibraries = [{ path = "crates/lints" }]\n',
-                'crates/lints/Cargo.toml': '[package]\nname = "lints"\nedition = "2024"\npublish = false\n\n[lib]\ncrate-type = ["cdylib"]\n',
-                'crates/lints/src/lib.rs': '',
-            })
-            .graph(rust);
+        const graph = await workspace.write(lintWorkspace).graph(rust);
 
         const checkOptions = await Workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'check' });
         const fixOptions = await Workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'fix' });

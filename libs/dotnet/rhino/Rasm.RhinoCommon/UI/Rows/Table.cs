@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.UI.Rows;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class RowTable(IO<Seq<Row>> source, RowScope scope, Func<RowTable, Unit, IO<Unit>> post) {
+internal sealed class RowTable(IO<Seq<Row>> source, RowScope scope, Func<RowTable, Unit, IO<Unit>> post, Panel view) {
 
     // --- [STATE]
 
@@ -17,7 +17,7 @@ internal sealed class RowTable(IO<Seq<Row>> source, RowScope scope, Func<RowTabl
     private readonly Ref<Option<Owned<Unit>>> _watched = Ref(Option<Owned<Unit>>.None);
     private readonly Ref<Option<Owned<Control>>> _laid = Ref(Option<Owned<Control>>.None);
 
-    public Panel View { get; } = new();
+    public Panel View { get; } = view;
 
     // --- [REALIZATION]
 
@@ -31,7 +31,8 @@ internal sealed class RowTable(IO<Seq<Row>> source, RowScope scope, Func<RowTabl
 
     public static IO<RowTable> Made(IO<Seq<Row>> source, RowScope scope)
         => from post in Mailboxes.Idle<RowTable, Unit>(static marked => Products.Each(toSeq(marked.Keys).Map(static table => table.Show)).Map(unit))
-           from made in use(() => new RowTable(source, scope, post), static table => table.Released)
+           from view in use(static () => new Panel())
+           from made in use(() => new RowTable(source, scope, post, view), static table => table.Released)
            from sized in ViewOps.Admitted<EventArgs>(h => made.View.SizeChanged += h, h => made.View.SizeChanged -= h, _ => made.Misfits)
                .Coalesced(static _ => unit, static _ => unit)
                .Attach(_ => when(IO.lift(() => made.Misfits),
@@ -50,7 +51,6 @@ internal sealed class RowTable(IO<Seq<Row>> source, RowScope scope, Func<RowTabl
            from cleared in Products.Clear(_laid) >> Products.Clear(_watched)
            from prior in _state.ValueIO
            from released in Products.Each(prior.Bodies.Values.ToSeq().Map(static body => body.Release))
-           from disposed in IO.lift(View.Dispose)
            select unit;
 
     // --- [DISPLAY]
@@ -79,7 +79,7 @@ internal sealed class RowTable(IO<Seq<Row>> source, RowScope scope, Func<RowTabl
            let font = row.Modified ? SystemFonts.Bold(SystemFonts.Label().Size) : SystemFonts.Label()
            from faced in IO.lift(() => {
                body.Value.Caption.Iter(label => label.Enabled = enabled);
-               body.Value.Caption.Filter(label => label.Text != text || !label.Font.Equals(font)).Iter(label => (label.Text, label.Font) = (text, font));
+               body.Value.Caption.Filter(label => !string.Equals(label.Text, text, StringComparison.Ordinal) || !label.Font.Equals(font)).Iter(label => (label.Text, label.Font) = (text, font));
                (body.Value.Control.Enabled, body.Value.Control.ToolTip) = (enabled, row.Help.Map(static help => LocalText.Of(help).Local).ValueUnsafe());
            })
            select body;
@@ -101,11 +101,9 @@ internal sealed class RowTable(IO<Seq<Row>> source, RowScope scope, Func<RowTabl
         => (from detached in IO.lift(() => { View.Content = null; })
             from cleared in Products.Clear(_laid)
             from table in Products.Replace(_laid,
-                from parts in toSeq(rows.Segment(static (current, previous, _) => current.Shape.Spans || previous.Shape.Spans)).Map(static run => toSeq(run)).MapM(run => beside && !run.Exists(static row => row.Shape.Spans)
+                toSeq(rows.Segment(static (current, previous, _) => current.Shape.Spans || previous.Shape.Spans)).Map(static run => toSeq(run)).MapM(run => beside && !run.Exists(static row => row.Shape.Spans)
                     ? Containers.Grid(run.Map(Paired)).Map(static grid => Seq(new TableRow(grid)))
-                    : IO.lift(() => run.Bind(Stacked).Strict()))
-                from grid in Containers.Grid(parts.Flatten() + (rows.Exists(static row => row.Shape.Fills) ? [] : Seq(new TableRow { ScaleHeight = true })))
-                select grid)
+                    : IO.lift(() => run.Bind(Stacked).Strict())).Bind(parts => Containers.Grid(parts.Flatten() + (rows.Exists(static row => row.Shape.Fills) ? [] : Seq(new TableRow { ScaleHeight = true })))))
             from placed in IO.lift(() => { View.Content = table; })
             select unit).BracketFail();
 

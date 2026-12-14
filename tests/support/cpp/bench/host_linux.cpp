@@ -7,12 +7,14 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <print>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -157,7 +159,7 @@ auto thread_meter() -> std::function<Reading()> {
     return [meter = std::make_shared<Thread_meter>()] { return meter->sample(); };
 }
 
-auto reset_footprint() noexcept -> void { std::ofstream{"/proc/self/clear_refs"} << "5\n"; }
+auto reset_footprint() noexcept -> bool { return static_cast<bool>(std::ofstream{"/proc/self/clear_refs"} << "5\n" << std::flush); }
 
 auto footprint() noexcept -> Reading {
     constexpr auto unread = std::numeric_limits<double>::quiet_NaN();
@@ -171,4 +173,6 @@ auto footprint() noexcept -> Reading {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-auto main(int argc, char** const argv) -> int { return rasm::bench::run(std::views::counted(argv, argc)); }
+auto main(int argc, char** const argv) -> int {
+    return rasm::bench::run(std::views::counted(argv, argc), [](std::string_view message) static { std::println(stderr, "{}", message); });
+}

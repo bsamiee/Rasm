@@ -242,4 +242,4 @@ const Edits = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Edit, Edits, type Fragment, type Pieces };
+export { type Edit, Edits, type Pieces };

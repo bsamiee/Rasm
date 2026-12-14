@@ -276,7 +276,7 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
         )
 
     @cache
-    def feeding(tree: bpy.types.NodeTree) -> networkx.DiGraph[bpy.types.Node, dict[str, object], dict[str, object]]:
+    def feeding(tree: bpy.types.NodeTree) -> "networkx.DiGraph[bpy.types.Node, dict[str, object], dict[str, object]]":
         links: networkx.DiGraph[bpy.types.Node, dict[str, object], dict[str, object]] = networkx.DiGraph((source, target) for source, _, target, _ in map(endpoints, tree.links))
         links.add_nodes_from(tree.nodes)
         return links

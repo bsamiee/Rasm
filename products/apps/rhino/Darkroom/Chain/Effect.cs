@@ -71,7 +71,7 @@ internal sealed class DarkroomEffect : DefinedEffect<DarkroomEffect, ChainState>
         Runs = static state => state.Entries.Exists(static entry => entry.Runs),
     };
 
-    private static IO<IMTLCommandBuffer> Encoded(ChainState state, EffectFrame frame)
+    private static IO<IMTLCommandBuffer> Encoded(ChainState state, EffectFrame<IMTLTexture> frame)
         => from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
            from captured in ChainFrame.Bound(state, extent)
            from integration in DarkroomPlugIn.Integration

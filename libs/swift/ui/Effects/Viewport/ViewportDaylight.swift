@@ -1,4 +1,5 @@
 internal import Darwin
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
@@ -80,8 +81,8 @@ public struct ViewportDaylight: Sendable {
     ) throws(RenderingError) {
         let axis = try viewportDirection(direction)
         let vertical = try viewportDirection(up)
-        let settings = [SIMD4(axis, cos(min(max(0, angularRadius), .pi / 2))), options.uniforms(sequence: sequence), SIMD4(vertical, 0)]
-        try graph.encode(viewportComputePass(sun, to: target, from: surface.textures, uniforms: settings, device: graph.commandQueue.device, acceleration: scene), label: "viewport_sun_shadow")
+        let settings = SunShadowRecord(sun: SIMD4(axis, cos(min(max(0, angularRadius), .pi / 2))), tracing: options.uniforms(sequence: sequence), up: SIMD4(vertical, 0))
+        try graph.encode(viewportComputePass(sun, to: target, from: surface.textures, uniforms: .value(settings), device: graph.commandQueue.device, acceleration: scene), label: "viewport_sun_shadow")
     }
 
     public func sunlight(
@@ -98,12 +99,12 @@ public struct ViewportDaylight: Sendable {
         let start = try viewportDirection(interval.startDirection)
         let end = try viewportDirection(interval.endDirection)
         let vertical = try viewportDirection(up)
-        let settings = [
-            SIMD4(start, max(0, interval.startDirectIrradiance)), SIMD4(end, max(0, interval.endDirectIrradiance)), options.uniforms(sequence: sequence),
-            SIMD4(max(0, interval.hours), vertical.x, vertical.y, vertical.z)
-        ]
+        let settings = SunlightHoursRecord(
+            start: SIMD4(start, max(0, interval.startDirectIrradiance)), end: SIMD4(end, max(0, interval.endDirectIrradiance)), tracing: options.uniforms(sequence: sequence),
+            interval: SIMD4(max(0, interval.hours), vertical.x, vertical.y, vertical.z))
         try graph.encode(
-            viewportComputePass(stage, to: target, from: surface.textures, uniforms: settings, device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene),
+            viewportComputePass(
+                stage, to: target, from: surface.textures, uniforms: .value(settings), device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene),
             label: "viewport_sunlight_hours")
     }
 
@@ -119,9 +120,10 @@ public struct ViewportDaylight: Sendable {
         let stage = sky[(previous == nil ? 0 : 2) + (weighted ? 1 : 0)]
         try checkAccumulation(target, previous: previous, format: .rg32Float)
         let vertical = try viewportDirection(up)
-        let settings = [SIMD4(vertical, contrast), options.uniforms(sequence: firstSample), SIMD4(Float(min(max(1, rays), 64)), 0, 0, 0)]
+        let settings = SkyExposureRecord(sky: SIMD4(vertical, contrast), tracing: options.uniforms(sequence: firstSample), sampling: SIMD4(Float(min(max(1, rays), 64)), 0, 0, 0))
         try graph.encode(
-            viewportComputePass(stage, to: target, from: surface.textures, uniforms: settings, device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene),
+            viewportComputePass(
+                stage, to: target, from: surface.textures, uniforms: .value(settings), device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene),
             label: "viewport_sky_exposure")
     }
 
@@ -135,7 +137,8 @@ public struct ViewportDaylight: Sendable {
             }
         let settings = SIMD4(range.lowerBound, max(range.lowerBound + 1e-6, range.upperBound), fraction, 0)
         try graph.encode(
-            viewportComputePass(colorize, to: target, from: [accumulation, positions], uniforms: [settings], device: graph.commandQueue.device, tables: [palette]), label: "viewport_daylight_ramp")
+            viewportComputePass(colorize, to: target, from: [accumulation, positions], uniforms: .value(settings), device: graph.commandQueue.device, tables: [palette]),
+            label: "viewport_daylight_ramp")
     }
 
     private func checkAccumulation(_ target: any MTLTexture, previous: (any MTLTexture)?, format: MTLPixelFormat) throws(RenderingError) {

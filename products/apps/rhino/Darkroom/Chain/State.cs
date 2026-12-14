@@ -12,6 +12,7 @@ using Rasm.Metal;
 using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.Render.Effects;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Render.PostEffects;
 
@@ -41,17 +42,17 @@ internal sealed record ChainGraph(Seq<ChainStep> Steps, PixelPass Root, PassCont
 
 internal sealed record EffectKind(
     Guid Id, string Name, PostEffectType Stage, bool Listed, Option<float> Mix, Seq<(string Name, Func<ValueSet, Fin<ValueSet>> Look)> Looks, Func<ValueSet, Fin<StageBinding>> Bound) {
-    public static EffectKind Of<TState>(Guid id, PostEffectType stage, EffectRow<TState> row)
-        => EntryKey.TypeOwner(id) switch {
-            var owner => new(
-                id, row.Name, stage, row.Listed, row.Mix,
-                row.Looks.Map(look => (look.Name, (Func<ValueSet, Fin<ValueSet>>)(values => values.State(owner, row.Default, row.StatePath).Map(state => ValueSet.Fields(owner, look.Look(state), row.StatePath))))),
-                values => values.State(owner, row.Default, row.StatePath).Map(state => new StageBinding(stage, row.Needs(state), (mix, input, context) =>
-                    row.Pass(state, input, context).Map(found =>
-                        from pass in found
-                        from mixed in BlendingMode.Normal.Mixed(input, pass, mix, [])
-                        select new ChainStep(stage, input, pass, mix, mixed, row.Continued(state, mix, context)))))),
-        };
+    public static EffectKind Of<TState>(Guid id, PostEffectType stage, EffectRow<TState> row) {
+        string owner = EntryKey.TypeOwner(id);
+        return new(
+            id, row.Name, stage, row.Listed, row.Mix,
+            row.Looks.Map(look => (look.Name, (Func<ValueSet, Fin<ValueSet>>)(values => values.State(owner, row.Default, row.StatePath).Map(state => ValueSet.Fields(owner, look.Look(state), row.StatePath))))),
+            values => values.State(owner, row.Default, row.StatePath).Map(state => new StageBinding(stage, row.Needs(state), (mix, input, context) =>
+                row.Pass(state, input, context).Map(found =>
+                    from pass in found
+                    from mixed in BlendingMode.Normal.Mixed(input, pass, mix, [])
+                    select new ChainStep(stage, input, pass, mix, mixed, row.Continued(state, mix, context))))));
+    }
 }
 
 internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
@@ -94,7 +95,7 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
 
     private static IO<HashMap<string, T>> Cached<T>(AtomHashMap<string, (DateTime Written, T Value)> cache, Seq<string> paths, Func<string, IO<T>> read) where T : notnull
         => from requested in IO.pure(paths.ToHashSet(StringComparer.Ordinal))
-           from values in toSeq(requested).TraverseM(path => Lookup(cache, path, read).Map(value => (path, value))).As()
+           from values in toSeq(requested).MapM(path => Lookup(cache, path, read).Map(value => (path, value)))
            from evicted in IO.lift(() => cache.FilterInPlace((path, _) => requested.Contains(path)))
            select toHashMap(values);
 
@@ -142,19 +143,21 @@ internal static class StoredStates {
     }.ToFrozenDictionary();
 
     extension(ValueSet values) {
-        public Fin<TState> State<TState>(string owner, TState @default, Seq<string> prefix = default)
-            => toHashMap(values.Entries.AsIterable().Filter(entry => string.Equals(entry.Key.Owner, owner, StringComparison.Ordinal))) switch {
-                { IsEmpty: true } => @default,
-                var stored => ValueSet.Fields(owner, @default, prefix).Entries.AddOrUpdateRange(stored.AsIterable()) switch {
-                    var leaves => new ValueSet(toHashMap(
-                        from entry in toSeq(stored.AsIterable())
-                        let key = Placed(entry.Key, leaves)
-                        where key == entry.Key || !stored.ContainsKey(key)
-                        from text in key.Path.At(prefix.Count).Bind(static field => Optional(s_retyped.GetValueOrDefault((typeof(TState), field))))
-                            .Match(Some: retype => retype(entry.Value), None: () => Some(entry.Value)).ToSeq()
-                        select (key, text))).Recalled(owner, @default, prefix),
-                },
-            };
+        public Fin<TState> State<TState>(string owner, TState @default, Seq<string> prefix = default) {
+            HashMap<EntryKey, string> stored = toHashMap(values.Entries.AsIterable().Filter(entry => string.Equals(entry.Key.Owner, owner, StringComparison.Ordinal)));
+            return stored.IsEmpty ? @default : Recalled();
+
+            Fin<TState> Recalled() {
+                HashMap<EntryKey, string> leaves = ValueSet.Fields(owner, @default, prefix).Entries.AddOrUpdateRange(stored.AsIterable());
+                return new ValueSet(toHashMap(
+                    from entry in toSeq(stored.AsIterable())
+                    let key = Placed(entry.Key, leaves)
+                    where key == entry.Key || !stored.ContainsKey(key)
+                    from text in key.Path.At(prefix.Count).Bind(static field => Optional(s_retyped.GetValueOrDefault((typeof(TState), field))))
+                        .Match(Some: retype => retype(entry.Value), None: () => Some(entry.Value)).ToSeq()
+                    select (key, text))).Recalled(owner, @default, prefix);
+            }
+        }
     }
 
     private static EntryKey Placed(EntryKey key, HashMap<EntryKey, string> leaves)
@@ -164,8 +167,10 @@ internal static class StoredStates {
             .Map(depth => key with { Path = key.Path.Take(depth) + nameof(NoiseBasis.Voronoi.Noise).Cons(key.Path.Skip(depth)) })
             .IfNone(key);
 
-    private static Func<string, Option<string>> Renamed<T>(Seq<(T Stored, string Key)> keys)
-        => toHashMap(keys.Map(static key => (Text(key.Stored), Text(key.Key)))) switch { var texts => text => texts.Find(text).IfNone(text) };
+    private static Func<string, Option<string>> Renamed<T>(Seq<(T Stored, string Key)> keys) {
+        HashMap<string, string> texts = toHashMap(keys.Map(static key => (Text(key.Stored), Text(key.Key))));
+        return text => texts.Find(text).IfNone(text);
+    }
 
     private static string Text<T>(T key) => JsonSerializer.Serialize(key);
 }

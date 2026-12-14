@@ -11,8 +11,8 @@ use jiff::civil;
 use nalgebra::{Isometry3, Point3, Translation3, Unit, UnitQuaternion, Vector3};
 use newtype_uuid::TypedUuid;
 use nonempty_collections::nev;
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::test_runner::TestCaseError;
+use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_bcf::{
     Alphabet, AspectRatio, BcfError, BimSnippet, Bitmap, Camera, ClippingPlane, Coloring, Comment, Component, Components, Constraint, DocumentReference, Extension, File, Guid, IfcGuid, Issues, Line,
     Placement, Project, Projection, Resource, Topic, Uuid, ViewSetupHint, Viewpoint, Visibility, Visualization, read, write,
@@ -471,26 +471,26 @@ fn camera_frame_roundtrips_within_machine_tolerance(
     #[strategy = -PI..PI] yaw: f64,
     #[strategy = 1.0_f64..170.0] fov: f64,
     #[strategy = 0.25_f64..4.0] aspect: f64,
-    #[strategy = any::<bool>()] ortho: bool,
+    ortho: bool,
 ) {
     let placement = Isometry3::from_parts(Translation3::new(x, y, z), UnitQuaternion::from_euler_angles(roll, pitch, yaw));
     let projection = if ortho {
-        Projection::Orthogonal(PositiveLength::try_new(Length::new::<meter>(fov)).map_err(|error| TestCaseError::fail(error.to_string()))?)
+        Projection::Orthogonal(PositiveLength::try_new(Length::new::<meter>(fov))?)
     } else {
-        Projection::Perspective(rasm_bcf::FieldOfView::try_new(uom::si::f64::Angle::new::<uom::si::angle::degree>(fov)).map_err(|error| TestCaseError::fail(error.to_string()))?)
+        Projection::Perspective(rasm_bcf::FieldOfView::try_new(uom::si::f64::Angle::new::<uom::si::angle::degree>(fov))?)
     };
-    let camera = Camera { placement, projection, aspect_ratio: AspectRatio::try_new(aspect).map_err(|error| TestCaseError::fail(error.to_string()))? };
+    let camera = Camera { placement, projection, aspect_ratio: AspectRatio::try_new(aspect)? };
     let tid = topic_uuid(0xAA01);
     let vid = viewpoint_uuid(0xAA02);
-    let mut topic = sample_topic("Prop").map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let mut topic = sample_topic("Prop")?;
     topic.viewpoints.insert(
         vid,
         Viewpoint { visualization: Some(Visualization { components: Components::default(), camera, lines: Vec::new(), clipping_planes: Vec::new(), bitmaps: Vec::new() }), snapshot: None },
     );
-    let issues = sample_issues(tid, topic).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let bytes1 = write(&issues, Cursor::new(Vec::new())).map_err(|error| TestCaseError::fail(error.to_string()))?.into_inner();
+    let issues = sample_issues(tid, topic)?;
+    let bytes1 = write(&issues, Cursor::new(Vec::new()))?.into_inner();
     let pass1 = read(Cursor::new(&bytes1)).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
-    let bytes2 = write(&pass1, Cursor::new(Vec::new())).map_err(|error| TestCaseError::fail(error.to_string()))?.into_inner();
+    let bytes2 = write(&pass1, Cursor::new(Vec::new()))?.into_inner();
     let pass2 = read(Cursor::new(&bytes2)).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
     let cam1 = pass1.topics[&tid].viewpoints[&vid].visualization.as_ref().ok_or_else(|| TestCaseError::fail("missing vis"))?.camera;
     let cam2 = pass2.topics[&tid].viewpoints[&vid].visualization.as_ref().ok_or_else(|| TestCaseError::fail("missing vis"))?.camera;

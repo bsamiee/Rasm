@@ -7,7 +7,6 @@
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <utility>
 #include <vector>
 
 #include "bench/deterministic_lcg.hpp"
@@ -31,13 +30,13 @@ namespace rasm::bench::interactive {
                 const auto status = measure(state, [&] { return rasm_rhino_display_list_draw(session, list, static_cast<CRhinoDisplayPipeline*>(&pipeline)); });
                 CRhinoDib frame;
                 verify_oracle(state, status == rasm_rhino_status_done && pipeline.CopyFrameBufferTo(frame), "the display list produced no readable frame");
-                processed(state, count, static_cast<std::int64_t>(count * (sizeof(rasm_rhino_part) + sizeof(rasm_rhino_primitive))));
+                processed(state, count, count * (sizeof(rasm_rhino_part) + sizeof(rasm_rhino_primitive)));
             });
         });
     });
 }
 
-[[gnu::aligned(128)]] auto pick(benchmark::State& state, std::pair<Projection, ON_PickType> query) -> void {
+[[gnu::aligned(128)]] auto pick(benchmark::State& state, Pick_query query) -> void {
     const auto [projection, kind] = query;
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};

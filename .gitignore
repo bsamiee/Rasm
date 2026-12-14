@@ -15,6 +15,7 @@ node_modules/
 .cache/
 .git/
 .mypy_worker.*.json
+.nx/cache
 .nx/migrate-runs
 .nx/workspace-data
 *.tsbuildinfo

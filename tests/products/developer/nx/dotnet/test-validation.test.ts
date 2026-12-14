@@ -9,7 +9,6 @@ import { Formatter, Record } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
-import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -187,21 +186,32 @@ describe('test host, benchmark, and affected discovery', () => {
         });
     });
 
-    it('packs each NxTestPackage project, and no referenced project, before running host tests', async ({ workspace }) => {
+    it('uses NxTestPackage for host tests without adding build, check or fix dependencies', async ({ workspace }) => {
         const graph = await workspace
             .write({
-                'tests/installed/Installed.csproj': project('<IsTestProject>true</IsTestProject><TestHost>rhino</TestHost>', `${CORE_REFERENCE}<NxTestPackage Include="Plugin" />`),
+                'tests/installed/Installed.csproj': project('<IsTestProject>true</IsTestProject><TestHost>rhino</TestHost><EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>', `${CORE_REFERENCE}<NxTestPackage Include="Plugin" />`),
                 'libs/Core/Core.csproj': project('<IsPackable>true</IsPackable>', ''),
                 'apps/Plugin/Plugin.csproj': project('<IsPackable>true</IsPackable>', ''),
+                'apps/Plugin/Plugin.cs': 'class Plugin;',
+                'libs/Core/Core.cs': 'class Core;',
             })
             .graph(plugin);
-        const { tasks, dependencies } = createTaskGraph(graph, {}, ['Installed'], ['test-host'], undefined, {});
+        const { tasks, dependencies } = Workspace.taskGraph({ graph, projects: ['Installed'], targets: ['test-host'] });
+        const compile = Workspace.taskGraph({ graph, projects: ['Installed'], targets: ['check', 'fix'] });
+        const affected = async (file: string) => {
+            const { affectedTaskIds } = await computeAffectedTasks({
+                projectGraph: graph,
+                nxJson: readNxJson(workspace.root),
+                targets: ['build', 'check', 'fix', 'test-host'],
+                touchedFiles: calculateFileChanges([file]),
+            });
+            return new Set([...affectedTaskIds].filter((id) => id.startsWith('Installed:')));
+        };
 
-        expect({ edges: new Set(graph.dependencies['Installed']), tasks: new Set(Record.keys(tasks)), hostTest: new Set(dependencies['Installed:test-host']?.map(({ id }) => id)) }).toStrictEqual({
-            edges: new Set([
-                { source: 'Installed', target: 'Core', type: 'static' },
-                { source: 'Installed', target: 'Plugin', type: 'implicit' },
-            ]),
+        expect(new Set(Record.keys(compile.tasks))).toStrictEqual(new Set(['Installed:check', 'Installed:fix', 'Installed:build', 'Core:build']));
+        await expect(affected('apps/Plugin/Plugin.cs')).resolves.toStrictEqual(new Set(['Installed:test-host']));
+        await expect(affected('libs/Core/Core.cs')).resolves.toStrictEqual(new Set(['Installed:build', 'Installed:check', 'Installed:fix', 'Installed:test-host']));
+        expect({ tasks: new Set(Record.keys(tasks)), hostTest: new Set(dependencies['Installed:test-host']?.map(({ id }) => id)) }).toStrictEqual({
             tasks: new Set(['Installed:test-host', 'Installed:build', 'Core:build', 'Plugin:pack', 'Plugin:build']),
             hostTest: new Set(['Installed:build', 'Plugin:pack']),
         });

@@ -16,15 +16,13 @@ internal import Testing
     @Test func panelArchetypesEncodeDistinctInvariants() {
         let notch = PanelProfile.notch
         #expect(!notch.constrainToVisibleFrame)
-        let notchLevelIsPopUp = notch.level == .popUpMenu
-        #expect(notchLevelIsPopUp)
+        expectNoDifference(notch.level, .popUpMenu)
         #expect(notch.prefersMouseMovedEvents)
 
         let hud = PanelProfile.hud
         #expect(hud.ignoresMouseEvents)
         #expect(!hud.allowsKeyWindow)
-        let hudClearGlass = hud.chrome.glassStyle == .clear
-        #expect(hudClearGlass)
+        expectNoDifference(hud.chrome.glassStyle, .clear)
 
         let launcher = PanelProfile.launcher
         #expect(launcher.activatesApplication)
@@ -39,96 +37,72 @@ internal import Testing
     @MainActor @Test func surfaceChromeMapsCornerPoliciesAndSkipsGlassWhenDisabled() {
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 80))
         let noGlass = SurfaceChrome.makeGlassHost(chrome: PanelChromeConfiguration(glassStyle: nil), contentView: content)
-        let isSameView = noGlass === content
-        #expect(isSameView)
+        #expect(noGlass === content)
 
         let concentric = SurfaceGlassView(chrome: PanelChromeConfiguration(glassStyle: .regular, cornerPolicy: .concentric))
-        let isRegular = concentric.style == .regular
-        #expect(isRegular)
+        expectNoDifference(concentric.style, .regular)
         _ = concentric.resolvedCornerConfiguration()
 
         concentric.perCornerRadii = SurfaceCornerRadii(topLeft: 4, topRight: 4, bottomLeft: 16, bottomRight: 16)
         _ = concentric.resolvedCornerConfiguration()
 
         let clearInteractive = SurfaceGlassView(chrome: PanelChromeConfiguration(glassStyle: .clear, cornerPolicy: .capsule(maximumRadius: 20), interaction: .interactive), tintColor: .systemBlue)
-        let isClear = clearInteractive.style == .clear
-        #expect(isClear)
+        expectNoDifference(clearInteractive.style, .clear)
         #expect(clearInteractive.effectIsInteractive)
-        let isBlueTint = clearInteractive.tintColor == .systemBlue
-        #expect(isBlueTint)
+        expectNoDifference(clearInteractive.tintColor, .systemBlue)
 
         let tintedHost = SurfaceChrome.makeGlassHost(chrome: PanelChromeConfiguration(glassStyle: .regular), contentView: content, tintColor: .systemGreen) as? SurfaceGlassView
-        let isGreenTint = tintedHost?.tintColor == .systemGreen
-        #expect(isGreenTint)
+        expectNoDifference(tintedHost?.tintColor, .systemGreen)
     }
 
     @Test func surfaceTransitionAndPixelAlignmentAreDeterministic() {
         let reduced = SurfaceTransitionConfiguration.resolved(for: .reduced)
         let disabled = SurfaceTransitionConfiguration.resolved(for: .disabled)
         let standard = SurfaceTransitionConfiguration.resolved(for: .system)
-        let reducedMatchesScale = reduced.openDuration == MotionScale.reducedDuration
-        let disabledDurationZero = disabled.openDuration == 0
-        let standardShrinksOnClose = standard.closedScale < 1
-        #expect(reducedMatchesScale)
-        #expect(disabledDurationZero)
-        #expect(standardShrinksOnClose)
+        expectNoDifference(reduced.openDuration, MotionScale.reducedDuration)
+        expectNoDifference(disabled.openDuration, 0)
+        #expect(standard.closedScale < 1)
 
         let openingStart = SurfaceTransitionMath.interpolate(phase: .opening, progress: 0, configuration: standard)
         let openingEnd = SurfaceTransitionMath.interpolate(phase: .opening, progress: 1, configuration: standard)
         let closingEnd = SurfaceTransitionMath.interpolate(phase: .closing, progress: 1, configuration: standard)
-        let openingStartsClear = openingStart.opacity == 0
-        let openingEndsOpaque = openingEnd.opacity == 1
-        let openingEndsUnitScale = openingEnd.scale == 1
-        let closingEndsClear = closingEnd.opacity == 0
-        #expect(openingStartsClear)
-        #expect(openingEndsOpaque)
-        #expect(openingEndsUnitScale)
-        #expect(closingEndsClear)
+        expectNoDifference(openingStart.opacity, 0)
+        expectNoDifference(openingEnd.opacity, 1)
+        expectNoDifference(openingEnd.scale, 1)
+        expectNoDifference(closingEnd.opacity, 0)
 
         let aligned = CGRect(x: 10.2, y: 20.7, width: 100.3, height: 50.6).pixelAligned(scale: 2)
-        let alignedMinX = aligned.minX == 10
-        let alignedMinY = aligned.minY == 20.5
-        let alignedMaxX = aligned.maxX == 110.5
-        let alignedMaxY = aligned.maxY == 71.5
-        #expect(alignedMinX)
-        #expect(alignedMinY)
-        #expect(alignedMaxX)
-        #expect(alignedMaxY)
+        expectNoDifference(aligned.minX, 10)
+        expectNoDifference(aligned.minY, 20.5)
+        expectNoDifference(aligned.maxX, 110.5)
+        expectNoDifference(aligned.maxY, 71.5)
     }
 
     @MainActor @Test func surfaceSleepGatePausesForLockSleepOcclusionAndFreezesTimeline() {
         let gate = SurfaceSleepGate(initialState: .awake)
-        let initialActive = gate.activity == .active
-        let noFailure = gate.lastPowerAllowanceDiagnostic == nil
-        #expect(initialActive)
-        #expect(noFailure)
+        expectNoDifference(gate.activity, .active)
+        expectNoDifference(gate.lastPowerAllowanceDiagnostic, nil)
 
         gate.setThrottleHz(30)
-        let throttled30 = gate.activity == .throttled(hz: 30)
-        #expect(throttled30)
+        expectNoDifference(gate.activity, .throttled(hz: 30))
 
         gate.setSession(.screenLocked)
-        let pausedOnLock = gate.activity == .paused
-        #expect(pausedOnLock)
+        expectNoDifference(gate.activity, .paused)
 
         gate.setSession(.available)
-        let restored30 = gate.activity == .throttled(hz: 30)
-        #expect(restored30)
+        expectNoDifference(gate.activity, .throttled(hz: 30))
 
         gate.setSystemSleeping(true)
-        let pausedOnSleep = gate.activity == .paused
-        #expect(pausedOnSleep)
+        expectNoDifference(gate.activity, .paused)
 
         gate.setSystemSleeping(false)
         gate.setOccluded(true)
-        let pausedOnOcclusion = gate.activity == .paused
-        #expect(pausedOnOcclusion)
+        expectNoDifference(gate.activity, .paused)
 
         let origin = Date(timeIntervalSince1970: 1_700_000_000)
         let schedule = PausedTimelineSchedule(base: .periodic(from: origin, by: 1), isPaused: true)
         let entries = Array(schedule.entries(from: origin, mode: .normal))
-        let frozenToOrigin = entries == [origin]
-        #expect(frozenToOrigin)
+        expectNoDifference(entries, [origin])
 
         gate.performTeardown()
     }
@@ -138,30 +112,24 @@ internal import Testing
         let bottomEdgeAnchor = CGRect(x: 450, y: 10, width: 100, height: 30)
         let flipped = PanelPlacementResolver.resolveAnchored(
             anchorRect: bottomEdgeAnchor, size: CGSize(width: 200, height: 120), edge: .bottom, margin: 6, flipIfOverflow: true, visibleBounds: visible)
-        let flippedAboveAnchor = flipped.minY >= bottomEdgeAnchor.maxY
-        #expect(flippedAboveAnchor)
+        #expect(flipped.minY >= bottomEdgeAnchor.maxY)
 
         let notch = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), notchWidth: 180, notchHeight: 38, menuBarHeight: 38, expandedSize: CGSize(width: 420, height: 180))
         #expect(notch.hasHardwareNotch)
         let expanded = notch.expandedFrame(bleed: 4, backingScaleFactor: 2)
-        let expandedMaxYMatches = expanded.maxY == 982
-        let expandedHeightMatches = expanded.height == 184
-        let expandedMidXMatches = expanded.midX == 756
-        #expect(expandedMaxYMatches)
-        #expect(expandedHeightMatches)
-        #expect(expandedMidXMatches)
+        expectNoDifference(expanded.maxY, 982)
+        expectNoDifference(expanded.height, 184)
+        expectNoDifference(expanded.midX, 756)
 
         let notchless = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080), notchWidth: 0, notchHeight: 0, menuBarHeight: 24, expandedSize: CGSize(width: 360, height: 140))
         #expect(!notchless.hasHardwareNotch)
-        let notchlessMenuBar = notchless.menuBarHeight == 24
-        #expect(notchlessMenuBar)
+        expectNoDifference(notchless.menuBarHeight, 24)
 
         let window = SurfacePanelWindow()
         window.constrainsToVisibleFrame = false
         let unconstrained = NSRect(x: 500, y: 950, width: 420, height: 180)
         let constrainedFrame = window.constrainFrameRect(unconstrained, to: nil)
-        let preservedUnconstrained = constrainedFrame == unconstrained
-        #expect(preservedUnconstrained)
+        expectNoDifference(constrainedFrame, unconstrained)
     }
 
     @MainActor @Test func notchBehaviorInclusiveMaxYHitTestAndPinRefCounting() {
@@ -172,28 +140,23 @@ internal import Testing
         #expect(!NotchBehavior.containsInclusiveMaxY(CGPoint(x: collapsed.midX, y: collapsed.maxY + 0.5), in: collapsed))
 
         #expect(!behavior.isExpanded)
-        let genZero = behavior.transitionGeneration == 0
-        #expect(genZero)
+        expectNoDifference(behavior.transitionGeneration, 0)
 
         let firstPin = behavior.acquirePin()
         #expect(behavior.isExpanded)
-        let genOneFirst = behavior.transitionGeneration == 1
-        #expect(genOneFirst)
+        expectNoDifference(behavior.transitionGeneration, 1)
 
         let secondPin = behavior.acquirePin()
         #expect(behavior.isExpanded)
-        let genOneSecond = behavior.transitionGeneration == 1
-        #expect(genOneSecond)
+        expectNoDifference(behavior.transitionGeneration, 1)
 
         firstPin.invalidate()
         #expect(behavior.isExpanded)
-        let genStillOne = behavior.transitionGeneration == 1
-        #expect(genStillOne)
+        expectNoDifference(behavior.transitionGeneration, 1)
 
         secondPin.invalidate()
         #expect(!behavior.isExpanded)
-        let genTwo = behavior.transitionGeneration == 2
-        #expect(genTwo)
+        expectNoDifference(behavior.transitionGeneration, 2)
     }
 
     @Test func notchIslandShapeInterpolatesBetweenConcaveAndConvexSmoothly() {
@@ -230,23 +193,15 @@ internal import Testing
         panel.setHitRegion { point, bounds in point.x >= 0 && point.x <= bounds.width * 0.5 }
         panel.show(at: .frame(CGRect(x: 100, y: 100, width: 200, height: 120)), size: CGSize(width: 200, height: 120))
         #expect(panel.isPresented)
-        let boundOnce = recorder.count == 1
-        let presentedOnce = presentedProfiles.count == 1
-        let presentedKeyCapable = presentedProfiles.first?.allowsKeyWindow == true
-        let noLiveActivation = activationCount == 0
-        let staysOffScreen = panel.panelWindow?.isVisible == false
-        let frameApplied = panel.panelWindow?.frame == CGRect(x: 100, y: 100, width: 200, height: 120)
-        #expect(boundOnce)
-        #expect(presentedOnce)
-        #expect(presentedKeyCapable)
-        #expect(noLiveActivation)
-        #expect(staysOffScreen)
-        #expect(frameApplied)
+        expectNoDifference(recorder.count, 1)
+        expectNoDifference(presentedProfiles.count, 1)
+        expectNoDifference(presentedProfiles.first?.allowsKeyWindow, true)
+        expectNoDifference(activationCount, 0)
+        expectNoDifference(panel.panelWindow?.isVisible, false)
+        expectNoDifference(panel.panelWindow?.frame, CGRect(x: 100, y: 100, width: 200, height: 120))
         panel.panelWindow?.contentView?.layoutSubtreeIfNeeded()
-        let missHitTest = panel.panelWindow?.contentView?.hitTest(NSPoint(x: 170, y: 30)) == nil
-        let hitHitTest = panel.panelWindow?.contentView?.hitTest(NSPoint(x: 30, y: 30)) != nil
-        #expect(missHitTest)
-        #expect(hitHitTest)
+        expectNoDifference(panel.panelWindow?.contentView?.hitTest(NSPoint(x: 170, y: 30)), nil)
+        #expect(panel.panelWindow?.contentView?.hitTest(NSPoint(x: 30, y: 30)) != nil)
 
         panel.updateContent(Color.white.frame(maxWidth: .infinity, maxHeight: .infinity))
         panel.applyProfile(PanelProfile.hud)
@@ -254,27 +209,19 @@ internal import Testing
 
         panel.dismiss(reason: .programmatic, animated: false)
         #expect(!panel.isPresented)
-        let dismissedPanelOnce = dismissedPanelCount == 1
-        let dismissedProgrammatic = dismissedReasons == [.programmatic]
-        let occludedOnDismiss = panel.sleepGate.state.isWindowOccluded
-        let pausedOnDismiss = panel.sleepGate.activity == .paused
-        #expect(dismissedPanelOnce)
-        #expect(dismissedProgrammatic)
-        #expect(occludedOnDismiss)
-        #expect(pausedOnDismiss)
+        expectNoDifference(dismissedPanelCount, 1)
+        expectNoDifference(dismissedReasons, [.programmatic])
+        #expect(panel.sleepGate.state.isWindowOccluded)
+        expectNoDifference(panel.sleepGate.activity, .paused)
 
         panel.show(at: .frame(CGRect(x: 120, y: 120, width: 200, height: 120)), size: CGSize(width: 200, height: 120))
-        let presentedTwice = presentedProfiles.count == 2
-        let reshownNonKey = presentedProfiles.last?.allowsKeyWindow == false
-        #expect(presentedTwice)
-        #expect(reshownNonKey)
+        expectNoDifference(presentedProfiles.count, 2)
+        expectNoDifference(presentedProfiles.last?.allowsKeyWindow, false)
         panel.sleepGate.setSession(.available)
         panel.sleepGate.setOccluded(false)
-        let activeAfterReshow = panel.sleepGate.activity == .active
-        #expect(activeAfterReshow)
+        expectNoDifference(panel.sleepGate.activity, .active)
         panel.dismiss(reason: .closed, animated: false)
-        let dismissedPanelTwice = dismissedPanelCount == 2
-        #expect(dismissedPanelTwice)
+        expectNoDifference(dismissedPanelCount, 2)
 
         var launcherActivatedCount = 0
         let launcherPresenter = SurfacePanelPresenter(activateApplication: {
@@ -283,10 +230,8 @@ internal import Testing
         })
         let launcherPanel = SurfacePanel(profile: .launcher, transitionConfiguration: .instant, presenter: launcherPresenter) { Color.black.frame(maxWidth: .infinity, maxHeight: .infinity) }
         launcherPanel.show(at: .frame(CGRect(x: 40, y: 40, width: 240, height: 140)), size: CGSize(width: 240, height: 140))
-        let launcherActivatedOnce = launcherActivatedCount == 1
-        let launcherStaysOffScreen = launcherPanel.panelWindow?.isVisible == false
-        #expect(launcherActivatedOnce)
-        #expect(launcherStaysOffScreen)
+        expectNoDifference(launcherActivatedCount, 1)
+        expectNoDifference(launcherPanel.panelWindow?.isVisible, false)
         launcherPanel.dismiss(reason: .programmatic, animated: false)
     }
 

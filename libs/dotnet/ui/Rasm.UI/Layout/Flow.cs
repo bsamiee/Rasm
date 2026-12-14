@@ -54,16 +54,17 @@ internal static partial class Layouts {
             Cascade inner = cascade.Entered(node);
             Seq<LayoutNode> earlier = prior.Map(static held => held.Members + held.Layers).IfNone([]);
             Seq<(LayoutNode Layout, int Ordinal)> built = node.SwitchPartially(
-                @default: static held => Segments(held.Inner.ToSeq()),
-                flex: static flex => Segments(flex.Children),
-                collapsing: static collapsing => Collapsible(collapsing),
-                grid: static grid => Segments(grid.Rows.Flatten()),
-                lazy: static lazy => lazy.Items.Choose((index, key) => lazy.Realized.Find(key).Map(realized => (Segment: key, View: realized with { Role = realized.Role | Some(lazy.Rows) }, Ordinal: index))),
-                overlay: static overlay => Segments(overlay.Base.Cons(overlay.Above)),
-                layer: layer => layer.Trigger.IsSome && !pass.Opened.ContainsKey(path) ? [] : (layer.Modal ? Seq<(Key Segment, View View, int Ordinal)>((LayerStack.s_scrim, new View.Box { Role = StyleRole.Scrim }, 0)) : []) + Segments([layer.Content.Value]),
-                choice: static choice => Segments(choice.Alternatives),
-                scroll: static scroll => Segments([scroll.Content]).Add((new Key.Handle(), new View.Box { Key = new Key.Handle(), Role = StyleRole.Scrollbar }, 1)),
-                plot: static plot => Segments(plot.Children)).Map(member => {
+                (pass.Opened, Path: path),
+                @default: static (_, held) => Segments(held.Inner.ToSeq()),
+                flex: static (_, flex) => Segments(flex.Children),
+                collapsing: static (_, collapsing) => Collapsible(collapsing),
+                grid: static (_, grid) => Segments(grid.Rows.Flatten()),
+                lazy: static (_, lazy) => lazy.Items.Choose((index, key) => lazy.Realized.Find(key).Map(realized => (Segment: key, View: realized with { Role = realized.Role | Some(lazy.Rows) }, Ordinal: index))),
+                overlay: static (_, overlay) => Segments(overlay.Base.Cons(overlay.Above)),
+                layer: static (held, layer) => layer.Trigger.IsSome && !held.Opened.ContainsKey(held.Path) ? [] : (layer.Modal ? Seq<(Key Segment, View View, int Ordinal)>((LayerStack.s_scrim, new View.Box { Role = StyleRole.Scrim }, 0)) : []) + Segments([layer.Content.Value]),
+                choice: static (_, choice) => Segments(choice.Alternatives),
+                scroll: static (_, scroll) => Segments([scroll.Content]).Add((new Key.Handle(), new View.Box { Key = new Key.Handle(), Role = StyleRole.Scrollbar }, 1)),
+                plot: static (_, plot) => Segments(plot.Children)).Map(member => {
                     Seq<Key> at = path.Add(member.Segment);
                     return (Layout: Built(pass, inner, at, member.View, pass.Prior.Find(at) || earlier.Find(held => held.Path == at)), member.Ordinal);
                 }).Strict();
@@ -77,7 +78,7 @@ internal static partial class Layouts {
                 },
                 None: () => new LayoutNode.Box { Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing }) with {
                 Members = members,
-                Children = members.Take(node.SwitchPartially(members.Count, @default: static (count, _) => count, choice: static (_, _) => 1, collapsing: static (_, collapsing) => collapsing.Items.Count)).Strict(),
+                Children = members.Take(node.SwitchPartially(members.Count, @default: static (count, _) => count, collapsing: static (_, collapsing) => collapsing.Items.Count, choice: static (_, _) => 1)).Strict(),
                 Ordinals = placed.Map(static member => member.Ordinal).Strict(),
                 Layers = layers.Map(static member => member.Layout).Strict(),
             };

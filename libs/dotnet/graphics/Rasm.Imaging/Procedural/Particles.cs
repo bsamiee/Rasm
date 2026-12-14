@@ -32,7 +32,12 @@ public abstract partial record ProceduralField {
         private const int Strata = 4;
         private const double Period = 1 << 24;
 
-        public Vector2 Velocity => float.SinCos((float)Heading.Radians) switch { var (sin, cos) => new Vector2(Speed * cos, -Speed * sin) };
+        public Vector2 Velocity {
+            get {
+                (float sin, float cos) = float.SinCos((float)Heading.Radians);
+                return new Vector2(Speed * cos, -Speed * sin);
+            }
+        }
 
         public double Focal => double.Pow(Depth, -(double)FocusPlane);
 
@@ -63,12 +68,11 @@ public abstract partial record ProceduralField {
                 new Vector4((float)across.Shift, (float)down.Shift, (float)across.Offset, (float)down.Offset),
                 new Vector4((float)(support + down.Offset + down.High), (float)low, (float)span, 0f));
 
-            (double Shift, double Offset, double Low, double High) Travel(double rate)
-                => (rate * nearest * Time, rate * nearest * Shutter) switch {
-                    var (travel, swept) => double.Floor(travel / cell) switch {
-                        var shift => (double.Ieee754Remainder(shift, Period), travel - shift * cell, double.Min(0d, -swept), double.Max(0d, -swept)),
-                    },
-                };
+            (double Shift, double Offset, double Low, double High) Travel(double rate) {
+                (double travel, double swept) = (rate * nearest * Time, rate * nearest * Shutter);
+                double shift = double.Floor(travel / cell);
+                return (double.Ieee754Remainder(shift, Period), travel - shift * cell, double.Min(0d, -swept), double.Max(0d, -swept));
+            }
         }
     }
 

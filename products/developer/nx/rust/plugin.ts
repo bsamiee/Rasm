@@ -67,8 +67,6 @@ const Mutants = Schema.Struct({ output: Schema.optionalKey(Schema.String) });
 
 const isForeignProject = (entry: string) => !/^[\p{XID_Start}_][\p{XID_Continue}-]*$/u.test(entry) && !/^!|[*|{}()[:]/u.test(entry);
 
-const uplifts = ({ kind, crate_types }: { readonly kind: readonly string[]; readonly crate_types: readonly string[] }) => Equal.equals(kind, crate_types);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
@@ -193,16 +191,36 @@ const plugin = Plugin({
                                         }),
                                     ),
                                 );
-                            return { ...crate, root: posix.dirname(crate.manifest_path), uplifted: crate.targets.filter(uplifts), kinds, versioned, normalizable, installable: kinds.has('bin') && versioned, pathDependencies: crate.dependencies.flatMap(({ path = [] }) => path) };
+                            return {
+                                ...crate,
+                                root: posix.dirname(crate.manifest_path),
+                                uplifted: crate.targets.filter(({ kind, crate_types }) => Equal.equals(kind, crate_types)),
+                                kinds,
+                                versioned,
+                                normalizable,
+                                installable: kinds.has('bin') && versioned,
+                                pathDependencies: crate.dependencies.flatMap(({ path = [] }) => path),
+                            };
                         }),
                         { concurrency: 'unbounded' },
                     );
-                    const lintLibraries = yield* Effect.forEach(dylint ? (metadata?.dylint?.libraries ?? []) : [], (row) =>
-                        'path' in row ? Effect.map(NxWorkspace.decodeFile(LibraryManifest, posix.join(cwd, row.path, MANIFEST), { root: workspaceRoot, parse: Toml.parse }), ({ package: { name } }) => name) : Effect.succeed(posix.basename(row.pattern)),
+                    const [lintFolders, gitLints] = Array.partition(dylint ? (metadata?.dylint?.libraries ?? []) : [], (row) => ('path' in row ? Result.succeed(posix.join(cwd, row.path)) : Result.fail(posix.basename(row.pattern))));
+                    const localLints = yield* Effect.forEach(
+                        lintFolders,
+                        Effect.fnUntraced(function* (folder) {
+                            const member = crates.find(({ root }) => root === folder);
+                            return member === undefined
+                                ? { name: (yield* NxWorkspace.decodeFile(LibraryManifest, posix.join(folder, MANIFEST), { root: workspaceRoot, parse: Toml.parse })).package.name, input: NxWorkspace.fileset(folder, '**/*') }
+                                : { name: member.name, input: { input: 'default', projects: [context.readProjectName(folder, String.kebabToSnake(member.name))] } };
+                        }),
                     );
-                    const moduleFilesEnvPrefixes = lintLibraries.map((name) => `${name.replaceAll('-', '_').toUpperCase()}_MODULE_FILES_`);
+                    const moduleFilesEnvPrefixes = [...gitLints, ...localLints.map(Struct.get('name'))].map((name) => `${name.replaceAll('-', '_').toUpperCase()}_MODULE_FILES_`);
                     const shared = { cwd, ...(denied && { warnings: 'deny' as const }) };
-                    const dylintShared = { ...shared, ...(Array.isReadonlyArrayNonEmpty(moduleFilesEnvPrefixes) && { moduleFilesEnvPrefixes }) };
+                    const install = environment.toolchain.pipe(
+                        Option.map((toolchain) => `+${toolchain}`),
+                        Option.toArray,
+                        Array.append('install'),
+                    );
                     const lint = (selection: readonly string[], fix: readonly string[] = []) => Array.make({ args: Array.make('clippy', ...fix, ...selection) }, ...(dylint ? [{ args: Array.make('dylint', '--all', '--fail-on-no-libraries', ...fix), passthroughArgs: selection }] : []));
                     const workspaceFeatureDigest =
                         unification === 'workspace'
@@ -248,15 +266,6 @@ const plugin = Plugin({
                     const mutants = yield* Effect.forEach(rooted(CONFIGS.mutants), (at) => Effect.map(NxWorkspace.decodeFile(Mutants, at, { root: workspaceRoot, parse: Toml.parse }), ({ output }) => ({ input: NxWorkspace.fileset(at), output: Option.fromUndefinedOr(output) }))).pipe(Effect.map(Array.head));
                     const sheared = [metadata, ...packages.map(Struct.get('metadata'))].some((held) => held?.['cargo-shear'] !== undefined);
                     const artifacts = [target_directory].filter(NxWorkspace.isContained);
-                    const libraries = (metadata?.dylint?.libraries ?? [])
-                        .flatMap((row) => ('path' in row ? [row.path] : []))
-                        .flatMap((path) => {
-                            const folder = posix.join(cwd, path);
-                            const [owned, others] = Array.partition(crates.filter((crate) => crate.root === folder).flatMap(Struct.get('targets')), (target) => (uplifts(target) && !target.kind.includes('bin') ? Result.succeed : Result.fail)(posix.dirname(target.src_path)));
-                            const included = Array.isReadonlyArrayNonEmpty(owned) ? Array.dedupe(owned) : [folder];
-                            const excluded = Array.difference(Array.dedupe([...others, ...roots.filter((held) => folder !== '.' && NxWorkspace.ancestors(held).includes(folder))]), included);
-                            return [...included.map((held) => NxWorkspace.fileset(held, '**/*')), ...excluded.map((held) => `!${NxWorkspace.fileset(held, '**/*')}`)];
-                        });
                     const types = Array.intersection(
                         ['bin', 'cdylib', 'dylib', 'staticlib'],
                         crates.flatMap(({ uplifted }) => uplifted.flatMap(Struct.get('crate_types'))),
@@ -290,7 +299,7 @@ const plugin = Plugin({
                         inputs: [...graphInputs, ...rustSources, { runtime: 'cargo shear --version' }],
                         metadata: { help: Plugin.help('cargo shear --help', '--expand') },
                     });
-                    const lintInputs = [{ env: 'CLIPPY_CONF_DIR' }, ...(dylint ? [...libraries, { env: 'DYLINT_RUSTFLAGS' }, { runtime: 'cargo dylint --version' }] : [])];
+                    const lintInputs = [{ env: 'CLIPPY_CONF_DIR' }, ...(dylint ? [...localLints.map(Struct.get('input')), { env: 'DYLINT_RUSTFLAGS' }, { runtime: 'cargo dylint --version' }] : [])];
                     const buildCache = artifacts.length > 0 ? { cache: true } : {};
                     const namedInputs = [
                         ...Array.dedupe([lock, manifest, ...configs]).map((at) => NxWorkspace.fileset(at)),
@@ -364,7 +373,7 @@ const plugin = Plugin({
                                     const linked = crates.filter((other) => other !== crate && reached.has(other.root));
                                     const featureDigest = workspaceFeatureDigest === undefined ? undefined : hashArray([hashObject(crate.features), workspaceFeatureDigest]);
                                     const selected = { ...shared, packages: { [name]: root }, ...(featureDigest !== undefined && { featureDigest }), ...(unification === 'selected' && { batchGroup: name }) };
-                                    const dylintSelected = { ...dylintShared, packages: { [name]: root }, ...(featureDigest !== undefined && { featureDigest }), ...(unification === 'selected' && { batchGroup: name }) };
+                                    const dylintSelected = { ...selected, ...(Array.isReadonlyArrayNonEmpty(moduleFilesEnvPrefixes) && { moduleFilesEnvPrefixes }) };
                                     const bundle = Record.fromIterableWith([...linked, crate], (held) => [held.name, held.root]);
                                     const products = Array.cartesian(crate.uplifted, templates)
                                         .filter(([{ crate_types }, { type }]) => crate_types.includes(type))
@@ -508,7 +517,7 @@ const plugin = Plugin({
                                             ),
                                         },
                                         { name: targetName('fix'), target: cargoTarget('clippy --fix', { ...dylintSelected, commands: lint(['--allow-dirty', ...selection], ['--fix']) }, { inputs }) },
-                                        ...(installable ? [{ name: targetName('install'), target: cargoTarget('install', { cwd, commands: [{ args: ['install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile] }] }) }] : []),
+                                        ...(installable ? [{ name: targetName('install'), target: cargoTarget('install', { cwd, commands: [{ args: [...install, '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile] }] }) }] : []),
                                         ...(packed.length > 0 ? [{ name: targetName('pack'), release: true, target: cargoTarget('package', { cwd, packages: bundle, batchGroup: name, commands: [{ args: ['package', '--no-verify', '--locked'] }] }, { cache: true, outputs: packed }) }] : []),
                                         ...(root === cwd ? workspaceTargets(true) : []),
                                     ];

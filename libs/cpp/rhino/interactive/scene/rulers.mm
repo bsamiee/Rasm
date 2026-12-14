@@ -46,8 +46,8 @@ struct Ruler_frame {
 };
 
 struct Tick {
-    double value;
-    double length;
+    double value{};
+    double length{};
     bool fixed{};
 };
 
@@ -184,7 +184,7 @@ auto majors_of(const Ruler_context& context, const rasm_rhino_graduation& gradua
                                         slice(context.reader.rows().scalars, graduation.marks))
                                     | std::views::join
                                     | std::ranges::to<std::vector>();
-        return bounded_count(static_cast<double>(majors.size()), limit).transform([&majors](std::size_t) { return std::move(majors); });
+        return bounded_count(static_cast<double>(majors.size()), limit) ? std::optional{std::move(majors)} : std::nullopt;
     };
     const auto regular = [&] {
         const double first = std::ceil((context.visible.Min() / step) - ON_SQRT_EPSILON);
@@ -200,13 +200,13 @@ auto majors_of(const Ruler_context& context, const rasm_rhino_graduation& gradua
 
 auto lettered(const Ruler_context& context, const rasm_rhino_graduation& graduation, std::vector<Major> majors, std::span<Major> held) -> std::vector<Major> {
     const Rows& rows = context.reader.rows();
-    const bool labeled = magic_enum::enum_flags_test(context.ruler.get().flags, rasm_rhino_ruler_flags_labels);
+
     std::optional<std::function<ON_wString(const Major&)>> prepared;
     const auto written = [&](const Major& major) {
         const auto& write = prepared ? *prepared : prepared.emplace(tick_writer_of(rows, graduation, context.view.get().document));
         return measure(write(major), rows, context.lettering, context.size, context.dpi);
     };
-    std::ranges::for_each(labeled ? std::span{majors} : std::span<Major>{}, [&](Major& major) {
+    std::ranges::for_each(majors, [&](Major& major) {
         const auto found = std::ranges::lower_bound(held, major.value, {}, &Major::value);
         const bool kept = found != held.end() && found->run && identical(found->value, major.value) && identical(found->index, major.index);
         major.run = kept ? std::exchange(found->run, std::nullopt) : std::optional{written(major)};
@@ -217,7 +217,7 @@ auto lettered(const Ruler_context& context, const rasm_rhino_graduation& graduat
 auto rank_of(const Ruler_context& context, std::size_t index, std::vector<Major>& held) -> std::optional<Rank> {
     const rasm_rhino_graduation& graduation = slice(context.reader.rows().graduations, context.ruler.get().graduations)[index];
     return majors_of(context, graduation).transform([&](std::vector<Major> majors) {
-        held = lettered(context, graduation, std::move(majors), held);
+        held = magic_enum::enum_flags_test(context.ruler.get().flags, rasm_rhino_ruler_flags_labels) ? lettered(context, graduation, std::move(majors), held) : std::move(majors);
         std::vector<double> parameters = parameters_of(context.track, held | std::views::transform(&Major::value));
         std::vector<ON_2dPoint> screen =
             parameters | std::views::transform([&context](double parameter) { return flat_of(context.view, point_at(*context.track.get().curve, parameter)); }) | std::ranges::to<std::vector>();
@@ -428,12 +428,18 @@ auto track_of(const Reader& reader, std::uint32_t index) -> std::optional<const 
     const rasm_rhino_rail& rail = reader.rows().rails[index];
     const auto built = [&](const Track_key&) {
         std::shared_ptr<const ON_Curve> curve = rail.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, rasm_rhino_path_flags_none)}
-                                                                        : std::get<std::shared_ptr<const ON_Curve>>(reader.rows().geometries[rail.geometry]);
+                                                                        : reader.rows().geometries[rail.geometry].visit<std::shared_ptr<const ON_Curve>>(Overloaded{
+                                                                              [](const std::shared_ptr<const ON_Curve>& held) { return held; },
+                                                                              [](const auto&) { return nullptr; },
+                                                                          });
         const bool closed = curve && curve->IsClosed();
         return curve ? std::optional{Track{
                            .curve = std::move(curve),
-                           .scale = {.range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)},
-                               .logarithmic = magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_logarithmic)},
+                           .scale =
+                               {
+                                   .range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)},
+                                   .logarithmic = magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_logarithmic),
+                               },
                            .by_length = magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_by_length),
                            .closed = closed,
                        }}
@@ -501,10 +507,12 @@ auto margin_of(const Reader& reader, std::uint32_t primitive, const View& view, 
                 const ON_2dPoint at{across.screen};
                 const ON_2dVector outward = outward_of(across, label_direction_of(ruler, placed, across));
                 const ON_2dVector along{outward.y, -outward.x};
-                const Margin labeled{.at = at,
+                const Margin labeled{
+                    .at = at,
                     .outward = outward,
                     .extent = ON_Interval::EmptyInterval,
-                    .reach = std::ranges::fold_left(built.marks.labels | std::views::transform(&Mark::reach), 0.0, std::ranges::max)};
+                    .reach = std::ranges::fold_left(built.marks.labels | std::views::transform(&Mark::reach), 0.0, std::ranges::max),
+                };
                 auto segments = built.marks.lines | std::views::transform([&placed](const ON_Line& tick) {
                     const ON_2dPoint base = flat_of(placed, tick.from);
                     const ON_2dPoint tip = flat_of(placed, tick.to);

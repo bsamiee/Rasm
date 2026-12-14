@@ -64,7 +64,7 @@ internal sealed record WaveWarp(
         => state.Amount == Vector2.Zero || state is { MinAmplitude: 0f, MaxAmplitude: 0f } ? Option<PixelPass>.None
             : Displacement.Wave.Validated(
                     state.Profile, state.Count, (state.MinWavelength, state.MaxWavelength), (state.MinAmplitude, state.MaxAmplitude), state.Amount,
-                    (float)state.Direction.Radians, (float)state.Spread.Radians, (float)state.Phase.Revolutions - (state.Rate * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds),
+                    (float)state.Direction.Radians, (float)state.Spread.Radians, (float)state.Phase.Revolutions - state.Rate * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds,
                     state.Front.Ring.Map(turn => (turn, state.Radius)), NoiseStream.WaveWarp.Seed(state.Seed))
                 .Map(waves => Some(state.Resampling.Displaced(input, waves, state.Center)));
 }
@@ -223,7 +223,7 @@ internal sealed record ShutterMotion(Shake Shake, NodaTime.Duration Shutter, flo
             : from shake in PoseShake.Validated(Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, NoiseStream.CameraShake.Seed(Shake.Seed))
               let start = (float)Shake.Hold.Held(Shake.Timing.At(context)).TotalSeconds
               let shutter = (float)Shutter.TotalSeconds
-              select Swept(share => new CoordinateMap.Shaken(shake, start + (shutter * share), motion.Partial(share).Inverse, placed, resampling.Sampling, resampling.Edges));
+              select Swept(share => new CoordinateMap.Shaken(shake, start + shutter * share, motion.Partial(share).Inverse, placed, resampling.Sampling, resampling.Edges));
 
     private Func<double, WarpSample> Swept(Func<float, CoordinateMap> map) => time => new WarpSample(map((float)time - Position), Vector4.One);
 }
@@ -243,13 +243,13 @@ internal sealed record AffineTransform(
             ? state.Path(context).Map(path => Some<PixelPass>(new PixelPass.Warped(input, state.Swept ? CoordinateMap.Integrated(context.Integration, path) : [path(0d)])))
             : Option<PixelPass>.None;
 
-    private Fin<Func<double, WarpSample>> Path(PassContext context)
-        => (Pivot: context.Extent.Point(Pivot), Side: (float)context.Extent.ShortSide) switch {
-            var (pivot, side) => (
-                    Pose.Validated(Travel * side, (float)Turn.Radians, new Vector2(Zoom), Vector2.Zero, pivot),
-                    Pose.Validated(Offset * side, (float)Rotation.Radians, Scale, new Vector2((float)SkewX.Radians, (float)SkewY.Radians), pivot))
-                .Apply((motion, placed) => Motion.Path(motion, placed.Inverse, Resampling, context)).As().Flatten(),
-        };
+    private Fin<Func<double, WarpSample>> Path(PassContext context) {
+        (Vector2 pivot, float side) = (context.Extent.Point(Pivot), context.Extent.ShortSide);
+        return (
+                Pose.Validated(Travel * side, (float)Turn.Radians, new Vector2(Zoom), Vector2.Zero, pivot),
+                Pose.Validated(Offset * side, (float)Rotation.Radians, Scale, new Vector2((float)SkewX.Radians, (float)SkewY.Radians), pivot))
+            .Apply((motion, placed) => Motion.Path(motion, placed.Inverse, Resampling, context)).As().Flatten();
+    }
 }
 
 internal sealed record CameraShake(ShutterMotion Motion, Resampling Resampling) : IPixelStage<CameraShake> {

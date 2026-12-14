@@ -2,6 +2,12 @@ use core::cell::Cell;
 use core::hint::black_box;
 use core::ops::Deref;
 
+#[cfg(not(test))]
+use itertools::Either::{self, Left, Right};
+
+#[cfg(not(test))]
+use self::State::{Ready, Stopped, Waiting};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug)]
@@ -41,25 +47,25 @@ impl Deref for Traced {
 #[cfg(not(test))]
 fn alternatives(value: &State, states: &[State], index: usize, traced: &Traced) -> impl IntoIterator<Item = bool> {
     [
-        //~v chained_matches fix ["matches!(value, State::Ready(_)) || matches!(value, State::Waiting)", "matches!(value, State::Ready(_) | State::Waiting)"]
-        matches!(value, State::Ready(_)) || matches!(value, State::Waiting),
-        //~v chained_matches fix ["!matches!(value, State::Ready(_)) && !matches!(value, State::Waiting)", "!matches!(value, State::Ready(_) | State::Waiting)"]
-        !matches!(value, State::Ready(_)) && !matches!(value, State::Waiting),
-        //~v chained_matches fix ["matches!(states[index], State::Ready(_)) | matches!(states[index], State::Waiting)", "matches!(states[index], State::Ready(_) | State::Waiting)"]
-        matches!(states[index], State::Ready(_)) | matches!(states[index], State::Waiting),
-        //~v chained_matches fix ["matches!(traced.state, State::Ready(1)) || matches!(traced.state, State::Ready(2)) || matches!(traced.state, State::Waiting)", "matches!(traced.state, State::Ready(1) | State::Ready(2) | State::Waiting)"]
-        matches!(traced.state, State::Ready(1)) || matches!(traced.state, State::Ready(2)) || matches!(traced.state, State::Waiting),
-        //~v chained_matches fix ["matches!(*value, State::Ready(_)) || matches!(*value, State::Waiting)", "matches!(*value, State::Ready(_) | State::Waiting)"]
-        matches!(*value, State::Ready(_)) || matches!(*value, State::Waiting),
+        //~v chained_matches fix ["matches!(value, Ready(_)) || matches!(value, Waiting)", "matches!(value, Ready(_) | Waiting)"]
+        matches!(value, Ready(_)) || matches!(value, Waiting),
+        //~v chained_matches fix ["!matches!(value, Ready(_)) && !matches!(value, Waiting)", "!matches!(value, Ready(_) | Waiting)"]
+        !matches!(value, Ready(_)) && !matches!(value, Waiting),
+        //~v chained_matches fix ["matches!(states[index], Ready(_)) | matches!(states[index], Waiting)", "matches!(states[index], Ready(_) | Waiting)"]
+        matches!(states[index], Ready(_)) | matches!(states[index], Waiting),
+        //~v chained_matches fix ["matches!(traced.state, Ready(1)) || matches!(traced.state, Ready(2)) || matches!(traced.state, Waiting)", "matches!(traced.state, Ready(1) | Ready(2) | Waiting)"]
+        matches!(traced.state, Ready(1)) || matches!(traced.state, Ready(2)) || matches!(traced.state, Waiting),
+        //~v chained_matches fix ["matches!(*value, Ready(_)) || matches!(*value, Waiting)", "matches!(*value, Ready(_) | Waiting)"]
+        matches!(*value, Ready(_)) || matches!(*value, Waiting),
     ]
 }
 
 #[cfg(not(test))]
 fn effectful(mut values: impl Iterator<Item = State>, traced: &Traced) -> impl IntoIterator<Item = bool> {
     [
-        matches!(values.next(), Some(State::Ready(_))) || matches!(values.next(), Some(State::Waiting)),
-        matches!(**traced, State::Ready(_)) || matches!(**traced, State::Waiting),
-        matches!(traced.state, State::Ready(_) if traced.visited.get()) || matches!(traced.state, State::Waiting),
+        matches!(values.next(), Some(Ready(_))) || matches!(values.next(), Some(Waiting)),
+        matches!(**traced, Ready(_)) || matches!(**traced, Waiting),
+        matches!(traced.state, Ready(_) if traced.visited.get()) || matches!(traced.state, Waiting),
         matches!(Some(1_u8), Some(_binding)) || matches!(Some(1_u8), None),
     ]
 }
@@ -72,31 +78,31 @@ fn shadowed(value: &State) -> bool {
             false
         }};
     }
-    matches!(value, State::Ready(_)) || matches!(value, State::Waiting)
+    matches!(value, Ready(_)) || matches!(value, Waiting)
 }
 
 #[cfg(not(test))]
-fn bindings(value: itertools::Either<u8, u8>) -> impl IntoIterator<Item = bool> {
+fn bindings(value: Either<u8, u8>) -> impl IntoIterator<Item = bool> {
     [
-        //~v chained_matches fix ["matches!(value, itertools::Either::Left(_part @ 1)) || matches!(value, itertools::Either::Right(_part @ 2))", "matches!(value, itertools::Either::Left(_part @ 1) | itertools::Either::Right(_part @ 2))"]
-        matches!(value, itertools::Either::Left(_part @ 1)) || matches!(value, itertools::Either::Right(_part @ 2)),
-        //~v chained_matches fix ["matches!(value, itertools::Either::Left(ref _part @ 1)) || matches!(value, itertools::Either::Right(ref _part @ 2))", "matches!(value, itertools::Either::Left(ref _part @ 1) | itertools::Either::Right(ref _part @ 2))"]
-        matches!(value, itertools::Either::Left(ref _part @ 1)) || matches!(value, itertools::Either::Right(ref _part @ 2)),
+        //~v chained_matches fix ["matches!(value, Left(_part @ 1)) || matches!(value, Right(_part @ 2))", "matches!(value, Left(_part @ 1) | Right(_part @ 2))"]
+        matches!(value, Left(_part @ 1)) || matches!(value, Right(_part @ 2)),
+        //~v chained_matches fix ["matches!(value, Left(ref _part @ 1)) || matches!(value, Right(ref _part @ 2))", "matches!(value, Left(ref _part @ 1) | Right(ref _part @ 2))"]
+        matches!(value, Left(ref _part @ 1)) || matches!(value, Right(ref _part @ 2)),
     ]
 }
 
 #[cfg(not(test))]
-//~v chained_matches fix ["matches!(value, itertools::Either::Left(_)) || matches!(value, itertools::Either::Right(1))", "matches!(value, itertools::Either::Left(_) | itertools::Either::Right(1))"]
-fn borrowed(value: &itertools::Either<String, u8>) -> bool { matches!(value, itertools::Either::Left(_)) || matches!(value, itertools::Either::Right(1)) }
+//~v chained_matches fix ["matches!(value, Left(_)) || matches!(value, Right(1))", "matches!(value, Left(_) | Right(1))"]
+fn borrowed(value: &Either<String, u8>) -> bool { matches!(value, Left(_)) || matches!(value, Right(1)) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 #[cfg(not(test))]
 fn main() {
-    let traced = Traced { visited: Cell::new(false), state: State::Ready(1) };
-    black_box((alternatives(&traced.state, &[State::Waiting], 0, &traced), effectful([State::Ready(1), State::Waiting].into_iter(), &traced), shadowed(&State::Stopped)));
+    let traced = Traced { visited: Cell::new(false), state: Ready(1) };
+    black_box((alternatives(&traced.state, &[Waiting], 0, &traced), effectful([Ready(1), Waiting].into_iter(), &traced), shadowed(&Stopped)));
     let packed = Packed { prefix: 0, value: 1 };
-    black_box((traced.is_some(), bindings(itertools::Either::Left(1)), packed.prefix, packed.value, borrowed(&itertools::Either::Left(String::from("reading")))));
+    black_box((traced.is_some(), bindings(Left(1)), packed.prefix, packed.value, borrowed(&Left(String::from("reading")))));
 }
 
 #[cfg(test)]

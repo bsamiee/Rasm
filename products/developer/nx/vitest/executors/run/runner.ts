@@ -24,9 +24,9 @@ const runGroup = Effect.fnUntraced(
         const entry = resolve(root, config);
         yield* Effect.acquireRelease(
             Effect.sync(() => {
-                const stated = { NODE_ENV: env['NODE_ENV'] ?? 'test', TEST: 'true', VITEST: 'true' };
+                const stated = { NODE_ENV: env['NODE_ENV'] ?? 'test', PWD: dirname(entry), TEST: 'true', VITEST: 'true' };
                 const saved = { cwd: process.cwd(), exitCode: process.exitCode, env: Record.map(stated, (_, key) => env[key]) };
-                process.chdir(dirname(entry));
+                process.chdir(stated.PWD);
                 Object.assign(env, stated);
                 process.exitCode = undefined;
                 return saved;

@@ -19,6 +19,13 @@ enum class Brush : uint {
 
 // --- [DISTORTIONS]
 
+template <typename Warp>
+struct Warped {
+    Warp field;
+
+    auto operator()(const Layer_site at) const -> half4 { return at.sample(field(at.site)); }
+};
+
 struct Heat_haze {
     shader_heat_haze record;
 
@@ -183,15 +190,15 @@ template [[host_name("pixel_sort")]] [[stitchable]] decltype(layer_effect<Pixel_
 
 // --- [TEXTURES]
 
-template [[host_name("image_heat_haze")]] [[kernel]] decltype(image_warp<Heat_haze>) image_warp<Heat_haze>;
-template [[host_name("image_lens_warp")]] [[kernel]] decltype(image_warp<Lens_warp>) image_warp<Lens_warp>;
-template [[host_name("image_projection_warp")]] [[kernel]] decltype(image_warp<Projection_warp>) image_warp<Projection_warp>;
-template [[host_name("image_edge_curl")]] [[kernel]] decltype(image_warp<Edge_curl>) image_warp<Edge_curl>;
-template [[host_name("image_liquify_push")]] [[kernel]] decltype(image_warp<Liquify_brush<Brush::push>>) image_warp<Liquify_brush<Brush::push>>;
-template [[host_name("image_liquify_pinch")]] [[kernel]] decltype(image_warp<Liquify_brush<Brush::pinch>>) image_warp<Liquify_brush<Brush::pinch>>;
-template [[host_name("image_liquify_twirl")]] [[kernel]] decltype(image_warp<Liquify_brush<Brush::twirl>>) image_warp<Liquify_brush<Brush::twirl>>;
-template [[host_name("image_wave_warp")]] [[kernel]] decltype(image_warp<Wave_warp>) image_warp<Wave_warp>;
-template [[host_name("image_mesh_warp")]] [[kernel]] decltype(image_warp<Mesh_warp>) image_warp<Mesh_warp>;
+template [[host_name("image_heat_haze")]] [[kernel]] decltype(image_effect<Warped<Heat_haze>>) image_effect<Warped<Heat_haze>>;
+template [[host_name("image_lens_warp")]] [[kernel]] decltype(image_effect<Warped<Lens_warp>>) image_effect<Warped<Lens_warp>>;
+template [[host_name("image_projection_warp")]] [[kernel]] decltype(image_effect<Warped<Projection_warp>>) image_effect<Warped<Projection_warp>>;
+template [[host_name("image_edge_curl")]] [[kernel]] decltype(image_effect<Warped<Edge_curl>>) image_effect<Warped<Edge_curl>>;
+template [[host_name("image_liquify_push")]] [[kernel]] decltype(image_effect<Warped<Liquify_brush<Brush::push>>>) image_effect<Warped<Liquify_brush<Brush::push>>>;
+template [[host_name("image_liquify_pinch")]] [[kernel]] decltype(image_effect<Warped<Liquify_brush<Brush::pinch>>>) image_effect<Warped<Liquify_brush<Brush::pinch>>>;
+template [[host_name("image_liquify_twirl")]] [[kernel]] decltype(image_effect<Warped<Liquify_brush<Brush::twirl>>>) image_effect<Warped<Liquify_brush<Brush::twirl>>>;
+template [[host_name("image_wave_warp")]] [[kernel]] decltype(image_effect<Warped<Wave_warp>>) image_effect<Warped<Wave_warp>>;
+template [[host_name("image_mesh_warp")]] [[kernel]] decltype(image_effect<Warped<Mesh_warp>>) image_effect<Warped<Mesh_warp>>;
 template [[host_name("image_ripple")]] [[kernel]] decltype(image_effect<Ripple>) image_effect<Ripple>;
 template [[host_name("image_displacement")]] [[kernel]] decltype(image_effect<Displacement>) image_effect<Displacement>;
 template [[host_name("image_emboss")]] [[kernel]] decltype(image_effect<Emboss>) image_effect<Emboss>;

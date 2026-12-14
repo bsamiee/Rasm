@@ -60,12 +60,10 @@ public sealed record ConduitChannel {
             Attach = (definition, shows) => {
                 FrozenSet<Guid> ids = definition.Scope.Objects.ToFrozenSet();
                 Action<DrawObjectEventArgs> scoped = definition.Scope == new ObjectScope() ? draw : args => Conversions.Present(args.RhinoObject is not { } drawn || definition.Scope.Holds(drawn, ids), args).Iter(draw);
-                return shows is null
-                    ? Drawn(scoped)
-                    : new FrameScope(shows) switch {
-                        var frame => Event<DrawEventArgs>(static h => DisplayPipeline.PreDrawObjects += h, static h => DisplayPipeline.PreDrawObjects -= h, frame.Open)
-                            .Bind(_ => Drawn(args => Conversions.Present(frame.Shows(args.Viewport), args).Iter(scoped))),
-                    };
+                return shows is null ? Drawn(scoped) : Filtered(new FrameScope(shows));
+
+                IO<Option<DisplayConduit>> Filtered(FrameScope frame) => Event<DrawEventArgs>(static h => DisplayPipeline.PreDrawObjects += h, static h => DisplayPipeline.PreDrawObjects -= h, frame.Open)
+                            .Bind(_ => Drawn(args => Conversions.Present(frame.Shows(args.Viewport), args).Iter(scoped)));
             },
         };
 
@@ -229,11 +227,11 @@ public static class Conduits {
            let restyled = Redrawn(definition.Binding, redraw, styled).Scoped(scope)
            let refresh = Redrawn(definition.Binding, redraw, Rebound(definition, conduits, shown, hosts) >> styled).Scoped(scope)
            from watched in definition.Binding.Switch(
-               refresh,
+               (Refresh: refresh, Shown: shown),
                everywhere: static (_, _) => IO.pure(unit),
-               bound: (updated, bound) => ViewsChanged(bound.Document).Attach(_ => Resolved(bound)
-                   .Map(ports => !shown.Value.SetEquals(ports.Map(static port => port.Id))).Bracket().OnUiThread()
-                   .Bind(moved => when(moved, updated).As())))
+               bound: static (held, bound) => ViewsChanged(bound.Document).Attach(_ => Resolved(bound)
+                   .Map(ports => !held.Shown.Value.SetEquals(ports.Map(static port => port.Id))).Bracket().OnUiThread()
+                   .Bind(moved => when(moved, held.Refresh).As())))
            from changed in definition.Looks.Traverse(looks =>
                Subscriptions.Changed(looks).Attach(_ => restyled)
                >> SelectionChanged(definition.Binding).Attach(_ =>
@@ -270,8 +268,9 @@ public static class Conduits {
         => definition.Binding.Switch<(ConduitDefinition Definition, Atom<FrozenSet<Guid>> Shown), Func<RhinoViewport, bool>?>(
             (definition, shown),
             everywhere: static (state, _) => state.Definition.Space is ActiveSpace.None ? null : state.Definition.Holds,
-            bound: static (state, bound) => bound.Document.RuntimeSerialNumber switch {
-                var serial => viewport => state.Shown.Value.Contains(viewport.Id) && viewport.ParentView?.Document?.RuntimeSerialNumber == serial && state.Definition.Holds(viewport),
+            bound: static (state, bound) => {
+                uint serial = bound.Document.RuntimeSerialNumber;
+                return viewport => state.Shown.Value.Contains(viewport.Id) && viewport.ParentView?.Document?.RuntimeSerialNumber == serial && state.Definition.Holds(viewport);
             });
 
     private static DisplayConduit Filtered(DisplayConduit conduit, ConduitDefinition definition) {
@@ -343,8 +342,7 @@ public static class Conduits {
             fixed (Plane* cuts = settings.Clipping.AsSpan())
             fixed (rasm_rhino_look_effect* entries = effects) {
                 (nint firstObject, nint firstEffect) = ((nint)ids, (nint)entries);
-                rasm_rhino_object_look[] rules = [.. Enumerable.Zip(
-                    looks,
+                rasm_rhino_object_look[] rules = [.. looks.Zip(
                     SuperEnumerable.Scan(looks, (Object: 0, Effect: 0), static (at, look) => (at.Object + look.Scope.Objects.Count, at.Effect + look.Effects.Count)),
                     (look, at) => new rasm_rhino_object_look {
                         scope = new() {
@@ -377,11 +375,11 @@ public static class Conduits {
 
     private static rasm_rhino_look_effect Effect(LookEffect effect)
         => effect.Switch<rasm_rhino_look_effect>(
-            tinted: static held => new() { kind = rasm_rhino_look_kind.tinted, data = new() { tint = held.Color } },
-            faded: static held => new() { kind = rasm_rhino_look_kind.faded, data = new() { fade = new() { toward = held.Toward, amount = held.Amount } } },
+            tinted: static held => new() { kind = rasm_rhino_look_kind.tinted, data = new() { tint = Native.Argb(held.Color) } },
+            faded: static held => new() { kind = rasm_rhino_look_kind.faded, data = new() { fade = new() { toward = Native.Argb(held.Toward), amount = held.Amount } } },
             dithered: static held => new() { kind = rasm_rhino_look_kind.dithered, data = new() { dither = held.Amount } },
             hatched: static held => new() { kind = rasm_rhino_look_kind.hatched, data = new() { hatch = new() { strength = held.Strength, width = held.WidthInPixels } } },
-            edged: static held => new() { kind = rasm_rhino_look_kind.edged, data = new() { edges = new() { edge = held.Edge, silhouette = held.Silhouette } } },
+            edged: static held => new() { kind = rasm_rhino_look_kind.edged, data = new() { edges = new() { edge = Native.Argb(held.Edge), silhouette = Native.Argb(held.Silhouette) } } },
             placed: static held => new() { kind = rasm_rhino_look_kind.placed, data = new() { pose = held.Motion } },
             hidden: static _ => new() { kind = rasm_rhino_look_kind.hidden });
 

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -20,9 +21,9 @@ namespace rasm::bench::imaging {
 
 namespace {
 
+using test::metal::Commit_mode;
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
-using test::metal::Render_attachment;
 using test::metal::Render_draw;
 using test::metal::Render_pass;
 
@@ -94,10 +95,10 @@ constexpr std::array<Present_mode, 2> present_modes{
     });
 }
 
-[[gnu::aligned(128)]] auto present_render_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, std::uint32_t software_linear) -> void {
+[[gnu::aligned(128)]] auto present_render_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Present_uniforms uniforms, Commit_mode mode)
+    -> void {
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
-        const Present_uniforms uniforms{.opacity = 0.95F, .flipped = 0U, .software_linear = software_linear};
         return joined(uploaded_value(harness, uniforms), plane_of(harness, extent, MTLPixelFormatRGBA32Float, render_usage), image_of(harness, extent, 0U), image_of(harness, extent, 1U))
             .transform([&](const auto& held) {
                 const auto& [settings, target, first, second] = held;
@@ -126,6 +127,8 @@ constexpr std::array<Present_mode, 2> present_modes{
                     .pixels = extent.pixels(),
                     .bytes = extent.pixels() * texel_bytes * 2U,
                     .complexity = extent.pixels(),
+                    .mode = mode,
+                    .include_counter_sample = mode == Commit_mode::stage_timestamps_precise,
                 };
             });
     });
@@ -138,7 +141,13 @@ constexpr std::array<Present_mode, 2> present_modes{
 auto register_present(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     sized(*benchmark::RegisterBenchmark("imaging/present/depth_meters", depth_meters_case, context));
     sized(*benchmark::RegisterBenchmark("imaging/present/unit_normals", unit_normals_case, context));
-    std::ranges::for_each(present_modes, [&](const Present_mode& mode) { sized(*benchmark::RegisterBenchmark(std::string{mode.name}, present_render_case, context, mode.software_linear)); });
+    std::ranges::for_each(present_modes, [&](const Present_mode& mode) {
+        sized(*benchmark::RegisterBenchmark(
+            std::string{mode.name}, present_render_case, context, Present_uniforms{.opacity = 0.95F, .flipped = 0U, .software_linear = mode.software_linear}, Commit_mode::unmeasured));
+    });
+    sized(*benchmark::RegisterBenchmark(
+              "imaging/stage_timing/present", present_render_case, context, Present_uniforms{.opacity = 1.0F, .flipped = 0U, .software_linear = 0U}, Commit_mode::stage_timestamps_precise),
+        std::span{resolutions}.first<2U>());
 }
 
 }

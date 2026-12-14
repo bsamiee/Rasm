@@ -1,3 +1,4 @@
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
@@ -52,8 +53,8 @@ public struct ViewportSplats: Sendable {
         let minBounds = crop?.minimum ?? SIMD3(repeating: -.infinity)
         let maxBounds = crop?.maximum ?? SIMD3(repeating: .infinity)
         let extent = SIMD4(Float(target.width), Float(target.height), min(max(0.5, supportSigma), 8), max(0, minimumPixelVariance))
-        let settings = camera.uniforms + [SIMD4(Float(bitPattern: UInt32(count)), Float(bitPattern: degree.rawValue), 0, 0), SIMD4(minBounds, 0), SIMD4(maxBounds, 0), extent]
-        let constants = try graph.scratch.allocate(settings.span)
+        let settings = SplatViewRecord(camera: camera.uniforms, counts: SIMD4(UInt32(count), degree.rawValue, 0, 0), lower: SIMD4(minBounds, 0), upper: SIMD4(maxBounds, 0), extent: extent)
+        let constants = try graph.scratch.allocate(settings)
         let indirect = try graph.scratch.allocate(MTLDrawPrimitivesIndirectArguments(vertexCount: 4, instanceCount: 0, vertexStart: 0, baseInstance: 0))
         let order = try sorted(splats, harmonics: harmonics, uniforms: constants, indirect: indirect, into: &graph)
         let arguments = try graph.argumentTable(buffers: [.buffer(constants.buffer, offset: constants.offset), .buffer(order.projections), .buffer(order.keys)], textures: [opaquePositions])

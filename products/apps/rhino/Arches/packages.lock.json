@@ -44,6 +44,12 @@
         "resolved": "10.0.15",
         "contentHash": "/78k1To7zLnTjJx7OMMBKYYxQp3I7lm06TMiKL6p8b2AnIewEQo6o8UBIaZYLCCP7MmxXK5hrp9i+dG4L8+Gbg=="
       },
+      "PolySharp": {
+        "type": "Direct",
+        "requested": "[1.17.1, )",
+        "resolved": "1.17.1",
+        "contentHash": "Fv7mkMwEqA3vR03wey85rWT7UdJqC5jN2GrkzRondHpAfVTYoKtlh2Aun0ZVMijAo4Ijhi3PT2yWYgg9VC2f9A=="
+      },
       "RhinoCommon": {
         "type": "Direct",
         "requested": "[9.2.26342.13001, 9.3.0)",
@@ -212,8 +218,7 @@
       "rasm.traversals": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
-          "SuperLinq": "[6.5.0, )"
+          "LanguageExt.Core": "[5.0.0-beta-78, )"
         }
       },
       "CommunityToolkit.HighPerformance": {

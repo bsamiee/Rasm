@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Foundation
 internal import OrderedCollections
 internal import SwiftUI
@@ -18,14 +19,11 @@ internal import Testing
     controller.didPresent(firstEntry, mountID: mountID)
 
     let second = controller.present(OverlayDescriptor(lane: .sheet, queue: .oneByOneWaitFinish)) { Text("Second") }
-    let secondInitiallyQueued = second.state == .queued
-    #expect(secondInitiallyQueued)
+    expectNoDifference(second.state, .queued)
 
     first.dismiss()
-    let firstDismissing = first.state == .dismissing(.dismissed)
-    let secondStillQueued = second.state == .queued
-    #expect(firstDismissing)
-    #expect(secondStillQueued)
+    expectNoDifference(first.state, .dismissing(.dismissed))
+    expectNoDifference(second.state, .queued)
 
     controller.didRemove(firstEntry, mountID: mountID)
     let firstFinished = first.state == .finished(.dismissed)
@@ -40,8 +38,7 @@ internal import Testing
 
     let missing = OverlayController(panelHost: .headless()).present { Text("Foreign") }
     let rejected = controller.present(OverlayDescriptor(lane: .toast), replacing: missing) { Text("Replaced") }
-    let replacementRejected = rejected.state == .finished(.replacementUnavailable)
-    #expect(replacementRejected)
+    expectNoDifference(rejected.state, .finished(.replacementUnavailable))
 }
 
 @MainActor @Test func multipleQueueLifoPresentsWithinCapacityAndDrainsNewestFirst() {
@@ -65,10 +62,8 @@ internal import Testing
     #expect(fourthQueued)
 
     first.dismiss()
-    let fourthPromotedNext = fourth.state == .presenting
-    let thirdStillWaiting = third.state == .queued
-    #expect(fourthPromotedNext)
-    #expect(thirdStillWaiting)
+    expectNoDifference(fourth.state, .presenting)
+    expectNoDifference(third.state, .queued)
 }
 
 @MainActor @Test func dismissAllScopesToLaneAndInvalidateRejectsFutureSubmissions() {
@@ -79,18 +74,14 @@ internal import Testing
     let sheet = controller.present(OverlayDescriptor(lane: .sheet)) { Text("Sheet") }
 
     controller.dismissAll(in: .toast)
-    let toastDismissed = toast.state == .finished(.dismissed)
-    let sheetRemainsLive = sheet.state == .presenting
-    #expect(toastDismissed)
-    #expect(sheetRemainsLive)
+    expectNoDifference(toast.state, .finished(.dismissed))
+    expectNoDifference(sheet.state, .presenting)
 
     controller.invalidate()
-    let sheetInvalidated = sheet.state == .finished(.invalidated)
-    #expect(sheetInvalidated)
+    expectNoDifference(sheet.state, .finished(.invalidated))
 
     let rejected = controller.present(OverlayDescriptor(lane: .toast)) { Text("AfterInvalidate") }
-    let rejectedImmediately = rejected.state == .finished(.invalidated)
-    #expect(rejectedImmediately)
+    expectNoDifference(rejected.state, .finished(.invalidated))
 }
 
 @Test func escapeArmingPublishesOnlyTransitionsAcrossTopEntryChangesAndDismissal() {

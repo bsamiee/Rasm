@@ -170,7 +170,8 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
         let size = CGSize(width: CGFloat(output.width) * context.pixelLength, height: CGFloat(output.height) * context.pixelLength)
         let record = draw(in: size, context: context, budget: .full).record
         let frame = EffectFrameRecord(pixel: Float(context.pixelLength), encoding: context.destination.stored(in: output.pixelFormat).displayEncoding, size: Int32(record.count))
-        try EffectLibrary.encode([EffectLibrary.pass(function.generator, textures: [output], buffers: [.value(frame), .bytes(Array(record), accesses: [])])], into: &graph, label: "Effects.\(function.generator)")
+        try EffectLibrary.encode(
+            [EffectLibrary.pass(function.generator, textures: [output], buffers: [.value(frame), .bytes(Array(record), accesses: [])])], into: &graph, label: "Effects.\(function.generator)")
     }
 
     @MainActor public func view(configuration: MetalSurfaceConfiguration = .init()) -> some View { Color.clear.surfaceEffect(BackdropSurface(effect: self, configuration: configuration)) }

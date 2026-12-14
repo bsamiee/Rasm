@@ -1,3 +1,4 @@
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import simd
@@ -27,12 +28,12 @@ public enum RasterVisualization: Sendable {
         case perceptual(tolerance: Float, gain: Float, alignmentRadius: UInt8)
         case signedLightness(tolerance: Float, gain: Float, alignmentRadius: UInt8)
 
-        internal var traits: (mode: UInt32, axis: UInt32, radius: UInt32, style: SIMD4<Float>) {
+        internal var traits: (mode: ComparisonMode, axis: UInt32, radius: UInt32, style: SIMD4<Float>) {
             switch self {
-            case .split(let divider, let axis): (0, axis.rawValue, 0, SIMD4(VisualizationStorage.unit(divider), 0, 0, 0))
-            case .blink(let second): (1, 0, 0, SIMD4(0, second ? 1 : 0, 0, 0))
-            case .perceptual(let tolerance, let gain, let radius): (2, 0, UInt32(radius), SIMD4(0, 0, max(0, tolerance), max(0, gain)))
-            case .signedLightness(let tolerance, let gain, let radius): (3, 0, UInt32(radius), SIMD4(0, 0, max(0, tolerance), max(0, gain)))
+            case .split(let divider, let axis): (.split, axis.rawValue, 0, SIMD4(VisualizationStorage.unit(divider), 0, 0, 0))
+            case .blink(let second): (.blink, 0, 0, SIMD4(0, second ? 1 : 0, 0, 0))
+            case .perceptual(let tolerance, let gain, let radius): (.perceptual, 0, UInt32(radius), SIMD4(0, 0, max(0, tolerance), max(0, gain)))
+            case .signedLightness(let tolerance, let gain, let radius): (.signedLightness, 0, UInt32(radius), SIMD4(0, 0, max(0, tolerance), max(0, gain)))
             }
         }
     }
@@ -64,13 +65,13 @@ public enum RasterVisualization: Sendable {
         let traits = mode.traits
         let linear = SIMD4(alignment[0].x, alignment[1].x, alignment[0].y, alignment[1].y)
         let shift = SIMD4(alignment[2], 0)
-        let setup = try VisualizationStorage.shared([linear, traits.style, shift], on: target.device, label: "ImageCompare")
+        let setup = ImageComparisonRecord(transform: linear, style: traits.style, shift: shift)
         let stops = try VisualizationStorage.shared(ramp.stops, on: target.device, label: "ComparisonRamp")
         return Pass(
             "image_compare",
             [
-                "output": .texture(target), "first": .texture(reference), "second": .texture(candidate), "configuration": .buffer(setup), "ramp": .buffer(stops),
-                "options": .value(SIMD4(traits.mode, ramp.count, traits.radius, traits.axis))
+                "output": .texture(target), "first": .texture(reference), "second": .texture(candidate), "configuration": .value(setup), "ramp": .buffer(stops),
+                "options": .value(SIMD4(traits.mode.rawValue, ramp.count, traits.radius, traits.axis))
             ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
     }
 
@@ -82,11 +83,13 @@ public enum RasterVisualization: Sendable {
     ) throws(RenderingError) -> Pass {
         try VisualizationStorage.check(target, reading: [values])
         let scale = try VisualizationStorage.scale(domain)
-        let config = [SIMD4(scale.x, scale.y, max(0, gap), max(0, cornerRadius)), SIMD4(VisualizationStorage.unit(smoothing), max(1, hatchPitch), Float(levels), 0), missing, hatch]
+        let config = HeatCellsRecord(
+            geometry: SIMD4(scale.x, scale.y, max(0, gap), max(0, cornerRadius)), treatment: SIMD4(VisualizationStorage.unit(smoothing), max(1, hatchPitch), Float(levels), 0), missing: missing,
+            hatch: hatch)
         return Pass(
             "heat_cells",
             [
-                "output": .texture(target), "field": .texture(values), "configuration": .buffer(try VisualizationStorage.shared(config, on: target.device, label: "HeatCells")),
+                "output": .texture(target), "field": .texture(values), "configuration": .value(config),
                 "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "HeatRamp")), "count": .value(ramp.count)
             ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
     }
@@ -114,14 +117,13 @@ public enum RasterVisualization: Sendable {
     ) throws(RenderingError) -> Pass {
         try VisualizationStorage.check(target, reading: [vectors])
         let scale = try VisualizationStorage.scale(magnitude)
-        let settings = [
-            SIMD4(max(0.5, noiseScale), max(0, length), phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0, max(0, contrast)),
-            SIMD4(scale.x, scale.y, VisualizationStorage.unit(tintVariation), 0)
-        ]
+        let settings = LineConvolutionRecord(
+            config: SIMD4(max(0.5, noiseScale), max(0, length), phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0, max(0, contrast)),
+            range: SIMD4(scale.x, scale.y, VisualizationStorage.unit(tintVariation), 0))
         return Pass(
             "line_convolution",
             [
-                "output": .texture(target), "vectors": .texture(vectors), "options": .buffer(try VisualizationStorage.shared(settings, on: target.device, label: "Convolution")),
+                "output": .texture(target), "vectors": .texture(vectors), "options": .value(settings),
                 "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "VelocityRamp")),
                 "counts": .value(SIMD4(ramp.count, max(1, UInt32(steps)), direction == .axes ? 1 : 0, seed))
             ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))

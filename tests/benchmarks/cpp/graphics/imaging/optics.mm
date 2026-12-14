@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <numbers>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -42,6 +43,7 @@ namespace rasm::bench::imaging {
 
 namespace {
 
+using test::metal::Commit_mode;
 using test::metal::Compute_error;
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
@@ -156,16 +158,6 @@ auto binomial_of(std::uint32_t side) -> std::vector<float> {
            | std::ranges::to<std::vector>();
 }
 
-auto extents_of(Extent extent, std::size_t levels) -> std::vector<Extent> {
-    return std::views::iota(0UZ, levels)
-           | std::views::transform([extent](std::size_t level) { return std::ranges::fold_left(std::views::iota(0UZ, level + 1U), extent, [](Extent held, std::size_t) { return held.halved(); }); })
-           | std::ranges::to<std::vector>();
-}
-
-auto planes_of(const Compute_harness& harness, std::span<const Extent> extents) {
-    return test::metal::collected(extents | std::views::transform([&harness](Extent size) { return plane_of(harness, size, MTLPixelFormatRGBA16Float); }));
-}
-
 auto radii_of(const Compute_harness& harness, Extent extent, float radius) -> std::expected<id<MTLTexture>, Compute_error> {
     Deterministic_lcg lcg{imaging_seed ^ extent.width ^ static_cast<std::uint32_t>(radius)};
     const auto radii =
@@ -186,7 +178,7 @@ auto quadrature_rule_of(const Compute_harness& harness) -> std::expected<id<MTLT
 auto matching_table_of(const Compute_harness& harness, std::uint32_t bands) -> std::expected<id<MTLTexture>, Compute_error> {
     const auto entries = std::views::indices(bands) | std::views::transform([bands](std::uint32_t idx) {
         const float frac = static_cast<float>(idx) / static_cast<float>(std::max(1U, bands - 1U));
-        return std::array{0.8F - 0.5F * frac, 0.5F + 0.4F * std::sin(frac * 3.14159F), 0.2F + 0.7F * frac, 0.75F + 0.5F * frac};
+        return std::array{0.8F - 0.5F * frac, 0.5F + 0.4F * std::sin(frac * std::numbers::pi_v<float>), 0.2F + 0.7F * frac, 0.75F + 0.5F * frac};
     }) | std::ranges::to<std::vector>();
     return harness.texture(MTLSizeMake(bands, 1U, 1U), MTLPixelFormatRGBA32Float, sampled_usage, std::as_bytes(std::span{entries}));
 }
@@ -255,11 +247,18 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
             .placed = identity_frame(),
         });
     };
-    return kind == Warp_kind::planar                    ? planar()
-           : kind == Warp_kind::displacement_twirl      ? twirl()
-           : kind == Warp_kind::displacement_turbulence ? turbulence()
-           : kind == Warp_kind::reprojection_polar      ? reprojection_polar()
-                                                        : shaken();
+    switch (kind) {
+    case Warp_kind::planar:
+        return planar();
+    case Warp_kind::displacement_twirl:
+        return twirl();
+    case Warp_kind::displacement_turbulence:
+        return turbulence();
+    case Warp_kind::reprojection_polar:
+        return reprojection_polar();
+    case Warp_kind::shaken:
+        return shaken();
+    }
 }
 
 // --- [WORKLOADS] -----------------------------------------------------------------------
@@ -360,52 +359,68 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
     });
 }
 
-[[gnu::aligned(128)]] auto bloom_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
+[[gnu::aligned(128)]] auto bloom_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, bool use_heap, Commit_mode mode) -> void {
     const Extent extent = extent_of(state);
-    const auto extents = extents_of(extent, static_cast<std::size_t>(state.range(2)));
-    const std::size_t levels = extents.size();
+    const auto levels = static_cast<std::size_t>(use_heap || mode == Commit_mode::pass_timestamps ? bloom_levels.front() : state.range(2));
+    const auto extents = std::views::indices(levels) | std::views::transform([extent](std::size_t level) { return extent.reduced(level + 1U); }) | std::ranges::to<std::vector>();
     const auto merges = std::views::indices(levels) | std::views::transform([levels](std::size_t at) {
         const auto scale = static_cast<float>(levels + 1U - at);
         return Bloom_merge{.fine = 1.0F / scale, .coarse = (scale - 1.0F) / scale};
     }) | std::ranges::to<std::vector>();
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(uploaded(harness, downsamples),
-            uploaded(harness, merges),
-            planes_of(harness, extents),
-            planes_of(harness, std::span{extents}.first(levels - 1U)),
-            plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-            image_of(harness, extent, 0U),
-            image_of(harness, extent, 1U))
-            .transform([&](const auto& held) {
-                const auto& [downsampled, merged, pyramid, blends, target, first, second] = held;
-                const auto size = [&](std::size_t at) { return at == 0U ? extent : extents[at - 1U]; };
-                const auto frame = [&](id<MTLTexture> source) {
-                    const auto finer = [&](std::size_t at) { return at == 0U ? source : pyramid[at - 1U]; };
-                    const auto blended = [&](std::size_t at) { return at == 0U ? target : at == levels ? pyramid[levels - 1U] : blends[at - 1U]; };
-                    return std::views::indices(2U * levels) | std::views::transform([&](std::size_t pass) -> std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass> {
-                        const auto at = pass < levels ? pass : 2U * levels - 1U - pass;
-                        return pass < levels ? Dispatch{.entry = "bloom_downsample",
-                                                   .grid = extents[at].size(),
-                                                   .buffers = {{.index = 0, .buffer = downsampled, .offset = (at == 0U ? 0U : 1U) * sizeof(Bloom_downsample)}},
-                                                   .textures = {{.index = 0, .texture = pyramid[at]}, {.index = 1, .texture = finer(at)}},
-                                               }
-                                             : Dispatch{.entry = "bloom_merge",
-                                                   .grid = size(at).size(),
-                                                   .buffers = {{.index = 0, .buffer = merged, .offset = at * sizeof(Bloom_merge)}},
-                                                   .textures = {{.index = 0, .texture = blended(at)}, {.index = 1, .texture = finer(at)}, {.index = 2, .texture = blended(at + 1U)}},
-                                               };
-                    }) | std::ranges::to<std::vector>();
-                };
-                const auto texel = [](std::size_t at) { return at == 0U ? texel_bytes : half_texel_bytes; };
-                return Workload{
-                    .frames = {frame(first), frame(second)},
-                    .output = target,
-                    .pixels = extent.pixels(),
-                    .bytes = std::ranges::fold_left(
-                        std::views::indices(levels), 0UZ, [&](std::size_t sum, std::size_t at) { return sum + (size(at).pixels() * texel(at) * 3U) + (extents[at].pixels() * half_texel_bytes * 2U); }),
-                    .complexity = extent.pixels(),
-                };
-            });
+    run_workload(state, context, [&](const Compute_harness& harness) -> std::expected<Workload, Compute_error> {
+        const NSUInteger heap_bytes = std::ranges::fold_left(extents, NSUInteger{0U}, [](NSUInteger sum, Extent size) { return sum + (size.pixels() * half_texel_bytes * 4U); }) + (4UZ << 20U);
+        const auto backing = use_heap ? harness.heap(heap_bytes).transform([](id<MTLHeap> _Nonnull made) -> id<MTLHeap> { return made; }) : std::expected<id<MTLHeap>, Compute_error>{nil};
+        return backing.and_then([&](id<MTLHeap> heap_handle) {
+            const auto alloc_plane = [&](Extent size) {
+                return heap_handle != nil ? test::metal::heap_texture(static_cast<id<MTLHeap> _Nonnull>(heap_handle), size.size(), MTLPixelFormatRGBA16Float, sampled_usage)
+                                          : plane_of(harness, size, MTLPixelFormatRGBA16Float);
+            };
+            const auto planes = [&](std::span<const Extent> sizes) { return test::metal::collected(sizes | std::views::transform(alloc_plane)); };
+            return joined(uploaded(harness, downsamples),
+                uploaded(harness, merges),
+                planes(extents),
+                planes(std::span{extents}.first(levels - 1U)),
+                plane_of(harness, extent, MTLPixelFormatRGBA32Float),
+                image_of(harness, extent, 0U),
+                image_of(harness, extent, 1U))
+                .transform([&](const auto& held) {
+                    const auto& [downsampled, merged, pyramid, blends, target, first, second] = held;
+                    const auto size = [&](std::size_t at) { return at == 0U ? extent : extents[at - 1U]; };
+                    const auto frame = [&](id<MTLTexture> source) {
+                        const auto finer = [&](std::size_t at) { return at == 0U ? source : pyramid[at - 1U]; };
+                        const auto blended = [&](std::size_t at) { return at == 0U ? target : at == levels ? pyramid[levels - 1U] : blends[at - 1U]; };
+                        return std::views::indices(2U * levels)
+                               | std::views::transform([&](std::size_t pass) -> std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass> {
+                                     const auto at = pass < levels ? pass : 2U * levels - 1U - pass;
+                                     return pass < levels ? Dispatch{.entry = "bloom_downsample",
+                                                                .grid = extents[at].size(),
+                                                                .buffers = {{.index = 0, .buffer = downsampled, .offset = (at == 0U ? 0U : 1U) * sizeof(Bloom_downsample)}},
+                                                                .textures = {{.index = 0, .texture = pyramid[at]}, {.index = 1, .texture = finer(at)}},
+                                                                .pass_label = "bloom_downsample",
+                                                            }
+                                                          : Dispatch{.entry = "bloom_merge",
+                                                                .grid = size(at).size(),
+                                                                .buffers = {{.index = 0, .buffer = merged, .offset = at * sizeof(Bloom_merge)}},
+                                                                .textures = {{.index = 0, .texture = blended(at)}, {.index = 1, .texture = finer(at)}, {.index = 2, .texture = blended(at + 1U)}},
+                                                                .pass_label = "bloom_merge",
+                                                            };
+                                 })
+                               | std::ranges::to<std::vector>();
+                    };
+                    const auto texel = [](std::size_t at) { return at == 0U ? texel_bytes : half_texel_bytes; };
+                    return Workload{
+                        .frames = {frame(first), frame(second)},
+                        .output = target,
+                        .heap = heap_handle,
+                        .pixels = extent.pixels(),
+                        .bytes = std::ranges::fold_left(std::views::indices(levels),
+                            0UZ,
+                            [&](std::size_t sum, std::size_t at) { return sum + (size(at).pixels() * texel(at) * 3U) + (extents[at].pixels() * half_texel_bytes * 2U); }),
+                        .complexity = extent.pixels(),
+                        .mode = mode,
+                    };
+                });
+        });
     });
 }
 
@@ -455,7 +470,9 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
         const Spread_veiling_parameters first_p{
-            .degrees_per_pixel = 0.04F, .block = {.width = static_cast<std::int32_t>(extent.width), .height = static_cast<std::int32_t>(extent.height), .left = 0, .top = 0}};
+            .degrees_per_pixel = 0.04F,
+            .block = {.width = static_cast<std::int32_t>(extent.width), .height = static_cast<std::int32_t>(extent.height), .left = 0, .top = 0},
+        };
         const Spread_veiling_parameters second_p{.degrees_per_pixel = 0.06F, .block = first_p.block};
         return joined(uploaded_value(harness, first_p), uploaded_value(harness, second_p), plane_of(harness, extent, MTLPixelFormatRGBA32Float)).transform([&](const auto& held) {
             const auto& [pa, pb, output] = held;
@@ -521,7 +538,10 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
                     return {
                         Dispatch{.entry = "bokeh_magnitude", .grid = extent.size(), .textures = {{.index = 0, .texture = mag}, {.index = 1, .texture = signed_rad}}},
                         Dispatch{
-                            .entry = "bokeh_radii", .grid = extent.size(), .textures = {{.index = 0, .texture = out_radii}, {.index = 1, .texture = signed_rad}, {.index = 2, .texture = blurred}}},
+                            .entry = "bokeh_radii",
+                            .grid = extent.size(),
+                            .textures = {{.index = 0, .texture = out_radii}, {.index = 1, .texture = signed_rad}, {.index = 2, .texture = blurred}},
+                        },
                     };
                 };
                 return Workload{
@@ -586,11 +606,13 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
                     const auto& [iris_buf, line_buf, diff_buf] = bufs;
                     const auto frame = [&](id<MTLTexture> spectrum) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                         return {
-                            Dispatch{.entry = "diffraction_iris",
+                            Dispatch{
+                                .entry = "diffraction_iris",
                                 .grid = iris_ext.size(),
                                 .buffers = {{.index = 0, .buffer = iris_buf}},
                                 .textures = {{.index = 0, .texture = iris_tex}},
-                                .indirect_resources = {rule}},
+                                .indirect_resources = {rule},
+                            },
                             Dispatch{
                                 .entry = "diffraction_lines",
                                 .grid = lines_ext.size(),
@@ -663,20 +685,30 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
                 const auto& [fold_first, fold_next, resp_p, seed_p, lines_p, total_a, total_b, resolved, seeds, output, line_col, under_col, resp_a, resp_b, resp_extra] = held;
                 const auto frame = [&](id<MTLTexture> resp) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
-                        Dispatch{.entry = "edge_fold",
+                        Dispatch{
+                            .entry = "edge_fold",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = fold_first}},
-                            .textures = {{.index = 0, .texture = total_a}, {.index = 1, .texture = resp}, {.index = 2, .texture = total_b}}},
-                        Dispatch{.entry = "edge_fold",
+                            .textures = {{.index = 0, .texture = total_a}, {.index = 1, .texture = resp}, {.index = 2, .texture = total_b}},
+                        },
+                        Dispatch{
+                            .entry = "edge_fold",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = fold_next}},
-                            .textures = {{.index = 0, .texture = total_b}, {.index = 1, .texture = resp_extra}, {.index = 2, .texture = total_a}}},
-                        Dispatch{.entry = "edge_response",
+                            .textures = {{.index = 0, .texture = total_b}, {.index = 1, .texture = resp_extra}, {.index = 2, .texture = total_a}},
+                        },
+                        Dispatch{
+                            .entry = "edge_response",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = resp_p}},
-                            .textures = {{.index = 0, .texture = resolved}, {.index = 1, .texture = total_b}}},
+                            .textures = {{.index = 0, .texture = resolved}, {.index = 1, .texture = total_b}},
+                        },
                         Dispatch{
-                            .entry = "edge_seeds", .grid = extent.size(), .buffers = {{.index = 0, .buffer = seed_p}}, .textures = {{.index = 0, .texture = seeds}, {.index = 1, .texture = resolved}}},
+                            .entry = "edge_seeds",
+                            .grid = extent.size(),
+                            .buffers = {{.index = 0, .buffer = seed_p}},
+                            .textures = {{.index = 0, .texture = seeds}, {.index = 1, .texture = resolved}},
+                        },
                         Dispatch{
                             .entry = "lines",
                             .grid = extent.size(),
@@ -763,10 +795,12 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
                 const auto frame =
                     [&](id<MTLBuffer> occ_buf, id<MTLBuffer> layer_buf, id<MTLTexture> depth) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
-                        Dispatch{.entry = "flare_occlusion",
+                        Dispatch{
+                            .entry = "flare_occlusion",
                             .grid = occ_ext.size(),
                             .buffers = {{.index = 0, .buffer = occ_buf}},
-                            .textures = {{.index = 0, .texture = vis}, {.index = 1, .texture = depth}}},
+                            .textures = {{.index = 0, .texture = vis}, {.index = 1, .texture = depth}},
+                        },
                         Dispatch{
                             .entry = "flare_layer",
                             .grid = extent.size(),
@@ -805,10 +839,12 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
                 const auto& [occ_buf, march_buf, origin, tint, occluded, output, light_a, light_b, depth] = held;
                 const auto frame = [&](id<MTLTexture> light) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
-                        Dispatch{.entry = "ray_occlusion",
+                        Dispatch{
+                            .entry = "ray_occlusion",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = occ_buf}},
-                            .textures = {{.index = 0, .texture = occluded}, {.index = 1, .texture = light}, {.index = 2, .texture = depth}}},
+                            .textures = {{.index = 0, .texture = occluded}, {.index = 1, .texture = light}, {.index = 2, .texture = depth}},
+                        },
                         Dispatch{
                             .entry = "ray_march",
                             .grid = extent.size(),
@@ -891,7 +927,10 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
                         .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}, {.index = 2, .texture = structure}},
                     };
                 };
-                const std::array<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>, 2> structures{tensor(first, first_structure), tensor(second, second_structure)};
+                const std::array<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>, 2> structures{
+                    tensor(first, first_structure),
+                    tensor(second, second_structure),
+                };
                 return harness.run(structures).transform([&](const test::metal::Commit_timing&) {
                     return Workload{
                         .frames = {{frame(first, first_structure)}, {frame(second, second_structure)}},
@@ -1051,10 +1090,12 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
                 const auto frame = [&](id<MTLTexture> source) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
                         Dispatch{.entry = "exposure_half", .grid = MTLSizeMake(16U, 16U, 1U), .textures = {{.index = 0, .texture = exp_tex}, {.index = 1, .texture = range_tex}}},
-                        Dispatch{.entry = "tone_stops",
+                        Dispatch{
+                            .entry = "tone_stops",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = stop_buf}},
-                            .textures = {{.index = 0, .texture = stops}, {.index = 1, .texture = source}, {.index = 2, .texture = levels}, {.index = 3, .texture = exp_tex}}},
+                            .textures = {{.index = 0, .texture = stops}, {.index = 1, .texture = source}, {.index = 2, .texture = levels}, {.index = 3, .texture = exp_tex}},
+                        },
                         Dispatch{
                             .entry = "local_tone",
                             .grid = extent.size(),
@@ -1236,8 +1277,11 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
                         .grid = extent.size(),
                         .buffers = {{.index = 0, .buffer = steps_buf}, {.index = 1, .buffer = origin}},
                         .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}},
-                        .stitched = Stitched_graph{.function_name = "color_run",
-                            .steps = {"edge_source_hue", "edge_source_saturation", "edge_source_value", "edge_source_luma", "edge_source_alpha", "bokeh_depth"}},
+                        .stitched =
+                            Stitched_graph{
+                                .function_name = "color_run",
+                                .steps = {"edge_source_hue", "edge_source_saturation", "edge_source_value", "edge_source_luma", "edge_source_alpha", "bokeh_depth"},
+                            },
                     };
                 };
                 return Workload{
@@ -1259,7 +1303,9 @@ auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::st
     std::ranges::for_each(convolution_rows, [&](const Convolution_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, convolution_case, context, row)); });
     sized(*benchmark::RegisterBenchmark("imaging/optics/convolution_tensor_tiled", convolution_tensor_case, context));
     sized_with_param(*benchmark::RegisterBenchmark("imaging/optics/convolution_edges_tiled", convolution_edges_case, context), "filters", edge_filter_counts);
-    sized_with_param(*benchmark::RegisterBenchmark("imaging/bloom", bloom_case, context), "levels", bloom_levels);
+    sized_with_param(*benchmark::RegisterBenchmark("imaging/bloom", bloom_case, context, false, Commit_mode::unmeasured), "levels", bloom_levels);
+    sized(*benchmark::RegisterBenchmark("imaging/heap/bloom", bloom_case, context, true, Commit_mode::unmeasured), std::span{resolutions}.first<2U>());
+    sized(*benchmark::RegisterBenchmark("imaging/pass_timing/bloom", bloom_case, context, false, Commit_mode::pass_timestamps), std::span{resolutions}.first<2U>());
     sized_with_param(*benchmark::RegisterBenchmark("imaging/optics/ghosts", ghosts_case, context), "passes", ghost_pass_counts);
     sized(*benchmark::RegisterBenchmark("imaging/optics/spread_veiling", spread_veiling_case, context));
     sized_with_param(*benchmark::RegisterBenchmark("imaging/bokeh_gather", bokeh_gather_case, context), "radius", bokeh_radii_values, full_hd_only);

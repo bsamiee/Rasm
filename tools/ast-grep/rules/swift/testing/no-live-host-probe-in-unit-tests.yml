@@ -44,6 +44,11 @@ rule:
               |(?:(?:Swift|_Concurrency)(?:\.|::))?Task[\t-\r\ ]*\.sleep
               )$|\.homeDirectoryForCurrentUser$
         - { kind: prefix_expression, regex: '^\.now\.' }
-        - { kind: prefix_expression, regex: '^\.now$', not: { inside: { kind: value_argument, has: { field: name, regex: '^(timing|performanceTime)$' } } } }
+        - kind: prefix_expression
+          regex: '^\.now$'
+          inside:
+              kind: property_declaration
+              field: value
+              has: { kind: type_annotation, has: { field: name, regex: '^(Foundation(\.|::))?Date\??$' } }
         - { kind: prefix_expression, regex: '^\.current$', inside: { kind: value_argument, has: { field: name, regex: '^(application|of|process)$' } } }
 message: '`$PROBE` probes live host state or wall-clock time in a unit test, inject a deterministic double, fixture, or test clock instead'

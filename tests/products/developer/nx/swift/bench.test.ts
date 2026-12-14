@@ -64,7 +64,7 @@ const BENCHMARK_WORKSPACE = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Swift benchmark package inference and gate configurations', () => {
-    it('detects BenchmarkPlugin generically, splits each executable target into its own bench project with release build and counted check targets, cross-package edges, and a host tag, keeps the package check, skips install, and derives committed gate paths', async ({ workspace }) => {
+    it('routes benchmark executables to timed and counted builds with separate scratch paths and committed baselines', async ({ workspace }) => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
@@ -74,9 +74,9 @@ describe('Swift benchmark package inference and gate configurations', () => {
         const benchTarget = suite?.targets?.['bench'];
         const benchInputs = new Set((benchTarget?.inputs ?? []).filter(Predicate.isString));
         const options = (project: string, configuration?: string) => Workspace.targetOptions(bench.options, { graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
-        const [build, check, gated, update, smoke, stacks, smoothness] = await Promise.all([
+        const [build, counted, gated, update, smoke, stacks, smoothness] = await Promise.all([
             Workspace.targetOptions(run.options, { graph, project: 'CoreBenchmarks', target: 'build' }),
-            Workspace.targetOptions(run.options, { graph, project: 'CoreBenchmarks', target: 'check' }),
+            Workspace.targetOptions(run.options, { graph, project: 'CoreBenchmarks', target: 'build', configuration: 'counted' }),
             options('CoreBenchmarks'),
             options('CoreBenchmarks', 'update'),
             options('CoreBenchmarks', 'smoke'),
@@ -84,7 +84,7 @@ describe('Swift benchmark package inference and gate configurations', () => {
             options('SmoothnessHost'),
         ]);
         const buildArgs = new Set(build.runs.flat());
-        const checkArgs = new Set(check.runs.flat());
+        const countedArgs = new Set(counted.runs.flat());
         const host: unknown = suite?.metadata?.['host'];
 
         expect({
@@ -93,7 +93,7 @@ describe('Swift benchmark package inference and gate configurations', () => {
             suiteTargets: Record.keys(suite?.targets ?? {}).toSorted(),
             companionTargets: Record.keys(graph.nodes['SmoothnessHost']?.data.targets ?? {}).toSorted(),
             releaseBuild: ['--configuration', 'release', '--product', 'CoreBenchmarks'].every((flag) => buildArgs.has(flag)) && !buildArgs.has('--traits'),
-            countedCheck: ['--traits', 'AllocationCounting', '--product', 'CoreBenchmarks'].every((flag) => checkArgs.has(flag)) && checkArgs.values().some((flag) => flag.endsWith('.build-AllocationCounting')),
+            countedBuild: ['--traits', 'AllocationCounting', '--product', 'CoreBenchmarks'].every((flag) => countedArgs.has(flag)) && countedArgs.values().some((flag) => flag.endsWith('.build-AllocationCounting')),
             suiteRoot: suite?.root,
             tags: suite?.tags,
             host,
@@ -111,11 +111,11 @@ describe('Swift benchmark package inference and gate configurations', () => {
             smoothness,
         }).toMatchObject({
             suites: ['CoreBenchmarks', 'SmoothnessHost'],
-            packageTargets: ['check'],
-            suiteTargets: ['bench', 'build', 'check'],
+            packageTargets: [],
+            suiteTargets: ['bench', 'build'],
             companionTargets: ['bench', 'build'],
             releaseBuild: true,
-            countedCheck: true,
+            countedBuild: true,
             suiteRoot: `${PACKAGE}/Benchmarks/CoreBenchmarks`,
             tags: ['bench:headless'],
             host: undefined,

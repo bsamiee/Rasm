@@ -62,15 +62,12 @@ internal abstract partial record LoadedMedia : IDisposable {
     internal sealed record Picture(SKPicture Art) : LoadedMedia;
 
     internal sealed record Smil(SKSvg Document) : LoadedMedia {
-        internal static Fin<LoadedMedia> Of(SvgDocument source, SKSvgSettings template, ISvgSystemColorProvider colors, string resource) {
-            SKSvg loaded = new();
-            template.CopyTo(loaded.Settings);
-            loaded.Settings.SystemColorProvider = colors;
-            return Optional(loaded.FromSvgDocument(source)).ToFin(Fault.Of(UIReason.Unreadable, resource)).Map<LoadedMedia>(_ => new Smil(loaded)).MapFail(error => {
-                loaded.Dispose();
-                return error;
-            });
-        }
+        internal static Fin<LoadedMedia> Of(SvgDocument source, SKSvgSettings template, ISvgSystemColorProvider colors, string resource)
+            => Decoding.Loaded(static () => new SKSvg(), resource, loaded => {
+                template.CopyTo(loaded.Settings);
+                loaded.Settings.SystemColorProvider = colors;
+                return Optional(loaded.FromSvgDocument(source)).ToFin(Fault.Of(UIReason.Unreadable, resource)).Map<LoadedMedia>(_ => new Smil(loaded));
+            }, static _ => true);
     }
 
     internal sealed record Lottie(Animation Motion) : LoadedMedia;
@@ -103,13 +100,13 @@ internal abstract partial class Decoded : IDisposable {
             return _shown.Image;
         }
 
-        internal void Closed() => Seq<IDisposable>(_shown.Image, reel).Iter(static held => held.Dispose());
+        internal void Closed() => Seq<IDisposable>(_shown.Image, reel, reel.Codec).Iter(static held => held.Dispose());
     }
 }
 
 internal sealed class Reel : IDisposable {
     private static readonly SKPaint s_replace = new() { BlendMode = SKBlendMode.Src };
-    private readonly SKCodec _codec;
+    internal SKCodec Codec { get; }
     private readonly SKImageInfo _raw;
     private readonly SKSurface _surface;
     private readonly SKBitmap _canvas;
@@ -118,7 +115,9 @@ internal sealed class Reel : IDisposable {
     private int _drawn = SKCodecOptions.Default.PriorFrame;
 
     internal Reel(SKCodec codec, SKImageInfo raw, SKSurface surface, SKMatrix orientation) {
-        (_codec, _raw, _surface, _canvas, _restored) = (codec, raw, surface, new SKBitmap(raw), new(() => new SKBitmap(raw)));
+        (Codec, _raw, _surface) = (codec, raw, surface);
+        _canvas = new SKBitmap(raw);
+        _restored = new(() => new SKBitmap(raw));
         _frames = toSeq(Range(0, int.Max(1, codec.FrameCount))).Map(index => codec.GetFrameInfo(index, out SKCodecFrameInfo timing)
             ? (timing.RequiredFrame, timing.DisposalMethod is SKCodecAnimationDisposalMethod.RestorePrevious, NodaTime.Duration.FromMilliseconds(timing.Duration))
             : (SKCodecOptions.Default.PriorFrame, false, NodaTime.Duration.Zero)).Strict();
@@ -126,11 +125,11 @@ internal sealed class Reel : IDisposable {
     }
 
     internal Fin<Seq<NodaTime.Duration>> Ends
-        => (_codec.EncodedFormat is SKEncodedImageFormat.Heif && _frames.Count > 1
-                ? toSeq(Range(0, _frames.Count)).TraverseM(index => Pixels(index).Bind(_ => _codec.GetFrameInfo(index, out SKCodecFrameInfo settled)
+        => (Codec.EncodedFormat is SKEncodedImageFormat.Heif && _frames.Count > 1
+                ? toSeq(Range(0, _frames.Count)).TraverseM(index => Pixels(index).Bind(_ => Codec.GetFrameInfo(index, out SKCodecFrameInfo settled)
                     ? Fin.Succ(NodaTime.Duration.FromMilliseconds(settled.Duration))
                     : Fault.Of(UIReason.Unreadable, index))).As()
-                : Fin.Succ(_frames.Map(static frame => frame.Shown)))
+                : _frames.Map(static frame => frame.Shown))
             .Map(static shown => toSeq(shown.Offsets(NodaTime.Duration.Zero, static (end, frame) => end + frame, static (frame, start) => start + frame)).Strict());
 
     internal Fin<SKImage> Frame(int index) => Pixels(index).Map(pixels => {
@@ -140,7 +139,7 @@ internal sealed class Reel : IDisposable {
 
     private Fin<SKBitmap> Pixels(int index) {
         Seq<int> chain = toSeq(SuperEnumerable.Generate(index, at => _frames[at].Required).TakeUntil(at => _frames[at].Required < 0 || (_drawn >= _frames[at].Required && _drawn < at))).Strict().Rev();
-        Fin<int> drawn = chain.FoldM(_drawn, (held, at) => Read(held, at)).As();
+        Fin<int> drawn = chain.FoldM(_drawn, Read).As();
         _drawn = drawn.IfFail(SKCodecOptions.Default.PriorFrame);
         return drawn.Map(_ => _frames[index].Restores ? _restored.Value : _canvas);
     }
@@ -149,11 +148,11 @@ internal sealed class Reel : IDisposable {
         (int required, bool restores, NodaTime.Duration _) = _frames[index];
         SKBitmap target = restores ? _restored.Value : _canvas;
         return from seeded in Fault.Unless(!restores || required < 0 || _canvas.CopyTo(target), UIReason.Refused, _raw.Size)
-               from read in Decoding.Read(_codec, _raw, target, new SKCodecOptions(index, required < 0 ? SKCodecOptions.Default.PriorFrame : drawn))
+               from read in Decoding.Read(Codec, _raw, target, new SKCodecOptions(index, required < 0 ? SKCodecOptions.Default.PriorFrame : drawn))
                select restores ? drawn : index;
     }
 
-    public void Dispose() => (Seq<IDisposable>(_surface, _canvas, _codec) + Some(_restored).Filter(static held => held.IsValueCreated).Map(static held => (IDisposable)held.Value).ToSeq()).Iter(static held => held.Dispose());
+    public void Dispose() => (Seq<IDisposable>(_surface, _canvas) + Some(_restored).Filter(static held => held.IsValueCreated).Map(static held => (IDisposable)held.Value).ToSeq()).Iter(static held => held.Dispose());
 }
 
 internal sealed class Decoding {
@@ -180,17 +179,24 @@ internal sealed class Decoding {
 
     internal Fin<LoadedMedia> Load(ArtKey key) => key.Switch(this, lottie: static (_, lottie) => Motion(lottie), vector: static (decoding, vector) => decoding.Vector(vector));
 
-    internal Fin<Decoded> Decode((ImageSource.Encoded Source, SKSizeI Pixels) key)
-        => Optional(SKCodec.Create(key.Source.Data)).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Data.Size)).Bind(codec => {
-            SKSizeI wanted = ImageSource.Encoded.Oriented(codec.EncodedOrigin, key.Pixels).Shown;
-            SKImageInfo raw = codec.Info.WithSize(codec.GetScaledDimensions(float.Min(1f, float.Max((float)wanted.Width / codec.Info.Width, (float)wanted.Height / codec.Info.Height)))).WithAlphaType(SKAlphaType.Premul);
-            (SKSizeI shown, SKMatrix orientation) = ImageSource.Encoded.Oriented(codec.EncodedOrigin, raw.Size);
-            Fin<Decoded> decoded = codec.FrameCount <= 1 && codec.EncodedOrigin is SKEncodedOrigin.TopLeft
-                ? Still(codec, raw)
-                : _offscreen(raw.WithSize(shown)).ToFin(Fault.Of(UIReason.Refused, shown)).Bind(surface => Played(new Reel(codec, raw, surface, orientation)));
-            Some(codec).Filter(_ => !decoded.Exists(static held => held.Animated)).Iter(static read => read.Dispose());
-            return decoded;
+    internal static Fin<TResult> Loaded<T, TResult>(Func<T?> open, object source, Func<T, Fin<TResult>> decode, Func<TResult, bool> retained) where T : class, IDisposable
+        => Optional(open()).ToFin(Fault.Of(UIReason.Unreadable, source)).Bind(resource => {
+            Fin<TResult> result = Try.lift(() => decode(resource)).Run();
+            Some(resource).Filter(_ => !result.Exists(retained)).Iter(static held => held.Dispose());
+            return result;
         });
+
+    internal Fin<Decoded> Decode((ImageSource.Encoded Source, SKSizeI Pixels) key)
+        => Loaded(() => SKCodec.Create(key.Source.Data), key.Source.Data.Size, codec => Decode(codec, key.Pixels), static held => held.Animated);
+
+    private Fin<Decoded> Decode(SKCodec codec, SKSizeI pixels) {
+        SKSizeI wanted = ImageSource.Encoded.Oriented(codec.EncodedOrigin, pixels).Shown;
+        SKImageInfo raw = codec.Info.WithSize(codec.GetScaledDimensions(float.Min(1f, float.Max((float)wanted.Width / codec.Info.Width, (float)wanted.Height / codec.Info.Height)))).WithAlphaType(SKAlphaType.Premul);
+        (SKSizeI shown, SKMatrix orientation) = ImageSource.Encoded.Oriented(codec.EncodedOrigin, raw.Size);
+        return codec.FrameCount <= 1 && codec.EncodedOrigin is SKEncodedOrigin.TopLeft
+            ? Still(codec, raw)
+            : _offscreen(raw.WithSize(shown)).ToFin(Fault.Of(UIReason.Refused, shown)).Bind(surface => Played(new Reel(codec, raw, surface, orientation)));
+    }
 
     private static Fin<LoadedMedia> Motion(ArtKey.Lottie key) {
         using AnimationBuilder builder = Animation.CreateBuilder();

@@ -9,15 +9,15 @@ namespace Rasm.RhinoCommon.Commands;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum DragPermits : uint {
-    None = 0U,
-    ObjectSnap = rasm_rhino_drag_flags.object_snap,
-    Ortho = rasm_rhino_drag_flags.ortho,
-    TrackingLine = rasm_rhino_drag_flags.tracking_line,
-    From = rasm_rhino_drag_flags.from,
-    Tab = rasm_rhino_drag_flags.tab,
-    CurveMarks = rasm_rhino_drag_flags.curve_marks,
-    OffObject = rasm_rhino_drag_flags.off_object,
+public enum DragPermits {
+    None = 0,
+    ObjectSnap = (int)rasm_rhino_drag_flags.object_snap,
+    Ortho = (int)rasm_rhino_drag_flags.ortho,
+    TrackingLine = (int)rasm_rhino_drag_flags.tracking_line,
+    From = (int)rasm_rhino_drag_flags.from,
+    Tab = (int)rasm_rhino_drag_flags.tab,
+    CurveMarks = (int)rasm_rhino_drag_flags.curve_marks,
+    OffObject = (int)rasm_rhino_drag_flags.off_object,
     Standard = ObjectSnap | Ortho | TrackingLine,
 }
 

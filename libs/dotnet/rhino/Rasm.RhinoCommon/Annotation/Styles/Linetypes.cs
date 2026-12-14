@@ -83,10 +83,8 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             return Held(row);
         }) with { Holds = Some(Held) };
 
-        bool Held(Linetype row) => Taper(row) == points;
+        bool Held(Linetype row) => toSeq(row.GetTaperPoints()) == points;
     }
-
-    private static Seq<Point2d> Taper(Linetype linetype) => toSeq(linetype.GetTaperPoints());
 
     // --- [STANDARD]
 

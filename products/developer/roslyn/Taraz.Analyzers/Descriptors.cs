@@ -135,10 +135,9 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_quadraticTraversal = Rule(
         "TRZ1027", Categories.LanguageExt,
-        "`TraverseM` over `IO` costs the square of the length, run the steps in one loop",
-        "`{0}` re-wraps every earlier step for each element, {1}",
-        "`Seq.TraverseM` builds a left-nested chain of binds, and each `IO` step wraps the continuation it inherits again, so time and memory grow with the square of the length (8.6 MB for 256 elements). One awaited loop inside `IO.liftAsync` runs the same steps in the same order and stops at the same failure.",
-        [Fixed]);
+        "`Seq.TraverseM` over `IO` builds a quadratic chain of binds",
+        "`{0}` wraps every earlier step again. Use an ordered, linear traversal that shares the `IO` environment",
+        "Await each step once, in order, in the same environment. Stop at the first failure or cancellation and preserve the scope of acquired resources.");
 
     internal static readonly DiagnosticDescriptor s_triedDispose = Rule(
         "TRZ1024", Categories.LanguageExt,
@@ -536,7 +535,7 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_retriedEffect = Rule(
         "TRZ3123", Categories.CSharp,
         "Effect or resource built where a retry or race discards it, build it once",
-        "`{0}` can run `{1}` more than once and drops every losing result undisposed, create it under one lock and add the winner alone, or hold `Lazy<T>` with `ExecutionAndPublication`",
+        "`{0}` can discard the result of `{1}` and repeat its effects. Keep the callback pure or initialize the resource once under a lock or `Lazy<T>`",
         "Atom and `Ref` transitions rerun after a conflicting write, and get-or-add factories (`ConcurrentDictionary`, `AtomHashMap`, `ImmutableInterlocked`, `LazyInitializer`, `Lazy` under `PublicationOnly`) run once per racing caller, so a transition or factory performing an effect or creating a disposable, or an eager value a get-or-add call can drop creating one, repeats the effect or leaks each losing resource.");
 
     // --- [SUPPRESSIONS]

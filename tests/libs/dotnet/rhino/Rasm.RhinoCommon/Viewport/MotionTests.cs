@@ -108,5 +108,5 @@ public sealed class MotionTests(Fixtures fixtures) {
         from radians in s_opening
         let rotation = Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin)
         let frame = new Plane(origin, rotation * Vector3d.XAxis, rotation * Vector3d.YAxis)
-        select new CameraPose(frame, frame.Origin - (distance * frame.ZAxis), new CameraLens.Perspective(radians));
+        select new CameraPose(frame, frame.Origin - distance * frame.ZAxis, new CameraLens.Perspective(radians));
 }

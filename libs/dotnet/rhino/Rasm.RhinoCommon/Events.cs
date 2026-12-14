@@ -122,7 +122,7 @@ public sealed record EventFamily<TEvent> : HostEvent<TEvent> {
         => rows.Count is 0
             ? IO.pure(unit)
             : Subscriptions.Registered(rows.Keys.Aggregate(0UL, static (mask, kind) => mask | (1UL << (int)kind)), headless, subject, label, delivery,
-                Subscriptions.Guarded<rasm_rhino_event>(raw => rows[raw.kind].Decode(raw).Iter(deliver), label));
+                Subscriptions.Guarded<rasm_rhino_event>(raw => (rows.TryGetValue(raw.kind, out EventRow<TEvent>? row) ? row.Decode(raw) : None).Iter(deliver), label));
 }
 
 public sealed record HostQuestion<TArgs, TAnswer>(string Label, Func<Func<TArgs, TAnswer>, IO<Unit>> Attach);
@@ -343,16 +343,13 @@ public static class Subscriptions {
             static (_, deliver) => use(() => new MouseHook(Guarded(deliver, nameof(Mouse))) { Enabled = true }, static hook => hook.Enabled = false).Map(unit),
             static raised => Conversions.Serial(raised.Args.View?.Document));
 
-    private static EventHandler<TArgs> Handler<TArgs>(Action<TArgs> deliver, string label) => Guarded(deliver, label) switch { var guarded => (_, args) => guarded(args) };
+    private static EventHandler<TArgs> Handler<TArgs>(Action<TArgs> deliver, string label) {
+        Action<TArgs> guarded = Guarded(deliver, label);
+        return (_, args) => guarded(args);
+    }
 
     internal static Action<TArgs> Guarded<TArgs>(Action<TArgs> deliver, string label)
-        => args => {
-            try {
-                deliver(args);
-            } catch (Exception raised) {
-                Session.Failed(Error.New(raised), label);
-            }
-        };
+        => args => Try.lift(() => deliver(args)).Run().IfFail(error => { Session.Failed(error, label); });
 
     private static IO<Unit> Attached<THandler>(Action<THandler> add, Action<THandler> remove, THandler handler) where THandler : Delegate
         => use(() => {

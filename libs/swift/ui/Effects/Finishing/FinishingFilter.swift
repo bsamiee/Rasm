@@ -125,7 +125,7 @@ public struct FinishingRelight: ComputeEffect {
         let record = RelightRecord(depth: depth.range, shadowBias: shadowBias, roughness: roughness, priorIllumination: priorIllumination, lights: UInt32(lights.count))
         let pass = EffectLibrary.pass(
             depth.kernel("depth_relight"), textures: [destination, source, depth.texture, normals, albedo],
-            buffers: [.array(camera.uniforms), .value(record), .array(lights.isEmpty ? [RelightSourceRecord()] : lights.map(\.record))])
+            buffers: [.value(camera.uniforms), .value(record), .array(lights.isEmpty ? [RelightSourceRecord()] : lights.map(\.record))])
         try EffectLibrary.encode([pass], into: &graph)
     }
 }
@@ -170,7 +170,7 @@ public struct FinishingMotionBlur: ComputeEffect {
             previous: previous.clipFromWorld, depth: depth.range, shutter: shutter, reach: min(maximumRadius, Float(max(width, height))) * 2, taps: UInt32(taps), tile: UInt32(tile))
         try EffectLibrary.encode(
             [
-                EffectLibrary.pass(depth.kernel("camera_velocity"), textures: [motion.velocity, depth.texture], buffers: [.array(current.uniforms), .value(record)]),
+                EffectLibrary.pass(depth.kernel("camera_velocity"), textures: [motion.velocity, depth.texture], buffers: [.value(current.uniforms), .value(record)]),
                 EffectLibrary.pass(
                     depth.kernel("camera_motion_maximum"), textures: [motion.maxima, motion.velocity, depth.texture], buffers: [.value(record)],
                     grid: .threadgroups(tiles, threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))),

@@ -42,7 +42,7 @@ public sealed record ValueRow<TControl, T>(Func<TControl> Make, Func<TControl, R
 
     static IO<RowCells> IRow<ValueRow<TControl, T>>.Realize(IO<ValueRow<TControl, T>> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-           from editor in RowEditor<T>.Open(latest.Map(static row => row.Value))
+           from editor in RowValue.Open(latest.Map(static row => row.Value))
            from control in use(first.Make)
            from attached in first.Attached(control)
            from binding in first.Binding(control, scope)

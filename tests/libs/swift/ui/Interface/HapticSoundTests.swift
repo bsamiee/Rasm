@@ -16,65 +16,35 @@ internal import TestingSupport
         var recorded: [(NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime)] = []
         let gate = HapticGate(clock: clock, minimumInterval: .milliseconds(20)) { pattern, timing in recorded.append((pattern, timing)) }
 
-        let firstTriggered = gate.trigger(.alignment, timing: .now, policy: .system)
-        let firstCount = recorded.count == 1
-        #expect(firstTriggered)
-        #expect(firstCount)
-
+        #expect(gate.trigger(.alignment, timing: .now, policy: .system))
         await clock.advance(by: .milliseconds(10))
-        let suppressedEarly = !gate.trigger(.generic, timing: .default, policy: .system)
-        let countUnchanged = recorded.count == 1
-        #expect(suppressedEarly)
-        #expect(countUnchanged)
-
+        #expect(!gate.trigger(.generic, timing: .default, policy: .system))
         await clock.advance(by: .milliseconds(10))
-        let firedAfterCooldown = gate.trigger(.levelChange, timing: .drawCompleted, policy: .reduced)
-        let secondCount = recorded.count == 2
-        let recordedPattern = recorded.last?.0 == .levelChange
-        let recordedTiming = recorded.last?.1 == .drawCompleted
-        #expect(firedAfterCooldown)
-        #expect(secondCount)
-        #expect(recordedPattern)
-        #expect(recordedTiming)
+        #expect(gate.trigger(.levelChange, timing: .drawCompleted, policy: .reduced))
 
         gate.reset()
-        let firedImmediatelyAfterReset = gate.trigger(.generic, timing: .now, policy: .system)
-        let thirdCount = recorded.count == 3
-        #expect(firedImmediatelyAfterReset)
-        #expect(thirdCount)
-
+        #expect(gate.trigger(.generic, timing: .now, policy: .system))
         await clock.advance(by: .milliseconds(50))
-        let blockedWhenDisabled = !gate.trigger(.alignment, timing: .default, policy: .disabled)
-        let finalCountUnchanged = recorded.count == 3
-        #expect(blockedWhenDisabled)
-        #expect(finalCountUnchanged)
+        #expect(!gate.trigger(.alignment, timing: .default, policy: .disabled))
+        expectNoDifference(recorded.map(\.0), [.alignment, .levelChange, .generic])
+        expectNoDifference(recorded.map(\.1), [.now, .drawCompleted, .now])
     }
 
     @MainActor @Test func hapticGateClampsNegativeCooldownToZero() {
-        let clock = TestClock()
         var triggerCount = 0
-        let gate = HapticGate(clock: clock, minimumInterval: .milliseconds(-10)) { _, _ in triggerCount += 1 }
-        let first = gate.trigger()
-        let second = gate.trigger()
-        let firedTwice = triggerCount == 2
-        #expect(first)
-        #expect(second)
-        #expect(firedTwice)
+        let gate = HapticGate(clock: TestClock(), minimumInterval: .milliseconds(-10)) { _, _ in triggerCount += 1 }
+        gate.trigger()
+        gate.trigger()
+        expectNoDifference(triggerCount, 2)
     }
 
     @Test func soundSamplesValidatesFiniteNonEmptyPCM() {
-        let rejectsEmpty = SoundSamples(samples: [], sampleRate: 48_000) == nil
-        let rejectsZeroRate = SoundSamples(samples: [0.1], sampleRate: 0) == nil
-        let rejectsNegativeRate = SoundSamples(samples: [0.1], sampleRate: -44_100) == nil
-        let rejectsNaN = SoundSamples(samples: [.nan], sampleRate: 48_000) == nil
-        let rejectsInfinity = SoundSamples(samples: [.infinity], sampleRate: 48_000) == nil
-        let acceptsValid = SoundSamples(samples: [0.0, 0.25, -0.25], sampleRate: 48_000) != nil
-        #expect(rejectsEmpty)
-        #expect(rejectsZeroRate)
-        #expect(rejectsNegativeRate)
-        #expect(rejectsNaN)
-        #expect(rejectsInfinity)
-        #expect(acceptsValid)
+        expectNoDifference(SoundSamples(samples: [], sampleRate: 48_000), nil)
+        expectNoDifference(SoundSamples(samples: [0.1], sampleRate: 0), nil)
+        expectNoDifference(SoundSamples(samples: [0.1], sampleRate: -44_100), nil)
+        expectNoDifference(SoundSamples(samples: [.nan], sampleRate: 48_000), nil)
+        expectNoDifference(SoundSamples(samples: [.infinity], sampleRate: 48_000), nil)
+        #expect(SoundSamples(samples: [0.0, 0.25, -0.25], sampleRate: 48_000) != nil)
     }
 
     @Test func soundPreloadEnforcesDurationBeforeAllocation() async throws {
@@ -85,8 +55,7 @@ internal import TestingSupport
         let oversized = try #require(oversizedSamples)
         try await player.preload(.pcm(fitting))
         let error = await #expect(throws: InterfaceError.self) { try await player.preload(.pcm(oversized)) }
-        let isTooLarge = error?.reason[case: \.soundDuration]?.0 == .pcm(oversized)
-        #expect(isTooLarge)
+        expectNoDifference(error?.reason[case: \.soundDuration]?.0, .pcm(oversized))
     }
 
     @Test(.temporaryDirectory) func stoppingPreservesPreloadedSoundsAndCacheEvictsLeastRecentlyUsed() async throws {
@@ -103,8 +72,7 @@ internal import TestingSupport
         let sources = files.map(SoundSource.file)
         let zeroDuration = SoundEffectPlayer(maximumDuration: .zero)
         let oversizedFile = await #expect(throws: InterfaceError.self) { try await zeroDuration.preload(sources[0]) }
-        let isFileTooLarge = oversizedFile?.reason[case: \.soundDuration]?.0 == sources[0]
-        #expect(isFileTooLarge)
+        expectNoDifference(oversizedFile?.reason[case: \.soundDuration]?.0, sources[0])
         let player = SoundEffectPlayer(maximumCacheCount: 2)
         try await player.preload(sources[0])
         try await player.preload(sources[1])

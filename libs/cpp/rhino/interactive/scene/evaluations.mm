@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -93,8 +94,8 @@ struct Motion_row {
 auto along(const ON_Xform& xform, const std::array<double, coordinates>& point, std::size_t axis) noexcept [[clang::nonallocating]] -> double {
     const auto rows = std::bit_cast<std::array<std::array<double, 4>, 4>>(xform.m_xform);
     const auto row = [&rows, &point](std::size_t index) noexcept {
-        const auto [x, y, z, w] = rows[index];
-        return (x * point[0]) + (y * point[1]) + (z * point[2]) + w;
+        const auto [first, second, third, offset] = rows[index];
+        return (first * point[0]) + (second * point[1]) + (third * point[2]) + offset;
     };
     return row(axis) / row(coordinates);
 }
@@ -215,7 +216,9 @@ auto latest_of(const Reader& reader) -> Clock::time_point {
 
 // --- [PAINTS]
 
-auto mix(const ON_Color& from, const ON_Color& to, double time) -> ON_Color {
+using std::lerp;
+
+auto lerp(const ON_Color& from, const ON_Color& to, double time) -> ON_Color {
     ON_4fColor blended{from};
     blended.BlendTo(static_cast<float>(time), ON_4fColor{to});
     return static_cast<ON_Color>(blended);
@@ -228,7 +231,7 @@ auto paint_of(const Reader& reader, const rasm_rhino_paint& paint) noexcept -> O
     const auto between = [&](const rasm_rhino_stop& lower, const rasm_rhino_stop& upper, double at) {
         const double from = position(lower);
         const double span = position(upper) - from;
-        return mix(color(lower), color(upper), span > 0.0 ? (at - from) / span : 1.0);
+        return lerp(color(lower), color(upper), span > 0.0 ? (at - from) / span : 1.0);
     };
     const auto sampled = [&](double at) {
         const auto upper = std::ranges::find_if(stops, [&](const rasm_rhino_stop& stop) { return position(stop) >= at; });
@@ -239,38 +242,37 @@ auto paint_of(const Reader& reader, const rasm_rhino_paint& paint) noexcept -> O
 
 // --- [LOOKS]
 
-auto resolve_look(const Reader& reader, const rasm_rhino_style& row, rasm_rhino_style_state state) -> Look {
-    const rasm_rhino_state_style& styled = std::span{row.states}[state];
-    const auto scalar = [&](const rasm_rhino_scalar& held) { return evaluate(reader, held); };
-    const auto paint = [&](const rasm_rhino_paint& held) { return paint_of(reader, held); };
-    return {
-        .row = std::cref(row),
-        .fill = paint(styled.fill),
-        .stroke = paint(styled.stroke),
-        .ink = paint(styled.ink),
-        .halo = paint(styled.halo),
-        .width = scalar(styled.width),
-        .opacity = scalar(styled.opacity),
-        .extent = scalar(styled.extent),
-        .inner = scalar(styled.inner),
-        .corner = scalar(styled.corner),
-        .font_size = scalar(styled.font_size),
-        .dpi = reader.evaluation().dpi,
-        .halo_width = styled.halo_width,
-        .dash_on = styled.dash_on,
-        .dash_off = styled.dash_off,
+auto style_fields(const Reader& reader, const rasm_rhino_style& row, rasm_rhino_style_state state, std::optional<double> entry) {
+    return [&reader, states = std::span{row.states}, state, entry](auto member) {
+        const Overloaded resolve{
+            [&reader](const rasm_rhino_scalar& value) { return evaluate(reader, value); },
+            [&reader](const rasm_rhino_paint& paint) { return paint_of(reader, paint); },
+            [](double value) static { return value; },
+        };
+        const auto current = resolve(states[state].*member);
+        return entry ? lerp(resolve(states[reader.list().changes[reader.part()].from].*member), current, *entry) : current;
     };
 }
 
-auto blend(const std::same_as<Look> auto& from, const std::same_as<Look> auto& to, double time) -> Look {
-    const Overloaded between{
-        [](const std::reference_wrapper<const rasm_rhino_style>&, const std::reference_wrapper<const rasm_rhino_style>& row) static { return row; },
-        [time](const ON_Color& start, const ON_Color& end) { return mix(start, end, time); },
-        [time](double start, double end) { return std::lerp(start, end, time); },
+auto resolve_look(const Reader& reader, const rasm_rhino_style& row, rasm_rhino_style_state state, std::optional<double> entry = std::nullopt) -> Look {
+    const auto field = style_fields(reader, row, state, entry);
+    return {
+        .row = std::cref(row),
+        .fill = field(&rasm_rhino_state_style::fill),
+        .stroke = field(&rasm_rhino_state_style::stroke),
+        .ink = field(&rasm_rhino_state_style::ink),
+        .halo = field(&rasm_rhino_state_style::halo),
+        .width = field(&rasm_rhino_state_style::width),
+        .opacity = field(&rasm_rhino_state_style::opacity),
+        .extent = field(&rasm_rhino_state_style::extent),
+        .inner = field(&rasm_rhino_state_style::inner),
+        .corner = field(&rasm_rhino_state_style::corner),
+        .font_size = field(&rasm_rhino_state_style::font_size),
+        .dpi = reader.evaluation().dpi,
+        .halo_width = field(&rasm_rhino_state_style::halo_width),
+        .dash_on = field(&rasm_rhino_state_style::dash_on),
+        .dash_off = field(&rasm_rhino_state_style::dash_off),
     };
-    const auto& [... starts] = from;
-    const auto& [... ends] = to;
-    return {between(starts, ends)...};
 }
 
 auto facing(const Reader& reader, const rasm_rhino_style& row) -> double {
@@ -315,16 +317,14 @@ auto presence_of(const Reader& reader, const rasm_rhino_style& row, double inact
 auto opacity_of(const Reader& reader, Clock::time_point now) -> double {
     const rasm_rhino_style& row = style_of(reader, reader.row().style);
     const rasm_rhino_style_state state = reader.placement().state;
-    const auto styled = [&](rasm_rhino_style_state held) { return evaluate(reader, std::span{row.states}[held].opacity); };
-    const double entered = styled(state);
-    return entry_of(reader, row, state, now).transform([&](double time) { return std::lerp(styled(reader.list().changes[reader.part()].from), entered, time); }).value_or(entered)
-           * presence_of(reader, row, inactive_of(reader, row, now));
+    const auto field = style_fields(reader, row, state, entry_of(reader, row, state, now));
+    return field(&rasm_rhino_state_style::opacity) * presence_of(reader, row, inactive_of(reader, row, now));
 }
 
 // --- [VIEWS]
 
 auto ground_of(const CDisplayPipelineAttributes& attributes, std::optional<const CRhinoView&> view) -> ON_Color {
-    const auto corners = [&attributes] { return mix(mix(attributes.m_GradTopLeft, attributes.m_GradTopRight, 0.5), mix(attributes.m_GradBotLeft, attributes.m_GradBotRight, 0.5), 0.5); };
+    const auto corners = [&attributes] { return lerp(lerp(attributes.m_GradTopLeft, attributes.m_GradTopRight, 0.5), lerp(attributes.m_GradBotLeft, attributes.m_GradBotRight, 0.5), 0.5); };
     const auto application = [&view] {
         const CRhinoAppSettings& settings = RhinoApp().AppSettings();
         return view && view->IsPageView() ? settings.AppearanceSettings().m_pageview_paper_color : settings.ViewportBackgroundColor();
@@ -399,10 +399,8 @@ auto sample_values(List& list, Evaluation& evaluation, Clock::time_point now) ->
     evaluation.components.clear();
     std::ranges::for_each(std::span<const Value>{list.values} | std::views::chunk_by(timed_alike), sampled);
     evaluation.sampled_revision = list.revision;
-    std::ranges::for_each(std::views::zip(evaluation.complete ? std::span<Value>{} : std::span{list.values}, evaluation.components), [](const auto& entry) {
-        auto [value, current] = entry;
-        value.current = current;
-    });
+    const auto published = evaluation.complete ? std::span<Value>{} : std::span{list.values};
+    std::ranges::copy_n(evaluation.components.begin(), std::ssize(published), (published | std::views::transform(&Value::current)).begin());
 }
 
 auto build_ghost(const List& list, Evaluation& evaluation, std::uint32_t held) -> void {
@@ -457,9 +455,8 @@ auto projection_of(const Reader& reader, const ON_4iRect& view, const ON_4iRect&
     const auto fitted = [&cell](const ON_Viewport& source) {
         ON_Viewport projected{source};
         double aspect = 0.0;
-        const auto ratio = projected.SetScreenPort(cell.left, cell.right, cell.bottom, cell.top, 0, 1) && projected.GetScreenPortAspect(aspect) ? std::optional{aspect} : std::nullopt;
-        std::ranges::for_each(ratio, [&](double fits) { projected.SetFrustumAspect(fits); });
-        return projected;
+        const bool adjusted = projected.SetScreenPort(cell.left, cell.right, cell.bottom, cell.top, 0, 1) && projected.GetScreenPortAspect(aspect) && projected.SetFrustumAspect(aspect);
+        return adjusted ? projected : source;
     };
     const auto flat = [&view] {
         const double depth = std::max({std::abs(view.right - view.left), std::abs(view.bottom - view.top), 1});
@@ -715,24 +712,25 @@ auto evaluation_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::tim
 
 auto viewless(List& list, Clock::time_point now) -> Evaluation& {
     return prepare(list,
-        View{.projection = {.camera = ON_Xform::IdentityTransformation, .device = {}, .clip = ON_Xform::IdentityTransformation},
+        View{
+            .projection = {.camera = ON_Xform::IdentityTransformation, .device = {}, .clip = ON_Xform::IdentityTransformation},
             .device = ON_Xform::IdentityTransformation,
             .local = ON_Xform::IdentityTransformation,
-            .dpi = 1.0},
+            .dpi = 1.0,
+        },
         now);
 }
 
 auto look_with(const Reader& reader, std::uint32_t style, rasm_rhino_style_state state, Clock::time_point now) -> Look {
     const rasm_rhino_style& row = style_of(reader, style);
     const rasm_rhino_transition& transition = std::span{row.states}[state].transition;
-    const Look entered = resolve_look(reader, row, state);
-    Look look = entry_of(reader, row, state, now).transform([&](double time) { return blend(resolve_look(reader, row, reader.list().changes[reader.part()].from), entered, time); }).value_or(entered);
+    Look look = resolve_look(reader, row, state, entry_of(reader, row, state, now));
     const double inactive = inactive_of(reader, row, now);
     const auto previewed = transition.seconds > 0.0 && !reader.evaluation().complete ? progress(transition, latest_of(reader), now) : std::nullopt;
     const auto tinted = [&tint = reader.list().marked[reader.part()].tint](const ON_Color& color) { return visible(color) ? tint.value_or(color) : color; };
     look.stroke = tinted(look.stroke);
     look.ink = tinted(look.ink);
-    look.halo = previewed.transform([&](double time) { return mix(paint_of(reader, row.preview), look.halo, time); }).value_or(look.halo);
+    look.halo = previewed.transform([&](double time) { return lerp(paint_of(reader, row.preview), look.halo, time); }).value_or(look.halo);
     look.width *= std::lerp(1.0, row.inactive_width, inactive);
     look.opacity *= presence_of(reader, row, inactive);
     return look;

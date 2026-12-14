@@ -5,6 +5,7 @@ using Grasshopper2.Undo;
 using QuikGraph;
 using Rasm.Grasshopper.Doc;
 using Rasm.RhinoCommon.Blocks;
+using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Doc;
@@ -26,8 +27,8 @@ public sealed class GraphTests {
                 select (From: source, To: target)).Strict();
             (WireGraph graph, Seq<Guid> ids) = await RhinoHost.RunAsync((
                 from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
-                from relays in toSeq(Enumerable.Range(0, wiring.Count)).TraverseM(_ => DocumentEdits.Add(document, new Relay())).As()
-                from wired in wires.TraverseM(wire => DocumentEdits.Connect(relays[wire.From], relays[wire.To], ActionList.Empty)).As()
+                from relays in toSeq(Enumerable.Range(0, wiring.Count)).MapM(_ => DocumentEdits.Add(document, new Relay()))
+                from wired in wires.MapM(wire => DocumentEdits.Connect(relays[wire.From], relays[wire.To], ActionList.Empty))
                 select (WireGraph.Of(document.Objects.Connectivity), relays.Map(static relay => relay.InstanceId).Strict())).Bracket());
             Seq<Set<int>> reach = Range(0, wiring.Count).Fold(
                 toSeq(Enumerable.Range(0, wiring.Count)).Map(source => toSet(wires.Filter(wire => wire.From == source).Map(static wire => wire.To))).Strict(),

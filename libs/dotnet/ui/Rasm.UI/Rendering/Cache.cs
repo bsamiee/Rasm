@@ -158,7 +158,7 @@ internal sealed class PaintCache : IDisposable {
     internal SKPaint Stroke(Stroke stroke, SKColorF color, float width, uint ordinal, float clock, Option<SKBlender> blend)
         => Strokes.GetOrAdd((stroke, color, width, ordinal, stroke.Timed ? clock : 0f, blend), () => {
             using SKPathEffect? effect = (stroke.Patterns.IsEmpty ? [] : stroke.Patterns[(int)(ordinal % (uint)stroke.Patterns.Count)])
-                .Choose(pattern => pattern.Effect(width, clock))
+                .Choose(pattern => Optional(pattern.Effect(width, clock)))
                 .Fold(Option<SKPathEffect>.None, static (inner, outer) => Some(inner.Map(held => held.Using(under => outer.Using(over => SKPathEffect.CreateCompose(over, under)))).IfNone(outer))).ValueUnsafe();
             return new SKPaint {
                 IsAntialias = true, ColorF = color, Style = SKPaintStyle.Stroke, StrokeWidth = width, StrokeCap = stroke.Cap, StrokeJoin = stroke.Join, PathEffect = effect, Blender = blend.ValueUnsafe(),

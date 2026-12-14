@@ -147,7 +147,7 @@ TEST_CASE("point batches preserve count and order for empty, singleton and longe
 }
 
 TEST_CASE("a point batch refuses an invalid point at the start, middle or end", "[unit][rhino]") {
-    const auto at = GENERATE(Catch::Generators::from_range(std::views::iota(0UZ, points.size())));
+    const auto at = GENERATE(Catch::Generators::from_range(std::views::indices(points.size())));
     CAPTURE(at);
     auto malformed = points;
     malformed[at].z = ON_UNSET_VALUE;
@@ -291,18 +291,18 @@ TEST_CASE("SDK simple arrays preserve the extent, projected values and ordering"
     REQUIRE(projected.has_value());
     REQUIRE(projected->UnsignedCount() == count);
     constexpr std::array want{5.0, -2.0, 3.0};
-    CHECK_THAT(std::views::iota(0UZ, count) | std::views::transform([&](std::size_t index) { return (*projected)[index]; }), RangeEquals(std::span{want}.first(count)));
+    CHECK_THAT(std::views::indices(count) | std::views::transform([&](std::size_t index) { return (*projected)[index]; }), RangeEquals(std::span{want}.first(count)));
 
     constexpr std::array values{13, -7, 21};
     const auto copied = simple_array_of(std::span{values}.first(count));
     REQUIRE(copied.has_value());
     REQUIRE(copied->UnsignedCount() == count);
-    CHECK_THAT(std::views::iota(0UZ, count) | std::views::transform([&](std::size_t index) { return (*copied)[index]; }), RangeEquals(std::span{values}.first(count)));
+    CHECK_THAT(std::views::indices(count) | std::views::transform([&](std::size_t index) { return (*copied)[index]; }), RangeEquals(std::span{values}.first(count)));
 }
 
 TEST_CASE("SDK simple arrays refuse an extent outside their signed integer count range", "[unit][rhino]") {
     constexpr auto too_many = static_cast<std::size_t>(std::numeric_limits<int>::max()) + 1UZ;
-    const auto values = std::views::iota(0UZ, too_many);
+    const auto values = std::views::indices(too_many);
     CHECK_THAT(simple_array_of(values, [](std::size_t value) { return static_cast<std::uint8_t>(value); }), expected_refusal(Refusal::out_of_memory));
 }
 

@@ -11,7 +11,12 @@ namespace Rasm.Drafting;
 
 [ValueObject<QuantityValue>(SkipFactoryMethods = true, SkipToString = true, SkipIFormattable = true)]
 public sealed partial class DrawingScale {
-    public (BigInteger Paper, BigInteger Model) Terms => QuantityValue.Reduce(_value) switch { var (paper, model) => (paper, model) };
+    public (BigInteger Paper, BigInteger Model) Terms {
+        get {
+            (BigInteger paper, BigInteger model) = QuantityValue.Reduce(_value);
+            return (paper, model);
+        }
+    }
     public UnitsNet.Length ToModel(UnitsNet.Length paper) => paper / _value;
     public UnitsNet.Length ToPaper(UnitsNet.Length model) => model * _value;
 
@@ -26,7 +31,10 @@ public sealed partial class DrawingScale {
     private static Fin<BigInteger> Term(string text, string term)
         => BigInteger.TryParse(term, NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger value) && !value.IsZero ? value : Fault.Of(DraftingReason.ScaleRatio, text);
 
-    public override string ToString() => Terms switch { var (paper, model) => string.Create(CultureInfo.InvariantCulture, $"{paper}:{model}") };
+    public override string ToString() {
+        (BigInteger paper, BigInteger model) = Terms;
+        return string.Create(CultureInfo.InvariantCulture, $"{paper}:{model}");
+    }
 }
 
 public sealed partial record ScaleSeries {
@@ -62,9 +70,9 @@ public sealed partial record ScaleSeries {
             .Filter(best => tolerance is >= 0d and < double.PositiveInfinity && best.Error <= SpecialFunctions.Log1p(tolerance))
             .Map(static best => best.Member);
 
-    private static ScaleSeries Imperial(Seq<DrawingScale> members, Func<DrawingScale, UnitsNet.Length> paper, Func<DrawingScale, UnitsNet.Length> model)
-        => (int)Euclid.LeastCommonMultiple([.. (members.Map(paper) + members.Map(model)).Map(static side => QuantityValue.Reduce(side.Inches) switch { var (_, denominator) => denominator })]) switch {
-            var denominator => new(members, scale => Some((Paper: paper(scale), Model: model(scale))).Filter(sides => QuantityValue.IsInteger(sides.Paper.Inches * denominator) && QuantityValue.IsInteger(sides.Model.Inches * denominator))
-                .Map(sides => $"{sides.Paper.FeetInches.ToArchitecturalString(denominator)} = {sides.Model.FeetInches.ToArchitecturalString(denominator)}")),
-        };
+    private static ScaleSeries Imperial(Seq<DrawingScale> members, Func<DrawingScale, UnitsNet.Length> paper, Func<DrawingScale, UnitsNet.Length> model) {
+        int denominator = (int)Euclid.LeastCommonMultiple([.. (members.Map(paper) + members.Map(model)).Map(static side => { (BigInteger _, BigInteger factor) = QuantityValue.Reduce(side.Inches); return factor; })]);
+        return new(members, scale => Some((Paper: paper(scale), Model: model(scale))).Filter(sides => QuantityValue.IsInteger(sides.Paper.Inches * denominator) && QuantityValue.IsInteger(sides.Model.Inches * denominator))
+            .Map(sides => $"{sides.Paper.FeetInches.ToArchitecturalString(denominator)} = {sides.Model.FeetInches.ToArchitecturalString(denominator)}"));
+    }
 }

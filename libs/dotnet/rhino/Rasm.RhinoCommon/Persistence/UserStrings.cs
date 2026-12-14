@@ -70,11 +70,9 @@ public static class UserStrings {
            select prior;
 
     public static IO<HashMap<EqStringOrdinalIgnoreCase, string, string>> Entries(RhinoDoc doc, KeyName section)
-        => from prefix in IO.pure($"{section}{DocumentKey.Separator}")
-           from entries in IO.lift(() => toHashMap<EqStringOrdinalIgnoreCase, string, string>(
+        => IO.pure($"{section}{DocumentKey.Separator}").Bind(prefix => IO.lift(() => toHashMap<EqStringOrdinalIgnoreCase, string, string>(
                from index in Enumerable.Range(0, doc.Strings.Count)
                let key = doc.Strings.GetKey(index)
                where key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-               select (key[prefix.Length..], doc.Strings.GetValue(index))))
-           select entries;
+               select (key[prefix.Length..], doc.Strings.GetValue(index)))));
 }

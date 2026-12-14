@@ -67,9 +67,9 @@ public sealed record ListRow<TItem, TKey>(IterableNE<ListColumn<TItem>> Columns,
 
     static IO<RowCells> IRow<ListRow<TItem, TKey>>.Realize(IO<ListRow<TItem, TKey>> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-           from items in RowEditor<Seq<TItem>>.Open(latest.Map(static row => row.Items))
-           from selected in RowEditor<HashSet<TKey>>.Open(latest.Map(static row => row.Selected))
-           from expanded in RowEditor<HashSet<TKey>>.Open(latest.Map(static row => row.Branches.Map(static branches => branches.Expanded).IfNone(static () => RowValue.Of<HashSet<TKey>>())))
+           from items in RowValue.Open(latest.Map(static row => row.Items))
+           from selected in RowValue.Open(latest.Map(static row => row.Selected))
+           from expanded in RowValue.Open(latest.Map(static row => row.Branches.Map(static branches => branches.Expanded).IfNone(static () => RowValue.Of<HashSet<TKey>>())))
            from grid in use(static () => new TreeGridView { GridLines = GridLines.None, Border = BorderType.None, AllowEmptySelection = true })
            from emphasis in IO.lift(static () => SystemFonts.Bold(SystemFonts.Label().Size))
            from list in IO.lift(static () => Atom(new ListState<TItem>([], [], [], [], None)))

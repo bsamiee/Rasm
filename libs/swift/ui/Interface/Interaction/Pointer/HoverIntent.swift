@@ -244,9 +244,9 @@ public struct TrackingHoverSample: Equatable, Sendable {
                 case .willClose: self?.resetTracking()
                 case .willMiniaturize: self?.suspendTracking()
                 case .deminiaturized: self?.refreshTrackingArea()
-                case .changedOcclusion where state.isOccluded: self?.emitExitIfNeeded()
-                case .resignedKey where self?.options.contains(.activeInKeyWindow) == true: self?.emitExitIfNeeded()
-                case .willResignActive where self?.options.contains(.activeInActiveApp) == true: self?.emitExitIfNeeded()
+                case .changedOcclusion where state.isOccluded: self?.emitHover(at: nil)
+                case .resignedKey where self?.options.contains(.activeInKeyWindow) == true: self?.emitHover(at: nil)
+                case .willResignActive where self?.options.contains(.activeInActiveApp) == true: self?.emitHover(at: nil)
                 case .changedOcclusion, .becameKey, .resignedKey, .applicationActivated, .applicationDeactivated, .moved, .resized, .changedScreen, .screenParametersChanged, .activeSpaceChanged:
                     self?.scheduleReconciliation()
                 default: break
@@ -282,7 +282,7 @@ public struct TrackingHoverSample: Equatable, Sendable {
         reconciliation.take()?.cancel()
         clearTrackingArea()
         mouseMoves = nil
-        emitExitIfNeeded()
+        emitHover(at: nil)
     }
 
     private func refreshTrackingArea() {
@@ -317,15 +317,14 @@ public struct TrackingHoverSample: Equatable, Sendable {
         switch (activeArea, unsafe window) {
         case (.some, let attached?) where event.window === attached && !isHiddenOrHasHiddenAncestor:
             let point = convert(event.locationInWindow, from: nil)
-            let modifiers = EventModifiers(appKitFlags: event.modifierFlags)
-            tracks(point) ? emitMovement(at: point, modifiers: modifiers) : emitExitIfNeeded(modifiers: modifiers)
+            emitHover(at: tracks(point) ? point : nil, modifiers: EventModifiers(appKitFlags: event.modifierFlags))
         default: break
         }
     }
 
     public override func mouseExited(with event: NSEvent) {
         switch (event.window === (unsafe window), event.type == .mouseExited ? event.trackingArea : nil) {
-        case (true, let area) where area == nil || area === activeArea: emitExitIfNeeded(modifiers: EventModifiers(appKitFlags: event.modifierFlags))
+        case (true, let area) where area == nil || area === activeArea: emitHover(at: nil, modifiers: EventModifiers(appKitFlags: event.modifierFlags))
         default: break
         }
     }
@@ -373,31 +372,32 @@ public struct TrackingHoverSample: Equatable, Sendable {
     }
 
     private func reconcilePointer(in window: NSWindow) {
-        let modifiers = EventModifiers(appKitFlags: NSEvent.modifierFlags)
-        switch hoverLocation(at: NSEvent.mouseLocation, in: window) {
-        case let point? where trackingLocation != point: emitMovement(at: point, modifiers: modifiers)
-        case nil: emitExitIfNeeded(modifiers: modifiers)
-        case .some: break
+        let point = hoverLocation(at: NSEvent.mouseLocation, in: window)
+        switch point {
+        case trackingLocation: break
+        default: emitHover(at: point, modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags))
         }
     }
 
-    private func emitMovement(at point: CGPoint, modifiers: EventModifiers) {
-        let phase: TrackingHoverSample.Phase = isInside ? .moved(point) : .entered(point)
+    private func emitHover(at point: CGPoint?, modifiers: EventModifiers = []) {
+        let phase: TrackingHoverSample.Phase? =
+            switch (trackingLocation, point) {
+            case (nil, let point?): .entered(point)
+            case (.some, let point?): .moved(point)
+            case (.some, nil): .exited
+            case (nil, nil): nil
+            }
         trackingLocation = point
-        onHover?(TrackingHoverSample(phase: phase, modifiers: modifiers))
+        switch phase {
+        case let phase?: onHover?(TrackingHoverSample(phase: phase, modifiers: modifiers))
+        case nil: break
+        }
     }
 
     public func resetTracking() {
         suspendTracking()
         onHover = nil
         observation = nil
-    }
-
-    private func emitExitIfNeeded(modifiers: EventModifiers = []) {
-        switch trackingLocation.take() {
-        case .some: onHover?(TrackingHoverSample(phase: .exited, modifiers: modifiers))
-        case nil: break
-        }
     }
 }
 

@@ -18,6 +18,8 @@ Cloud resources, local containers, and fleet operations. Hosts and stacks run no
 
 `nx install @rasm/infra` applies stack `local.rasm.localhost` with Doppler config `dev` once `docker:serve` answers, and Pulumi keeps local state under `$XDG_STATE_HOME/pulumi`.
 
+On macOS, Forge relays Docker’s socket over SSH to the Linux builder. Testcontainers connects to published ports at the VM address Forge supplies through `TESTCONTAINERS_HOST_OVERRIDE`. If the socket works but macOS reports `localNetworkDenied`, enable Local Network for the app launching the tests in System Settings → Privacy & Security.
+
 - Traefik routes local apps over HTTPS. Authelia authenticates sign-in requests and sets `Remote-User` and `Remote-Email`
 - Gotenberg answers at `https://office.rasm.localhost`
 - `nx install <project>` previews apps with `hosting.config.ts` on the local stack network and uses Cloudflare R2 buckets

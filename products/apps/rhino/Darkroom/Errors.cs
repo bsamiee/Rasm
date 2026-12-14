@@ -8,7 +8,6 @@ internal sealed partial class DarkroomReason : IFaultReason {
     public static readonly DarkroomReason Unlisted = new("not a listed effect kind");
     public static readonly DarkroomReason HoldRange = new("outside the hold duration range");
     public static readonly DarkroomReason LineCount = new("under one scan line");
-    public static readonly DarkroomReason TableShape = new("decodes to no single table of its format");
     public static readonly DarkroomReason Precision = new("invalid or past single-precision range");
     public static readonly DarkroomReason Frustum = new("viewport frustum invalid");
     public static readonly DarkroomReason Padded = new("differs from the padded frame size");

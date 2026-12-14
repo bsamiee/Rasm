@@ -49,11 +49,11 @@ internal sealed record NoiseTexture(
         },
     };
 
+    private static readonly WaveNoise s_wave = NoiseBasis.Wave.Default.Noise;
+
     public static NoiseTexture Waves { get; } = Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Wave.Default.Noise switch {
-                var wave => new NoiseBasis.Wave(WaveNoise.Create(wave.Dimensions, wave.Octaves, 4f, wave.WaveType, wave.Profile, wave.Phase, 2f)),
-            },
+            Basis = new NoiseBasis.Wave(WaveNoise.Create(s_wave.Dimensions, s_wave.Octaves, 4f, s_wave.WaveType, s_wave.Profile, s_wave.Phase, 2f)),
             ScaleX = ShortSideLength.Create(float.Tau / 20f),
             ScaleY = ShortSideLength.Create(float.Tau / 20f),
             DriftX = -0.3f / 20f,
@@ -84,7 +84,10 @@ internal sealed record NoiseTexture(
             Evolution = 0.3f,
         },
         VortexShape = VortexField.Default,
-        Colors = Presets.Sampled(static n => (n * ((0.8f * 2f * new Vector3(0.134f, 0.431f, 0.5f)) + new Vector3(0.2f))) switch { var tint => new Vector4(tint * tint * tint * tint, 1f) }, 0f, 0.5f, 1f),
+        Colors = Presets.Sampled(static n => {
+            Vector3 tint = n * (0.8f * 2f * new Vector3(0.134f, 0.431f, 0.5f) + new Vector3(0.2f));
+            return new Vector4(tint * tint * tint * tint, 1f);
+        }, 0f, 0.5f, 1f),
     };
 
     public static NoiseTexture Fire { get; } = Default with {

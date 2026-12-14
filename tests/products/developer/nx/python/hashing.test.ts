@@ -36,6 +36,17 @@ const BatchedCommands = Schema.Struct({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('python task hashing', () => {
+    test('ignores the ambient python when uv selects an explicit interpreter', async ({ workspace }) => {
+        uv.lock(workspace, uv.workspace(['mypy']));
+        vi.stubEnv('UV_PYTHON', execFileSync(...workspace.spawned('uv', ['python', 'find', '--system'], { encoding: 'utf-8' })).trim());
+        const task = { graph: await workspace.graph(python), project: 'library', target: 'check' };
+        const before = await workspace.hashed(task);
+
+        Workspace.prependPath(join(workspace.root, 'tmp', 'bin'), { python: 'exit 1' });
+
+        await expect(workspace.hashed(task)).resolves.toBe(before);
+    });
+
     test('changes the hash of check, check--python, and build after .python-version appears at the uv root', async ({ workspace }) => {
         uv.lock(workspace, { ...uv.workspace(['mypy']), ...uv.application });
         const tasks = [

@@ -203,7 +203,7 @@ internal sealed record Animations {
 
     internal (Animations Animations, Seq<SKRect> Damage) Fading(Scene prior, Scene scene, HashSet<InteractionState> was, HashSet<InteractionState> active, NodaTime.Duration now) {
         HashSet<InteractionState> changed = was.SymmetricExcept(active);
-        Option<SKRect> Ringed(Scene held, InteractionState key) => key.Interaction == Interaction.Focused ? Bounds(held, key).Map(static ring => ring.Damage) : None;
+        static Option<SKRect> Ringed(Scene held, InteractionState key) => key.Interaction == Interaction.Focused ? Bounds(held, key).Map(static ring => ring.Damage) : None;
         return (changed.IsEmpty && Fades.IsEmpty ? this : this with { Fades = changed.ToSeq().Fold(Fades.Filter((key, _) => scene.Index.ContainsKey(key.Path)), (fades, key) => Faded(scene, fades, key, active, now)) },
             (changed.ToSeq().Choose(key => Bounds(scene, key).Map(static held => held.Damage))
                 + (ReferenceEquals(prior, scene) ? [] : was.Union(active).Union(Fades.Filter(fade => !fade.Settled(now)).Keys).ToSeq()

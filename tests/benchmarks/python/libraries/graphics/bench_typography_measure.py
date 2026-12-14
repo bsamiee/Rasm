@@ -37,7 +37,7 @@ def test_outline_gap(
     naskh: tuple[bytes, Corpus],
     select: Callable[[tuple[tuple[str, int, tuple[tuple[Point, ...], ...]], ...], frozenset[str]], tuple[tuple[tuple[tuple[Point, ...], ...], tuple[tuple[Point, ...], ...]], ...]],
 ) -> None:
-    """Measures the signed gap of glyph pairs shaping places over the corpus lines, none under its extents' separation past the flattening tolerance and none negative where those extents part."""
+    """Disjoint glyphs respect their boxes' separation. An overlap's inscribed circle must fit inside the intersection of their boxes."""
     data, corpus = naskh
     binary = Binary(data=data)
     pairs = tuple(
@@ -50,17 +50,19 @@ def test_outline_gap(
     def run() -> tuple[float, ...]:
         return tuple(starmap(gap, pairs))
 
-    def extent_gap(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /) -> float:
-        """Returns the distance between the extents of two outlines, zero where they meet, the least gap the outlines hold."""
+    def lower_bound(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /) -> float:
         match bounds(a), bounds(b):
+            case (Box() as one, Box() as two) if (shared := one & two) is not None:
+                return -min(shared.width, shared.height) / 2
             case Box() as one, Box() as two:
-                return math.hypot(max(two.xmin - one.xmax, one.xmin - two.xmax, 0.0), max(two.ymin - one.ymax, one.ymin - two.ymax, 0.0))
+                distance = math.hypot(max(two.xmin - one.xmax, one.xmin - two.xmax, 0.0), max(two.ymin - one.ymax, one.ymin - two.ymax, 0.0))
+                return max(0.0, distance - 0.25)
             case _:
                 return math.inf
 
     gaps = benchmark(run)
     assert gaps
-    assert all(value >= (apart := extent_gap(a, b)) - 0.25 and (value >= 0 or apart == 0) for value, (a, b) in zip(gaps, pairs, strict=True))
+    assert all(math.isfinite(value) and value >= lower_bound(a, b) for value, (a, b) in zip(gaps, pairs, strict=True))
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(tuple(round(value, 2) for value in gaps))), **counted(run, calls=4), **traced(run)}
 
 

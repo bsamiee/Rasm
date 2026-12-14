@@ -17,6 +17,7 @@
 #include <IOKit/ps/IOPowerSources.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
 #include <Kernel/kern/cs_blobs.h>
+#include <MacTypes.h>
 #include <Security/CSCommon.h>
 #include <Security/SecBase.h>
 #include <Security/SecCertificate.h>
@@ -64,17 +65,19 @@
 #include <climits>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <format>
-#include <memory>
 #include <optional>
 #include <print>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "darwin_exports.h"
 
@@ -90,6 +93,9 @@ concept Enumeration = std::is_enum_v<Type>;
 
 template <typename Type>
 concept Structure = std::is_class_v<Type>;
+
+template <typename Type>
+concept Character_buffer = std::is_bounded_array_v<Type> && std::same_as<std::remove_extent_t<Type>, char>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -134,9 +140,13 @@ constexpr Overloaded ffi_arguments{
 auto text(const std::string_view value) -> std::string { return std::format("{:?}", value); }
 
 auto text(const CFStringRef value) -> std::string {
-    const std::unique_ptr<std::remove_pointer_t<CFDataRef>, decltype([](const CFDataRef data) static noexcept { CFRelease(data); })> spelling{
-        CFStringCreateExternalRepresentation(nullptr, value, kCFStringEncodingUTF8, '?')};
-    return text(std::string_view{std::bit_cast<const char*>(CFDataGetBytePtr(spelling.get())), static_cast<std::size_t>(CFDataGetLength(spelling.get()))});
+    const auto range = CFRangeMake(0, CFStringGetLength(value));
+    const auto capacity = CFStringGetMaximumSizeForEncoding(range.length, kCFStringEncodingUTF8);
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(capacity));
+    CFIndex written{};
+    return CFStringGetBytes(value, range, kCFStringEncodingUTF8, '?', Boolean{}, bytes.data(), capacity, &written) == range.length
+               ? text(std::string{std::from_range, bytes | std::views::take(written)})
+               : "null";
 }
 
 auto entry(const std::string_view name, const auto& value) -> std::string { return std::format("{:?}: {}", name, value); }
@@ -148,20 +158,25 @@ auto field(const std::size_t offset, std::type_identity<Member>) -> std::string 
     return object(entry("offset", offset), entry("type", text(ffi<Member>)));
 }
 
-template <std::size_t Size>
-auto field(const std::size_t offset, std::type_identity<char[Size]>) -> std::string {
-    return object(entry("offset", offset), entry("size", Size), entry("type", text("cstring")));
+template <Character_buffer Member>
+auto field(const std::size_t offset, std::type_identity<Member>) -> std::string {
+    return object(entry("offset", offset), entry("size", std::extent_v<Member>), entry("type", text("cstring")));
 }
 
-auto loaded_image(const void* address) -> std::optional<Dl_info> {
+auto loaded_image(const auto& symbol) -> std::optional<Dl_info> {
     Dl_info found{};
-    return dladdr(address, &found) != 0 && found.dli_fname != nullptr ? std::optional{found} : std::nullopt;
+    const Overloaded locate{
+        [&found]<typename Function>(const Function& target)
+            requires std::is_function_v<Function>
+        { return dladdr(std::bit_cast<const void*>(&target), &found); },
+        [&found](const auto& target) { return dladdr(static_cast<const void*>(&target), &found); },
+    };
+    return locate(symbol) != 0 && found.dli_fname != nullptr ? std::optional{found} : std::nullopt;
 }
 
-auto image(const void* address) -> std::string {
-    static const auto packaged = loaded_image(std::bit_cast<const void*>(&darwin_low_power_mode_read));
-    return loaded_image(address)
-        .transform([](const Dl_info& found) {
+auto image(const std::optional<Dl_info>& loaded, const std::optional<Dl_info>& packaged) -> std::string {
+    return loaded
+        .transform([&packaged](const Dl_info& found) {
             const std::string_view path{found.dli_fname};
             return packaged && packaged->dli_fbase == found.dli_fbase ? text(std::format("@rpath/{}", path.substr(path.rfind('/') + 1))) : text(path);
         })
@@ -169,31 +184,32 @@ auto image(const void* address) -> std::string {
 }
 
 template <typename Result, typename... Parameters>
-auto function(Result (&symbol)(Parameters...), const std::string_view name) -> std::string {
+auto function(Result (&symbol)(Parameters...), const std::string_view name, const std::optional<Dl_info>& packaged) -> std::string {
     return entry(name,
         object(entry("arguments", std::format("[{:n}]", std::tuple_cat(ffi_arguments(std::type_identity<Parameters>{})...))),
             entry("return", text(ffi<Result>)),
-            entry("image", image(std::bit_cast<const void*>(&symbol))),
+            entry("image", image(loaded_image(symbol), packaged)),
             entry("symbol", text(name))));
 }
 
 template <typename Result, typename... Parameters>
-auto function(Result (&)(Parameters..., ...), std::string_view) -> std::string = delete("node:ffi calls no variadic function");
+auto function(Result (&)(Parameters..., ...), std::string_view, const std::optional<Dl_info>&) -> std::string = delete("node:ffi calls no variadic function");
 
 #define GROUP(group, ...) entry(#group, object(__VA_ARGS__))
 #define LAYOUT(record, ...) entry(#record, []<typename Record>(std::type_identity<Record>) { return object(entry("size", sizeof(Record)) __VA_OPT__(, ) __VA_ARGS__); }(std::type_identity<record>{}))
 #define FIELD(member) entry(#member, field(offsetof(Record, member), std::type_identity<decltype(std::declval<Record>().member)>{}))
 #define CONSTANT(symbol) entry(#symbol, +(symbol))
-#define SYMBOL(symbol) entry(#symbol, image(std::bit_cast<const void*>(&symbol)))
+#define SYMBOL(symbol) entry(#symbol, image(loaded_image(symbol), packaged))
 #define TEXT(symbol) entry(#symbol, text(symbol))
 #define KEY(symbol, ...) entry(#symbol, object(entry("key", text(symbol)), GROUP(values, __VA_ARGS__)))
-#define FUNCTION(symbol) function(symbol, #symbol)
+#define FUNCTION(symbol) function(symbol, #symbol, packaged)
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto main() -> int {
+    const auto packaged = loaded_image(darwin_low_power_mode_read);
     std::print("{:-<90}\n\nconst sdk = {} as const;\n\n{:-<90}\n\nexport {{ sdk }};\n",
         "// --- [CONSTANTS] ",
         object(GROUP(structs,

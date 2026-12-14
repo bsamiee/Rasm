@@ -103,11 +103,13 @@ auto with_depth(CRhinoDisplayPipeline& pipeline, Pass pass, std::invocable auto 
         const bool clipping = pipeline.EnableClippingPlanes(false);
         pipeline.PushDepthWriting(projected || pass == Pass::front);
         pipeline.SetDepthMode(projected ? DM_NEUTRAL : DM_ALWAYS_IN_FRONT);
-        const boost::scope::scope_exit restored{[&pipeline, mode, clipping] noexcept {
-            pipeline.SetDepthMode(mode);
-            pipeline.PopDepthWriting();
-            pipeline.EnableClippingPlanes(clipping);
-        }};
+        const boost::scope::scope_exit restored{
+            [&pipeline, mode, clipping] noexcept {
+                pipeline.SetDepthMode(mode);
+                pipeline.PopDepthWriting();
+                pipeline.EnableClippingPlanes(clipping);
+            },
+        };
         return std::invoke(drawn);
     };
     return pass == Pass::tested ? std::invoke(drawn) : overridden();
@@ -429,10 +431,10 @@ auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selec
 }
 
 auto List_access::draw(CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) const -> void {
-    const auto _ = scene::draw(*list, *state, pipeline, selection, now).transform_error([](Refusal reason) static {
-        os_log_error(OS_LOG_DEFAULT, "display list draw refused: %u", static_cast<unsigned int>(reason));
-        return reason;
-    });
+    const auto result = scene::draw(*list, *state, pipeline, selection, now);
+    const auto refused = [](Refusal reason) static { os_log_error(OS_LOG_DEFAULT, "display list draw refused: %u", static_cast<unsigned int>(reason)); };
+    const auto refusal = result ? std::nullopt : std::optional{result.error()};
+    std::ranges::for_each(refusal, refused);
 }
 
 auto draw_list(State& state, rasm_rhino_handle handle, CRhinoDisplayPipeline& target, Clock::time_point now) -> std::expected<void, Refusal> {

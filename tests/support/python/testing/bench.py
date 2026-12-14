@@ -5,8 +5,9 @@ __lazy_modules__ = ("memray",)
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import closing, contextmanager, ExitStack
+from contextvars import ContextVar
 import ctypes
-from functools import cache
+from functools import cache, wraps
 import gc
 import hashlib
 import inspect
@@ -24,6 +25,7 @@ from typing import Final, Protocol
 from expression import Some
 import msgspec
 import pytest
+import pytest_benchmark.fixture
 
 if sys.platform != "win32":
     import memray
@@ -73,6 +75,7 @@ class _Stack(Protocol):
 
 _PCORE_SHARE: Final = 0.98
 _MAXRSS_BYTES: Final = 1 if sys.platform == "darwin" else 1024
+_SAMPLING = ContextVar("sampling", default=True)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -293,6 +296,16 @@ def _bytes_written() -> int | None:
 # --- [PASSES]
 
 
+def _metric[**P](measure: Callable[P, dict[str, float]], /) -> Callable[P, dict[str, float]]:
+    """Run extra measurement passes only when the benchmark fixture is timing the case."""
+
+    @wraps(measure)
+    def sampled(*args: P.args, **kwargs: P.kwargs) -> dict[str, float]:
+        return measure(*args, **kwargs) if _SAMPLING.get() else {}
+
+    return sampled
+
+
 def _idle() -> None:
     return None
 
@@ -326,6 +339,7 @@ def _change[V](read: Callable[[], V | None], change: Callable[[V, V], V], run: C
     return None if before is None or after is None else change(after, before)
 
 
+@_metric
 def counted(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
     """Returns retired instructions and cycles per call across `calls` calls on Darwin, net of the pass's own reads and loop, failing a pass the efficiency cores ran, and no metric elsewhere."""
     match _change(darwin_counters, _counted, run, calls), _change(darwin_counters, _counted, _idle, calls):
@@ -337,6 +351,7 @@ def counted(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
             return {}
 
 
+@_metric
 def written(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
     """Returns bytes written per call across `calls` calls, logical writes from `proc_pid_rusage` on Darwin and `/proc/self/io` dirtied bytes on Linux, and no metric elsewhere."""
     match _change(_bytes_written, operator.sub, run, calls):
@@ -350,6 +365,7 @@ def _collections() -> tuple[int, ...]:
     return tuple(generation["collections"] for generation in gc.get_stats())
 
 
+@_metric
 def traced(run: Callable[[], object], /) -> dict[str, float]:
     """Returns the Python heap peak of one call above the heap it started on and the collections it ran per generation, apart from any counter pass as tracing adds instructions to every allocation."""
     gc.collect()
@@ -379,6 +395,7 @@ def _allocations(run: Callable[[], object], calls: int, /) -> int:
             return sum(record.allocator not in releases for record in reader.get_allocation_records())
 
 
+@_metric
 def allocated(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
     """Returns native and Python allocations per call across `calls` calls under a memray tracker, net of the tracker's own pass, and no metric on Windows, which memray lacks."""
     match sys.platform:
@@ -388,6 +405,7 @@ def allocated(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
             return {"alloc_count": (_allocations(run, calls) - _allocations(_idle, calls)) / calls}
 
 
+@_metric
 def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -> dict[str, float]:
     """Returns a child's peak resident bytes from POSIX `os.wait4` where available, failing a child that exits non-zero."""
     match os:
@@ -453,6 +471,15 @@ def _measured(item: pytest.Item, /) -> bool:
 def pytest_runtest_setup(item: pytest.Item) -> None:
     """Collects unreachable objects before a measured case sets up."""
     Some(item).filter(_measured).map(lambda _: gc.collect())
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> Generator[None, object, object]:
+    """Scope auxiliary passes to the same mode as pytest-benchmark, including per-case overrides."""
+    benchmark = pyfuncitem.funcargs.get("benchmark")
+    with ExitStack() as cleanup:
+        cleanup.callback(_SAMPLING.reset, _SAMPLING.set(not isinstance(benchmark, pytest_benchmark.fixture.BenchmarkFixture) or benchmark.enabled))
+        return (yield)
 
 
 @pytest.hookimpl(trylast=True)

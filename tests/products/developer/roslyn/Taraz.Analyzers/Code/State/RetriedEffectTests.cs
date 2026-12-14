@@ -70,6 +70,9 @@ public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectRul
         internal static class Cached {
             private static int observed;
 
+            internal static string Formatted(ConcurrentDictionary<int, string> entries, int key) =>
+                entries.GetOrAdd(key, static value => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"order:{value}"));
+
             internal static int Local(ConcurrentDictionary<int, int> entries, int key) =>
                 entries.GetOrAdd(key, static value => {
                     (int quotient, int remainder) = int.DivRem(value, 3);

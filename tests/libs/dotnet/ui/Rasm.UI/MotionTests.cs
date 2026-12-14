@@ -71,7 +71,7 @@ public sealed class MotionTests {
 
             double numericV = (xNext - xPrev) / (2d * Delta);
             double numericA = (vNext - vPrev) / (2d * Delta);
-            double odeResidual = numericA + (2d * dampingRatio * omega * vCurr) + (omega * omega * (xCurr - 1d));
+            double odeResidual = numericA + 2d * dampingRatio * omega * vCurr + omega * omega * (xCurr - 1d);
 
             Assert.InRange(double.Abs(vCurr - numericV), 0d, 1e-2d);
             Assert.InRange(double.Abs(odeResidual), 0d, 0.5d);

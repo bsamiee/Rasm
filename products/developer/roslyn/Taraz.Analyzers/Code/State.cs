@@ -271,7 +271,7 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
             => target is not null && (Stripped(target) switch {
                 IDeclarationExpressionOperation declared => Owned(declared.Expression, owner),
                 ITupleOperation tuple => tuple.Elements.All(element => Owned(element, owner)),
-                IDiscardOperation => true,
+                IDiscardOperation or IInterpolatedStringHandlerCreationOperation => true,
                 var held => Variable(held) is (ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol) and { } variable
                     && Containers(variable).Skip(1).Any(scope => Same(scope, owner)),
             });

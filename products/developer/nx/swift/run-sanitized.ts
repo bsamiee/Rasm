@@ -38,7 +38,7 @@ const flagTarget = (argv: readonly CommandLine.Word[], base: string, ...flags: r
                 Option.liftPredicate(argv.indexOf(flag), (index) => index !== -1).pipe(
                     Option.flatMap((index) => Option.fromUndefinedOr(argv[index + 1])),
                     Option.filter((target): target is string => Predicate.isString(target) && target.length > 0),
-                    Option.map((target) => `${resolve(base, target)}.lock`),
+                    Option.map((target) => `${resolve(base, target, flag === '-xctestrun' ? '../../..' : '.')}.lock`),
                 ),
             ),
         Option.none(),
@@ -71,7 +71,7 @@ const runSanitized = Object.assign(
                 : normalized;
         const lockFile = Match.value(basename(resolved[0])).pipe(
             Match.when('swift', () => flagTarget(resolved, base, '--scratch-path')),
-            Match.when('xcodebuild', () => flagTarget(resolved, base, '-derivedDataPath', '-clonedSourcePackagesDirPath')),
+            Match.when('xcodebuild', () => flagTarget(resolved, base, '-derivedDataPath', '-clonedSourcePackagesDirPath', '-xctestrun')),
             Match.orElse(Option.none<string>),
         );
         const command = yield* Option.match(lockFile, {

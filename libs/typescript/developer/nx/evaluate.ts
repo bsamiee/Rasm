@@ -215,7 +215,11 @@ if (import.meta.main && parentPort !== null) {
                                       const finalUrl = Option.getOrElse(targetUrl, () => resolved.url);
                                       recording.edges.push([finalUrl, specifier]);
                                       (specifier.startsWith('file://') || isAbsolute(specifier) ? [] : Array.fromNullishOr(context.parentURL)).forEach((parentUrl) => {
-                                          putLru(getOrPutLru(staticGraph, parentUrl, () => new Map()), finalUrl, specifier);
+                                          putLru(
+                                              getOrPutLru(staticGraph, parentUrl, () => new Map()),
+                                              finalUrl,
+                                              specifier,
+                                          );
                                       });
                                       return Option.match(targetUrl, { onNone: () => resolved, onSome: (url) => ({ ...resolved, url }) });
                                   },

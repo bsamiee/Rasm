@@ -114,7 +114,7 @@ public sealed record TileRow(ReadoutSource<Loading<Bitmap>> Image, Func<RowScope
            from view in first.Image.Live(
                use(static () => new ImageView()),
                static (made, content) => IO.lift(() => { made.Image = content.Held.ValueUnsafe(); }), scope)
-           from pressed in atomIO(false)
+           from pressed in atomIO(value: false)
            from armed in ViewOps.Handled<MouseEventArgs>(h => view.MouseDown += h, h => view.MouseDown -= h, args => pressed.Swap(_ => args.Buttons is MouseButtons.Primary))
            from dragged in ViewOps.Admitted<MouseEventArgs>(h => view.MouseMove += h, h => view.MouseMove -= h, args => args.Buttons is MouseButtons.Primary && view.Image is not null && pressed.Value).Attach(_ =>
                from started in pressed.SwapIO(static _ => false)

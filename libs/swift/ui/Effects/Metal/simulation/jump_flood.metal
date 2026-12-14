@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/effects/coverage.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/sampling.h"
 
@@ -10,9 +11,9 @@
 [[kernel]] void field_jump_flood_seed(metal::texture2d<short, metal::access::write> labels [[texture(0)]],
     metal::texture2d<float, metal::access::read> mask [[texture(1)]],
     constant float& alpha_threshold [[buffer(0)]],
-    constant uint& channel [[buffer(1)]],
+    constant shader_texture_channel& channel [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    const bool inside = mask.read(gid)[metal::min(channel, 3U)] > alpha_threshold;
+    const bool inside = mask.read(gid)[channel] > alpha_threshold;
     labels.write(metal::select(short4(-1), short4(gid.xyxy), bool4(inside, inside, !inside, !inside)), gid);
 }
 

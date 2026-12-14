@@ -12,5 +12,5 @@ target_link_libraries(
     PRIVATE rasm-rhino rasm-test-catch2 magic_enum::magic_enum rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenImageIO
 )
 set_target_properties(rasm-rhino-modeling-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
-target_precompile_headers(rasm-rhino-modeling-tests REUSE_FROM rasm-rhino-core)
+reuse_rhino_headers(rasm-rhino-modeling-tests)
 rasm_test(rasm-rhino-modeling-tests TIMEOUT 30)

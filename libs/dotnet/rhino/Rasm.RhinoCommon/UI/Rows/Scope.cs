@@ -80,16 +80,16 @@ public sealed record ControlRows(Func<RowScope, IO<Seq<Row>>> Read) {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Listeners<T> {
-    private event Func<T, IO<Unit>>? Heard;
+    private readonly Atom<Lst<Func<T, IO<Unit>>>> _listeners = Atom(Lst<Func<T, IO<Unit>>>.Empty);
 
     public IO<Unit> Listen(Func<T, IO<Unit>> heard)
         => use(() => {
-            Heard += heard;
+            _ = _listeners.Swap(current => current.Add(heard));
             return heard;
-        }, held => Heard -= held).Map(unit);
+        }, held => _listeners.Swap(current => current.Remove(held))).Map(unit);
 
     public IO<Unit> Raise(T value)
-        => IO.lift(() => toSeq(Heard?.GetInvocationList() ?? []).Map(heard => ((Func<T, IO<Unit>>)heard)(value)).Strict())
+        => IO.lift(() => toSeq(_listeners.Value).Map(heard => heard(value)).Strict())
             .Bind(static raised => Products.Each(raised)).Map(unit);
 }
 

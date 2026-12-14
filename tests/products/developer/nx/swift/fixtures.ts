@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createServer, type RequestListener } from 'node:http';
-import { machine } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { Workspace } from '@rasm/testing/nx/workspace';
 import { Array, Record, Schema } from 'effect';
@@ -95,7 +94,6 @@ const Fixture = {
     XCODE,
     PLAN: '{\n  "configurations": [ { "id": "8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4", "name": "Test Scheme Action", "options": {} } ],\n  "defaultOptions": {},\n  "testTargets": [ { "target": { "containerPath": "container:", "identifier": "CoreTests", "name": "CoreTests" } } ],\n  "version": 1\n}\n',
     INSTALLED,
-    invoked: (action: string) => [['xcodebuild', action, '-workspace', 'Fixture.xcworkspace', '-skipMacroValidation', '-skipPackagePluginValidation', '-onlyUsePackageVersionsFromResolvedFile', '-scheme', 'Fixture-Package', '-destination', `platform=macOS,arch=${machine()},variant=macos`]],
     modular: (workspace: Workspace, nested: Record.ReadonlyRecord<string, string>) => workspace.install(...INSTALLED).write({ '.gitignore': '.build\n', ...Record.filter(PACKAGES, (_, at) => !at.startsWith('packages/') && !at.startsWith(SHELL)), ...XCODE, ...nested }),
     serve: (listener: RequestListener) => {
         const server = createServer(listener).listen(0, '127.0.0.1');

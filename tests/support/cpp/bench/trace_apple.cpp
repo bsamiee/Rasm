@@ -12,7 +12,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <new>
 #include <ranges>
 #include <span>
 
@@ -26,7 +25,7 @@ using rasm::bench::Image;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-enum class Malloc_event : std::uint32_t {
+enum class Malloc_event : std::uint8_t {
     allocates = 2U,
     frees = 4U,
 };
@@ -49,28 +48,23 @@ auto image_of(std::uintptr_t symbol) noexcept -> Image {
     return {.begin = std::bit_cast<std::uintptr_t>(text), .size = size};
 }
 
-auto asking(void* const frame) noexcept -> std::array<const void*, rasm_bench_stack_depth> {
-    std::array<void*, 20> frames{};
-    const auto depth = backtrace_from_fp(frame, frames.data(), static_cast<int>(frames.size()));
-    auto callers = std::span{frames}.first(static_cast<std::size_t>(depth)) | std::views::drop_while([](const void* address) static noexcept {
-        return std::ranges::any_of(Tracing::allocators, [address](const Image& image) { return image.holds(std::bit_cast<std::uintptr_t>(address)); });
-    }) | std::views::take(rasm_bench_stack_depth);
-    std::array<const void*, rasm_bench_stack_depth> stack{};
-    std::ranges::copy(callers, stack.begin());
-    return stack;
-}
-
 auto logged(std::uint32_t type, std::uintptr_t, std::uintptr_t released, std::uintptr_t, std::uintptr_t block, std::uint32_t) noexcept -> void {
+    const auto asking = [frame = __builtin_frame_address(0)] noexcept {
+        std::array<void*, 20> frames{};
+        const auto depth = backtrace_from_fp(frame, frames.data(), static_cast<int>(frames.size()));
+        auto callers = std::span{frames}.first(static_cast<std::size_t>(depth)) | std::views::drop_while([](const void* address) static noexcept {
+            return std::ranges::any_of(Tracing::allocators, [address](const Image& image) { return image.holds(std::bit_cast<std::uintptr_t>(address)); });
+        }) | std::views::take(rasm_bench_stack_depth);
+        std::array<const void*, rasm_bench_stack_depth> stack{};
+        std::ranges::copy(callers, stack.begin());
+        return stack;
+    };
     const auto is = [type](Malloc_event event) { return (type & static_cast<std::uint32_t>(event)) != 0U; };
     const auto size_of = [](std::uintptr_t address) static noexcept { return malloc_size(std::bit_cast<const void*>(address)); };
     const bool allocates = is(Malloc_event::allocates);
     const auto taken = allocates ? size_of(block) : 0UZ;
     const auto resized = block == 0U ? 0UZ : std::bit_cast<std::size_t>(pthread_getspecific(Tracing::resized));
-    rasm::bench::moved(taken,
-        !is(Malloc_event::frees) ? 0UZ
-        : allocates              ? resized
-                                 : size_of(released),
-        taken == 0U ? std::array<const void*, rasm_bench_stack_depth>{} : asking(__builtin_frame_address(0)));
+    rasm::bench::moved(taken, !is(Malloc_event::frees) ? 0UZ : allocates ? resized : size_of(released), taken == 0U ? std::array<const void*, rasm_bench_stack_depth>{} : asking());
 }
 
 auto unlogged(std::uint32_t, std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uint32_t) noexcept -> void {}

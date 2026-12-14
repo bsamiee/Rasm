@@ -1,5 +1,5 @@
 use core::borrow::Borrow;
-use core::iter;
+use core::{iter, slice};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use hayro_syntax::object::dict::keys::{
@@ -7,7 +7,6 @@ use hayro_syntax::object::dict::keys::{
     OUTLINES, P, PAGE_LABELS, PAGES, PARENT, PARENT_TREE, PARENT_TREE_NEXT_KEY, PG, PREV, RESOURCES, ROLE_MAP, ROOT, ROTATE, S, STRUCT_PARENT, STRUCT_PARENTS, STRUCT_TREE_ROOT, SUBTYPE, TYPE, XFA,
     XREF_STM,
 };
-use itertools::Either;
 use lopdf::{Dictionary, Object, ObjectId, Stream, decode_text_string, dictionary};
 use nonempty_collections::{IntoNonEmptyIterator, NEVec, NonEmptyIterator as _};
 use rasm_drawing::Visibility;
@@ -452,17 +451,18 @@ fn placed(source: &Source, merged: &mut lopdf::Document, chosen: &[(usize, Objec
     })
 }
 
-fn annotations(assembly: &Assembly, page: ObjectId) -> Result<Vec<ObjectId>, lopdf::Error> {
-    Ok(entry(&assembly.structure, assembly.structure.get_dictionary(page)?, ANNOTS)?
-        .map(Object::as_array)
-        .transpose()?
-        .into_iter()
-        .flatten()
+fn references(items: &[Object]) -> Vec<ObjectId> {
+    items
+        .iter()
         .filter_map(|element| match element {
             Object::Reference(id) => Some(*id),
             Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Dictionary(_) | Object::Stream(_) => None,
         })
-        .collect())
+        .collect()
+}
+
+fn annotations(assembly: &Assembly, page: ObjectId) -> Result<Vec<ObjectId>, lopdf::Error> {
+    Ok(entry(&assembly.structure, assembly.structure.get_dictionary(page)?, ANNOTS)?.map(Object::as_array).transpose()?.map_or_default(|items| references(items)))
 }
 
 #[stacksafe::stacksafe]
@@ -482,6 +482,16 @@ fn retained(assembly: &mut Assembly, root: ObjectId, widgets: &HashSet<ObjectId>
 }
 
 fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, ObjectId)], base: i64, root: ObjectId) -> Result<Option<Tagging>, lopdf::Error> {
+    fn children<'tree>(structure: &'tree lopdf::Document, node: &'tree Dictionary) -> Result<Option<&'tree [Object]>, lopdf::Error> {
+        let raw = node.as_hashmap().get(K);
+        Ok(match raw.map(|value| resolved(structure, value)).transpose()? {
+            None | Some(Object::Null) => None,
+            Some(Object::Array(items)) => Some(items.as_slice()),
+            Some(Object::Dictionary(_)) => raw.map(slice::from_ref),
+            Some(single) => Some(slice::from_ref(single)),
+        })
+    }
+
     #[stacksafe::stacksafe]
     fn marked(structure: &mut lopdf::Document, held: &HashSet<ObjectId>, root: ObjectId, page: Option<bool>, path: &imbl::HashSet<ObjectId>) -> Result<bool, lopdf::Error> {
         let placed = |holder: &Dictionary, inherited: Option<bool>| match holder.as_hashmap().get(PG) {
@@ -493,22 +503,11 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
         let path = path.update(root);
         let node = structure.get_dictionary(root)?;
         let here = placed(node, page);
-        let items = entry(structure, node, K)?.cloned().map(|content| match content {
-            Object::Array(items) => Either::Left(items.into_iter()),
-            single @ (Object::Null
-            | Object::Boolean(_)
-            | Object::Integer(_)
-            | Object::Real(_)
-            | Object::Name(_)
-            | Object::String(_, _)
-            | Object::Dictionary(_)
-            | Object::Stream(_)
-            | Object::Reference(_)) => Either::Right(iter::once(single)),
-        });
-        match items {
+        match children(structure, node)?.map(<[Object]>::to_vec) {
             None => Ok(here != Some(false)),
             Some(items) => {
                 let kept = items
+                    .into_iter()
                     .map(|item| {
                         let keep = match (&item, resolved(structure, &item)?) {
                             (Object::Integer(_), _) => here == Some(true),
@@ -559,32 +558,9 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
                 })
                 .filter_map(Result::transpose)
                 .try_collect::<Vec<_>>()?;
-            let kids = entry(&assembly.structure, &tree, K)?.cloned().map_or_else(Vec::new, |content| match content {
-                Object::Array(kids) => kids,
-                single @ (Object::Null
-                | Object::Boolean(_)
-                | Object::Integer(_)
-                | Object::Real(_)
-                | Object::Name(_)
-                | Object::String(_, _)
-                | Object::Dictionary(_)
-                | Object::Stream(_)
-                | Object::Reference(_)) => vec![single],
-            });
-            let tops = kids
+            let tops = children(&assembly.structure, &tree)?
+                .map_or_default(references)
                 .into_iter()
-                .filter_map(|kid| match kid {
-                    Object::Reference(element) => Some(element),
-                    Object::Null
-                    | Object::Boolean(_)
-                    | Object::Integer(_)
-                    | Object::Real(_)
-                    | Object::Name(_)
-                    | Object::String(_, _)
-                    | Object::Array(_)
-                    | Object::Dictionary(_)
-                    | Object::Stream(_) => None,
-                })
                 .map(|element| marked(&mut assembly.structure, &assembly.held, element, None, &imbl::HashSet::new()).map(|keep| keep.then_some(element)))
                 .filter_map(Result::transpose)
                 .try_collect::<Vec<_>>()?;

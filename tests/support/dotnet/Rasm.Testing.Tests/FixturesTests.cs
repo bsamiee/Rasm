@@ -18,11 +18,10 @@ public sealed class FixturesTests {
             Atom<Seq<(int Fixture, TestResult Result)>> settled = Atom(Seq<(int Fixture, TestResult Result)>());
             Fixtures own = new();
             await own.OnTestStartingAsync(test);
-            await toSeq(refusals.Index()).TraverseM(entry => IO.liftAsync(async _ => {
+            await Assert.AllAsync(refusals.Index(), async entry => {
                 Assert.Equal(entry.Index, await own.TakeAsync(IO.pure(new Fixture<int>(entry.Index, result =>
                     IO.lift(() => settled.Swap(prior => prior.Add((entry.Index, result)))).Bind(_ => when(entry.Item, IO.fail<Unit>(Error.New(entry.Index + 1, "refused"))))))));
-                return unit;
-            })).As().RunAsync(TestContext.Current.CancellationToken);
+            });
             Seq<int> newest = toSeq(Enumerable.Range(0, refusals.Length).Reverse());
             Assert.Equal(
                 newest.Filter(fixture => refusals[fixture]),

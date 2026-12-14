@@ -117,8 +117,9 @@ public sealed partial class FilterFunction {
     public static readonly FilterFunction Saturate = new(0f, NonNegative, Matrixed(static amount => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, amount)));
     public static readonly FilterFunction Brightness = new(0f, NonNegative, Matrixed(Matrix4x4.CreateScale));
     public static readonly FilterFunction Contrast = new(0f, NonNegative, Matrixed(static amount => Matrix4x4.Lerp(s_midGray, Matrix4x4.Identity, amount)));
-    public static readonly FilterFunction HueRotate = new(0f, float.IsFinite, Matrixed(static amount => MathF.SinCos(float.DegreesToRadians(amount)) switch {
-        var (sin, cos) => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, cos) + s_hueRotation * sin,
+    public static readonly FilterFunction HueRotate = new(0f, float.IsFinite, Matrixed(static amount => {
+        (float sin, float cos) = MathF.SinCos(float.DegreesToRadians(amount));
+        return Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, cos) + s_hueRotation * sin;
     }));
     public static readonly FilterFunction Invert = new(0f, NonNegative, Matrixed(static amount => Toward(s_negative, amount)));
     public static readonly FilterFunction Sepia = new(0f, NonNegative, Matrixed(static amount => Toward(s_sepiaMatrix, amount)));

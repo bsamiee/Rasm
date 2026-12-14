@@ -234,7 +234,7 @@ public sealed class CurvesTests {
 
     [Fact]
     public void EvoluteRejectsACubicWithAnInteriorInflection() {
-        using NurbsCurve cubic = NurbsCurve.Create(periodic: false, 3, [new Point3d(-3d, -1d, 0d), new Point3d(-1d, 1d, 0d), new Point3d(1d, -1d, 0d), new Point3d(3d, 1d, 0d)]);
+        using NurbsCurve cubic = NurbsCurve.Create(periodic: false, 3, [new Point3d(-3d, 0d, 0d), new Point3d(-1d, 1d, 0d), new Point3d(1d, 0d, 0d), new Point3d(3d, 3d, 0d)]);
         Assert.Equal(RhinoReason.Invalid, ParametricCurve.Evolute.Validated(ModelGrid.Model, cubic).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 

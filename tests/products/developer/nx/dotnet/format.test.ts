@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
+import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { vitestConfig } from '@rasm/testing/vitest';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';
@@ -18,6 +20,29 @@ const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('format project', { timeout: vitestConfig.long.testTimeout }, () => {
+    test('checks unused imports and implicit locals through the compiler once and lets fix run on a failing project', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                '.editorconfig': 'root = true\n\n[*.cs]\ndotnet_diagnostic.IDE0005.severity = error\ndotnet_diagnostic.IDE0008.severity = error\n',
+                'Directory.Build.props': '<Project><PropertyGroup><EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild><GenerateDocumentationFile>true</GenerateDocumentationFile></PropertyGroup></Project>',
+                'a/a.csproj': project([]),
+                'a/Imports.cs': 'using System.IO;\n\nnamespace A;\n\ninternal static class Example { internal static int Read() { var number = 1; return number; } }\n',
+            })
+            .graph(plugin);
+        const tasks = (target: string) => Object.keys(Workspace.taskGraph({ graph, projects: ['a'], targets: [target] }).tasks);
+        const compile = () => workspace.execute(build, { graph, project: 'a', target: 'build' }).then(({ result }) => result);
+        const before = await compile();
+
+        await workspace.execute(runCommands, { graph, project: 'a', target: 'fix' });
+
+        expect(tasks('check').toSorted()).toStrictEqual(['a:build', 'a:check']);
+        expect(tasks('fix')).not.toContain('a:build');
+        expect(before.success).toBe(false);
+        expect(before.terminalOutput).toContain('IDE0005');
+        expect(before.terminalOutput).toContain('IDE0008');
+        await expect(compile()).resolves.toMatchObject({ success: true });
+    });
+
     test('checks, fixes, and re-checks linked source without editing a nested referenced project while preparing formatTempDir', async ({ workspace }) => {
         const unformatted = 'namespace Shared;\n\nstatic class Linked;\n';
         const formatted = 'namespace Shared;\n\ninternal static class Linked;\n';

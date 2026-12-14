@@ -6,8 +6,8 @@ use approx::assert_abs_diff_eq;
 use gauss_quad::GaussLegendre;
 use indexmap::IndexMap;
 use nalgebra::{Point3, Vector3};
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::test_runner::TestCaseError;
+use proptest::{prop_assert, property_test};
 use rasm_ifc::alignment::{Alignment, Evaluation, LinearReference};
 use rasm_ifc::{DataType, Fault, IfcError, Node};
 use rstest::rstest;
@@ -363,11 +363,10 @@ fn alignment_projection_recovers_station_and_tangent_matches_finite_difference(#
         Vec::new(),
         Vec::new(),
         &Evaluation { .. },
-    )
-    .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    )?;
     let lr = LinearReference { station: Length::new::<meter>(station), offset_lateral: Length::new::<meter>(lat), offset_vertical: Length::new::<meter>(0.0), cartesian_point: [0.0; 3] };
     let placed = aln.placement(&lr).ok_or_else(|| TestCaseError::fail("placement"))?;
-    let proj = aln.projection(Point3::from(placed.translation.vector), meters(0.05).map_err(|error| TestCaseError::fail(error.to_string()))?).ok_or_else(|| TestCaseError::fail("projection"))?;
+    let proj = aln.projection(Point3::from(placed.translation.vector), meters(0.05)?).ok_or_else(|| TestCaseError::fail("projection"))?;
     prop_assert!((proj.station.get::<meter>() - station).abs() <= 1.0e-5, "s={} got={}", station, proj.station.get::<meter>());
     prop_assert!((proj.offset_lateral.get::<meter>() - lat).abs() <= 1.0e-5);
     let step = 1.0e-5;

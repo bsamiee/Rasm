@@ -30,7 +30,7 @@ namespace rasm::bench::document {
             return status == rasm_rhino_status_done && rows == ids.size();
         });
         verify_oracle(state, last, "override enumeration lost object materials");
-        processed(state, count, static_cast<std::int64_t>(count * (sizeof(rasm_rhino_uuid) + sizeof(rasm_rhino_override))));
+        processed(state, count, count * (sizeof(rasm_rhino_uuid) + sizeof(rasm_rhino_override)));
     });
 }
 

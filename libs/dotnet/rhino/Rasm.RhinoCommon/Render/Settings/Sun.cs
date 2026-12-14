@@ -43,11 +43,11 @@ public sealed record SunSite {
             .Apply((place, clock) => new SunSite(place, Angle.FromDegrees(Quantities.Exact(sun.North)), clock.Standard, clock.Saving))
             .As();
 
-    public static Fin<SunSite> Placed(GeoCoordinate place, Angle north, ZonedDateTime moment)
-        => moment.GetZoneInterval() switch {
-            var interval => Validated(place, north, interval.StandardOffset,
-                Conversions.Present(interval.Savings > Offset.Zero, NodaTime.Duration.FromSeconds(interval.Savings.Seconds))),
-        };
+    public static Fin<SunSite> Placed(GeoCoordinate place, Angle north, ZonedDateTime moment) {
+        NodaTime.TimeZones.ZoneInterval interval = moment.GetZoneInterval();
+        return Validated(place, north, interval.StandardOffset,
+            Conversions.Present(interval.Savings > Offset.Zero, NodaTime.Duration.FromSeconds(interval.Savings.Seconds)));
+    }
 
     public static IO<SunSite> Here(Angle north, LocalDateTime moment)
         => from located in Products.Accepted(static () => (Sun.Here(out double latitude, out double longitude), (Latitude: latitude, Longitude: longitude)))

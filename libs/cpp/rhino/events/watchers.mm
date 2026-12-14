@@ -113,10 +113,14 @@ public:
             [&event](const std::shared_ptr<Subscription>& row) { unpooled_catch([](rasm_rhino_status) static noexcept {}, [&] { row->registration_->notify(event); }); });
     }
 
-    static auto enqueue(Notice&& notice) -> void {
-        queue.gate_.run([&] {
-            queue.pending_.push_back(std::move(notice));
-            queue.schedule_when(Phase::idle);
+    static auto enqueue(std::optional<Notice> posted) noexcept -> void {
+        std::ranges::for_each(posted, [](Notice& notice) static {
+            contain([&notice] {
+                queue.gate_.run([&notice] {
+                    queue.pending_.push_back(std::move(notice));
+                    queue.schedule_when(Phase::idle);
+                });
+            });
         });
     }
 
@@ -129,10 +133,11 @@ private:
     };
 
     auto schedule_when(Phase previous) noexcept -> void {
-        const auto due = [previous](const Posted_events& posted) { return posted.phase_ == previous && !posted.pending_.empty() && (previous != Phase::blocked || !active_callback); };
-        std::ranges::for_each(std::views::single(std::ref(*this)) | std::views::filter(due), [](Posted_events& posted) static {
-            posted.phase_ = Phase::scheduled;
-            dispatch_async_f(dispatch_get_main_queue(), &posted, [](void* _Nullable context) static noexcept { static_cast<Posted_events*>(context)->drain(); });
+        const bool ready = phase_ == previous && !pending_.empty() && (previous != Phase::blocked || !active_callback);
+        const auto destination = ready ? std::optional{dispatch_get_main_queue()} : std::nullopt;
+        std::ranges::for_each(destination, [this](dispatch_queue_t target) {
+            phase_ = Phase::scheduled;
+            dispatch_async_f(target, this, [](void* _Nullable context) static noexcept { static_cast<Posted_events*>(context)->drain(); });
         });
     }
 
@@ -166,10 +171,9 @@ constinit Watcher::Posted_events Watcher::Posted_events::queue{};
 auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rasm_rhino_event_kind kind, Event event, Delivery mode) -> void {
     const bool observed = mode == Delivery::inline_observers && on_rhino_main_thread();
     const auto audience = observed ? Audience::subscribers : Audience::all;
-    Notice notice{.listeners = listeners, .event = std::move(event), .kind = kind, .audience = audience};
-    const auto raised = observed ? std::optional{notice.event.encode(kind)} : std::nullopt;
-    const auto posted = recipients(*listeners, kind, audience).empty() ? std::nullopt : borrowed(&notice);
-    std::ranges::for_each(posted, [](Notice& queued) static { contain([&queued] { Posted_events::enqueue(std::move(queued)); }); });
+    const auto raised = observed ? std::optional{event.encode(kind)} : std::nullopt;
+    Posted_events::enqueue(
+        recipients(*listeners, kind, audience).empty() ? std::nullopt : std::optional{Notice{.listeners = listeners, .event = std::move(event), .kind = kind, .audience = audience}});
     std::ranges::for_each(raised, [&](const rasm_rhino_event& encoded) { Posted_events::synchronous([&] { Posted_events::send(*listeners, encoded, Audience::observers); }); });
 }
 

@@ -95,9 +95,10 @@ public abstract partial record Material {
         public float Seed { get; init; }
         public bool Turbulent { get; init; }
 
-        internal override Option<SKShader> Shader(PaintTarget target)
-            => (Turbulent ? SKShader.CreatePerlinNoiseTurbulence(Frequency, Frequency, Octaves, Seed) : SKShader.CreatePerlinNoiseFractalNoise(Frequency, Frequency, Octaves, Seed))
-                .Using(noise => noise.WithLocalMatrix(SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top)));
+        internal override Option<SKShader> Shader(PaintTarget target) {
+            using SKShader noise = Turbulent ? SKShader.CreatePerlinNoiseTurbulence(Frequency, Frequency, Octaves, Seed) : SKShader.CreatePerlinNoiseFractalNoise(Frequency, Frequency, Octaves, Seed);
+            return noise.WithLocalMatrix(SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
+        }
     }
 
     public sealed record Image(SKImage Source) : Material {

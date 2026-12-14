@@ -34,7 +34,7 @@ public ref struct ReadoutText {
     private static readonly ValueFormat s_plain = new ValueFormat.Number();
     private static readonly ReadoutRun s_comma = new ReadoutRun.Text(", ");
 
-    public ReadoutText(int _, int __) => Runs = [];
+    public ReadoutText(int _, int __) : this() { }
 
     internal Seq<ReadoutRun> Runs { readonly get; private set; }
 

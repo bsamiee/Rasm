@@ -79,7 +79,7 @@ static inline auto ocean_wave(const uint2 index, const uint resolution, const fl
     return float2(frequency) * (2.0F * M_PI_F / size);
 }
 
-static inline auto ocean_dispersion(const float wave, const float depth) -> float { return metal::fast::sqrt(ocean_gravity * wave * metal::tanh(wave * depth)); }
+static inline auto ocean_dispersion(const float wave, const float depth) -> float { return metal::fast::sqrt(ocean_gravity * wave * metal::precise::tanh(wave * depth)); }
 
 static inline auto ocean_band(const uint cascade, const float wave, const float4 sizes) -> float {
     const float high_limit = 2.0F * M_PI_F * sizes.w / sizes[cascade];
@@ -102,7 +102,7 @@ static inline auto ocean_spectral_density(const float2 wave, const float wavelen
     const float windward = metal::saturate(metal::dot(wave / wavelength, safe_normalize(weather.xy)));
     const float direction = 0.05F + 0.95F * windward * windward * windward;
     const float kh = wavelength * weather.w;
-    const float tanh_kh = metal::tanh(kh);
+    const float tanh_kh = metal::precise::tanh(kh);
     const float domega = ocean_gravity * (tanh_kh + kh * (1.0F - tanh_kh * tanh_kh)) / (2.0F * omega);
     return spectrum * direction * domega * tanh_kh / wavelength;
 }

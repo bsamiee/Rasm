@@ -208,7 +208,7 @@ public enum ImageTransition: Equatable, Sendable {
             case (nil, let grid?): try grid.texture(on: output.device)
             case (nil, nil): nil
             }
-        try encodePaired(resolved.record, frame: frame, from: source, to: destination, into: output, maps: (map, nil, nil), filtering: transition.minifies ? 0 : nil, graph: &graph)
+        try encodePaired(resolved.record, frame: frame, from: source, to: destination, into: output, graph: &graph, maps: (map, nil, nil), filtering: transition.minifies ? 0 : nil)
     }
 
     private var readsField: Bool {
@@ -384,14 +384,14 @@ public enum RenderedImageTransition: Sendable {
                 blades: Int32(aperture.blades), rotation: Float(aperture.rotation.radians), roundness: Float(aperture.roundness), obstruction: Float(aperture.obstruction),
                 squeeze: Float(aperture.squeeze), circumradius: 1)
             let record = BokehDissolve(iris: iris, radius: Float(reach), highlightGain: Float(max(0, highlightGain)), seed: seed)
-            try encodePaired(record, frame: frame, from: source, to: destination, into: output, filtering: reach * sin(CGFloat(p) * .pi) / min(1, aperture.squeeze), graph: &graph)
+            try encodePaired(record, frame: frame, from: source, to: destination, into: output, graph: &graph, filtering: reach * sin(CGFloat(p) * .pi) / min(1, aperture.squeeze))
         case .flowMorph(let forward, let backward, let confidence, let strength, let consistency, let maximumTravel):
             let record = FlowMorph(consistency: Float(max(0.0001, consistency)), strength: transitionProgress(strength), maximumTravel: Float(max(0.0002, maximumTravel)))
-            try encodePaired(record, frame: frame, from: source, to: destination, into: output, maps: (forward, backward, confidence), graph: &graph)
+            try encodePaired(record, frame: frame, from: source, to: destination, into: output, graph: &graph, maps: (forward, backward, confidence))
         case .depthPush(let fromDepth, let toDepth, let direction, let strength, let steps):
             let samples = min(64, max(4, Int(Double(min(64, max(4, steps))) * budget.sampleScale)))
             let record = DepthPush(distance: Float(max(0, strength) * budget.sampleScale), angle: Float(direction.radians), steps: UInt32(samples))
-            try encodePaired(record, frame: frame, from: source, to: destination, into: output, maps: (fromDepth, toDepth, nil), graph: &graph)
+            try encodePaired(record, frame: frame, from: source, to: destination, into: output, graph: &graph, maps: (fromDepth, toDepth, nil))
         case .shardBreak(let prepared): try prepared.encode(from: source, to: destination, into: output, frame: frame, context: context, graph: &graph)
         }
     }
@@ -411,8 +411,8 @@ extension EffectBudget {
 internal func transitionProgress(_ value: CGFloat) -> Float { value.isFinite ? Float(min(max(value, 0), 1)) : 0 }
 
 private func encodePaired(
-    _ record: some TransitionRecord & BitwiseCopyable, frame: TransitionFrame, from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture,
-    maps: ((any MTLTexture)?, (any MTLTexture)?, (any MTLTexture)?) = (nil, nil, nil), filtering radius: CGFloat? = nil, graph: inout PassGraph
+    _ record: some TransitionRecord & BitwiseCopyable, frame: TransitionFrame, from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, graph: inout PassGraph,
+    maps: ((any MTLTexture)?, (any MTLTexture)?, (any MTLTexture)?) = (nil, nil, nil), filtering radius: CGFloat? = nil
 ) throws(RenderingError) {
     let filterable = { (image: any MTLTexture, pixels: TransitionPixels, graph: inout PassGraph) throws(RenderingError) in
         switch radius {

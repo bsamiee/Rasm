@@ -108,16 +108,19 @@ public abstract partial record CoordinateMap {
     // --- [INTEGRATION]
 
     public static Seq<WarpSample> Integrated(GaussLegendreRule rule, Func<double, WarpSample> path)
-        => toSeq(Range(0, rule.Order)).Map(step => path(rule.GetAbscissa(step)) switch { var sample => sample with { Gains = sample.Gains * (float)rule.GetWeight(step) } });
+        => toSeq(Range(0, rule.Order)).Map(step => {
+            WarpSample sample = path(rule.GetAbscissa(step));
+            return sample with { Gains = sample.Gains * (float)rule.GetWeight(step) };
+        });
 
-    public static Fin<Seq<WarpSample>> Dispersed(GaussLegendreRule rule, LensDistortion lens, double dispersion, Func<LensDistortion, CoordinateMap> map)
-        => new GaussLegendreRule(0d, 1d, rule.Order) switch {
-            var panel => Seq(-1d, 0d)
-                .Bind(start => toSeq(Range(0, panel.Order)).Map(step => (Shift: start + panel.GetAbscissa(step), Weight: panel.GetWeight(step))))
-                .Traverse(node => LensDistortion.Validated(lens.K1 + node.Shift * dispersion / 4d, lens.K2, lens.P1, lens.P2, lens.K3).Map(shifted => new WarpSample(
-                    map(shifted), Vector4.Max(Vector4.Zero, new Vector4((float)-node.Shift, (float)(1d - double.Abs(node.Shift)), (float)node.Shift, 1f)) * (float)node.Weight)))
-                .As(),
-        };
+    public static Fin<Seq<WarpSample>> Dispersed(GaussLegendreRule rule, LensDistortion lens, double dispersion, Func<LensDistortion, CoordinateMap> map) {
+        GaussLegendreRule panel = new(0d, 1d, rule.Order);
+        return Seq(-1d, 0d)
+            .Bind(start => toSeq(Range(0, panel.Order)).Map(step => (Shift: start + panel.GetAbscissa(step), Weight: panel.GetWeight(step))))
+            .Traverse(node => LensDistortion.Validated(lens.K1 + node.Shift * dispersion / 4d, lens.K2, lens.P1, lens.P2, lens.K3).Map(shifted => new WarpSample(
+                map(shifted), Vector4.Max(Vector4.Zero, new Vector4((float)-node.Shift, (float)(1d - double.Abs(node.Shift)), (float)node.Shift, 1f)) * (float)node.Weight)))
+            .As();
+    }
 
     // --- [CASES]
 
@@ -137,13 +140,13 @@ public abstract partial record CoordinateMap {
     }
 
     public sealed record Reprojection(Projection Output, Projection Input, Quaternion Turn, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap) {
-        public static Reprojection Panorama(Camera camera, Projection output, PanoramaView view, Sampling sampling, (WrapMode Across, WrapMode Down) wrap)
-            => Vector3.Transform(Vector3.UnitZ, Quaternion.Conjugate(camera.Orientation)) switch {
-                var up => new Reprojection(
-                    output, camera.Lens,
-                    Quaternion.Conjugate(output.Upright ? view.Rotation * Quaternion.CreateFromYawPitchRoll(0f, float.Atan2(-up.Z, float.Hypot(up.X, up.Y)), float.Atan2(up.X, up.Y)) : view.Rotation),
-                    sampling, wrap),
-            };
+        public static Reprojection Panorama(Camera camera, Projection output, PanoramaView view, Sampling sampling, (WrapMode Across, WrapMode Down) wrap) {
+            Vector3 up = Vector3.Transform(Vector3.UnitZ, Quaternion.Conjugate(camera.Orientation));
+            return new Reprojection(
+                output, camera.Lens,
+                Quaternion.Conjugate(output.Upright ? view.Rotation * Quaternion.CreateFromYawPitchRoll(0f, float.Atan2(-up.Z, float.Hypot(up.X, up.Y)), float.Atan2(up.X, up.Y)) : view.Rotation),
+                sampling, wrap);
+        }
     }
 
     public sealed record Displacement(Warping.Displacement Field, Vector2 Center, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap);

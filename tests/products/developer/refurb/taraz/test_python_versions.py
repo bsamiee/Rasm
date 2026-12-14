@@ -1,8 +1,9 @@
 """TRZ107, TRZ108, TRZ109, TRZ124: rules whose finding or fix depends on the Python version refurb types against, over one build per version on each side of every gate."""
 
-import ast
 from collections.abc import Iterable
 from itertools import chain
+from pathlib import Path
+from runpy import run_path
 from textwrap import dedent
 
 from hypothesis import example, given, strategies
@@ -11,25 +12,26 @@ from refurb_taraz.flattening import ErrorChainFlattening
 from refurb_taraz.frozen_mappings import ErrorLiteralMappingProxy
 from refurb_taraz.partials import ErrorPartialAttribute
 from refurb_taraz.subscripts import ErrorUnsubscriptableBuiltin
-lazy from refurb.error import Error
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 RULES = (ErrorChainFlattening, ErrorLiteralMappingProxy, ErrorPartialAttribute, ErrorUnsubscriptableBuiltin)
 CASES = frozendict(
     flattened=dedent("""\
+        from collections.abc import Iterable, Iterator
         from itertools import chain as joined
 
         def flat(partitions: tuple[dict[str, int], ...]) -> tuple[object, ...]:
             return (
-                joined.from_iterable(partitions),
                 joined(*partitions),  # expect: TRZ107 `joined.from_iterable(partitions)`
                 list(joined.from_iterable(partitions)),  # expect: 3.15 TRZ107 `[*row for row in partitions]`
                 [name for mapping in partitions for name in mapping],  # expect: 3.15 TRZ107 `[*mapping for mapping in partitions]`
                 {name for mapping in partitions for name in mapping},  # expect: 3.15 TRZ107 `{*mapping for mapping in partitions}`
-                (name for mapping in partitions for name in mapping),  # expect: 3.15 TRZ107 `(*mapping for mapping in partitions)`
                 {key: value for mapping in partitions for key, value in mapping.items()},  # expect: 3.15 TRZ107 `{**mapping for mapping in partitions}`
             )
+
+        def stream(partitions: Iterable[Iterable[int]]) -> Iterator[int]:
+            return (name for mapping in partitions for name in mapping)  # expect: 3.15 TRZ107 `(*mapping for mapping in partitions)`
     """),
     reshaped=dedent("""\
         from collections.abc import Iterable
@@ -142,39 +144,27 @@ def test_a_version_gated_finding_reports_on_its_side_of_the_gate_alone(unmatched
 @example(rows=[{}, {"a": 0}])
 @example(rows=[{"a": 0, "b": 1}, {"a": 2}])
 @pytest.mark.parametrize("version", ["3.15"], scope="module")
-def test_a_proposed_flattening_yields_what_the_expression_it_replaces_yields(findings: frozendict[str, tuple[Error, ...]], rows: list[dict[str, int]]) -> None:
-    """Comprehensions retain their container, values, order, and duplicate handling."""
-    expressions = {case: {(node.lineno, node.col_offset): ast.unparse(node) for node in reversed(tuple(ast.walk(ast.parse(source)))) if isinstance(node, ast.expr)} for case, source in CASES.items()}
-    flagged = tuple((expressions[case][error.line, error.column], error.msg) for case, errors in findings.items() for error in errors if isinstance(error, ErrorChainFlattening))
-    assert flagged, "no flattening reports to compare"
-
-    def agreed(before: Iterable[object], after: Iterable[object]) -> bool:
-        match before:
-            case dict() | list():
-                return (type(after), after, [*after]) == (type(before), before, [*before])
-            case set():
-                return isinstance(after, set) and after == before
-            case _:
-                return iter(after) is after and [*after] == [*before]
-
-    assert [
-        f"{expression} against {message}"
-        for expression, message in flagged
-        for scope in ({"joined": chain, "partitions": tuple(rows)},)
-        if not agreed(eval(expression, scope), eval(message.split("`")[1], scope))
-    ] == []
+def test_unpacking_preserves_order_and_duplicate_keys(rewritten: frozendict[str, Path], rows: list[dict[str, int]]) -> None:
+    """Repeated keys retain their first position and last value."""
+    expanded, collected, flattened, distinct, merged = run_path(str(rewritten["flattened"]))["flat"](tuple(rows))
+    keys = tuple(chain.from_iterable(rows))
+    assert iter(expanded) is expanded
+    assert tuple(expanded) == keys
+    assert list(keys) == collected == flattened
+    assert isinstance(distinct, set)
+    assert distinct == set(keys)
+    assert list(merged.items()) == list(dict(chain.from_iterable(row.items() for row in rows)).items())
 
 
 @pytest.mark.parametrize("version", ["3.15"], scope="module")
-def test_generator_unpacking_keeps_late_source_failure(findings: frozendict[str, tuple[Error, ...]]) -> None:
+def test_generator_unpacking_keeps_late_source_failure(rewritten: frozendict[str, Path]) -> None:
     """Constructing the iterator and taking one item leaves the later failing row untouched."""
 
     def partitions() -> Iterable[tuple[int, ...]]:
         yield (7, 11)
         raise LookupError("later row")
 
-    message = next(error.msg for error in findings["flattened"] if "(*mapping for mapping in partitions)" in error.msg)
-    flattened = eval(message.split("`")[1], {"partitions": partitions()})
+    flattened = run_path(str(rewritten["flattened"]))["stream"](partitions())
     assert (next(flattened), next(flattened)) == (7, 11)
     with pytest.raises(LookupError, match="later row"):
         next(flattened)

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Traversals;
 using Rasm.UI.Automation;
 using Rasm.UI.Controls.Primitives;
 using Rasm.UI.Input;
@@ -120,7 +121,7 @@ public sealed record CommandHost<TGate, TInvoke>(
                 .Map(state => run.Presentation.Button(state, held.Within.IfNone(run.Access), StyleRole.Button, Some(held.Host.Pressing(run)), held.Content(run.Presentation, state))),
             choice: static (held, choice) =>
                 from state in held.Host.State(choice.Enabled, None, None)
-                from members in choice.Members.TraverseM(member => held.Host.Drawn(member, held.Content, held.Axis, AccessRole.RadioGroup.Owns)).As()
+                from members in choice.Members.MapM(member => held.Host.Drawn(member, held.Content, held.Axis, AccessRole.RadioGroup.Owns))
                 select (View)new View.Flex(held.Axis, members) {
                     Key = choice.Presentation.Key,
                     States = state,
@@ -150,7 +151,7 @@ public sealed record CommandHost<TGate, TInvoke>(
         => Listed(groups).Map(listed => new View.Layer(listed) { Trigger = trigger, Accessible = new Accessible { Role = AccessRole.Menu } });
 
     private IO<View.Flex> Listed(Seq<Seq<Command<TGate, TInvoke>>> groups)
-        => groups.TraverseM(group => group.TraverseM(command => Rows(command)).As().Map(static rows => rows.Flatten())).As()
+        => groups.MapM(group => group.MapM(Rows).Map(static rows => rows.Flatten()))
             .Map(static rows => new View.Flex(PhysicalAxis.Vertical, rows.Intersperse(Seq(View.Divider(PhysicalAxis.Vertical))).Flatten()) { Role = StyleRole.Menu });
 
     private IO<Seq<View>> Rows(Command<TGate, TInvoke> command)
@@ -159,7 +160,7 @@ public sealed record CommandHost<TGate, TInvoke>(
             run: static (held, run) => held.State(run.Enabled, run.Busy, run.Checked).Map(state => Seq(run.Presentation.Item(state, Some(held.Pressing(run)), [run.Presentation.Caption]))),
             choice: static (held, choice) =>
                 from state in held.State(choice.Enabled, None, None)
-                from rows in choice.Members.TraverseM(member => held.Rows(member)).As()
+                from rows in choice.Members.MapM(held.Rows)
                 select rows.Flatten().Map(row => row with { States = row.States + state }),
             menu: static (held, menu) =>
                 from state in held.State(menu.Enabled, None, None)
@@ -201,5 +202,5 @@ public sealed record Toolbar<TGate, TInvoke>(Seq<Seq<Command<TGate, TInvoke>>> G
     // --- [DRAWING]
 
     public IO<View> Drawn(CommandHost<TGate, TInvoke> host)
-        => Groups.TraverseM(group => group.TraverseM(command => host.Drawn(command, Content, Axis, None)).As()).As().Map(drawn => host.Bar(this, drawn));
+        => Groups.MapM(group => group.MapM(command => host.Drawn(command, Content, Axis, None))).Map(drawn => host.Bar(this, drawn));
 }

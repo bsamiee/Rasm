@@ -46,5 +46,8 @@ public static partial class Arrangements {
            from region in Figure.Region.Spanning(low.X, high.X, low.Y, high.Y)
            select new Arranged(key, Vector2.Lerp(low, high, 0.5f), weight, region);
 
-    private static Vector2 Circled(float turn, float radius) => float.SinCosPi(2f * turn) switch { var (sin, cos) => new Vector2(cos, sin) * radius };
+    private static Vector2 Circled(float turn, float radius) {
+        (float sin, float cos) = float.SinCosPi(2f * turn);
+        return new Vector2(cos, sin) * radius;
+    }
 }

@@ -8,7 +8,7 @@ import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Cause, Effect, Formatter, MutableRef, Option, Record, Schema, String } from 'effect';
+import { Cause, Effect, Formatter, MutableRef, Option, Record, Schema } from 'effect';
 import type { GraphJson } from 'nx/src/command-line/graph/graph';
 import { describe, expect, vi } from 'vitest';
 
@@ -18,7 +18,6 @@ const { it } = Workspace;
 
 const AGGREGATES = ['test', 'bench'];
 const SCOPES = ['first', 'second'];
-const LINKED_ROOT = 'linked';
 
 const provider = {
     'package.json': '{ "name": "repo", "private": true, "workspaces": ["app", "tools/*"] }',
@@ -89,7 +88,7 @@ const refusing = Plugin({
     nodes: (_missed, context) => (file) => (file.startsWith('refused/') ? Effect.fail(new Cause.NoSuchElementError(file)) : { projects: { [dirname(file)]: { metadata: { description: context.input(dirname(file)) } } } }),
 });
 
-const linked = (scope: string) => `${LINKED_ROOT}/${scope}.txt`;
+const linked = (scope: string) => `linked/${scope}.txt`;
 
 const pluginSource = (pluginName: string, app: object) =>
     `import { Plugin } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/plugin'))};
@@ -146,7 +145,9 @@ describe('executor inputs', () => {
             .install(...installed.map((at) => pathToFileURL(resolve(workspace.root, at)).href))
             .graph(executing(executor));
 
-        expect(['check', 'check--runner', 'nx-release-publish'].map((target) => graph.nodes['app']?.data.targets?.[target]?.inputs)).toStrictEqual(Array.from({ length: 3 }, () => ['default', { externalDependencies }]));
+        const inputs = ['default', { externalDependencies }];
+
+        expect(graph.nodes['app']?.data.targets).toMatchObject({ check: { inputs }, 'check--runner': { inputs }, 'nx-release-publish': { inputs } });
     });
 });
 
@@ -320,7 +321,7 @@ describe('inferred projects', () => {
         });
     });
 
-    it('plans ordinary tests, benchmarks and linked inputs across plugin scopes', async ({ workspace }) => {
+    it('selects tests and benchmarks through a changed tool input and runs every contributing plugin', ({ workspace }) => {
         workspace.install(import.meta.resolve('nx/package.json')).write({
             ...provider,
             ...scopedPlugins,
@@ -329,18 +330,11 @@ describe('inferred projects', () => {
         });
 
         const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-        const json = execFileSync(...workspace.spawned(execPath, [nx, 'run-many', '-t', AGGREGATES.join(','), '--projects=app', '--graph=stdout'], { encoding: 'utf-8', env: { NX_ISOLATE_PLUGINS: 'false' } }));
+        const json = execFileSync(...workspace.spawned(execPath, [nx, 'affected', '-t', AGGREGATES.join(','), `--files=${linked('first')}`, '--graph=stdout'], { encoding: 'utf-8', env: { NX_ISOLATE_PLUGINS: 'false' } }));
 
-        const { graph, tasks } = parseJson<GraphJson>(json);
+        const { tasks } = parseJson<GraphJson>(json);
 
         expect(Record.keys(tasks?.tasks ?? {}).toSorted()).toStrictEqual(['app:bench', 'app:bench--first', 'app:bench--second', 'app:test', 'app:test--first', 'app:test--second']);
-
-        const inputs = await Promise.all(AGGREGATES.map((verb) => workspace.planned({ graph, project: 'app', target: verb })));
-
-        expect(inputs.map(({ files }) => files.filter(String.startsWith(`${LINKED_ROOT}/`)).toSorted())).toStrictEqual([
-            ['linked/first.txt', 'linked/second.txt'],
-            ['linked/first.txt', 'linked/second.txt'],
-        ]);
     });
 
     it('keeps the projects of every other file beside each file it refuses or whose manifest Nx cannot read, under the root and named inputs of its Nx context', async ({ workspace }) => {
@@ -382,20 +376,11 @@ describe('inferred projects', () => {
         expect(graph.dependencies['lib']).toStrictEqual([{ source: 'lib', target: 'app', type }]);
     });
 
-    it('gives each verb one target running its tool targets, forwarding parameters on interactive verbs while omitting forwarding on build/codegen/typegen, and hashing what Nx hashes for each', async ({ workspace }) => {
-        const targets = await inferred(
-            stating({
-                'check--tsc': { command: 'tsc', inputs: ['production', { externalDependencies: ['typescript'] }] },
-                'check--oxlint': { command: 'oxlint' },
-                'build--tsc': { command: 'tsc', inputs: [{ dependentTasksOutputFiles: '**/*.d.ts' }] },
-            }),
-            workspace.write(provider).root,
-        );
+    it('forwards CLI arguments to checkers and keeps them out of compiler invocations', async ({ workspace }) => {
+        const targets = await inferred(stating({ 'check--tsc': { command: 'tsc' }, 'build--tsc': { command: 'tsc' } }), workspace.write(provider).root);
 
-        expect([targets['check'], targets['build']]).toStrictEqual([
-            { executor: 'nx:noop', dependsOn: [{ target: 'check--*', params: 'forward' }], inputs: ['...', 'production', 'default', '^default', { externalDependencies: ['typescript'] }] },
-            { executor: 'nx:noop', dependsOn: [{ target: 'build--*' }], inputs: ['...', { dependentTasksOutputFiles: '**/*.d.ts', transitive: true }, { externalDependencies: [] }] },
-        ]);
+        expect(targets['check']?.dependsOn).toStrictEqual([{ target: 'check--*', params: 'forward' }]);
+        expect(targets['build']?.dependsOn).toStrictEqual([{ target: 'build--*' }]);
     });
 
     it('gives a project whose targets declare outputs one merged clean target with no targets list', async ({ workspace }) => {

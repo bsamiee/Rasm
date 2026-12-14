@@ -10,6 +10,7 @@ using Rasm.Benchmarking;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Doc;
 using Rasm.RhinoCommon;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Benchmarks.Doc;
 
@@ -33,7 +34,7 @@ public sealed class AffineStage : DefinedComponent {
         return access =>
             from x in value(access)
             from b in bias(access)
-            select output(access, (x * 1.01d) + b);
+            select output(access, x * 1.01d + b);
     }
 }
 
@@ -56,13 +57,13 @@ internal static class DocFixtures {
 
     internal static int Depth(int components) => (components - 2) / Width;
 
-    internal static int Wires(int components) => (2 * Width) + 1 + (((2 * Width) - 1) * (Depth(components) - 1));
+    internal static int Wires(int components) => 2 * Width + 1 + (2 * Width - 1) * (Depth(components) - 1);
 
     internal static IO<Ladder> Built(int components)
         => (from document in IO.lift(static () => Document.NewInertDocument())
             from head in Placed(document, new AffineStage(), new DeterministicLcg(371u), column: 0, row: Width / 2)
-            from chains in toSeq(Range(0, Width)).TraverseM(chain => toSeq(Range(0, Depth(components)))
-                .TraverseM(level => Placed(document, new AffineStage(), new DeterministicLcg(372u + (uint)((chain * 1_000) + level)), level + 1, chain)).As()).As()
+            from chains in toSeq(Range(0, Width)).MapM(chain => toSeq(Range(0, Depth(components)))
+                .MapM(level => Placed(document, new AffineStage(), new DeterministicLcg(372u + (uint)(chain * 1_000 + level)), level + 1, chain)))
             from tail in Placed(document, new SumStage(), new DeterministicLcg(373u), Depth(components) + 1, Width / 2)
             from wired in Wired(head, chains, tail)
             select new Ladder(document, head, chains, tail)).OnUiThread();
@@ -72,16 +73,16 @@ internal static class DocFixtures {
            from moved in IO.lift(() => {
                (double dx, DeterministicLcg next) = rng.NextRange(-40d, 40d);
                (double dy, _) = next.NextRange(-20d, 20d);
-               added.Attributes.Pivot = new PointF((float)((column * 160d) + dx), (float)((row * 70d) + dy));
+               added.Attributes.Pivot = new PointF((float)(column * 160d + dx), (float)(row * 70d + dy));
            })
            select added;
 
     private static IO<Unit> Wired(AffineStage head, Seq<Seq<AffineStage>> chains, SumStage tail)
-        => from fed in chains.TraverseM(chain => Connected(head.Parameters.Output(0), chain[0].Parameters.Input(0))).As()
-           from carried in chains.Bind(static chain => chain.Zip(chain.Tail)).TraverseM(static pair => Connected(pair.First.Parameters.Output(0), pair.Second.Parameters.Input(0))).As()
+        => from fed in chains.MapM(chain => Connected(head.Parameters.Output(0), chain[0].Parameters.Input(0)))
+           from carried in chains.Bind(static chain => chain.Zip(chain.Tail)).MapM(static pair => Connected(pair.First.Parameters.Output(0), pair.Second.Parameters.Input(0)))
            from crossed in chains.Zip(chains.Tail).Bind(static pair => pair.First.Zip(pair.Second.Tail))
-               .TraverseM(static pair => Connected(pair.First.Parameters.Output(0), pair.Second.Parameters.Input(1))).As()
-           from gathered in chains.TraverseM(chain => Connected(chain[^1].Parameters.Output(0), tail.Parameters.Input(0))).As()
+               .MapM(static pair => Connected(pair.First.Parameters.Output(0), pair.Second.Parameters.Input(1)))
+           from gathered in chains.MapM(chain => Connected(chain[^1].Parameters.Output(0), tail.Parameters.Input(0)))
            from shortcut in Connected(head.Parameters.Output(0), tail.Parameters.Input(0))
            select unit;
 

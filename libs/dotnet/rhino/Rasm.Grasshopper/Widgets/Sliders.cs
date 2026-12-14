@@ -49,7 +49,7 @@ internal sealed class WidgetSliders : Responses, IResponsive {
         HashMap<KnobAt, Row> prior = toHashMap(_rows.Map(static row => (row.Knob.At, row)));
         _rows = Numbered.Map(held => Current(prior.Find(held.Knob.At), held.Knob, held.Number)).Strict();
         float height = box.Height / int.Max(_rows.Count, 1);
-        _rows.AsIterable().Iter((row, index) => row.Slider.Bounds = new RectangleF(box.Left, box.Top + (index * height), box.Width, height));
+        _rows.AsIterable().Iter((row, index) => row.Slider.Bounds = new RectangleF(box.Left, box.Top + index * height, box.Width, height));
         return _rows;
     }
 

@@ -1,6 +1,6 @@
 """Pen conversion, booleans, pieces, extents, affine maps and stroke offsets over quadratic outlines through skia-pathops."""
 
-from functools import cache, partial, reduce
+from functools import partial, reduce
 from typing import Literal, Protocol
 lazy from itertools import pairwise
 
@@ -165,12 +165,15 @@ def groups(outline: tuple[tuple[Point, ...], ...], /) -> tuple[tuple[tuple[Point
     """Pieces of an outline, each lying inside another's outer contour joined to the smallest such piece, a contour drawing's core with the ring around it, smallest first, the boolean run only where one piece's extent holds the other's."""
     held = sorted(((piece, box) for piece in pieces(outline) if (box := bounds(piece))), key=lambda row: area(row[0]))
 
-    @cache
-    def root(index: int, /) -> int:
+    def assigned(roots: tuple[int, ...], index: int, /) -> tuple[int, ...]:
         piece, box = held[index]
-        return next((root(at) for at, (outer, frame) in enumerate(held[index + 1 :], index + 1) if (box & frame) == box and not combined(piece, outer[:1], pathops.PathOp.DIFFERENCE)), index)
+        containers = zip(roots, held[index + 1 :], strict=True)
+        owner = next((root for root, (outer, frame) in containers if (box & frame) == box and not combined(piece, outer[:1], pathops.PathOp.DIFFERENCE)), index)
+        return (owner, *roots)
 
-    return tuple(union(*(held[member][0] for member in reversed(range(len(held))) if root(member) == index)) for index in range(len(held)) if root(index) == index)
+    indices = range(len(held))
+    roots = reduce(assigned, reversed(indices), ())
+    return tuple(union(*(held[member][0] for member in reversed(indices) if roots[member] == index)) for index in indices if roots[index] == index)
 
 
 def strip(outline: tuple[tuple[Point, ...], ...], low: float, high: float, /, axis: Axis = 0) -> tuple[tuple[Point, ...], ...]:

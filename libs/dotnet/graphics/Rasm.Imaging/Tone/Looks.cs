@@ -2,6 +2,7 @@ using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Grade;
+using TinyEXR;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Tone;
@@ -36,6 +37,8 @@ public sealed partial class AgXBase {
     public static readonly AgXBase Rec2100Hlg = new("AgX_Rec2100-HLG_p3_lim.cube", new ColorEncoding(
         Gamut.Rec2020, Transfer.Hlg.Of(new(DynamicRange.Standard.WhiteLuminance, DynamicRange.High.MaxLuminance, DynamicRange.High.MinLuminance)).ThrowIfFail()));
 
+    public static Fin<LutSpace> Log { get; } = ViewTables.Lattice("luminance_compensation_bt2020.cube").Map(static lattice => LutSpace.AgX(lattice));
+
     private readonly string _table;
 
     public ColorEncoding Signal { get; }
@@ -50,10 +53,10 @@ public sealed partial class AgXBase {
         };
 
     public Fin<ViewTransform> View(Option<AgXLook> look = default)
-        => (ViewTables.AgXLog, ViewTables.Table((_table, LutFormat.Cube))).Apply((space, table) => ViewTransform.AgX(space, look.ToSeq().Bind(static held => held.Steps), table, Signal)).As();
+        => (Log, ViewTables.Table((_table, LutFormat.Cube))).Apply((space, table) => ViewTransform.AgX(space, look.ToSeq().Bind(static held => held.Steps), table, Signal)).As();
 
     public static Fin<ViewTransform> FalseColor(Option<AgXLook> look = default)
-        => (ViewTables.AgXLog, ViewTables.Table((Rec2020._table, LutFormat.Cube)), ViewTables.Curve("AgX_False_Color.spi1d"))
+        => (Log, ViewTables.Table((Rec2020._table, LutFormat.Cube)), ViewTables.Curve("AgX_False_Color.spi1d"))
             .Apply((space, table, key) => ViewTransform.FalseColor(space, look.ToSeq().Bind(static held => held.Steps), table, key)).As();
 }
 
@@ -81,9 +84,7 @@ internal static class ViewTables {
         use(() => new BinaryReader(typeof(ViewTables).Assembly.GetManifestResourceStream(source.Name) ?? throw new FileNotFoundException(source.Name)))
             .Bind(reader => IO.lift(source.Format.Decode(reader.ReadBytes((int)reader.BaseStream.Length)))).Bracket().RunSafe());
 
-    public static Fin<LutSpace> AgXLog { get; } = Lattice("luminance_compensation_bt2020.cube").Map(static lattice => LutSpace.AgX(lattice));
-
-    public static Fin<TinyEXR.Lut3D> Lattice(string name)
+    public static Fin<Lut3D> Lattice(string name)
         => Table((name, LutFormat.Cube)).Bind(table => table.Steps is [ColorTransform.Cube { Lattice: var lattice }] ? Fin.Succ(lattice) : Fault.Of(ImagingReason.Malformed, name));
 
     public static Fin<Lut1D> Curve(string name)

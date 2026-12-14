@@ -85,11 +85,14 @@ const build = executor.batch(
                                     yield* fs.writeFileString(
                                         join(folder, 'batch.proj'),
                                         `<Project>
+                                    <PropertyGroup>
+                                        <BatchTargets Condition="'$(BatchTargets)' == ''">Build</BatchTargets>
+                                    </PropertyGroup>
                                     <ItemGroup>
                                         <ProjectReference Include="$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)projects').Split('%0A'))" />
                                         <RestoreGraphProjectInputItems Include="@(ProjectReference)" />
                                     </ItemGroup>
-                                    ${['Build', 'Rebuild', 'Clean', 'Publish', 'Pack'].map((target) => `<Target Name="${target}"><MSBuild Projects="@(ProjectReference)" Targets="${target === 'Build' ? "$([MSBuild]::ValueOrDefault('$(BatchTargets)', 'Build'))" : target}" Properties="${properties}" BuildInParallel="true" /></Target>`).join('')}
+                                    ${['Build', 'Rebuild', 'Clean', 'Publish', 'Pack'].map((target) => `<Target Name="${target}"><MSBuild Projects="@(ProjectReference)" Targets="${target === 'Build' ? '$(BatchTargets)' : target}" Properties="${properties}" BuildInParallel="true" /></Target>`).join('')}
                                     <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
                                 </Project>`,
                                     );

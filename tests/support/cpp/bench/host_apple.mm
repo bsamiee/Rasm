@@ -14,9 +14,11 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <print>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -38,6 +40,12 @@ namespace rasm::bench {
 namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct Host {
+    static NSProcessInfo* process;
+};
+
+constinit NSProcessInfo* Host::process;
 
 struct Level_counts {
     std::uint64_t instructions;
@@ -66,7 +74,7 @@ auto thermal_state() noexcept -> std::optional<Thermal> {
         std::pair{NSProcessInfoThermalStateSerious, Thermal::serious},
         std::pair{NSProcessInfoThermalStateCritical, Thermal::critical},
     };
-    const auto* const row = std::ranges::find(rows, NSProcessInfo.processInfo.thermalState, &std::pair<NSProcessInfoThermalState, Thermal>::first);
+    const auto* const row = std::ranges::find(rows, Host::process.thermalState, &std::pair<NSProcessInfoThermalState, Thermal>::first);
     return row == rows.end() ? std::nullopt : std::optional{row->second};
 }
 
@@ -91,10 +99,10 @@ auto prepare_host() -> void {
     benchmark::AddCustomContext("user_interactive_qos", pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0 ? "true" : "false");
     benchmark::AddCustomContext("thermal_state", std::string{thermal_state().transform(magic_enum::enum_name<Thermal>).value_or("unknown")});
     benchmark::AddCustomContext("power_source", std::string{power_source()});
-    benchmark::AddCustomContext("low_power_mode", NSProcessInfo.processInfo.lowPowerModeEnabled ? "true" : "false");
+    benchmark::AddCustomContext("low_power_mode", Host::process.lowPowerModeEnabled ? "true" : "false");
 }
 
-auto reset_footprint() noexcept -> void { static_cast<void>(proc_reset_footprint_interval(getpid())); }
+auto reset_footprint() noexcept -> bool { return proc_reset_footprint_interval(getpid()) == 0; }
 
 auto footprint() noexcept -> Reading {
     std::array<rusage_info_t, sizeof(rusage_info_v6) / sizeof(rusage_info_t)> interval{};
@@ -112,6 +120,7 @@ auto footprint() noexcept -> Reading {
 
 auto main(int argc, char** const argv) -> int {
     @autoreleasepool {
-        return rasm::bench::run(std::views::counted(argv, argc));
+        rasm::bench::Host::process = NSProcessInfo.processInfo;
+        return rasm::bench::run(std::views::counted(argv, argc), [](std::string_view message) static { std::println(stderr, "{}", message); });
     }
 }

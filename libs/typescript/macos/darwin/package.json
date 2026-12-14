@@ -58,6 +58,33 @@
     },
     "nx": {
         "targets": {
+            "check": {
+                "dependsOn": [
+                    "...",
+                    "check--clang-tidy"
+                ]
+            },
+            "check--clang-tidy": {
+                "command": "clang-tidy -p .artifacts/darwin --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers --checks='custom-*' --quiet {projectRoot}/sdk.cpp",
+                "dependsOn": [
+                    "codegen"
+                ],
+                "cache": true,
+                "inputs": [
+                    "{projectRoot}/sdk.cpp",
+                    "{projectRoot}/codegen.ts",
+                    "{workspaceRoot}/.clang-tidy",
+                    "{workspaceRoot}/libs/swift/macos/DarwinExportsABI/**/*",
+                    {
+                        "runtime": "clang-tidy --version"
+                    },
+                    "xcode",
+                    "platform",
+                    {
+                        "externalDependencies": []
+                    }
+                ]
+            },
             "codegen": {
                 "executor": "nx:run-commands",
                 "options": {

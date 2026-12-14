@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -29,8 +30,8 @@ auto digest(const Range& values) noexcept -> std::uint64_t {
 }
 
 inline auto verify_oracle(benchmark::State& state, bool holds, std::string_view message) -> void {
-    std::ranges::for_each(
-        std::views::single(message) | std::views::filter([holds](std::string_view) { return !holds; }), [&state](std::string_view reason) { state.SkipWithError(std::string{reason}); });
+    const auto failure = holds ? std::nullopt : std::make_optional<std::string>(message);
+    std::ranges::for_each(failure, [&state](const std::string& reason) { state.SkipWithError(reason); });
 }
 
 template <std::formattable<char> Value>

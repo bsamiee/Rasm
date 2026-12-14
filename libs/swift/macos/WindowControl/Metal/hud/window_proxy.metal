@@ -110,13 +110,25 @@ constant uint window_proxy_mode [[function_constant(0)]];
         const half pill = half(sdf_aa_fill(metal::abs(oriented(uv).x - 0.5F) * spans.x - metal::min(spans.x * 0.15F, peek_band * 2.0F), aa));
         return half2(reduce_motion ? 1.0H : metal::mix(1.0H, vignette, 0.5H), pill * (1.0H - vignette) * 0.45H) * simple_fade;
     };
-    const auto [mode_mask, accent_mask] = is_genie                                             ? half2(half(1.0F - metal::smoothstep(0.85F, 1.0F, p)), 0.0H)
-                                          : active_mode == overlay_window_proxy_mode_dissolve  ? half2(reveal(ign_dither(in.position.xy)) * simple_fade, 0.0H)
-                                          : active_mode == overlay_window_proxy_mode_burn      ? burned()
-                                          : active_mode == overlay_window_proxy_mode_wipe      ? half2(reveal(metal::saturate(along())) * half(p < 1.0F), 0.0H)
-                                          : active_mode == overlay_window_proxy_mode_circle    ? half2(irised(), 0.0H)
-                                          : active_mode == overlay_window_proxy_mode_edge_peek ? peeked()
-                                                                                               : half2(simple_fade, 0.0H);
+    const auto [mode_mask, accent_mask] = [&]() -> half2 {
+        switch (overlay_window_proxy_mode(active_mode)) {
+        case overlay_window_proxy_mode_card:
+        case overlay_window_proxy_mode_pixelate:
+            return half2(simple_fade, 0.0H);
+        case overlay_window_proxy_mode_genie:
+            return half2(half(1.0F - metal::smoothstep(0.85F, 1.0F, p)), 0.0H);
+        case overlay_window_proxy_mode_dissolve:
+            return half2(reveal(ign_dither(in.position.xy)) * simple_fade, 0.0H);
+        case overlay_window_proxy_mode_burn:
+            return burned();
+        case overlay_window_proxy_mode_wipe:
+            return half2(reveal(metal::saturate(along())) * half(p < 1.0F), 0.0H);
+        case overlay_window_proxy_mode_circle:
+            return half2(irised(), 0.0H);
+        case overlay_window_proxy_mode_edge_peek:
+            return peeked();
+        }
+    }();
     const half opacity = overlay_effective_alpha(half(metal::saturate(inst.opacity)), reduce_transparency);
     const half active_mask = mode_mask * opacity;
     const half4 base_proxy = sampled * clip_mask * active_mask;

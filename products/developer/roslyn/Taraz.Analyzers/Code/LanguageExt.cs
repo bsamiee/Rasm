@@ -848,31 +848,9 @@ public sealed class TriedDisposeRule() : RuleSource(Descriptors.s_triedDispose) 
 public sealed class QuadraticTraversalRule() : RuleSource(Descriptors.s_quadraticTraversal) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
-        IAssemblySymbol? owner = package.Seq?.ContainingAssembly;
-        ImmutableArray<IMethodSymbol> acquisitions = package.Methods("use");
-        Lazy<ImmutableArray<IMethodSymbol>> linear = new(() => [
-            .. from assembly in compilation.SourceModule.ReferencedAssemblySymbols.Prepend(compilation.Assembly)
-               where owner is not null && !Same(assembly, owner) && assembly.Modules.Any(module => module.ReferencedAssemblySymbols.Contains(owner, SymbolEqualityComparer.Default))
-               from type in Types(assembly.GlobalNamespace)
-               where type.IsStatic
-               from method in type.GetMembers().OfType<IMethodSymbol>()
-               where method is { IsStatic: true, Parameters: [{ Type: var items }, { Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: INamedTypeSymbol { TypeArguments: [var produced] } stepped } }] }
-                   && Same(items, package.Seq) && Same(stepped, package.IO) && Same(method.ReturnType, package.IO)
-                   && method.ReturnType is INamedTypeSymbol { TypeArguments: [INamedTypeSymbol { TypeArguments: [var held] } collected] }
-                   && Same(collected, package.Seq) && SymbolEqualityComparer.Default.Equals(produced, held)
-               select method,
-        ]);
         return package.IO is null ? [] : [new Rule.Members<IInvocationOperation>([.. package.Methods("TraverseM")], (call, _) =>
             Receiver(call) is { } items && Same(items.Type, package.Seq) && call.TargetMethod.TypeArguments.Any(type => Same(type, package.IOModule))
-            && (Consumer(call) is { } narrowing && package.Narrowed(narrowing) is { } narrowed && Stripped(narrowed) == call ? narrowing : call) is var site
-            && call.Arguments.LastOrDefault()?.Value is { } step
-            && (step.DescendantsAndSelf().OfType<IInvocationOperation>().Any(inner => Among(inner.TargetMethod, acquisitions)) ? default
-                : linear.Value.Select(method => (method.Name, Edits: Edit.Bound(site, Edit.Call(items, method.Name, step)))).FirstOrDefault(static bound => !bound.Edits.IsEmpty)) is var (loop, edits)
-                ? [Edit.Report(
-                    Descriptors.s_quadraticTraversal, Named(call), loop is null ? [] : edits, call.Syntax is InvocationExpressionSyntax { Expression: var called } ? called : call.Syntax,
-                    loop is null ? "await each step in one loop inside `IO.liftAsync`" : $"call `{loop}`")]
+                ? [Diagnostic.Create(Descriptors.s_quadraticTraversal, Named(call), call.Syntax is InvocationExpressionSyntax { Expression: var called } ? called : call.Syntax)]
                 : [])];
-
-        static IEnumerable<INamedTypeSymbol> Types(INamespaceSymbol space) => space.GetTypeMembers().Concat(space.GetNamespaceMembers().SelectMany(Types));
     }
 }

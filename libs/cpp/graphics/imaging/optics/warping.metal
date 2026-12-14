@@ -121,12 +121,21 @@ inline auto traced(const device uchar* const record, const Map_parameters map, c
         const device uchar* const field = payload_after<Displacement_map_parameters>(record);
         const float2 center = float2(parameters.center) * source;
         const float2 offset = (at.xy - center) / side;
-        const float2 moved = parameters.field == displacement_code_twirl        ? displaced(offset, parameters_of<Twirl_parameters>(field))
-                             : parameters.field == displacement_code_bulge      ? displaced(offset, parameters_of<Bulge_parameters>(field))
-                             : parameters.field == displacement_code_wave       ? displaced(offset, parameters_of<Wave_parameters>(field))
-                             : parameters.field == displacement_code_turbulence ? displaced(offset, parameters_of<Turbulence_parameters>(field))
-                                                                                : displaced(offset, parameters_of<Kaleidoscope_parameters>(field));
-        return float3(center + moved * side, at.z);
+        const auto move = [&]() -> float2 {
+            switch (parameters.field) {
+            case displacement_code_twirl:
+                return displaced(offset, parameters_of<Twirl_parameters>(field));
+            case displacement_code_bulge:
+                return displaced(offset, parameters_of<Bulge_parameters>(field));
+            case displacement_code_wave:
+                return displaced(offset, parameters_of<Wave_parameters>(field));
+            case displacement_code_turbulence:
+                return displaced(offset, parameters_of<Turbulence_parameters>(field));
+            case displacement_code_kaleidoscope:
+                return displaced(offset, parameters_of<Kaleidoscope_parameters>(field));
+            }
+        };
+        return float3(center + move() * side, at.z);
     };
     const auto polar = [&] {
         const Polar_map_parameters parameters = parameters_of<Polar_map_parameters>(record);
@@ -147,15 +156,26 @@ inline auto traced(const device uchar* const record, const Map_parameters map, c
         const float2 steadied = rotation(parameters.shake.rotation * channels.z) * (moved - float2(parameters.shake.amplitude) * side * channels.xy - pivot);
         return float3(transform(parameters.placed) * float3(steadied / metal::fast::powr(parameters.shake.zoom, channels.w) + pivot, 1.0F), at.z);
     };
-    return map.kind == coordinate_map_code_st_map         ? st_map()
-           : map.kind == coordinate_map_code_offsets      ? offsets()
-           : map.kind == coordinate_map_code_gradient     ? gradient()
-           : map.kind == coordinate_map_code_planar       ? planar()
-           : map.kind == coordinate_map_code_reprojection ? reprojection()
-           : map.kind == coordinate_map_code_displacement ? displacement()
-           : map.kind == coordinate_map_code_polar        ? polar()
-           : map.kind == coordinate_map_code_shaken       ? shaken()
-                                                          : at;
+    switch (map.kind) {
+    case coordinate_map_code_st_map:
+        return st_map();
+    case coordinate_map_code_offsets:
+        return offsets();
+    case coordinate_map_code_gradient:
+        return gradient();
+    case coordinate_map_code_composed:
+        return at;
+    case coordinate_map_code_planar:
+        return planar();
+    case coordinate_map_code_reprojection:
+        return reprojection();
+    case coordinate_map_code_displacement:
+        return displacement();
+    case coordinate_map_code_polar:
+        return polar();
+    case coordinate_map_code_shaken:
+        return shaken();
+    }
 }
 
 template <typename Finish>

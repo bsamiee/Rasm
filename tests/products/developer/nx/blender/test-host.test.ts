@@ -72,7 +72,7 @@ const benchUvScript = (samples: readonly number[], dump?: string, pCoreRatio = B
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-blender:test-host', () => {
-    it('runs rasm-blender-pytest via uv, verifies session-exit.json and JUnit XML, and forwards archive, mode, and blenderBin', async ({ workspace }) => {
+    it('routes Blender settings to the host and leaves the test selection to pytest', async ({ workspace }) => {
         const dump = join(workspace.root, 'invoked.txt');
         const uv = [
             'xml=""; artifacts=""; mode=""; bin=""; archive=""',
@@ -100,13 +100,25 @@ describe('@rasm/nx-blender:test-host', () => {
         const graph = await workspace.graph(blender, SETTINGS);
         Workspace.prependPath(join(workspace.root, '.bin'), { uv });
 
-        const result = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-tests', target: 'test-host' }, { blenderBin: '/opt/blender/bin/blender' });
+        const blenderBin = '/opt/blender/bin/blender';
+        const result = await workspace.execute(
+            testHost,
+            { graph, project: 'rasm-darkroom-tests', target: 'test-host' },
+            {
+                blenderBin,
+                gpuBackend: 'auto',
+                timeout: 600,
+                __unparsed__: ['--blender-bin', blenderBin, '--gpuBackend=auto', '--timeout=600', '-k', 'alpha'],
+            },
+        );
         const [mode, bin, archive, args] = readFileSync(dump, 'utf-8').trim().split('|');
+        const [host, suite] = args?.split(' -- ') ?? [];
 
         expect(result).toStrictEqual({ success: true });
-        expect([mode, bin, archive]).toStrictEqual(['headless', '/opt/blender/bin/blender', join(workspace.root, '.artifacts/blender/rasm-darkroom/darkroom-1.2.3.zip')]);
-        expect(args).toContain('--package rasm-darkroom-tests');
-        expect(args).toContain('rasm-blender-pytest');
+        expect([mode, bin, archive]).toStrictEqual(['headless', blenderBin, join(workspace.root, '.artifacts/blender/rasm-darkroom/darkroom-1.2.3.zip')]);
+        expect(host).toContain('--gpu-backend metal');
+        expect(host).toContain('--timeout 600');
+        expect(suite).toMatch(/pytest\.xml -k alpha$/u);
     });
 
     it('supports ui configuration and bare <testsuite> JUnit XML', async ({ workspace }) => {

@@ -5,8 +5,7 @@ use std::io::Cursor;
 use color::{AlphaColor, Srgb};
 use itertools::EitherOrBoth;
 use nonempty_collections::nev;
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::{prop_assert, property_test};
 use rasm_bcf::{BcfError, Coloring, Component, Components, IfcGuid, Presentation, Text, Uuid, ViewSetupHint, Visibility, presentation, read, visibility};
 use rstest::rstest;
 
@@ -65,9 +64,9 @@ fn presentation_applies_selection_and_first_coloring_precedence() -> Result<(), 
 
 #[property_test]
 fn visibility_builder_roundtrips_through_presentation(
-    #[strategy = any::<bool>()] default: bool,
-    #[strategy = prop::collection::vec(0_u8..=3, 1..=8)] vis_hints: Vec<u8>,
-    #[strategy = prop::collection::vec(0_u8..=3, 0..=8)] hid_hints: Vec<u8>,
+    default: bool,
+    #[strategy = proptest::collection::vec(0_u8..=3, 1..=8)] vis_hints: Vec<u8>,
+    #[strategy = proptest::collection::vec(0_u8..=3, 0..=8)] hid_hints: Vec<u8>,
 ) {
     let decode_hint = |code: u8| match code {
         1 => Some(ViewSetupHint::Spaces),

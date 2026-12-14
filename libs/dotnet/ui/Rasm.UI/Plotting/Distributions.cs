@@ -17,7 +17,10 @@ public static partial class Arrangements {
         float[] offsets = [.. SuperEnumerable.Scan(order, (Near: Seq<(float At, float Offset)>(), Offset: 0f), (held, index) => {
             float at = placed[index];
             Seq<(float At, float Offset)> near = held.Near.Filter(other => other.At > at - reach).Strict();
-            float offset = Cleared([.. near.Map(other => MathF.Sqrt(float.Max(0f, reach * reach - (other.At - at) * (other.At - at))) switch { var clear => (other.Offset - clear, other.Offset + clear) })], Slack * reach);
+            float offset = Cleared([.. near.Map(other => {
+                float clear = MathF.Sqrt(float.Max(0f, reach * reach - (other.At - at) * (other.At - at)));
+                return (other.Offset - clear, other.Offset + clear);
+            })], Slack * reach);
             return (float.IsFinite(at) ? near.Add((at, offset)) : near, offset);
         }).Skip(1).Select(static held => held.Offset)];
         System.Array.Sort(order, offsets);
@@ -35,7 +38,7 @@ public static partial class Arrangements {
         => Spread(frame, along, Positions(frame, along, values), System.Array.ConvertAll(Xoshiro256StarStar.Doubles(values.Count, seed), uniform => ((float)uniform - 0.5f) * (float)width));
 
     private static Figure.Points Spread(PlotFrame frame, PhysicalAxis along, float[] placed, float[] offsets) {
-        float middle = frame.Box switch { var box => along.Cross.Of(new Vector2(box.MidX, box.MidY)) };
+        float middle = along.Cross.Of(new Vector2(frame.Box.MidX, frame.Box.MidY));
         return new Figure.Points(Unframed(frame, [.. placed.Zip(offsets, (at, offset) => (SKPoint)along.With(along.Cross.With(Vector2.Zero, middle + offset), at))]).IfNone([]));
     }
 

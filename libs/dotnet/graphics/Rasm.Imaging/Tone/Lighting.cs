@@ -36,10 +36,10 @@ public sealed record ReferenceLighting {
 public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) {
     public static Seq<PaletteEntry> Merge(Seq<PaletteEntry> clusters, Gamut working)
         => toSeq(toSeq(clusters.OrderByDescending(static cluster => cluster.Share))
-            .Map(cluster => (cluster.Color / float.Max(Vector3.Dot(working.Luminance, cluster.Color), FrameStatistic.Floor)) switch {
-                var level => (Entry: cluster, Perceived: new Unicolour(working.Configuration, ColourSpace.RgbLinear, level.X, level.Y, level.Z).ConvertToConfiguration(Configuration.Default).Oklab.Tuple switch {
-                    var (lightness, red, yellow) => new Vector3((float)lightness, (float)red, (float)yellow),
-                }),
+            .Map(cluster => {
+                Vector3 level = cluster.Color / float.Max(Vector3.Dot(working.Luminance, cluster.Color), FrameStatistic.Floor);
+                (double lightness, double red, double yellow) = new Unicolour(working.Configuration, ColourSpace.RgbLinear, level.X, level.Y, level.Z).ConvertToConfiguration(Configuration.Default).Oklab.Tuple;
+                return (Entry: cluster, Perceived: new Vector3((float)lightness, (float)red, (float)yellow));
             })
             .Fold(Lst<(PaletteEntry Entry, Vector3 Perceived)>.Empty, static (kept, next) =>
                 toSeq(Range(0, kept.Count))
@@ -47,7 +47,10 @@ public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) 
                     .Filter(static near => near.Distance < 0.08f)
                     .Min<Seq, (float Distance, int Index)>()
                     .Match(
-                        Some: near => kept[near.Index] switch { var held => kept.SetItem(near.Index, held with { Entry = held.Entry with { Share = held.Entry.Share + next.Entry.Share } }) },
+                        Some: near => {
+                            (PaletteEntry Entry, Vector3 Perceived) held = kept[near.Index];
+                            return kept.SetItem(near.Index, held with { Entry = held.Entry with { Share = held.Entry.Share + next.Entry.Share } });
+                        },
                         None: () => kept.Add(next)))
             .Map(static held => held.Entry)
             .OrderByDescending(static entry => entry.Share));

@@ -229,6 +229,7 @@
           "LanguageExt.Core": "[5.0.0-beta-78, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
           "SixLabors.ImageSharp": "[4.1.4, )",
           "System.IO.Hashing": "[11.0.1, )",
           "System.Numerics.Tensors": "[11.0.1, )",
@@ -269,8 +270,7 @@
       "rasm.traversals": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
-          "SuperLinq": "[6.5.0, )"
+          "LanguageExt.Core": "[5.0.0-beta-78, )"
         }
       },
       "Azure.Identity": {
@@ -389,12 +389,6 @@
         "dependencies": {
           "System.IO.Hashing": "8.0.0"
         }
-      },
-      "SuperLinq": {
-        "type": "CentralTransitive",
-        "requested": "[6.5.0, )",
-        "resolved": "6.5.0",
-        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA+hOE+zJkFHA=="
       },
       "System.ClientModel": {
         "type": "CentralTransitive",

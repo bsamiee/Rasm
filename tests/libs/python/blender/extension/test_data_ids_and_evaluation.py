@@ -50,12 +50,10 @@ def test_handle_survives_undo_and_resolves_embedded_node_trees(scene: bpy.types.
     resolved_tree = settled(tree_handle.resolve())
     assert resolved_tree.id_data == bpy.data.materials["ProbeMat"].node_tree
 
-    cube_id = Handle[bpy.types.ID].of(cube)
-    tracked: dict[Handle[bpy.types.ID], str] = {cube_id: "cube", Handle[bpy.types.ID].of(mat.node_tree): "tree"}
+    tracked = {Handle[bpy.types.ID].of(resolved_cube): "cube", Handle[bpy.types.ID].of(resolved_tree): "tree"}
     bpy.data.batch_remove(ids=(bpy.data.materials["ProbeMat"],))
-    live = retained(tracked, bpy.data.all_ids)
-    assert set(live.keys()) == {cube_id}
-    assert set(tracked.keys()) == {cube_id}
+    assert retained(tracked, bpy.data.all_ids) == {cube_handle: resolved_cube}
+    assert tracked == {cube_handle: "cube"}
     refused(tree_handle.resolve(), Reason.ABSENT)
 
 

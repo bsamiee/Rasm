@@ -48,7 +48,7 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
             => Stripped(subject) switch {
                 IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member } when generated.KeyMember(owner, member) && HasSwitch(owner) =>
                     (owner, static test => test is IRelationalPatternOperation || (test is not IPatternOperation && test.ConstantValue is { HasValue: true, Value: not null })),
-                _ when Subject(subject) is (var owner, _) => (owner, test => Case(owner, test is IPatternOperation pattern ? pattern.NarrowedType : (test as IFieldReferenceOperation)?.Field, token)),
+                _ when Subject(subject) is (var owner, _) => (owner, test => Case(owner, (test as IPatternOperation)?.NarrowedType ?? (test as IMemberReferenceOperation)?.Member, token)),
                 _ => null,
             };
         (IOperation Test, IOperation Value, INamedTypeSymbol Owner, ITypeSymbol Case)? Choice(IOperation operation, CancellationToken token)
@@ -206,7 +206,7 @@ public sealed class ThrowingFactoryRule() : RuleSource(Descriptors.s_throwingFac
                 (IConversionOperation { OperatorMethod: { Name: WellKnownMemberNames.ExplicitConversionName } method }, true) when Same(method.ReturnType, method.ContainingType)
                     && generated.Emitted(method) && (generated.ValueObject(method.ContainingType) is not null || generated.SmartEnum(method.ContainingType)) =>
                     [Diagnostic.Create(Descriptors.s_throwingFactory, operation.Syntax.GetLocation(), $"({method.ContainingType.Name})", Hooked, Assigned)],
-                (_, var hooked) when hooked || !lifting || Member(Enclosing(analysis.ContainingSymbol)) is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true } => [],
+                (_, var hooked) when hooked || !lifting || Member(Enclosing(analysis.ContainingSymbol)) is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true } or IMethodSymbol { MethodKind: MethodKind.StaticConstructor } => [],
                 (IInvocationOperation invocation, _) when Throwing(invocation.TargetMethod)
                     && invocation.Arguments.SelectMany(static argument => argument.Value.DescendantsAndSelf()).Select(Variable).FirstOrDefault(static held => held is not (null or ILocalSymbol { HasConstantValue: true })) is { } read =>
                     [Diagnostic.Create(Descriptors.s_throwingFactory, invocation.Syntax.GetLocation(), Label(invocation.TargetMethod), $"`{read.Name}` from the caller", Returned(invocation.TargetMethod))],

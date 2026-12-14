@@ -59,7 +59,7 @@ internal sealed record CrtDisplay(
 
     private bool Lit => MaskStrength is not 0f || ScanlineDepth is not 0f || Collapse is not 0f;
 
-    private Vector2 Scales => new(float.Clamp(2f - (2f * Collapse), 1f / Lines, 1f), float.Max(1f - (2f * Collapse), 1f / Lines));
+    private Vector2 Scales => new(float.Clamp(2f - 2f * Collapse, 1f / Lines, 1f), float.Max(1f - 2f * Collapse, 1f / Lines));
 
     public static Fin<Option<PixelPass>> Pass(CrtDisplay state, PixelPass input, PassContext context)
         => !state.Lit && state.Glow.IsNone && state.Curvature is 0f ? Option<PixelPass>.None
@@ -99,7 +99,7 @@ internal sealed record AnalogVideo(
     public static AnalogVideo Default { get; } = new(
         VideoStandard.Rec601, ScanLines.Create(480), 0f, 0.3f * 0.25f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, ShortSideLength.Create(ReferenceFrame.GreaterSide / 40f), 0f, 0f,
         ShortSideLength.Create(0.04f * ReferenceFrame.GreaterSide), 0f, ShortSideLength.Create(1f / 65f), 0f, ShortSideLength.Create(0.15f), 0f, 0f,
-        ShortSideLength.Create(0.31f / (32f - (28.8f * 0.5f))), 0f, 0f, 60f / 1001f, 0, Timing.Default);
+        ShortSideLength.Create(0.31f / (32f - 28.8f * 0.5f)), 0f, 0f, 60f / 1001f, 0, Timing.Default);
 
     public static AnalogVideo ChromaBlur { get; } =
         Default with { ChromaBandwidth = ShortSideLength.Create(128f / ReferenceFrame.Height / 3f), ChromaVertical = ShortSideLength.Create(12.8f / ReferenceFrame.Height / 3f) };

@@ -43,8 +43,3 @@ targets.wheel.sources      = { "." = "rasm/blender_host" }
 
 [tool.ruff]
 extend = "../../../../pyproject.toml"
-
-[tool.ruff.lint.extend-per-file-ignores]
-"probe_extension/*.py" = ["relative-imports"]                                                         # Blender assigns the extension's package namespace during installation
-"bootstrap.py"         = ["import-outside-top-level", "import-private-name", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
-"plugin.py"            = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown

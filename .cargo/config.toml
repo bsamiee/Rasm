@@ -8,9 +8,9 @@ build-dir  = "{workspace-root}/.cache/cargo"
 
 # --- [COMPILATION]
 
-rustflags   = ["-Zunstable-options", "--jobs-frontend=0", "-Zchecksum-hash-algorithm=blake3"] # Frontend threads on every core draw tokens from Cargo's jobserver; BLAKE3 source checksums for Cargo freshness; `RUSTFLAGS` or a `[target]` rustflags row replaces this list whole
-fingerprint = "content"                                   # Read under `[unstable] checksum-freshness`, build script inputs keeping mtimes
-warnings    = "deny"                                      # Fails the command on any warn-level lint once every unit finishes, replaying cached warnings of fresh units
+rustflags   = ["-Zunstable-options", "--jobs-frontend=0", "-Zchecksum-hash-algorithm=blake3"] # Parallel frontend with Cargo jobserver tokens and BLAKE3 source checksums
+fingerprint = "content"                                                                       # Read under `[unstable] checksum-freshness`, build script inputs keeping mtimes
+warnings    = "deny"                                                                          # Fails the command on any warn-level lint once every unit finishes, replaying cached warnings of fresh units
 
 # --- [LINKER]
 
@@ -18,15 +18,14 @@ warnings    = "deny"                                      # Fails the command on
 linker = "rust-lld"
 
 [target.x86_64-unknown-linux-gnu]
-rustflags = ["-Zunstable-options", "--jobs-frontend=0", "-Zchecksum-hash-algorithm=blake3", "-Clinker-features=+lld", "-Csplit-debuginfo=unpacked", "-Zdebuginfo-compression=zstd"] # Preserves `[build]` flags while enabling LLD, unpacked DWARF split debuginfo, and zstd compression on Linux
+rustflags = ["-Zunstable-options", "--jobs-frontend=0", "-Zchecksum-hash-algorithm=blake3", "-Csplit-debuginfo=unpacked", "-Zdebuginfo-compression=zstd"] # Target flags replace build.rustflags and add compressed split DWARF
 
 # --- [ENV] ------------------------------------------------------------------------------
 
 [env]
 CLIPPY_CONF_DIR                      = { value = ".config", relative = true }
-DYLINT_HOME                          = { value = ".cache/dylint", relative = true } # Aligns Cargo, flake.nix, and CI onto one workspace-local driver cache
-DYLINT_RUSTFLAGS                     = "-Zflatten-format-args=no"                   # clippy_utils format-argument helpers read unflattened HIR, which clippy-driver sets and dylint-driver does not
-INSTA_UPDATE                         = "no"                                         # Ordinary tests report snapshot differences without writing them
+DYLINT_RUSTFLAGS                     = "-Zflatten-format-args=no"             # clippy_utils format-argument helpers read unflattened HIR, which clippy-driver sets and dylint-driver does not
+INSTA_UPDATE                         = "no"                                   # Ordinary tests report snapshot differences without writing them
 PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"
 
 # --- [RESOLVER] -------------------------------------------------------------------------
@@ -50,11 +49,7 @@ public-dependency   = true
 # --- [BUILD]
 
 binary-dep-depinfo         = true # Tracks changes to dependency artifacts in depinfo
-build-analysis             = true # Records build timing metrics across runs
 checksum-freshness         = true
-embed-metadata             = true # Avoids embedding duplicate rmeta in library artifacts
-fine-grain-locking         = true # Locks per artifact instead of the whole build cache
-gc                         = true # Tracks cache usage for automatic cache garbage collection
 hint-min-opt-level         = true # Applies `[hints] min-opt-level` dependency hints
 profile-hint-mostly-unused = true # Cargo applies a dependency's `[hints] mostly-unused` (rustix, windows) only under this gate
 rustc-unicode              = true

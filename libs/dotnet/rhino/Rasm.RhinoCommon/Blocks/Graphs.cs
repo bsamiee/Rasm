@@ -92,7 +92,7 @@ public static class Graphs {
 
         public Seq<Seq<TVertex>> Components {
             get {
-                System.Collections.Generic.Dictionary<TVertex, int> found = new(graph.VertexCount);
+                System.Collections.Generic.Dictionary<TVertex, int> found = [with(graph.VertexCount)];
                 _ = graph.StronglyConnectedComponents(found);
                 return toSeq(found.GroupBy(static row => row.Value, static row => row.Key).OrderByDescending(static component => component.Key)).Map(static component => toSeq(component).Strict()).Strict();
             }

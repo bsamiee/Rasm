@@ -72,10 +72,10 @@ jobs:
               env:
                   CI_RUNNERS: ${{ vars.CI_RUNNERS }}
               run: |-
-                  uprojects=$(git ls-files '*.uproject')
+                  projects=$(git -c core.quotePath=false ls-files '*.uproject' '*.xcodeproj/project.xcproj')
                   { [[ -z "${NX_BASE}" ]] || git -c diff.renames=false diff -z --name-only "${NX_BASE}" "${NX_HEAD}"; } |
-                      jq -Rsc -L .github --arg uprojects "${uprojects}" --argjson runners "${CI_RUNNERS}" --arg ref "${GITHUB_REF}" --arg event "${GITHUB_EVENT_NAME}" '
-                          include "ci"; plan(split("\u0000") - [""]; $uprojects != ""; $runners; $ref; $event)' > "${RUNNER_TEMP}/plan.json"
+                      jq -Rsc -L .github --arg projects "${projects}" --argjson runners "${CI_RUNNERS}" --arg ref "${GITHUB_REF}" --arg event "${GITHUB_EVENT_NAME}" '
+                          include "ci"; plan(split("\u0000") - [""]; $projects | split("\n"); $runners; $ref; $event)' > "${RUNNER_TEMP}/plan.json"
                   jq -r -L .github --arg base "${NX_BASE}" --arg head "${NX_HEAD}" 'include "ci"; plan_outputs($base; $head)' "${RUNNER_TEMP}/plan.json" >> "${GITHUB_OUTPUT}"
                   jq -r -L .github --arg base "${NX_BASE}" --arg head "${NX_HEAD}" 'include "ci"; plan_summary($base; $head)' "${RUNNER_TEMP}/plan.json" >> "${GITHUB_STEP_SUMMARY}"
 
@@ -101,7 +101,6 @@ jobs:
         env:
             NX_BASE: ${{ needs.plan.outputs.base }}
             NX_HEAD: ${{ needs.plan.outputs.head }}
-            NX_METAL_BASE: ${{ needs.plan.outputs.base }}
             NX_PLAN: ${{ toJSON(matrix.projects) }}
             NX_DISABLE_PLUGINS: ${{ matrix.disable_plugins }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: &nx-token ${{ case(github.event_name == 'push' && github.ref == 'refs/heads/main', secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN, secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN) }}
@@ -140,10 +139,12 @@ jobs:
                   metal: 'false'
             - id: swift-key
               name: Derive Swift compiler cache key
-              if: ${{ matrix.env == 'ci-apple' }}
+              if: ${{ matrix.env == 'ci-apple' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
               run: |-
                   compiler=$(xcrun swift-frontend -print-target-info | plutil -extract compilerVersion raw - | shasum -a 256)
-                  printf 'compiler=%s\n' "${compiler:0:16}" >> "${GITHUB_OUTPUT}"
+                  inputs=$(git ls-files -sz -- '*Package.swift' '*Package.resolved' .config/xcode/xcode.xcconfig | shasum -a 256)
+                  prefix="swift-v2-${RUNNER_OS}-${RUNNER_ARCH}-${XCODE_SDK_BUILD}-${compiler:0:16}-"
+                  printf 'prefix=%s\nkey=%s%s\n' "${prefix}" "${prefix}" "${inputs%% *}" >> "${GITHUB_OUTPUT}"
             - id: metal
               name: Provision the Metal toolchain
               if: ${{ runner.os == 'macOS' && matrix.env != 'ci-derang' }}
@@ -263,7 +264,7 @@ jobs:
                   restore-keys: vcpkg-v5-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ env.XCODE_SDK_BUILD }}-
             - id: swift
               name: Restore SwiftPM, Xcode, and analyzer caches
-              if: ${{ matrix.env == 'ci-apple' && runner.environment != 'self-hosted' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              if: ${{ runner.environment != 'self-hosted' && steps.swift-key.outputs.key != '' }}
               background: true
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
@@ -273,8 +274,8 @@ jobs:
                       .cache/xcode/SourcePackages
                       .cache/xcode/CAS
                       products/developer/nx/swift/analyzer/.build
-                  key: &swift-key swift-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.XCODE_SDK_BUILD }}-${{ steps.swift-key.outputs.compiler }}-${{ hashFiles('Package.resolved', '**/Package.resolved', 'Package.swift', 'products/developer/nx/swift/analyzer/Package.resolved', '.config/xcode/xcode.xcconfig') }}
-                  restore-keys: swift-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.XCODE_SDK_BUILD }}-${{ steps.swift-key.outputs.compiler }}-
+                  key: ${{ steps.swift-key.outputs.key }}
+                  restore-keys: ${{ steps.swift-key.outputs.prefix }}
             - name: Set up Nix environment
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ff2b370652014340ace80ace091a956a270740b3 # main
               with:
@@ -415,12 +416,12 @@ jobs:
                   path: *python-tools-cache
                   key: ${{ steps.python-tools.outputs.cache-primary-key }}
             - name: Save SwiftPM, Xcode, and analyzer caches
-              if: ${{ matrix.env == 'ci-apple' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.swift.outputs.cache-hit != 'true' }}
+              if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.swift-key.outputs.key != '' && steps.swift.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
                   path: *swift-cache
-                  key: *swift-key
+                  key: ${{ steps.swift-key.outputs.key }}
             - &telemetry
               name: Write lane telemetry
               if: ${{ always() }}

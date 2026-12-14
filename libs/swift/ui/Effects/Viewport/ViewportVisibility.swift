@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
@@ -48,9 +49,10 @@ public struct ViewportVisibility: Sendable {
         try validateViewportTextures(target: target, inputs: [intermediate] + surface.textures, device: device, usage: .shaderWrite)
         let sampling = SIMD4(max(1e-5, radius), max(1e-6, thickness), max(0, strength), Float(min(max(1, slices), 8)))
         let seed = SIMD4(Float(bitPattern: sequence), Float(min(max(1, steps), 16)), 0, 0)
-        let measure = try viewportComputePass(occlusion, to: intermediate, from: surface.textures, uniforms: camera.uniforms + [sampling, seed], device: device)
+        let measure = try viewportComputePass(
+            occlusion, to: intermediate, from: surface.textures, uniforms: .value(OcclusionRecord(camera: camera.uniforms, style: sampling, sampling: seed)), device: device)
         let filter = SIMD4(max(1e-6, filterDistance), max(0.01, filterSharpness), Float(min(max(1, filterStride), 64)), 0)
-        let denoise = try viewportComputePass(bilateral, to: target, from: [intermediate] + surface.textures, uniforms: [filter], device: device)
+        let denoise = try viewportComputePass(bilateral, to: target, from: [intermediate] + surface.textures, uniforms: .value(filter), device: device)
         try graph.encode([measure, denoise], label: "viewport_ambient_occlusion")
     }
 
@@ -60,7 +62,8 @@ public struct ViewportVisibility: Sendable {
     ) throws(RenderingError) {
         let settings = SIMD4(max(0, ridgeGain), max(0, valleyGain), Float(min(max(1, stride), 64)), max(1e-6, maximumCavityDepth))
         try graph.encode(
-            viewportComputePass(cavity, to: target, from: surface.textures + [color], uniforms: camera.uniforms + [settings], device: graph.commandQueue.device), label: "viewport_cavity_shade")
+            viewportComputePass(cavity, to: target, from: surface.textures + [color], uniforms: .value(ViewStyleRecord(camera: camera.uniforms, style: settings)), device: graph.commandQueue.device),
+            label: "viewport_cavity_shade")
     }
 
     public func eyeDomeShade(
@@ -69,7 +72,8 @@ public struct ViewportVisibility: Sendable {
     ) throws(RenderingError) {
         let settings = SIMD4(max(0, strength), Float(min(max(1, shortRadius), 128)), Float(min(max(1, longRadius), 128)), min(max(0, longRangeInfluence), 1))
         try graph.encode(
-            viewportComputePass(eyeDome, to: target, from: [positions, color], uniforms: camera.uniforms + [settings], device: graph.commandQueue.device), label: "viewport_eye_dome_shade")
+            viewportComputePass(eyeDome, to: target, from: [positions, color], uniforms: .value(ViewStyleRecord(camera: camera.uniforms, style: settings)), device: graph.commandQueue.device),
+            label: "viewport_eye_dome_shade")
     }
 
     public func contactShadow(
@@ -77,11 +81,10 @@ public struct ViewportVisibility: Sendable {
         to target: any MTLTexture, into graph: inout PassGraph, steps: Int = 12
     ) throws(RenderingError) {
         let direction = try viewportDirection(lightDirection)
-        let controls: [SIMD4<Float>] = [
-            SIMD4(direction, max(0, normalBias)), SIMD4(max(1e-6, length), max(1e-6, thickness), min(max(0, fadeFrom), 0.999), Float(min(max(1, steps), 32))),
-            SIMD4(Float(bitPattern: sequence), 0, 0, 0)
-        ]
-        try graph.encode(viewportComputePass(contact, to: target, from: surface.textures, uniforms: camera.uniforms + controls, device: graph.commandQueue.device), label: "viewport_contact_shadow")
+        let controls = ContactShadowRecord(
+            camera: camera.uniforms, light: SIMD4(direction, max(0, normalBias)), style: SIMD4(max(1e-6, length), max(1e-6, thickness), min(max(0, fadeFrom), 0.999), Float(min(max(1, steps), 32))),
+            jitter: SIMD4(Float(bitPattern: sequence), 0, 0, 0))
+        try graph.encode(viewportComputePass(contact, to: target, from: surface.textures, uniforms: .value(controls), device: graph.commandQueue.device), label: "viewport_contact_shadow")
     }
 
     public func occludedGhost(
@@ -90,7 +93,9 @@ public struct ViewportVisibility: Sendable {
     ) throws(RenderingError) {
         let settings = SIMD4(max(0, relativeDepthBias), max(1, patternSpacing), min(max(0, dotRadius), 0.707107), Float(min(max(1, outlineWidth), 64)))
         try graph.encode(
-            viewportComputePass(ghost, to: target, from: [scene, selected], uniforms: camera.uniforms + [settings, tint], device: graph.commandQueue.device), label: "viewport_occluded_ghost")
+            viewportComputePass(
+                ghost, to: target, from: [scene, selected], uniforms: .value(OccludedGhostRecord(camera: camera.uniforms, style: settings, tint: tint)), device: graph.commandQueue.device),
+            label: "viewport_occluded_ghost")
     }
 
     public func resolveHistory(
@@ -104,10 +109,10 @@ public struct ViewportVisibility: Sendable {
             case .resting(let previous, let previousPositions, let samples): (historyResting, [previous, previousPositions], camera, 1 / (1 + Float(samples)))
             case .moving(let previous, let previousPositions, let oldCamera, let weight): (historyMoving, [previous, previousPositions], oldCamera, min(max(0, weight), 1))
             }
-        let previousProjection = Array(previousCamera.uniforms.prefix(4))
-        let settings = camera.uniforms + previousProjection + [SIMD4(max(1e-6, disocclusionDistance), weight, 0, 0)]
+        let settings = ViewHistoryRecord(previous: previousCamera.clipFromWorld, settings: SIMD4(max(1e-6, disocclusionDistance), weight, 0, 0))
         try graph.encode(
-            viewportComputePass(pipeline, to: target, from: [color, positions], uniforms: settings, device: graph.commandQueue.device, optionalScreen: prior), label: "viewport_history_resolve")
+            viewportComputePass(pipeline, to: target, from: [color, positions], uniforms: .value(settings), device: graph.commandQueue.device, optionalScreen: prior), label: "viewport_history_resolve"
+        )
     }
 
     public func buildDepthPyramid(positions: any MTLTexture, camera: ViewportCamera, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
@@ -123,9 +128,9 @@ public struct ViewportVisibility: Sendable {
         graph.residency.retain(pyramid)
         let device = graph.commandQueue.device
         let base = try viewportResource(levels.first, .texture(width: positions.width, height: positions.height))
-        let seed = try viewportComputePass(depthBase, to: base, from: [positions], uniforms: camera.uniforms, device: device)
+        let seed = try viewportComputePass(depthBase, to: base, from: [positions], uniforms: .value(camera.uniforms), device: device)
         let reductions = try levels.adjacentPairs().map { source, target throws(RenderingError) in
-            try viewportComputePass(depthReduction, to: target, from: [], uniforms: [], device: device, tables: [source])
+            try viewportComputePass(depthReduction, to: target, from: [], uniforms: nil, device: device, tables: [source])
         }
         try graph.encode([seed] + reductions, label: "viewport_depth_pyramid")
         return pyramid
@@ -137,9 +142,9 @@ public struct ViewportVisibility: Sendable {
     ) throws(RenderingError) {
         let tracing = SIMD4(max(1e-5, maximumDistance), max(1e-6, thickness), Float(min(max(8, steps), 128)), min(max(0, reflectance), 1))
         let controls = SIMD4(max(1e-5, planeTolerance), max(0, normalBias), min(max(0, roughness), 1), min(max(1e-6, screenEdgeFade), 0.5))
-        let settings = camera.uniforms + ground.uniforms + [tracing, controls, environment]
+        let settings = GroundReflectionRecord(camera: camera.uniforms, plane: ground.uniforms, trace: tracing, appearance: controls, environment: environment)
         try graph.encode(
-            viewportComputePass(reflection, to: target, from: surface.textures + [depthPyramid], uniforms: settings, device: graph.commandQueue.device, tables: [colorPyramid]),
+            viewportComputePass(reflection, to: target, from: surface.textures + [depthPyramid], uniforms: .value(settings), device: graph.commandQueue.device, tables: [colorPyramid]),
             label: "viewport_ground_reflection")
     }
 }

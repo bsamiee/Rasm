@@ -120,18 +120,15 @@ internal sealed class PointSpaceMorph(Func<Point3d, Point3d> map) : SpaceMorph {
     }
 
     private sealed class Application(Func<Point3d, Point3d> map) : SpaceMorph {
-        private volatile Error? _failure;
+        private Error? _failure;
 
-        public Option<Error> Failure => Optional(_failure);
+        public Option<Error> Failure => Optional(Volatile.Read(ref _failure));
 
-        public override Point3d MorphPoint(Point3d point) {
-            try {
-                return _failure is null ? map(point) : point;
-            } catch (Exception thrown) {
-                _failure ??= Error.New(thrown);
+        public override Point3d MorphPoint(Point3d point)
+            => Volatile.Read(ref _failure) is null ? Try.lift(() => map(point)).Run().IfFail(error => {
+                _ = Interlocked.CompareExchange(ref _failure, error, comparand: null);
                 return point;
-            }
-        }
+            }) : point;
     }
 }
 

@@ -42,12 +42,12 @@ public sealed record PresetShelf(Seq<Preset> Stock, Map<PresetName, Preset> User
     public static ValueDiff Preview(ValueSet values, ValueSet captured, HashSet<EntryKey> locks)
         => captured.Diff(new ValueSet(values.Entries.Intersect(captured.Entries.Keys)).Over(captured, locks));
 
-    public static bool Matches(ValueSet values, ValueSet captured, HashSet<EntryKey> locks)
-        => toSeq(values.Entries.AsIterable())
+    public static bool Matches(ValueSet values, ValueSet captured, HashSet<EntryKey> locks) {
+        Seq<bool> same = toSeq(values.Entries.AsIterable())
             .Filter(entry => !locks.Contains(entry.Key))
-            .Choose(entry => captured.Entries.Find(entry.Key).Map(held => string.Equals(held, entry.Value, StringComparison.Ordinal))) switch {
-                var same => !same.IsEmpty && same.ForAll(identity),
-            };
+            .Choose(entry => captured.Entries.Find(entry.Key).Map(held => string.Equals(held, entry.Value, StringComparison.Ordinal)));
+        return !same.IsEmpty && same.ForAll(identity);
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

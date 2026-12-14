@@ -202,7 +202,7 @@ file sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> 
         Seq<(double Size, Point3d Center)> parts = Shapes(instance).Choose(measure).Strict();
         double total = parts.Sum(static part => part.Size);
         size = total;
-        center = total is 0d ? Point3d.Origin : parts.Fold(Point3d.Origin, (held, part) => held + (part.Center * (part.Size / total)));
+        center = total is 0d ? Point3d.Origin : parts.Fold(Point3d.Origin, (held, part) => held + part.Center * (part.Size / total));
         return !parts.IsEmpty;
     }
 }

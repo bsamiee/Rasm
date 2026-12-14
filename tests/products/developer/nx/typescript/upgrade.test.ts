@@ -100,10 +100,22 @@ describe('upgrade lock steps', () => {
         expect([success, readFileSync(join(workspace.root, file), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, text, commands]);
     });
 
-    it('carries every simultaneously moved pin into a versioned override selector', async ({ workspace }) => {
+    it('updates override parents and simple peer floors while preserving independent compatibility ranges', async ({ workspace }) => {
         const first = '@test/first';
         const second = '@test/second';
-        const stanza = (version: string) => `packages: []\ncatalog:\n    '${first}': ${version}\n    '${second}': ${version}\noverrides:\n    '${first}@${version}>${second}@${version}>@test/child': ~2.0.0 # retain the comment\n`;
+        const stanza = (version: string) => `packages: []
+catalog:
+    '${first}': ${version}
+    '${second}': ${version}
+catalogs:
+    compatible:
+        '${first}': ~3.4.0
+    peers:
+        '${first}': ^3.4.0 || ^3.5.0-0
+        '${second}': ^${version}
+overrides:
+    '${first}@${version}>${second}@${version}>@test/child': ~2.0.0 # retain the comment
+`;
         workspace.write({ ...PNPM, 'pnpm-workspace.yaml': stanza('3.5.0'), ...published(first, PACKAGE_VERSIONS), ...published(second, PACKAGE_VERSIONS) }).committed();
         Workspace.prependPath(join(workspace.root, '.bin'), answering(workspace.root, 'pnpm', 'npm'));
         const graph = await workspace.install(PLUGIN).graph(plugin);

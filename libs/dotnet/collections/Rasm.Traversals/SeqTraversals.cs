@@ -1,5 +1,3 @@
-using SuperLinq;
-
 namespace Rasm.Traversals;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -18,15 +16,9 @@ public static class SeqTraversals {
         // --- [OUTCOMES]
 
         public Fin<Seq<TResult>> MapM<TResult>(Func<TItem, Fin<TResult>> step)
-            => items.AsEnumerable().Select(step).TakeUntil(static held => held.IsFail).ToArray() switch {
-                [.., { IsFail: true } failed] => (Error)failed,
-                var held => toSeq(System.Array.ConvertAll(held, static value => (TResult)value)),
-            };
+            => items.FoldM(Seq<TResult>(), (results, item) => step(item).Map(results.Add)).As();
 
         public Option<Seq<TResult>> MapM<TResult>(Func<TItem, Option<TResult>> step)
-            => items.AsEnumerable().Select(step).TakeUntil(static held => held.IsNone).ToArray() switch {
-                [.., { IsNone: true }] => None,
-                var held => toSeq(System.Array.ConvertAll(held, static value => (TResult)value)),
-            };
+            => items.FoldM(Seq<TResult>(), (results, item) => step(item).Map(results.Add)).As();
     }
 }

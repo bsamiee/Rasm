@@ -102,10 +102,10 @@ public sealed partial class ColorChannel {
     [UseDelegateFromConstructor]
     public partial Unicolour Apply(Unicolour color, double amount);
 
-    private static Unicolour Oklch(Unicolour color, Func<double, double, double, (double L, double C, double H)> change)
-        => change(color.Oklch.L, color.Oklch.C, color.Oklch.H) switch {
-            var (lightness, chroma, hue) => new Unicolour(ColourSpace.Oklch, lightness, chroma, hue, color.Alpha.A),
-        };
+    private static Unicolour Oklch(Unicolour color, Func<double, double, double, (double L, double C, double H)> change) {
+        (double lightness, double chroma, double hue) = change(color.Oklch.L, color.Oklch.C, color.Oklch.H);
+        return new Unicolour(ColourSpace.Oklch, lightness, chroma, hue, color.Alpha.A);
+    }
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -143,8 +143,9 @@ public abstract partial record ColorModifier {
             (Color: color, Value: value, Dark: dark, Floor: floor),
             adjust: static (state, adjust) => adjust.Channel.Apply(state.Color, adjust.Amount),
             mix: static (state, mix) => mix.Toward.Resolved(state.Value, state.Dark, state.Floor).Map(toward => state.Color.Mix(toward, ColourSpace.Oklch, mix.Amount)),
-            tint: static (state, tint) => (Math.Abs(state.Color.Oklch.C - tint.Neutral.Oklch.C) <= Math.Abs(state.Color.Oklch.C - tint.Accent.Oklch.C) ? tint.Neutral : tint.Accent) switch {
-                var hue => new Unicolour(ColourSpace.Oklch, state.Color.Oklch.L, hue.Oklch.C, hue.Oklch.H, state.Color.Alpha.A),
+            tint: static (state, tint) => {
+                Unicolour hue = Math.Abs(state.Color.Oklch.C - tint.Neutral.Oklch.C) <= Math.Abs(state.Color.Oklch.C - tint.Accent.Oklch.C) ? tint.Neutral : tint.Accent;
+                return new Unicolour(ColourSpace.Oklch, state.Color.Oklch.L, hue.Oklch.C, hue.Oklch.H, state.Color.Alpha.A);
             },
             legible: static (state, legible) => state.Value(legible.Against).Map(against => Lifted(state.Color, against, Math.Max(legible.Ratio, state.Floor))));
 
@@ -263,19 +264,19 @@ public sealed record RhinoTheme(string Name) {
 
     private static IO<bool> Running => IO.lift(static () => HostUtils.RunningInDarkMode);
 
-    private static Preference<Option<Color>> Keyed(ThemeKey.Entry key)
-        => IO.lift(() => Combine(owner: null, SettingId(key.Zone.Live()), key.Id)) switch {
-            var setting => Preference.Of(
+    private static Preference<Option<Color>> Keyed(ThemeKey.Entry key) {
+        IO<string> setting = IO.lift(() => Combine(owner: null, SettingId(key.Zone.Live()), key.Id));
+        return Preference.Of(
+            from name in setting
+            from found in s_keys.Existing
+            select found.Bind(node => Conversions.Present(node.TryGetColor(name, out Color held), held)),
+            color =>
                 from name in setting
-                from found in s_keys.Existing
-                select found.Bind(node => Conversions.Present(node.TryGetColor(name, out Color held), held)),
-                color =>
-                    from name in setting
-                    from node in s_keys.Created
-                    from written in IO.lift(() => node.SetColor(name, color.ToNullable()))
-                    select written,
-                Some(s_themeChanged)),
-        };
+                from node in s_keys.Created
+                from written in IO.lift(() => node.SetColor(name, color.ToNullable()))
+                select written,
+            Some(s_themeChanged));
+    }
 
     // --- [PALETTE]
 
@@ -347,7 +348,7 @@ public sealed record RhinoTheme(string Name) {
 
     internal static IO<Color> InViewport(ColorBinding binding)
         => IO.lift(() => {
-            Fin<Unicolour> Live(ThemeKey key) => Conversions.Required(Shown(key).Map(ToUnicolour), subject: key);
+            static Fin<Unicolour> Live(ThemeKey key) => Conversions.Required(Shown(key).Map(ToUnicolour), subject: key);
             return from ground in Live(ViewportBackground)
                    from color in binding.Resolved(key => key is ThemeKey.Ground ? ground : Live(key), ColorModifier.IsDark(ground), 0d)
                    select ToColor(color);
@@ -355,10 +356,10 @@ public sealed record RhinoTheme(string Name) {
 
     internal static Unicolour ToUnicolour(Color color) => new(ColourSpace.Rgb255, color.R, color.G, color.B, color.A / (double)byte.MaxValue);
 
-    internal static Color ToColor(Unicolour color)
-        => color.MapToRgbGamut().Rgb.Byte255 switch {
-            var rgb => Color.FromArgb(color.Alpha.A255, rgb.R, rgb.G, rgb.B),
-        };
+    internal static Color ToColor(Unicolour color) {
+        Rgb255 rgb = color.MapToRgbGamut().Rgb.Byte255;
+        return Color.FromArgb(color.Alpha.A255, rgb.R, rgb.G, rgb.B);
+    }
 
     // --- [SIGNALS]
 

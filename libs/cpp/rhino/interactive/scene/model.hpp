@@ -372,7 +372,7 @@ inline auto values_of(const List_snapshot& list, double Value::* field) -> std::
 inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> bool { return magic_enum::enum_flags_test(rows.components[component].flags, rasm_rhino_component_flags_locked); }
 
 template <typename Shape>
-constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) noexcept -> std::optional<const Shape&> {
+constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::optional<const Shape&> {
     return primitive.shape.visit<std::optional<const Shape&>>(Overloaded{[](const Shape& shape) { return std::optional<const Shape&>{shape}; }, [](const auto&) { return std::nullopt; }});
 }
 
@@ -401,6 +401,9 @@ template <std::invocable<const rasm_rhino_scalar&> Visit>
 struct Scalar_walk {
     std::reference_wrapper<const Rows> rows;
     Visit visit;
+
+    Scalar_walk(const Rows& source [[clang::lifetimebound]], Visit action)
+        : rows{source}, visit{std::move(action)} {}
 
     auto operator()(const auto&... nodes) const -> void
         requires(sizeof...(nodes) > 1U)
@@ -463,11 +466,11 @@ struct Scalar_walk {
 };
 
 template <typename Visit>
-Scalar_walk(std::reference_wrapper<const Rows>, Visit) -> Scalar_walk<Visit>;
+Scalar_walk(const Rows&, Visit) -> Scalar_walk<Visit>;
 
 inline auto digest_of(const Reader& reader, const auto&... nodes) -> std::uint64_t {
     std::uint64_t digest = 0U;
-    const Scalar_walk walk{std::cref(reader.rows()), [&](const rasm_rhino_scalar& scalar) { digest = mixed(digest, std::bit_cast<std::uint64_t>(evaluate(reader, scalar))); }};
+    const Scalar_walk walk{reader.rows(), [&](const rasm_rhino_scalar& scalar) { digest = mixed(digest, std::bit_cast<std::uint64_t>(evaluate(reader, scalar))); }};
     (walk(nodes), ...);
     return digest;
 }

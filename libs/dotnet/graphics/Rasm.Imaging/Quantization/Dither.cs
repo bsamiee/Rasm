@@ -53,7 +53,10 @@ public abstract partial record ThresholdMap {
 }
 
 public sealed record DiffusionKernel(ReadOnlyMemory2D<float> Weights, int Offset) {
-    internal static DiffusionKernel Of(ErrorDither dither) => Matrix(ref dither) switch { var matrix => new(new(matrix.Data, matrix.Rows, matrix.Columns), Start(ref dither)) };
+    internal static DiffusionKernel Of(ErrorDither dither) {
+        DenseMatrix<float> matrix = Matrix(ref dither);
+        return new(new(matrix.Data, matrix.Rows, matrix.Columns), Start(ref dither));
+    }
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "matrix")]
     private static extern ref readonly DenseMatrix<float> Matrix(ref ErrorDither dither);

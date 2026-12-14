@@ -360,8 +360,8 @@ auto snap_parts(const Reader& reader, const CRhinoObject& object, const CRhinoSn
         const auto updated = [&] {
             candidate.m_near_point = placed * candidate.m_near_point;
             candidate.m_snap___point = placed * candidate.m_snap___point;
-            candidate.m_objref = candidate.m_objref.Object() == nullptr ? CRhinoObjRef{&object} : candidate.m_objref;
-            candidate.m_objref.SetSelectionPoint(candidate.m_snap___point);
+            auto& owner = candidate.m_objref.Object() == nullptr ? (candidate.m_objref = CRhinoObjRef{&object}) : candidate.m_objref;
+            owner.SetSelectionPoint(candidate.m_snap___point);
             return event.CompareAndUpdate(candidate, placed.IsIdentity() ? nullptr : &placed);
         };
         return hit && updated();

@@ -80,7 +80,7 @@ public sealed partial class SkinBody {
         => Session.Run(Advanced(current => expectedCount > 0 ? new SkinLoad.Loading(expectedCount, None, Ended: 0) : current) >> PlugInRegistry.LoadPlugIns(_definition.Value.PlugIns));
 
     public void OnBeginLoadPlugIn(string description)
-        => Session.Run(Advanced(current => current.SwitchPartially(@default: static held => held, loading: loading => loading with { Current = Some(description) })));
+        => Session.Run(Advanced(current => current.SwitchPartially(description, @default: static (_, held) => held, loading: static (caption, loading) => loading with { Current = Some(caption) })));
 
     public void OnEndLoadPlugIn()
         => Session.Run(Advanced(static current => current.SwitchPartially(@default: static held => held, loading: static loading => loading with { Ended = loading.Ended + 1 }))

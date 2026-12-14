@@ -27,8 +27,9 @@ public static class Printers {
             .Strict());
 
     public static IO<(double Horizontal, double Vertical)> Resolution(string printer)
-        => Products.Accepted(() => (Horizontal: HostUtils.GetPrinterDPI(printer, horizontal: true), Vertical: HostUtils.GetPrinterDPI(printer, horizontal: false)) switch {
-            var dots => (dots is ( > 0d, > 0d), dots),
+        => Products.Accepted(() => {
+            (double Horizontal, double Vertical) dots = (Horizontal: HostUtils.GetPrinterDPI(printer, horizontal: true), Vertical: HostUtils.GetPrinterDPI(printer, horizontal: false));
+            return (dots is ( > 0d, > 0d), dots);
         });
 
     private static UnitsNet.Length Millimeters(double value) => UnitsNet.Length.FromMillimeters(Quantities.Exact(value));

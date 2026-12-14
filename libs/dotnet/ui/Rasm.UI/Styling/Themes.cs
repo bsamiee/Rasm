@@ -186,7 +186,10 @@ public sealed partial class Theme {
             float span = Vector3.Dot(text, text);
             return span > 0f ? float.Clamp(Vector3.Dot(text, (Channels(Token.GrayText) - ground) * Chrome[Token.GrayText].Alpha) / span, 0f, 1f) : 1f;
 
-            Vector3 Channels(Token token) => Chrome[token] switch { var color => new(color.Red, color.Green, color.Blue) };
+            Vector3 Channels(Token token) {
+                SKColorF color = Chrome[token];
+                return new(color.Red, color.Green, color.Blue);
+            }
         }
     }
 

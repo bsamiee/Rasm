@@ -115,8 +115,8 @@ it('accounts for exact glob-free filesets and recursive upstream producers while
 
 it('evaluates split targets dynamically and exempts root check--* only for non-Readme probes', async ({ workspace }) => {
     const { graph, written } = ProbeFixture.graph({
-        rasm: { root: '.', technology: 'typescript', files: ['package.json', 'README.md'], targets: { 'check--typescript': { inputs: ['{workspaceRoot}/**/*.ts', '{workspaceRoot}/**/*.md'] } } },
-        'ts-lib': { root: 'libs/ts-lib', technology: 'typescript', files: ['index.ts', 'README.md'], targets: { 'build--typescript': { inputs: ['production'] }, 'check--typescript': { inputs: ['default'] } } },
+        rasm: { root: '.', technology: 'typescript', files: ['package.json', 'README.md'], targets: { 'check--tsc': { inputs: ['{workspaceRoot}/**/*.ts', '{workspaceRoot}/**/*.md'] } } },
+        'ts-lib': { root: 'libs/ts-lib', technology: 'typescript', files: ['index.ts', 'README.md'], targets: { build: { inputs: ['production'] }, check: { inputs: ['default'] } } },
         'ts-unrelated': { root: 'libs/ts-unrelated', technology: 'typescript', files: ['other.ts'], targets: { 'check--publint': { inputs: ['default', '{workspaceRoot}/libs/ts-lib/**/*.ts'] } } },
     });
     workspace.write(written);
@@ -128,15 +128,15 @@ it('evaluates split targets dynamically and exempts root check--* only for non-R
         ]),
     );
 
-    expect([summary.results[0]?.falseInvalidations.map(Struct.get('taskId')), summary.readmeAffectedTasks, summary.results[1]?.falseInvalidations.map(Struct.get('taskId'))]).toStrictEqual([['ts-unrelated:check--publint'], 1, ['rasm:check--typescript']]);
+    expect([summary.results[0]?.falseInvalidations.map(Struct.get('taskId')), summary.readmeAffectedTasks, summary.results[1]?.falseInvalidations.map(Struct.get('taskId'))]).toStrictEqual([['ts-unrelated:check--publint'], 1, ['rasm:check--tsc']]);
 });
 
 it('enforces BenchOnlyEdit, TestOnlyEdit, and SharedFile invalidation rules', async ({ workspace }) => {
     const { graph, written } = ProbeFixture.graph({
-        rasm: { root: '.', technology: 'typescript', files: ['package.json'], targets: { 'check--typescript': { inputs: ['{workspaceRoot}/**/*.ts'] } } },
-        '@rasm/color': { root: 'libs/typescript/graphics/color', technology: 'typescript', files: ['color.ts'], targets: { 'build--typescript': { inputs: ['production'] } } },
-        '@rasm/consumer': { root: 'libs/consumer', technology: 'typescript', files: ['index.ts'], uses: ['@rasm/color'], targets: { 'check--typescript': { inputs: ['default', '^production'] } } },
-        '@rasm/unrelated': { root: 'libs/unrelated', technology: 'typescript', files: ['other.ts'], targets: { 'build--typescript': { inputs: ['default', '{workspaceRoot}/libs/typescript/graphics/color/**/*'] } } },
+        rasm: { root: '.', technology: 'typescript', files: ['package.json'], targets: { 'check--tsc': { inputs: ['{workspaceRoot}/**/*.ts'] } } },
+        '@rasm/color': { root: 'libs/typescript/graphics/color', technology: 'typescript', files: ['color.ts'], targets: { build: { inputs: ['production'] } } },
+        '@rasm/consumer': { root: 'libs/consumer', technology: 'typescript', files: ['index.ts'], uses: ['@rasm/color'], targets: { check: { inputs: ['default', '^production'] } } },
+        '@rasm/unrelated': { root: 'libs/unrelated', technology: 'typescript', files: ['other.ts'], targets: { build: { inputs: ['default', '{workspaceRoot}/libs/typescript/graphics/color/**/*'] } } },
         'tests-suite': {
             root: 'tests/suite',
             technology: 'vitest',
@@ -155,7 +155,7 @@ it('enforces BenchOnlyEdit, TestOnlyEdit, and SharedFile invalidation rules', as
         ]),
     );
 
-    expect(summary.results.map(({ falseInvalidations }) => falseInvalidations.map(Struct.get('taskId')).toSorted())).toStrictEqual([['tests-leaker:test--vitest', 'tests-suite:build', 'tests-suite:test'], ['tests-leaker:test--vitest', 'tests-suite:build'], ['@rasm/unrelated:build--typescript']]);
+    expect(summary.results.map(({ falseInvalidations }) => falseInvalidations.map(Struct.get('taskId')).toSorted())).toStrictEqual([['tests-leaker:test--vitest', 'tests-suite:build', 'tests-suite:test'], ['tests-leaker:test--vitest', 'tests-suite:build'], ['@rasm/unrelated:build']]);
 });
 
 it.for([

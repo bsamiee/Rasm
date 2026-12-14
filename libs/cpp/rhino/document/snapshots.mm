@@ -124,17 +124,21 @@ public:
     auto operator=(Snapshot_hold&&) -> Snapshot_hold& = delete("a temporary snapshot has one owner");
 
     ~Snapshot_hold() {
-        contain([this] { return document_of(serial_).transform([this](CRhinoDoc& found) { static_cast<void>(!ON_UuidIsNil(id_) && found.Properties().SnapshotsDeleteTemporarySave(id_)); }); });
+        std::ranges::for_each(
+            id_, [this](const ON_UUID& id) { contain([&] { return document_of(serial_).transform([&](CRhinoDoc& found) { return found.Properties().SnapshotsDeleteTemporarySave(id); }); }); });
     }
 
     auto restore() const -> std::expected<void, Refusal> {
-        return document_of(serial_).and_then([this](CRhinoDoc& found) { return require(found.Properties().SnapshotsTemporaryRestore(id_), Refusal::declined); });
+        return document_of(serial_).and_then([this](CRhinoDoc& found) { return require(found.Properties().SnapshotsTemporaryRestore(*id_), Refusal::declined); });
     }
 
-    auto save(CRhinoDocProperties& properties) -> std::expected<void, Refusal> { return require(properties.SnapshotsTemporarySave(id_) && !ON_UuidIsNil(id_), Refusal::declined); }
+    auto save(CRhinoDocProperties& properties) -> std::expected<void, Refusal> {
+        ON_UUID id = ON_nil_uuid;
+        return require(properties.SnapshotsTemporarySave(id) && !ON_UuidIsNil(id), Refusal::declined).transform([&] { id_ = id; });
+    }
 
 private:
-    ON_UUID id_{ON_nil_uuid};
+    std::optional<ON_UUID> id_;
     std::uint32_t serial_;
 };
 

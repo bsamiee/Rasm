@@ -112,7 +112,7 @@ auto receives(const CRhinoViewport& viewport, NSEvent* event) -> bool {
     return drawn != nil && drawn.window == window && window.isKeyWindow && !editing_text && (focused == drawn || [focused isDescendantOf:drawn]);
 }
 
-auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
+auto shortcut(Overlay& overlay, NSEvent* event, scene::Clock::time_point now) -> bool {
     const Protected_region region;
     const auto list = overlay.focus ? overlay.list_of(overlay.focus->part.list) : nullptr;
     const auto route = [&](std::uint32_t edit) {
@@ -128,7 +128,7 @@ auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
     std::ranges::for_each(routed, [&](const auto& bound) {
         const auto& [mouse, edit] = bound;
         overlay.consumed_key = event;
-        overlay.last_at = std::max(overlay.last_at, input::time_of(event));
+        overlay.last_at = std::max(overlay.last_at, now);
         return raise(overlay, mouse, list->handle, edit, {}, overlay.last_at);
     });
     return routed.has_value();
@@ -137,9 +137,9 @@ auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
 }
 
 auto shortcuts_of(std::weak_ptr<Overlay> overlay) -> boost::scope::unique_resource<id, input::Remove_monitor> {
-    return input::monitor_of(NSEventMaskKeyDown, [held = std::move(overlay)](NSEvent* event) {
+    return input::monitor_of(NSEventMaskKeyDown, [held = std::move(overlay)](NSEvent* event, scene::Clock::time_point now) {
         const auto shown = (event.modifierFlags & chord_modifiers) == 0U ? nullptr : held.lock();
-        return shown && shortcut(*shown, event);
+        return shown && shortcut(*shown, event, now);
     });
 }
 

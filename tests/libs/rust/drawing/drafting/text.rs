@@ -6,8 +6,7 @@ use approx::assert_abs_diff_eq;
 use kurbo::{Point, Shape as _, Vec2};
 use linebender_resource_handle::Blob;
 use parlance::{FontFamily, FontFamilyName, GenericFamily};
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::{prop_assert, property_test};
 use rasm_drafting::{Annotation, DraftingError, Frame, Geometry, Label, Lookup, Note, Output, Typesetter, draw};
 use rasm_drawing::{Element, Placement, Text};
 use rstest::rstest;
@@ -106,22 +105,19 @@ fn label_with_zero_fit_width_refuses_with_geometry_extent_not_singular_placement
     Ok(())
 }
 
-#[property_test(config = ProptestConfig::with_cases(24))]
+#[property_test(config = proptest::test_runner::Config::with_cases(24))]
 fn every_label_frame_encloses_its_padded_extent(
     #[strategy = proptest::sample::select(vec![Frame::Rectangle, Frame::Capsule, Frame::Circle, Frame::Hexagon, Frame::Triangle, Frame::Underline])] frame: Frame,
     #[strategy = 0.25_f64..3.0] gap: f64,
-) -> Result<(), TestCaseError> {
-    let err = |error: Failure| TestCaseError::fail(error.to_string());
-    let mut typesetter = test_typesetter().map_err(err)?;
-    let style = default_style().map_err(err)?;
-    let style = rasm_drafting::Style { gap: PositiveFinite::new(gap).map_err(Failure::from).map_err(err)?, ..style };
+) -> proptest::test_runner::TestCaseResult {
+    let mut typesetter = test_typesetter()?;
+    let style = default_style()?;
+    let style = rasm_drafting::Style { gap: PositiveFinite::new(gap).map_err(Failure::from)?, ..style };
     let content = Arc::<str>::from("TAG");
-    let block = typesetter
-        .typeset(&Text { content: Arc::clone(&content), family: style.lettering.family.clone(), size: style.lettering.size, placement: Placement::default(), .. })
-        .map_err(Failure::from)
-        .map_err(err)?;
+    let block =
+        typesetter.typeset(&Text { content: Arc::clone(&content), family: style.lettering.family.clone(), size: style.lettering.size, placement: Placement::default(), .. }).map_err(Failure::from)?;
     let note = Note { at: Point::ORIGIN, label: Label { content, frame: Some(frame), .. }, .. };
-    let framed = draw(&mut typesetter, &style, Placement::default(), [Annotation::Note(note)]).map_err(Failure::from).map_err(err)?;
+    let framed = draw(&mut typesetter, &style, Placement::default(), [Annotation::Note(note)]).map_err(Failure::from)?;
     let inner = block.extent.inflate(gap, gap);
     let outer = framed.mask.bounding_box();
     prop_assert!(

@@ -189,7 +189,7 @@ Owners in order: compiler, SDK analyzer row, analyzer package row, `BannedSymbol
 C# checkers:
 - `.config/dotnet/.globalconfig` raises every analyzer diagnostic to error and turns on rules off by default, each `none` row naming its owner
 - Analyzer product rules cover host packages no vendor covers (LanguageExt, Thinktecture, Mapperly, RhinoCommon, Grasshopper 2, Eto)
-- `BannedSymbols.*.txt` files of the analyzer product feed BannedApiAnalyzers, referenced with `PrivateAssets="none"`
+- Taraz ships `BannedSymbols.txt` and `BannedSymbols.Library.txt` with BannedApiAnalyzers as a package dependency. Source builds reference BannedApiAnalyzers privately and import the same files
 - File-based apps sit outside every project, so `hk` steps `dotnet-file-apps` and `dotnet-file-app-style` build and style each one
 
 ### [04.4]-[RUST]
@@ -224,7 +224,8 @@ Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review.
 Swift checkers:
 - `swiftSettings` of `Package.swift` enable upcoming features and treat warnings and selected diagnostic groups as errors
 - Rules of `.config/swift-format.json` replace the default set whole, so the file lists every enabled rule
-- SwiftLint `lint` runs in strict mode. `swiftlint analyze` reads complete Debug invocations from `--compiler-log-path` or `--compile-commands`
+- `hk` runs strict SwiftLint with SourceKit and strict swift-format. SwiftLint has no configured analyzer rules
+- Nx builds Swift with the package or app settings. `Rasm-Package:analyze` checks Metal. C-family schemes also get `xcodebuild analyze`
 - `no-untyped-throws` checks production source signatures before macro expansion
 - `plutil` checks property lists and entitlements, and `xcprojformatter` formats Xcode project files
 
@@ -237,7 +238,7 @@ C, C++, Objective-C++, and Metal checkers:
 - `.clang-tidy` turns check groups on by glob and drops alias checks, which register the check they redirect to again and run its matchers twice
 - `CustomChecks` matchers run under `--experimental-custom-checks` as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `clang-analyzer-alpha.*` stays off but for checkers `.clang-tidy` names, which register under `--allow-enabling-analyzer-alpha-checkers` alone
-- `nx check` runs clang-tidy over each lint preset's compile commands, CI runs it over affected projects, and `hk` checks its config file alone
+- `hk` checks the clang-tidy configuration and standalone fixtures and templates. `nx check` uses CMake lint presets, Swift package Clang flags or the Darwin generator's compile database
 - `ast-grep` keeps what a matcher cannot see (comments, macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
 - Metal shaders take the compiler, its analyzer, and a search of AIR for recursion, which Nx `analyze` and `hk` step `metal` share
 - `gersemi` formats CMake files, `cmake --list-presets` checks preset files, and `vcpkg format-manifest` formats `vcpkg.json`
@@ -266,14 +267,14 @@ Remaining file kinds hold one checker each:
 
 ## [05]-[RUNNERS]
 
-`hk` and Nx run the same tools over different input:
+How `hk` and Nx select work
 
 | [INDEX] | [FACT]    | [HK]                                             | [NX]                                                 |
 | :-----: | :-------- | :----------------------------------------------- | :--------------------------------------------------- |
 |  [01]   | Unit      | Changed file                                     | Project target                                       |
 |  [02]   | Selection | Step `glob` over files Git reports               | Declared inputs and project graph                    |
 |  [03]   | Order     | Step `depends`                                   | Target `dependsOn`, builds of dependencies first     |
-|  [04]   | Cache     | None                                             | Local and remote, by input hash                      |
+|  [04]   | Cache     | Local for steps with `cache = true`              | Local and remote, by input hash                      |
 |  [05]   | Writes    | Fixes and formatting                             | Declared outputs                                     |
 |  [06]   | Finds     | Defects visible in one file and its type program | Consumers a change breaks, unused code, bad packages |
 

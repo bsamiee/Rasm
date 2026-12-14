@@ -104,7 +104,7 @@ public struct FinishingGainMap: Equatable, Sendable {
     }
 
     public func encode(standard: any MTLTexture, gain: any MTLTexture, displayHeadroom: Float, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) {
-        try draw(displayHeadroom: displayHeadroom, image: nil).encode(source: standard, image: gain, destination: output, context: context, into: &graph)
+        try draw(displayHeadroom: displayHeadroom, image: nil).encode(source: standard, destination: output, context: context, into: &graph, image: gain)
     }
 
     func weight(at displayHeadroom: Float) -> Float {
@@ -152,7 +152,7 @@ public struct FinishingAntialiasing: Equatable, Sendable {
     }
 
     public func encode(source: any MTLTexture, protection: any MTLTexture, to output: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
-    { try draw(function: .protectedEdgeAntialias, protection: nil, context: context, budget: budget).encode(source: source, image: protection, destination: output, context: context, into: &graph) }
+    { try draw(function: .protectedEdgeAntialias, protection: nil, context: context, budget: budget).encode(source: source, destination: output, context: context, into: &graph, image: protection) }
 }
 
 public struct FinishingDeband: Equatable, Sendable {
@@ -196,7 +196,7 @@ public struct FinishingEngraving: Equatable, Sendable {
     }
 
     public func encode(source: any MTLTexture, relief: FinishingRelief<any MTLTexture>, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) {
-        try draw(function: relief.function, relief: nil, context: context).encode(source: source, image: relief.map, destination: output, context: context, into: &graph)
+        try draw(function: relief.function, relief: nil, context: context).encode(source: source, destination: output, context: context, into: &graph, image: relief.map)
     }
 }
 

@@ -1,5 +1,6 @@
 using System.Numerics;
 using CsCheck;
+using Rasm.Traversals;
 using Rasm.UI.Automation;
 using Rasm.UI.Controls.Primitives;
 using Rasm.UI.Input;
@@ -84,7 +85,7 @@ public sealed class InputAndDispatchTests {
 
             Gesture.Magnify left = Assert.IsType<Gesture.Magnify>(g1.Accumulated(g2).Bind(g => g.Accumulated(g3)).IfNone(static () => throw new InvalidOperationException()));
             Gesture.Magnify right = Assert.IsType<Gesture.Magnify>(g1.Accumulated(g2.Accumulated(g3).IfNone(static () => throw new InvalidOperationException())).IfNone(static () => throw new InvalidOperationException()));
-            float expected = ((1f + m1) * (1f + m2) * (1f + m3)) - 1f;
+            float expected = (1f + m1) * (1f + m2) * (1f + m3) - 1f;
             Assert.Equal(expected, left.Magnification, precision: 3);
             Assert.Equal(left.Magnification, right.Magnification, precision: 3);
         });
@@ -257,5 +258,5 @@ public sealed class InputAndDispatchTests {
     }
 
     private static async Task RunEffectsAsync(Seq<IO<Unit>> effects)
-        => _ = await effects.TraverseM(identity).As().RunAsync(TestContext.Current.CancellationToken);
+        => _ = await effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 }

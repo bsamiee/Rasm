@@ -102,7 +102,7 @@ public sealed record SwatchesRow(RowValue<Seq<Color4f>> Value) : IRow<SwatchesRo
     public RowShape Shape { get; init; } = RowShape.Block;
 
     static IO<RowCells> IRow<SwatchesRow>.Realize(IO<SwatchesRow> latest, LocalizeStringPair label, RowScope scope)
-        => from editor in RowEditor<Seq<Color4f>>.Open(latest.Map(static row => row.Value))
+        => from editor in RowValue.Open(latest.Map(static row => row.Value))
            from picked in atomIO(Option<int>.None)
            from pickers in IO.lift(static () => Ref(HashMap<int, Owned<Func<Option<Color4f>, IO<Unit>>>>()))
            from owned in use(static () => EnvIO.New(token: CancellationToken.None))
@@ -162,7 +162,7 @@ public sealed record GradientRow(RowValue<ColorRamp> Value) : IRow<GradientRow> 
     public RowShape Shape { get; init; } = RowShape.Block;
 
     static IO<RowCells> IRow<GradientRow>.Realize(IO<GradientRow> latest, LocalizeStringPair label, RowScope scope)
-        => from editor in RowEditor<ColorRamp>.Open(latest.Map(static row => row.Value))
+        => from editor in RowValue.Open(latest.Map(static row => row.Value))
            from strip in Surfaces.Of(new RampShown(None), static (graphics, bounds, shown, zone) => shown.Paint(graphics, bounds, zone))
            from sized in IO.lift(() => { (strip.Height, strip.CanFocus) = ((int)MathF.Ceiling(SystemFonts.Label().LineHeight * 2f), true); })
            let stop = fun((Edit<Color4f> edit) => Restopped(editor, strip, edit.Mapped(color => fun((ColorStop held) => new ColorStop(color.AsSystemColor(), held.Position)))))
@@ -185,7 +185,7 @@ public sealed record GradientRow(RowValue<ColorRamp> Value) : IRow<GradientRow> 
                editor.Shown.Bind(held => (from ramp in held from chosen in strip.State.Chosen from next in ramp.Removed(chosen.At) select next).Traverse(next => write(None, next)).As()).Map(static _ => unit)),
                shown)
            from mode in CommandHost.Open([[CommandRows.Choices(new CommandAppearance("gradient-mode", "Interpolation"),
-               held => new RowValue<bool>(editor.Shown.Map(static ramp => ramp.Map(static current => current.Stepped)), edit => edit.Applied.Traverse(stepped => Reshaped(editor, stepped)).As().Map(static _ => unit)),
+               _ => new RowValue<bool>(editor.Shown.Map(static ramp => ramp.Map(static current => current.Stepped)), edit => edit.Applied.Traverse(stepped => Reshaped(editor, stepped)).As().Map(static _ => unit)),
                [false, true],
                static stepped => stepped ? new CommandAppearance("gradient-stepped", "Stepped") : new CommandAppearance("gradient-smooth", "Smooth"))]], scope)
            from strips in mode.Buttons(IconSlot.Small)

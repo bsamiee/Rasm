@@ -247,7 +247,7 @@ template <typename Method>
     const metal::texture2d<float> application_mask [[texture(3)]],
     const metal::texture2d<float> source_image [[texture(4)]],
     constant shader_surface_blur& frame [[buffer(0)]],
-    const device void* const record [[buffer(1)]],
+    const device Method* const record [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
     const float2 uv = (float2(gid) + 0.5F) / float2(output.get_width(), output.get_height());
     const Blur_surface surface{input, source_image, radius_field, frame, gid, uv};

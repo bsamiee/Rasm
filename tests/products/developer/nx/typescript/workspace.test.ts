@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
+import { output } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter } from 'effect';
-import { assert, describe, expect } from 'vitest';
+import { assert, describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
 
@@ -23,7 +24,7 @@ describe('workspace root checks', () => {
         const run = spawnSync(...workspace.spawned('jscpd', ['--fail-on-empty', '--reporters', 'silent', file], { encoding: 'utf-8' }));
 
         assert.strictEqual(run.status, scanned ? 0 : 1, run.stderr);
-        const { files, runtime } = await workspace.planned({ graph, target: 'check--typescript', project: 'root' });
+        const { files, runtime } = await workspace.planned({ graph, target: 'check--jscpd', project: 'root' });
 
         expect(runtime).toContain('jscpd --version');
         expect(files.includes(file)).toBe(scanned);
@@ -33,7 +34,7 @@ describe('workspace root checks', () => {
         await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin, { jscpdConfig: '.jscpd.json' })).rejects.toSatisfy(refused(/^\.jscpd\.json: undecodable/u));
     });
 
-    it('hashes the sources, manifests, configurations, and lockfile knip reads for check--typescript, leaving out documents, stylesheets, and manifests no knip plugin reads', async ({ workspace }) => {
+    it('hashes the files Knip reads without requiring a generator in a source-only workspace', async ({ workspace }) => {
         const graph = await workspace
             .install(Workspace.typescript, new URL('../package.json', import.meta.resolve('knip')).href)
             .write({
@@ -50,7 +51,10 @@ describe('workspace root checks', () => {
             })
             .graph(plugin, { knipConfig: '.config/knip.json' });
 
-        const { files } = await workspace.planned({ graph, target: 'check--typescript', project: 'root' });
+        const warnings = vi.spyOn(output, 'warn');
+        const { files } = await workspace.planned({ graph, target: 'check--knip', project: 'root' });
+
+        expect(warnings).not.toHaveBeenCalled();
 
         expect(files.toSorted()).toStrictEqual(['.config/knip.json', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'libs/lib/tsconfig.json', 'package-lock.json', 'package.json']);
     });

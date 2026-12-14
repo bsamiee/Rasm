@@ -1,5 +1,6 @@
 internal import AppKit
 internal import Containers
+internal import CustomDump
 internal import SwiftUI
 internal import Testing
 internal import TestingSupport
@@ -16,18 +17,15 @@ internal import TestingSupport
         let strips = [leftDisplayStrip, primaryStrip]
 
         let hidden = StatusItemVisibilityProbe.classify(isItemVisible: false, ownerPID: pid, statusWindows: [], menuBarStrips: strips)
-        let isHiddenNoProxy = hidden == .hiddenNoProxy
-        #expect(isHiddenNoProxy)
+        expectNoDifference(hidden, .hiddenNoProxy)
 
         let blocked = StatusItemVisibilityProbe.classify(isItemVisible: true, ownerPID: pid, statusWindows: [], menuBarStrips: strips)
-        let isBlockedBySystem = blocked == .blockedBySystem
-        #expect(isBlockedBySystem)
+        expectNoDifference(blocked, .blockedBySystem)
 
         let negativeXVisible = StatusItemVisibilityProbe.classify(
             isItemVisible: true, ownerPID: pid, statusWindows: [StatusLayerWindowSnapshot(ownerPID: pid, bounds: CGRect(x: -420, y: 2, width: 28, height: 20), alpha: 1, zOrder: 1)],
             menuBarStrips: strips)
-        let isNegativeXVisible = negativeXVisible == .visible
-        #expect(isNegativeXVisible)
+        expectNoDifference(negativeXVisible, .visible)
 
         let occluded = StatusItemVisibilityProbe.classify(
             isItemVisible: true, ownerPID: pid,
@@ -35,30 +33,24 @@ internal import TestingSupport
                 StatusLayerWindowSnapshot(ownerPID: 5555, bounds: CGRect(x: 900, y: 0, width: 200, height: 38), alpha: 1, zOrder: 0),
                 StatusLayerWindowSnapshot(ownerPID: pid, bounds: CGRect(x: 950, y: 4, width: 28, height: 22), alpha: 1, zOrder: 2)
             ], menuBarStrips: strips)
-        let isOccludedDisplaced = occluded == .displacedByManager
-        #expect(isOccludedDisplaced)
+        expectNoDifference(occluded, .displacedByManager)
 
         let displacedOffBar = StatusItemVisibilityProbe.classify(
             isItemVisible: true, ownerPID: pid, statusWindows: [StatusLayerWindowSnapshot(ownerPID: pid, bounds: CGRect(x: 500, y: -200, width: 28, height: 22), alpha: 1, zOrder: 1)],
             menuBarStrips: strips)
-        let isOffBarDisplaced = displacedOffBar == .displacedByManager
-        #expect(isOffBarDisplaced)
+        expectNoDifference(displacedOffBar, .displacedByManager)
     }
 
     @MainActor @Test func statusItemGlyphSnapsPixelGridAndEnforcesBoundedLRUCache() {
-        let snappedFloor = StatusItemPixelGrid.snap(10.23, scale: 2) == 10
-        let snappedHalf = StatusItemPixelGrid.snap(10.26, scale: 2) == 10.5
-        #expect(snappedFloor)
-        #expect(snappedHalf)
+        expectNoDifference(StatusItemPixelGrid.snap(10.23, scale: 2), 10)
+        expectNoDifference(StatusItemPixelGrid.snap(10.26, scale: 2), 10.5)
 
         let sanitized = StatusItemGlyphSpec(sparklineValues: [Double.nan, -0.5, 0.4, 2.5, Double.infinity])
-        let sanitizedMatches = sanitized.sparklineValues == [0, 0, 0.4, 1, 0]
-        #expect(sanitizedMatches)
+        expectNoDifference(sanitized.sparklineValues, [0, 0, 0.4, 1, 0])
 
         let oversizedSparkline = Array(repeating: 0.75, count: 24)
         let columns = StatusItemPixelGrid.sparklineColumnRects(values: oversizedSparkline, in: CGRect(x: 0, y: 0, width: 36, height: 12), scale: 2)
-        let columnCountCapped = columns.count == 18
-        #expect(columnCountCapped)
+        expectNoDifference(columns.count, 18)
 
         let renderer = StatusItemGlyphRenderer()
         (0..<70).forEach { index in
@@ -66,8 +58,7 @@ internal import TestingSupport
             let image = renderer.image(for: spec)
             #expect(image.isTemplate)
         }
-        let cacheBounded = renderer.cache.count == StatusItemGlyphRenderer.maximumCacheCount
-        #expect(cacheBounded)
+        expectNoDifference(renderer.cache.count, StatusItemGlyphRenderer.maximumCacheCount)
 
         let baseImage = NSImage(size: CGSize(width: 16, height: 16))
         let customSpec = StatusItemGlyphSpec(badge: .pill("3"), hasStatusDot: true)
@@ -92,23 +83,17 @@ internal import TestingSupport
         let preserved = StatusItemPreferenceKeys.preservedValues(for: "RelayStatus", in: defaults)
         defaults.set(true, forKey: visibleKey)
         StatusItemPreferenceKeys.restore(preserved, into: defaults)
-        let restoredVisibleFalse = defaults.bool(forKey: visibleKey) == false
-        let restoredPosition = defaults.double(forKey: positionKey) == 184.5
-        #expect(restoredVisibleFalse)
-        #expect(restoredPosition)
+        expectNoDifference(defaults.bool(forKey: visibleKey), false)
+        expectNoDifference(defaults.double(forKey: positionKey), 184.5)
 
         let glyph = NSImage(size: NSSize(width: 14, height: 14))
         let automaticItem = HostedMenu.makeMenuItem(title: "Inspect", image: glyph)
         let item = HostedMenu.makeMenuItem(title: "Inspect", image: glyph, preferredImageVisibility: .visible, badge: NSMenuItemBadge(count: 3), keyEquivalent: "i")
         item.isEnabled = true
-        let usesSystemVisibility = automaticItem.preferredImageVisibility == .automatic
-        let visibilityMatches = item.preferredImageVisibility == .visible
-        let imageMatches = item.image === glyph
-        let hasBadge = item.badge != nil
-        #expect(usesSystemVisibility)
-        #expect(visibilityMatches)
-        #expect(imageMatches)
-        #expect(hasBadge)
+        expectNoDifference(automaticItem.preferredImageVisibility, .automatic)
+        expectNoDifference(item.preferredImageVisibility, .visible)
+        #expect(item.image === glyph)
+        #expect(item.badge != nil)
 
         let cache = MenuRowHeightCache<String>()
         let cardRow = HostedMenuCardRow(rootView: HostedMenuCardContent(label: Text("Status"), accessory: EmptyView()))
@@ -117,8 +102,7 @@ internal import TestingSupport
             let points = 30 + index % 10
             _ = cache.resolveHeight(for: "body-\(index)", in: cardRow, font: font, width: 280) { CGFloat(points) }
         }
-        let cacheAtCapacity = cache.count == MenuRowHeightCache<String>.maximumEntries
-        #expect(cacheAtCapacity)
+        expectNoDifference(cache.count, MenuRowHeightCache<String>.maximumEntries)
 
         var measureCount = 0
         let firstMeasured = cache.resolveHeight(for: "Status", in: cardRow, font: font, width: 280) {
@@ -132,8 +116,7 @@ internal import TestingSupport
         let resolvedOnce = firstMeasured == 44 && secondMeasured == 44 && measureCount == 1
         #expect(resolvedOnce)
         let differentLayoutHeight = cache.resolveHeight(for: "Status over two lines", in: cardRow, font: font, width: 280) { 62 }
-        let resolvedSeparately = differentLayoutHeight == 62
-        #expect(resolvedSeparately)
+        expectNoDifference(differentLayoutHeight, 62)
 
         cardRow.replant(into: item, width: 260) { font, width, measure in cache.resolveHeight(for: "Status", in: cardRow, font: font, width: width, measure: measure) }
         let rowViewMounted = item.view === cardRow
@@ -152,10 +135,8 @@ internal import TestingSupport
         let typed = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: "r", charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15)
         let keyEvent = try #require(typed)
-        let handled = interactiveMenu.performKeyEquivalent(with: keyEvent)
-        let handledOnce = handledEvents == 1
-        #expect(handled)
-        #expect(handledOnce)
+        #expect(interactiveMenu.performKeyEquivalent(with: keyEvent))
+        expectNoDifference(handledEvents, 1)
     }
 
     @MainActor @Test func statusItemSessionDisablesAndTearsDownCleanly() {
@@ -164,7 +145,6 @@ internal import TestingSupport
         #expect(!session.isEnabled)
         #expect(!session.isPresented)
         session.tearDownSession()
-        let visibilityAfterTeardown = session.visibilityState() == .hiddenNoProxy
-        #expect(visibilityAfterTeardown)
+        expectNoDifference(session.visibilityState(), .hiddenNoProxy)
     }
 }

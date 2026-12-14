@@ -40,7 +40,7 @@ struct Value_grid {
     }
 };
 
-template <typename Image>
+template <typename Image = Cleared_image>
 struct Layer_sources {
     float4 bounds;
     SwiftUI::Layer layer;
@@ -201,25 +201,8 @@ static inline auto paired_layer(const float2 position, const Transition transiti
 
 // --- [PAIRS]
 
-template <typename Transition, bool Bounded = true>
-[[stitchable]] half4 transition_to_clear(const float2 position,
-    const SwiftUI::Layer layer,
-    const float4 bounds,
-    const device void* const ptr,
-    const int size,
-    const float progress,
-    const device float* const values,
-    const int count,
-    const float2 grid,
-    const half4 gray,
-    const half4 red) {
-    const shader_transition_pixels pixels{swiftui_display_encoding(gray, red), shader_transition_alpha_premultiplied};
-    const Layer_sources<Cleared_image> sources{bounds, layer, {values, uint(count), uint2(grid)}, pixels, {}};
-    return load_record<Transition>(ptr, size, [&] { return layer.sample(position); }, [&](const Transition transition) { return paired_layer<Bounded>(position, transition, progress, sources); });
-}
-
-template <typename Transition, bool Bounded = true>
-[[stitchable]] half4 transition_to_image(const float2 position,
+template <typename Transition, bool Bounded = true, typename... Image>
+[[stitchable]] half4 layer_transition(const float2 position,
     const SwiftUI::Layer layer,
     const float4 bounds,
     const device void* const ptr,
@@ -230,30 +213,39 @@ template <typename Transition, bool Bounded = true>
     const float2 grid,
     const half4 gray,
     const half4 red,
-    const metal::texture2d<half> destination) {
+    const Image... destination) {
     const shader_transition_pixels pixels{swiftui_display_encoding(gray, red), shader_transition_alpha_premultiplied};
-    const Layer_sources<metal::texture2d<half>> sources{bounds, layer, {values, uint(count), uint2(grid)}, pixels, destination};
+    const Layer_sources<Image...> sources{bounds, layer, {values, uint(count), uint2(grid)}, pixels, {destination...}};
     return load_record<Transition>(ptr, size, [&] { return layer.sample(position); }, [&](const Transition transition) { return paired_layer<Bounded>(position, transition, progress, sources); });
 }
 
-template [[host_name("transition_linear_crossfade_clear")]] [[stitchable]] decltype(transition_to_clear<shader_linear_crossfade>) transition_to_clear<shader_linear_crossfade>;
-template [[host_name("transition_map_wipe_clear")]] [[stitchable]] decltype(transition_to_clear<shader_map_wipe>) transition_to_clear<shader_map_wipe>;
-template [[host_name("transition_container_morph_clear")]] [[stitchable]] decltype(transition_to_clear<shader_container_morph, false>) transition_to_clear<shader_container_morph, false>;
-template [[host_name("transition_displace_crossfade_clear")]] [[stitchable]] decltype(transition_to_clear<shader_displace_crossfade>) transition_to_clear<shader_displace_crossfade>;
-template [[host_name("transition_cross_zoom_clear")]] [[stitchable]] decltype(transition_to_clear<shader_cross_zoom>) transition_to_clear<shader_cross_zoom>;
-template [[host_name("transition_whip_pan_clear")]] [[stitchable]] decltype(transition_to_clear<shader_whip_pan>) transition_to_clear<shader_whip_pan>;
-template [[host_name("transition_page_curl_clear")]] [[stitchable]] decltype(transition_to_clear<shader_page_curl>) transition_to_clear<shader_page_curl>;
-template [[host_name("transition_tile_flip_clear")]] [[stitchable]] decltype(transition_to_clear<shader_tile_flip>) transition_to_clear<shader_tile_flip>;
-template [[host_name("transition_panel_fold_clear")]] [[stitchable]] decltype(transition_to_clear<shader_panel_fold>) transition_to_clear<shader_panel_fold>;
-template [[host_name("transition_linear_crossfade_image")]] [[stitchable]] decltype(transition_to_image<shader_linear_crossfade>) transition_to_image<shader_linear_crossfade>;
-template [[host_name("transition_map_wipe_image")]] [[stitchable]] decltype(transition_to_image<shader_map_wipe>) transition_to_image<shader_map_wipe>;
-template [[host_name("transition_container_morph_image")]] [[stitchable]] decltype(transition_to_image<shader_container_morph, false>) transition_to_image<shader_container_morph, false>;
-template [[host_name("transition_displace_crossfade_image")]] [[stitchable]] decltype(transition_to_image<shader_displace_crossfade>) transition_to_image<shader_displace_crossfade>;
-template [[host_name("transition_cross_zoom_image")]] [[stitchable]] decltype(transition_to_image<shader_cross_zoom>) transition_to_image<shader_cross_zoom>;
-template [[host_name("transition_whip_pan_image")]] [[stitchable]] decltype(transition_to_image<shader_whip_pan>) transition_to_image<shader_whip_pan>;
-template [[host_name("transition_page_curl_image")]] [[stitchable]] decltype(transition_to_image<shader_page_curl>) transition_to_image<shader_page_curl>;
-template [[host_name("transition_tile_flip_image")]] [[stitchable]] decltype(transition_to_image<shader_tile_flip>) transition_to_image<shader_tile_flip>;
-template [[host_name("transition_panel_fold_image")]] [[stitchable]] decltype(transition_to_image<shader_panel_fold>) transition_to_image<shader_panel_fold>;
+template [[host_name("transition_linear_crossfade_clear")]] [[stitchable]] decltype(layer_transition<shader_linear_crossfade>) layer_transition<shader_linear_crossfade>;
+template [[host_name("transition_map_wipe_clear")]] [[stitchable]] decltype(layer_transition<shader_map_wipe>) layer_transition<shader_map_wipe>;
+template [[host_name("transition_container_morph_clear")]] [[stitchable]] decltype(layer_transition<shader_container_morph, false>) layer_transition<shader_container_morph, false>;
+template [[host_name("transition_displace_crossfade_clear")]] [[stitchable]] decltype(layer_transition<shader_displace_crossfade>) layer_transition<shader_displace_crossfade>;
+template [[host_name("transition_cross_zoom_clear")]] [[stitchable]] decltype(layer_transition<shader_cross_zoom>) layer_transition<shader_cross_zoom>;
+template [[host_name("transition_whip_pan_clear")]] [[stitchable]] decltype(layer_transition<shader_whip_pan>) layer_transition<shader_whip_pan>;
+template [[host_name("transition_page_curl_clear")]] [[stitchable]] decltype(layer_transition<shader_page_curl>) layer_transition<shader_page_curl>;
+template [[host_name("transition_tile_flip_clear")]] [[stitchable]] decltype(layer_transition<shader_tile_flip>) layer_transition<shader_tile_flip>;
+template [[host_name("transition_panel_fold_clear")]] [[stitchable]] decltype(layer_transition<shader_panel_fold>) layer_transition<shader_panel_fold>;
+template [[host_name("transition_linear_crossfade_image")]] [[stitchable]] decltype(layer_transition<shader_linear_crossfade, true, metal::texture2d<half>>)
+    layer_transition<shader_linear_crossfade, true, metal::texture2d<half>>;
+template
+    [[host_name("transition_map_wipe_image")]] [[stitchable]] decltype(layer_transition<shader_map_wipe, true, metal::texture2d<half>>) layer_transition<shader_map_wipe, true, metal::texture2d<half>>;
+template [[host_name("transition_container_morph_image")]] [[stitchable]] decltype(layer_transition<shader_container_morph, false, metal::texture2d<half>>)
+    layer_transition<shader_container_morph, false, metal::texture2d<half>>;
+template [[host_name("transition_displace_crossfade_image")]] [[stitchable]] decltype(layer_transition<shader_displace_crossfade, true, metal::texture2d<half>>)
+    layer_transition<shader_displace_crossfade, true, metal::texture2d<half>>;
+template [[host_name(
+    "transition_cross_zoom_image")]] [[stitchable]] decltype(layer_transition<shader_cross_zoom, true, metal::texture2d<half>>) layer_transition<shader_cross_zoom, true, metal::texture2d<half>>;
+template
+    [[host_name("transition_whip_pan_image")]] [[stitchable]] decltype(layer_transition<shader_whip_pan, true, metal::texture2d<half>>) layer_transition<shader_whip_pan, true, metal::texture2d<half>>;
+template [[host_name(
+    "transition_page_curl_image")]] [[stitchable]] decltype(layer_transition<shader_page_curl, true, metal::texture2d<half>>) layer_transition<shader_page_curl, true, metal::texture2d<half>>;
+template [[host_name(
+    "transition_tile_flip_image")]] [[stitchable]] decltype(layer_transition<shader_tile_flip, true, metal::texture2d<half>>) layer_transition<shader_tile_flip, true, metal::texture2d<half>>;
+template [[host_name(
+    "transition_panel_fold_image")]] [[stitchable]] decltype(layer_transition<shader_panel_fold, true, metal::texture2d<half>>) layer_transition<shader_panel_fold, true, metal::texture2d<half>>;
 
 // --- [SINGLES]
 

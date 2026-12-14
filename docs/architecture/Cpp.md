@@ -219,11 +219,10 @@ Names derive from the path, `<library>` being an installed package's name after 
 |  [01]   | `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` | Link items naming a library in place of a target        | Root `CMakeLists.txt`         |
 |  [02]   | Header units                        | Headers failing alone, C++ in `.h` files                | `package.cmake` lint trees    |
 |  [03]   | Symbol-graph export lists           | Shared library exports beyond public C functions        | `package.cmake`               |
-|  [04]   | `custom-attribute-ban`              | Visibility attributes                                   | `.clang-tidy`                 |
-|  [05]   | `misc-include-cleaner`              | Unused includes, names reached through another header   | `.clang-tidy`                 |
-|  [06]   | `misc-header-include-cycle`         | Include cycles                                          | `.clang-tidy`                 |
-|  [07]   | `misc-use-internal-linkage`         | External linkage on declarations no header declares     | `.clang-tidy`                 |
-|  [08]   | `misc-use-anonymous-namespace`      | `static` at namespace scope                             | `.clang-tidy`                 |
-|  [09]   | `google-global-names-in-headers`    | `using` declarations in headers                         | `.clang-tidy`                 |
-|  [10]   | `clang-tidy-config`                 | Invalid `.clang-tidy` options or `CustomChecks` queries | `.config/hk.pkl`              |
-|  [11]   | `tests-layout`                      | `add_library` in benchmark manifests                    | `nx.json` `conformance.rules` |
+|  [04]   | `misc-include-cleaner`              | Unused includes, names reached through another header   | `.clang-tidy`                 |
+|  [05]   | `misc-header-include-cycle`         | Include cycles                                          | `.clang-tidy`                 |
+|  [06]   | `misc-use-internal-linkage`         | External linkage on declarations no header declares     | `.clang-tidy`                 |
+|  [07]   | `misc-use-anonymous-namespace`      | `static` at namespace scope                             | `.clang-tidy`                 |
+|  [08]   | `google-global-names-in-headers`    | `using` declarations in headers                         | `.clang-tidy`                 |
+|  [09]   | `clang-tidy-config`                 | Invalid `.clang-tidy` options or `CustomChecks` queries | `.config/hk.pkl`              |
+|  [10]   | `tests-layout`                      | `add_library` in benchmark manifests                    | `nx.json` `conformance.rules` |

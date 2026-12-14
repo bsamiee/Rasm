@@ -29,7 +29,10 @@ public static class Products {
         => IO.lift(() => Checked(call(), (member, line), None));
 
     public static IO<(T Value, TOut Out)> Of<T, TOut>(Func<(T? Value, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => IO.lift(() => call() switch { var (product, answer) => Checked(product, (member, line), None).Map(held => (held, answer)) });
+        => IO.lift(() => {
+            (T? product, TOut answer) = call();
+            return Checked(product, (member, line), None).Map(held => (held, answer));
+        });
 
     public static IO<Option<T>> Maybe<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
         => IO.lift(() => Optional(call()).Traverse(held => Checked(held, (member, line), None)).As());
@@ -38,10 +41,16 @@ public static class Products {
         => IO.lift(() => Listed(call(), (member, line), required));
 
     public static IO<(Seq<T> Values, TOut Out)> Many<T, TOut>(Func<(IEnumerable<T?>? Values, TOut Out)> call, bool required = true, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => IO.lift(() => call() switch { var (products, answer) => Listed(products, (member, line), required).Map(rows => (rows, answer)) });
+        => IO.lift(() => {
+            (IEnumerable<T?>? products, TOut answer) = call();
+            return Listed(products, (member, line), required).Map(rows => (rows, answer));
+        });
 
     public static IO<TOut> Accepted<TOut>(Func<(bool Accepted, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => IO.lift(() => call() switch { var (accepted, answer) => Fault.Unless(accepted, RhinoReason.Declined, (member, line)).Map(_ => answer) });
+        => IO.lift(() => {
+            (bool accepted, TOut answer) = call();
+            return Fault.Unless(accepted, RhinoReason.Declined, (member, line)).Map(_ => answer);
+        });
 
     public static IO<Unit> Accepted(Func<bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => IO.lift(() => Fault.Unless(call(), RhinoReason.Declined, (member, line)));

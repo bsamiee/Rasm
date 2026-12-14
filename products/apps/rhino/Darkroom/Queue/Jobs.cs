@@ -35,9 +35,6 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
             [.. entry.Outputs.Map(static output => new Output(
                 output.Name.Number.IfNone(SequenceNumber.MinValue), output.Target, output.Name.Scope, output.Version, output.Name.Parts))]))]);
 
-    internal static Entry Identity<TPath>(QueuedEntry queued, string folder, NamePart stem, bool overwrite, Seq<QueueOutput<TPath>> outputs)
-        => new(queued, folder, stem, overwrite, [.. outputs.Map(static output => new Output(SequenceNumber.MinValue, output.Target, output.Name.Scope, None, output.Name.Parts)).Distinct()]);
-
     // --- [INBOUND]
 
     internal IO<RenderBatch> Batch(RhinoDoc doc)

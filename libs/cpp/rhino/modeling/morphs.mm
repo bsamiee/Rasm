@@ -101,10 +101,13 @@ private:
         const auto rest = run.subspan(batches * lanes);
         std::ranges::for_each(std::views::indices(batches), [&](std::size_t batch) {
             const auto points = run.subspan(batch * lanes).template first<lanes>();
-            [&]<std::size_t... Index>(std::index_sequence<Index...>) {
-                const auto [xs, ys, zs] = place(std::array{simd_double8{points[Index].x...}, simd_double8{points[Index].y...}, simd_double8{points[Index].z...}});
-                ((points[Index] = std::bit_cast<ON_3dPoint>(std::array{xs[Index], ys[Index], zs[Index]})), ...);
-            }(std::make_index_sequence<lanes>{});
+            const auto coordinate = [points](auto member) {
+                std::array<double, lanes> values{};
+                std::ranges::transform(points, values.begin(), member);
+                return std::bit_cast<simd_double8>(values);
+            };
+            const auto [xs, ys, zs] = place(std::array{coordinate(&ON_3dPoint::x), coordinate(&ON_3dPoint::y), coordinate(&ON_3dPoint::z)});
+            std::ranges::for_each(std::views::indices(lanes), [&](std::size_t lane) { points[lane] = ON_3dPoint{xs[lane], ys[lane], zs[lane]}; });
         });
         std::ranges::transform(rest, rest.begin(), [this](ON_3dPoint point) { return MorphPoint(point); });
     }

@@ -351,8 +351,12 @@ extern "C" bool skylight_event_authenticate(const CGEventRef event, const std::i
                 ? SLSEventAuthenticationMessage.class
                 : Nil;
         const void* const record = issuer != Nil ? SLEventRecordPointer(event) : nullptr;
+        const auto authenticate = [event](SLSEventAuthenticationMessage* message) {
+            SLEventSetAuthenticationMessage(event, message);
+            return true;
+        };
         SLSEventAuthenticationMessage* const message = record != nullptr ? [issuer messageWithEventRecord:record pid:pid version:version] : nil;
-        return message != nil && (SLEventSetAuthenticationMessage(event, message), true);
+        return message != nil && authenticate(message);
     });
 }
 

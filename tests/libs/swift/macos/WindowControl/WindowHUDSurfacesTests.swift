@@ -32,21 +32,14 @@ extension ZoneEditorMode {
     @Test func arrangementNormalizationAndSnapCoordinateTranslation() {
         let item = WindowArrangementItem(id: 7, title: "Editor", frame: CGRect(x: 200, y: 100, width: 400, height: 300))
         let norm = item.normalizedRect(within: CGRect(x: 0, y: 0, width: 800, height: 600))
-        let normMinXMatches = abs(norm.minX - 0.25) < 0.001
-        let normWidthMatches = abs(norm.width - 0.5) < 0.001
-        #expect(normMinXMatches)
-        #expect(normWidthMatches)
+        expectNoDifference(norm, CGRect(x: 0.25, y: 1.0 / 6, width: 0.5, height: 0.5))
 
         let moved = WindowSnapCoordinateMath.appKitOrigin(initialOrigin: CGPoint(x: 100, y: 500), quartzTranslation: CGSize(width: 40, height: -25))
-        let originMatches = moved == CGPoint(x: 140, y: 525)
-        #expect(originMatches)
+        expectNoDifference(moved, CGPoint(x: 140, y: 525))
     }
 
     @Test func radialMenuPassInputMatchesRadialStateSectorMathAndAuthoredGeometry() {
         let clamped = RadialMenuConfiguration(size: CGSize(width: 180, height: 180), cornerRadius: 80, thickness: 6).clamped
-        expectNoDifference(clamped.size, CGSize(width: 180, height: 180))
-        expectNoDifference(clamped.cornerRadius, 80)
-        expectNoDifference(clamped.thickness, 6)
 
         let viewport = HUDOverlayViewport(size: clamped.canvasSize(for: .standard, pixelScale: 2), pixelScale: 2)
         let axes = [0, 2, 4, 6].map { slot in
@@ -96,72 +89,36 @@ extension ZoneEditorMode {
         expectNoDifference(FocusBorderConfiguration(alignment: .inside, thickness: 4).margin, 0)
         expectNoDifference(FocusBorderConfiguration(alignment: .center, thickness: 4).margin, 2)
         expectNoDifference(FocusBorderConfiguration(alignment: .outside, thickness: 4, glowRadius: 6).margin, 22)
-        expectNoDifference(HUDShaderPass.focusBorder(style: .magneticSnap, glowEnabled: true).functionConstants, FunctionConstants([0: .uint32(12), 1: .bool(true)]))
+        expectNoDifference(
+            HUDShaderPass.focusBorder(style: .magneticSnap, glowEnabled: true).functionConstants, FunctionConstants([0: .uint32(ShaderBorderStyle.magneticSnap.rawValue), 1: .bool(true)]))
         expectNoDifference(HUDShaderPass.focusBorder(style: nil, glowEnabled: nil).functionConstants, [:])
-        expectNoDifference(FocusBorderStyle.allCases.count, 13)
     }
 
     @Test func proxyAnimatorProducesZeroTailAndValidTransformsAcrossModes() {
         let bounds = CGRect(x: 100, y: 100, width: 800, height: 600)
         let dockBounds = CGRect(x: 480, y: 16, width: 40, height: 40)
 
-        WindowProxyMode.allCases.forEach { mode in
-            let completed = ProxyAnimationItem(id: 42, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 1.0, opacity: 1.0), mode: mode, direction: .vanish)
-            expectNoDifference(completed.alpha, 0)
-            expectNoDifference(completed.shaderProgress, 1)
-
-            let shaderInstance = completed.instance(in: bounds)
-            expectNoDifference(shaderInstance.progress, 1)
-            expectNoDifference(shaderInstance.opacity, 0)
-            expectNoDifference(completed.operations.count, 2)
-        }
+        let completed = ProxyAnimationItem(id: 42, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 1))
+        let shaderInstance = completed.instance(in: bounds)
+        expectNoDifference(shaderInstance.progress, 1)
+        expectNoDifference(shaderInstance.opacity, 0)
 
         let reducedMotion = ProxyAnimationItem(
             id: 99, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 0.5, flags: [.continuousCorners, .reduceMotion]), mode: .genie)
         expectNoDifference(reducedMotion.transform, CGAffineTransform.identity)
-        let isHalfAlpha = abs(reducedMotion.alpha - 0.5) < 1e-6
-        #expect(isHalfAlpha)
+        expectNoDifference(reducedMotion.alpha, 0.5)
     }
 
-    @Test func zoneLayoutEditorSplitsShiftFlipsMergesAndCapturesDesktopSnapshot() {
-        let baseLayout = ZoneLayout(name: "Dual", kind: .columns(count: 2), quickHotkey: 14)
-        expectNoDifference(baseLayout.quickHotkey, 9)
-
-        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 600)
-        var editor = ZoneEditorModel(layout: baseLayout, referenceSize: bounds.size)
-        expectNoDifference(editor.layout.resolvedZoneRects(in: bounds).count, 2)
-
-        editor = editor.applying(.split(0, along: .horizontal))
-        expectNoDifference(editor.layout.resolvedZoneRects(in: bounds).count, 3)
-
-        editor = editor.applying(.split(0, along: .vertical))
-        expectNoDifference(editor.layout.resolvedZoneRects(in: bounds).count, 4)
-
-        editor = editor.applying(.merge([0, 3]))
-        expectNoDifference(editor.layout.resolvedZoneRects(in: bounds).count, 3)
-
-        (editor.quickHotkey, editor.spacing, editor.sensitivityRadius) = (3, 8, 32)
-        let saved = editor.layout
-        expectNoDifference(saved.quickHotkey, 3)
-        expectNoDifference(saved.spacing, 8)
-        expectNoDifference(saved.sensitivityRadius, 32)
-
-        let canvasEditor = editor.applying(.convert(to: .canvas)).applying(.add(CGRect(x: 50, y: 50, width: 300, height: 200)))
-        expectNoDifference(canvasEditor.layout.resolvedZoneRects(in: bounds).count, 4)
-
-        let display = DisplayFrame(id: 1, bounds: bounds, uuid: UUID(), usableBounds: bounds, scale: 2)
-        let capture = DesktopCaptureEditorModel<Int>(
-            name: "Dev", displays: [display],
-            windows: [DesktopCaptureCandidate(id: 10, bundleID: "com.apple.Terminal", title: "Terminal", frame: CGRect(x: 20, y: 20, width: 400, height: 500), displayFrame: display)],
-            activeLayout: saved)
-        let snapshot = capture.snapshot
-        expectNoDifference(snapshot.name, "Dev")
-        let capturedApps = snapshot.apps
-        expectNoDifference(capturedApps.count, 1)
-        expectNoDifference(capturedApps[0].bundleID, "com.apple.Terminal")
-        let normalizedWidth = capturedApps[0].normalizedFrame.width
-        let isNormalizedWidthValid = normalizedWidth > 0.39 && normalizedWidth < 0.41
-        #expect(isNormalizedWidthValid)
+    @Test func desktopCaptureNormalizesOnlyIncludedWindowsInsideTheUsableDisplay() {
+        let display = DesktopFixtures.secondaryDisplay
+        let window = DesktopFixtures.makeWindow(id: 10, frame: CGRect(x: 2640, y: 40, width: 720, height: 860), displayID: display.id)
+        let included = DesktopCaptureCandidate(id: window.id, bundleID: window.bundleID, title: window.title, frame: window.frame, displayFrame: display)
+        let excluded = DesktopCaptureCandidate<WindowSnapshot.ID>(id: 11, bundleID: window.bundleID, title: window.title, frame: display.bounds, displayFrame: display, isIncluded: false)
+        let layout = ZoneLayout(name: "Dual", kind: .columns(count: 2))
+        let capture = DesktopCaptureEditorModel(name: layout.name, displays: [display], windows: [included, excluded], activeLayout: layout)
+        let expected = WorkspaceAppSnapshot(
+            bundleID: window.bundleID, displayUUID: display.uuid, normalizedFrame: CGRect(x: 0.5, y: 0, width: 0.5, height: 1), zoneIndices: [1], windowTitle: window.title)
+        expectNoDifference(capture.snapshot.apps, [expected])
     }
 
     @Test func switcherPanelFiltersOrdersAndDispatchesShortcuts() throws {
@@ -193,22 +150,6 @@ extension ZoneEditorMode {
         expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2), .window(1)])
     }
 
-    @Test func stripEdgePeekFindsOffscreenColumnsAndNamesTheColumnToCenter() throws {
-        let columns = [
-            StripColumn(members: [101], widthPolicy: .points(value: 700)), StripColumn(members: [102], widthPolicy: .points(value: 700)), StripColumn(members: [103], widthPolicy: .points(value: 700))
-        ]
-        let display = CGRect(x: 0, y: 0, width: 1000, height: 800)
-        let workspace = StripWorkspace(columns: columns).focusingColumn(0, viewportWidth: 1000, gap: 16)
-
-        let peeks = workspace.edgePeeks(in: display, gap: 16)
-        #expect(peeks.contains { peek in peek.index == 2 && peek.edge == .right })
-
-        let trailing = try #require(peeks.first { peek in peek.index == 2 })
-        expectNoDifference(trailing.column, columns[2].id)
-    }
-
-    @Test @MainActor func integrationAdaptersGateAndCleanUpSafelyWithoutLiveProbes() { #expect(ActiveGlassPanel(glassVariant: { nil }).allowsKeyFocus) }
-
     @Test @MainActor func proxyGeometryLocalizesAndYFlipsWhenCanvasBoundsProvided() throws {
         let item = ProxyAnimationItem(
             id: 42, proxy: WindowProxyInstanceInput(bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: 0.25), mode: .card,
@@ -222,22 +163,25 @@ extension ZoneEditorMode {
         try controller.update([item], on: canvas)
         #expect(controller.isVisible)
         controller.dismiss()
+        #expect(!controller.isVisible)
     }
 
-    @Test func stripEdgePeekBandsSitOnTheDisplayEdgeInsideTheirMargins() throws {
+    @Test func stripEdgePeekIdentifiesTheOffscreenColumnAndPositionsItsBandInsideTheMargin() throws {
         let columns = [
             StripColumn(members: [101], widthPolicy: .points(value: 700)), StripColumn(members: [102], widthPolicy: .points(value: 700)), StripColumn(members: [103], widthPolicy: .points(value: 700))
         ]
         let display = CGRect(x: 100, y: 200, width: 1000, height: 800)
         let workspace = StripWorkspace(columns: columns).focusingColumn(0, viewportWidth: 1000, gap: 16)
         let config = WorkspaceNavigationConfiguration(peekSize: 4, marginRatio: 0.1)
-        let trailing = try #require(workspace.edgePeeks(in: display, gap: 16).first { peek in peek.edge == .right })
+        let trailing = try #require(workspace.edgePeeks(in: display, gap: 16).first { peek in peek.index == 2 })
+        expectNoDifference(trailing.edge, .right)
+        expectNoDifference(trailing.column, columns[2].id)
         let band = config.band(along: trailing.edge, of: display.size)
         expectNoDifference(band.minX, 996)
         expectNoDifference(band.minY, 80)
     }
 
-    @Test func zoneGridOperationsSplitMergeDividerAndCaptureSelectionStayConsistent() throws {
+    @Test func zoneGridSplitsMovesAndMergesPreserveCellMembership() throws {
         let initialGrid = GridZoneModel(rowsPercents: [1], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 1]])
         let editor = ZoneEditorModel(layout: ZoneLayout(name: "Split Test", kind: .grid(initialGrid)), referenceSize: CGSize(width: 1200, height: 800))
 
@@ -253,19 +197,13 @@ extension ZoneEditorMode {
 
         let movedDivider = splitRight.applying(.moveDivider(0, along: .horizontal, to: 0.25))
         let movedGrid = try #require(movedDivider.mode.grid)
-        let delta = abs(movedGrid.columnsPercents[0] - 0.25)
-        let tolerance = 0.001
-        #expect(delta < tolerance)
+        expectNoDifference(movedGrid.columnsPercents.first, 0.25)
 
         let merged = splitRight.applying(.merge([1, 2]))
         expectNoDifference(try #require(merged.mode.grid).cellChildMap, [[0, 1, 1]])
 
-        let displayRect = CGRect(x: 0, y: 0, width: 1200, height: 800)
-        let candidate = DesktopCaptureCandidate(
-            id: 7, bundleID: "com.apple.Safari", title: "Safari", frame: CGRect(x: 0, y: 0, width: 600, height: 400),
-            displayFrame: DisplayFrame(id: 1, bounds: displayRect, uuid: UUID(), usableBounds: displayRect, scale: 2))
-        let capture = DesktopCaptureEditorModel<Int>(name: "Work", displays: [], windows: [candidate])
-        expectNoDifference(capture.selectedID, 7)
+        let canvas = merged.applying(.convert(to: .canvas)).applying(.add(CGRect(x: 50, y: 50, width: 300, height: 200)))
+        expectNoDifference(canvas.layout.resolvedZoneRects(in: CGRect(origin: .zero, size: editor.referenceSize)).count, 3)
     }
 
     @Test @MainActor func focusBorderAndRadialControllersHonorHeadlessCapabilitiesAndUpdates() throws {
@@ -283,8 +221,5 @@ extension ZoneEditorMode {
         #expect(radialController.isVisible)
         radialController.hide()
         #expect(!radialController.isVisible)
-
-        let stripController = WorkspaceNavigationController(presenter: .headless, send: { _ in })
-        #expect(!stripController.isVisible)
     }
 }

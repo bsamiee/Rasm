@@ -218,16 +218,17 @@ fn unread<'tcx>(cx: &LateContext<'tcx>, handler: &Expr<'tcx>) -> Option<&'tcx Ex
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-rules!(
-    debug_main_error,
-    decode_without_path,
-    discarded_error,
-    discarded_error_source,
-    error_field_without_sources,
-    manual_error_impl,
-    partition_by_result,
-    redundant_error_conversion,
-    source_in_error_message,
-    stringified_error,
-    untyped_error
-);
+
+rules! {
+    mod debug_main_error;
+    mod decode_without_path;
+    mod discarded_error;
+    mod discarded_error_source;
+    mod error_field_without_sources;
+    mod manual_error_impl;
+    mod partition_by_result;
+    mod redundant_error_conversion;
+    mod source_in_error_message;
+    mod stringified_error;
+    mod untyped_error;
+}

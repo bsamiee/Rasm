@@ -22,8 +22,9 @@ Runner setup follows the toolchain each job uses.
 
 - Linux and macOS use Forge’s `nix-env` action with the matrix shell and a job-scoped Nix profile, and jobs call `dev-setup <steps>` to reuse it
 - Apple toolchain setup selects Xcode, checks the SDK, and verifies Metal for jobs that request it
-- Swift CI on `main` uses Forge’s `metal` runner, Nix daemon, and signing identity. Pull requests stay on hosted runners
-- Swift CI and native release jobs require the complete project graph, and a missing analyzer or unreadable report stops the job
+- Apple CI covers Swift, Metal and macOS-only TypeScript. Tracked Xcode projects identify app roots. Nx selects affected tasks and embedded servers
+- Apple CI on `main` uses Forge’s `metal` runner, Nix daemon, and signing identity. Pull requests stay on hosted runners
+- Apple CI and native release jobs require the complete project graph, and a missing analyzer or unreadable report stops the job
 - HarfBuzz uses Binaryen 132 with Emscripten 6.0.9. Drop the `wasm` slice override when nixpkgs pairs matching releases
 - Windows toolchain setup uses Node, pnpm, MSVC and the Windows SDK, then selects `ci-rust` or `ci-dotnet`
 - Windows setup installs the frozen pnpm workspace and adds `node_modules/.bin` to PATH

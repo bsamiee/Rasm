@@ -17,8 +17,6 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
-#include <optional>
-#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -116,7 +114,7 @@ inline auto reported(benchmark::State& state, std::expected<void, std::string> o
 auto run_fixture(benchmark::State& state, Fixture_spec spec, std::size_t frames, std::size_t per_iteration, std::invocable<Fixture&> auto body) -> void {
     const auto measured = fixture_of(state, spec, frames).and_then([&](Fixture fixture) {
         const std::size_t alloc_before = fixture.scene.device.currentAllocatedSize;
-        return body(fixture).transform([&] { std::ranges::for_each(state.skipped() ? std::nullopt : std::optional{0}, [&](int) { verify(state, fixture, per_iteration, alloc_before); }); });
+        return body(fixture).transform([&] { verify(state, fixture, per_iteration, alloc_before); });
     });
     verify_oracle(state, measured.has_value(), measured.error_or(""));
 }

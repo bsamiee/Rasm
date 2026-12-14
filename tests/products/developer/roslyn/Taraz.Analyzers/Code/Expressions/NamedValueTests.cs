@@ -8,6 +8,20 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 
 public sealed class NamedValueTests : CSharpCodeFixVerifier<NamedValueRule> {
     [Fact]
+    public Task PreservesGetterCallsAndTheOrderOfArgumentEvaluation() {
+        const string Counter = """
+            internal sealed class Counter {
+                private int _count;
+                private int Next => ++_count;
+                internal int Advance() => {|TRZ3045:Next switch { _ => 0 }|};
+                internal int Difference() => {|TRZ3045:Next switch { var first => Next - first }|};
+                internal int Before(int n) => {|TRZ3045:n switch { var first => ++n - first }|};
+            }
+            """;
+        return VerifyCodeFixAsync(Counter, Counter);
+    }
+
+    [Fact]
     public Task WritesAValueReadOnceInPlace() => VerifyCodeFixAsync(
         """
         internal static class Labels {

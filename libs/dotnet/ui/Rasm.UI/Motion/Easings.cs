@@ -30,7 +30,11 @@ public sealed partial class Easing {
 
     public Option<(double Progress, double Slope)> At(Fraction time) {
         (double at, (Polynomial across, Polynomial up)) = ((float)time, Orders[0]);
-        double Slope(double s) => Orders.Skip(1).Select(rate => (Run: rate.Across.Evaluate(s), Rise: rate.Up.Evaluate(s))).First(static held => held is not (0d, 0d)) switch { var (run, rise) => rise / run };
+        double Slope(double s) {
+            (double run, double rise) = Orders.Skip(1).Select(rate => (Run: rate.Across.Evaluate(s), Rise: rate.Up.Evaluate(s))).First(static held => held is not (0d, 0d));
+            return rise / run;
+        }
+
         return across.Equals(up) ? Some((at, 1d))
             : at is 0d or 1d ? Some((at, Slope(at)))
             : Brent.TryFindRoot(s => across.Evaluate(s) - at, 0d, 1d, s_accuracy, maxIterations: 64, out double s) ? Some((up.Evaluate(s), Slope(s)))
@@ -55,19 +59,23 @@ public abstract partial record TimingCurve {
 
     private static Option<(double Progress, double Rate)> Oscillated(double damping, double phase, double start, Factor rest) {
         double root = double.Sqrt(double.Abs((1d - damping) * (1d + damping)));
+        double angle = root * phase;
+        double decay = double.Exp(-phase * (damping > 1d ? 1d / (damping + root) : damping));
         (double even, double odd) = damping switch {
-            < 1d => (Decay: double.Exp(-damping * phase), Turn: double.SinCos(root * phase)) switch {
-                var (decay, turn) => (decay * turn.Cos, decay * turn.Sin / root),
-            },
-            > 1d => (Slow: 0.5d * double.Exp(-phase / (damping + root)), Gap: double.ExpM1(-2d * root * phase)) switch {
-                var (slow, gap) => (slow * (2d + gap), -slow * gap / root),
-            },
-            _ => double.Exp(-phase) switch { var decay => (decay, phase * decay) },
+            < 1d => (decay * double.Cos(angle), decay * double.Sin(angle) / root),
+            > 1d => Overdamped(),
+            _ => (decay, phase * decay),
         };
         double remaining = even + (damping - start) * odd;
         double rate = start * even + (1d - damping * start) * odd;
         double left = double.Max(double.Abs(remaining), double.Abs(rate));
         return double.IsFinite(left) && left >= (float)rest ? Some((1d - remaining, rate)) : None;
+
+        (double Even, double Odd) Overdamped() {
+            double ratio = double.Tanh(angle);
+            double mean = decay / (1d + ratio);
+            return (mean, mean * ratio / root);
+        }
     }
 
     // --- [CASES]

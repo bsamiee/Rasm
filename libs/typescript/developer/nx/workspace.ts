@@ -185,6 +185,7 @@ const NxWorkspace = {
     MANIFESTS: ['package.json', 'pnpm-workspace.yaml', 'lerna.json'] as const,
     library,
     dataDirectory,
+    isolatedDirectories: (root: string) => ({ NX_WORKSPACE_DATA_DIRECTORY: join(root, 'workspace-data'), NX_CACHE_DIRECTORY: join(root, 'cache') }),
     findManifest,
     isContained,
     isWorkspacePath,
@@ -358,8 +359,7 @@ const NxWorkspace = {
         }),
     joinInputs: (inputs: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => {
         const [external, kept] = Array.partition(inputs, (entry) => (Predicate.hasProperty(entry, 'externalDependencies') && Array.isArray(entry.externalDependencies) ? Result.succeed(entry.externalDependencies) : Result.fail(entry)));
-        const deps = Array.dedupe(external.flat());
-        return [...Array.dedupe(kept), ...(deps.length > 0 ? [{ externalDependencies: deps }] : [])];
+        return [...Array.dedupe(kept), ...(external.length > 0 ? [{ externalDependencies: Array.dedupe(external.flat()) }] : [])];
     },
     platformInput: (namedInputs?: Readonly<Record<string, unknown>>): 'platform' | typeof PLATFORM_INPUT => (namedInputs !== undefined && 'platform' in namedInputs ? 'platform' : PLATFORM_INPUT),
 } as const;

@@ -69,11 +69,12 @@ public static class Session {
         => from threading in Threading
            from name in IO.lift(Conversions.Required(category.Assembly.GetName().Name))
            from native in IO.lift<Fin<NativeSession>>(() => NativeSession.Open(host)).OnUiThread()
-           from fresh in IO.lift(() => (Activities: new ActivitySource(name, category.Assembly.GetName().Version?.ToString()), Scope: EnvIO.New(token: CancellationToken.None), Logging: EnvIO.New(token: CancellationToken.None)) switch {
-               var held => new Bound(
+           from fresh in IO.lift(() => {
+               (ActivitySource Activities, EnvIO Scope, EnvIO Logging) held = (Activities: new ActivitySource(name, category.Assembly.GetName().Version?.ToString()), Scope: EnvIO.New(token: CancellationToken.None), Logging: EnvIO.New(token: CancellationToken.None));
+               return new Bound(
                    host, category.Assembly, held.Activities,
                    new(() => RunSafe(Composed(threading, host, category, held.Activities, instrumentation).Scoped(held.Logging), CancellationToken.None)),
-                   held.Scope, held.Logging, threading.CreateCollection(), native),
+                   held.Scope, held.Logging, threading.CreateCollection(), native);
            })
            from state in s_state.SwapIO(state => state.Current.IsSome ? state : (fresh, None))
            from taken in unless(state.Current.Exists(bound => ReferenceEquals(bound, fresh)), Release(fresh) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()

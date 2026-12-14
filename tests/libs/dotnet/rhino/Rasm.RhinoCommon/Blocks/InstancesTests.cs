@@ -1,8 +1,12 @@
 using Rasm.RhinoCommon.Blocks;
 using Rasm.RhinoCommon.Document;
+using Rasm.RhinoCommon.Document.Files;
+using Rasm.RhinoCommon.Document.Units;
+using Rasm.RhinoCommon.PlugIns;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
+using Rhino.Runtime;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Blocks;
@@ -37,9 +41,12 @@ public sealed class InstancesTests(Fixtures fixtures) {
         string path = Path.Combine((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "Marker.3dm");
         const string Key = "Tag";
         const string Value = "D-27";
-        string fieldCode = $$"""%<UserText("block","{{Key}}","Door tag","Unset")>%""";
+        string fieldCode = FieldFormulas.Text([FieldFormulas.Field(nameof(TextFields.UserText), "block", Key, "Door tag", "Unset")]);
+        const string PlugIn = "RhinoDLR_Python.rhp";
         (Guid id, Guid definition, string field, bool undone, Point3d redo, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            (from style in use(() => doc.DimStyles.Current)
+            (from engine in when(OperatingSystem.IsMacOS(), IO.lift(() => InputPath.Of(Path.Combine(HostUtils.RhinoAssemblyDirectory, "ManagedPlugIns", PlugIn, PlugIn)))
+                 .Bind(PlugInRegistry.LoadPlugIn).Map(unit)).As()
+             from style in use(() => doc.DimStyles.Current)
              from text in use(Products.Of(() => TextEntity.Create(fieldCode, Plane.WorldXY, style, wrapped: false, rectWidth: 0d, rotationRadians: 0d)))
              from block in Defined(doc, "Door tag", text)
              from placed in Commits.Commit(doc, "Place marker", new RedrawPolicy.Silent(),

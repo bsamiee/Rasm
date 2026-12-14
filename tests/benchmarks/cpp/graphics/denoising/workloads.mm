@@ -125,7 +125,7 @@ auto upload_shared_texture(
     desc.storageMode = MTLStorageModeShared;
     desc.usage = usage;
     const id<MTLTexture> tex = [device newTextureWithDescriptor:desc];
-    const auto populated = [&]() -> id<MTLTexture> {
+    const auto populated = [&] -> id<MTLTexture> {
         [tex replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0 withBytes:bytes.data() bytesPerRow:row_bytes];
         return tex;
     };
@@ -143,7 +143,8 @@ auto half4_texture(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint
 auto depth_r32_texture(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t height, MTLTextureUsage usage) -> std::expected<id<MTLTexture>, std::string> {
     const auto texels = std::views::indices(std::size_t{width} * height) | std::views::transform([width, height](std::size_t idx) {
         const float across = static_cast<float>(idx % width) / static_cast<float>(std::max(1U, width));
-        const float down = static_cast<float>(idx / width) / static_cast<float>(std::max(1U, height));
+        const auto row = idx / width;
+        const float down = static_cast<float>(row) / static_cast<float>(std::max(1U, height));
         return 0.15F + 0.7F * (0.5F * across + 0.5F * down);
     }) | std::ranges::to<std::vector>();
     return upload_shared_texture(device, width, height, MTLPixelFormatR32Float, usage, std::as_bytes(std::span{texels}), std::size_t{width} * sizeof(float));
@@ -162,7 +163,7 @@ auto make_residency(const Fx_runtime& runtime, std::span<const id<MTLAllocation>
     desc.initialCapacity = resources.size();
     NSError* err = nil;
     const id<MTLResidencySet> set = [runtime.device newResidencySetWithDescriptor:desc error:&err];
-    const auto populate = [&]() -> Fx_residency {
+    const auto populate = [&] -> Fx_residency {
         std::ranges::for_each(resources, [set](id<MTLAllocation> res) { [set addAllocation:res]; });
         const auto start = now();
         [set commit];
@@ -236,8 +237,8 @@ auto run_fx_loop(benchmark::State& state,
             report->ok = feedback.error == nil && feedback.GPUStartTime > 0.0 && feedback.GPUEndTime > feedback.GPUStartTime;
             report->done.count_down();
         }];
-        id<MTL4CommandBuffer> batch[1] = {runtime.command_buffers[slot]};
-        [runtime.queue commit:batch count:1 options:opts];
+        const std::array batch{runtime.command_buffers[slot]};
+        [runtime.queue commit:batch.data() count:batch.size() options:opts];
         const std::chrono::duration<double, std::nano> enc_elapsed = now() - enc_start;
         return Fx_commit_result{.report = std::move(report), .encode_ns = enc_elapsed.count()};
     };
@@ -282,17 +283,18 @@ auto run_fx_loop(benchmark::State& state,
                     ++submitted;
                     const auto finished = wait_commit(inflight);
                     total_encode_ns += inflight.encode_ns;
-                    std::ranges::for_each(finished ? std::optional{*finished} : std::nullopt, [&](const auto& pair) {
+                    const auto record = [&](const auto& pair) {
                         const auto [interval, wait_ns] = pair;
                         total_wait_ns += wait_ns;
                         total_stall_ns += prev_gpu_end > 0.0 && interval.start > prev_gpu_end ? (interval.start - prev_gpu_end) * 1.0e9 : 0.0;
                         prev_gpu_end = std::max(prev_gpu_end, interval.end);
                         state.SetIterationTime(interval.seconds());
-                    });
-                    std::ranges::for_each(finished ? std::nullopt : std::optional{finished.error()}, [&](const std::string& msg) {
-                        loop_error = msg;
-                        state.SkipWithError(msg);
-                    });
+                    };
+                    const auto refuse = [&](const std::string& message) {
+                        loop_error = message;
+                        state.SkipWithError(message);
+                    };
+                    finished ? record(*finished) : refuse(finished.error());
                     inflight = std::move(next_commit);
                 });
                 const auto tail = wait_commit(inflight);
@@ -312,7 +314,7 @@ auto run_fx_loop(benchmark::State& state,
                 state.counters["gpu_allocated_bytes"] = benchmark::Counter{static_cast<double>(alloc_after > alloc_before ? alloc_after - alloc_before : 0UZ)};
                 state.counters["mpix_per_sec"] = benchmark::Counter{iters * static_cast<double>(std::size_t{width} * height) / 1.0e6, benchmark::Counter::kIsRate};
                 state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) * static_cast<std::int64_t>(bytes_per_frame));
-                state.SetComplexityN(static_cast<benchmark::ComplexityN>(std::size_t{width} * height));
+                state.SetComplexityN(static_cast<benchmark::ComplexityN>(width) * height);
                 return loop_error                             ? std::expected<void, std::string>{std::unexpect, *loop_error}
                        : !tail                                ? std::expected<void, std::string>{std::unexpect, tail.error()}
                        : !final_digest                        ? std::expected<void, std::string>{std::unexpect, final_digest.error()}
@@ -334,7 +336,7 @@ auto run_fx_loop(benchmark::State& state,
         double total_stall_ns = 0.0;
         double prev_gpu_end = 0.0;
         auto warm_span = [&fixture] { return submit(fixture).and_then([&] { return timing_of(fixture.session); }).transform([](const Queue_timing& timing) { return timing.gpu.seconds(); }); };
-        auto timed_span = [&]() -> std::expected<double, std::string> {
+        auto timed_span = [&] -> std::expected<double, std::string> {
             const auto enc_start = now();
             return submit(fixture).and_then([&] {
                 const auto wait_start = now();
@@ -349,8 +351,7 @@ auto run_fx_loop(benchmark::State& state,
                 });
             });
         };
-        return settle(warm_span).transform([&](double) {
-            measure_gpu(state, timed_span);
+        return settle(warm_span).and_then([&](double) { return measure_gpu(state, timed_span); }).transform([&] {
             const double iters = static_cast<double>(std::max<benchmark::IterationCount>(state.iterations(), 1));
             state.counters["encode_ns"] = benchmark::Counter{total_encode_ns / iters};
             state.counters["schedule_ns"] = benchmark::Counter{total_schedule_ns / iters};
@@ -402,7 +403,7 @@ auto run_fx_loop(benchmark::State& state,
         double stall_ns = 0.0;
         return measure(state, [&] {
             const auto start = now();
-            return reported(state, std::ranges::fold_left(std::views::iota(0UZ, frames), std::expected<void, std::string>{}, [&fixture](std::expected<void, std::string> held, std::size_t) {
+            return reported(state, std::ranges::fold_left(std::views::indices(frames), std::expected<void, std::string>{}, [&fixture](std::expected<void, std::string> held, std::size_t) {
                 return held.and_then([&fixture] { return submit(fixture); });
             }).and_then([&] {
                 const auto synced = now();
@@ -427,9 +428,9 @@ auto run_fx_loop(benchmark::State& state,
     const std::uint32_t in_h = std::max(64U, out_h / 2U);
     const auto measured = open_fx_runtime().and_then([&](const Fx_runtime& runtime) -> std::expected<void, std::string> {
         std::unique_ptr<const rasm_metal_error, Destroys_fx_error> err{};
-        void* const raw_desc = rasm_metal_fx_spatial_descriptor_create(std::out_ptr(err));
+        const void* const raw_desc = rasm_metal_fx_spatial_descriptor_create(std::out_ptr(err));
         MTLFXSpatialScalerDescriptor* const desc = raw_desc != nullptr ? (__bridge_transfer MTLFXSpatialScalerDescriptor*)raw_desc : nil;
-        const auto run_with_desc = [&]() -> std::expected<void, std::string> {
+        const auto run_with_desc = [&] -> std::expected<void, std::string> {
             desc.colorTextureFormat = MTLPixelFormatRGBA16Float;
             desc.outputTextureFormat = MTLPixelFormatRGBA16Float;
             desc.inputWidth = in_w;
@@ -471,9 +472,9 @@ auto run_fx_loop(benchmark::State& state,
     const std::uint32_t in_h = std::max(64U, out_h / 2U);
     const auto measured = open_fx_runtime().and_then([&](const Fx_runtime& runtime) -> std::expected<void, std::string> {
         std::unique_ptr<const rasm_metal_error, Destroys_fx_error> err{};
-        void* const raw_desc = rasm_metal_fx_temporal_descriptor_create(std::out_ptr(err));
+        const void* const raw_desc = rasm_metal_fx_temporal_descriptor_create(std::out_ptr(err));
         MTLFXTemporalScalerDescriptor* const desc = raw_desc != nullptr ? (__bridge_transfer MTLFXTemporalScalerDescriptor*)raw_desc : nil;
-        const auto run_with_desc = [&]() -> std::expected<void, std::string> {
+        const auto run_with_desc = [&] -> std::expected<void, std::string> {
             desc.colorTextureFormat = MTLPixelFormatRGBA16Float;
             desc.depthTextureFormat = MTLPixelFormatR32Float;
             desc.motionTextureFormat = MTLPixelFormatRG16Float;

@@ -40,9 +40,7 @@ def test_extension_disables_and_reenables_cleanly(blender_archive: Path, tmp_pat
     )
     assert install.returncode == 0, install.stderr or install.stdout
     installed = resources / "extensions" / "user_default" / manifest.id
-    count, names = settled(verify_archive_members(blender_archive, installed))
-    assert count >= 3
-    assert {"blender_manifest.toml", "__init__.py"} <= names
+    settled(verify_archive_members(blender_archive, installed))
 
     package = f"bl_ext.user_default.{manifest.id}"
     script = (

@@ -16,7 +16,7 @@ CompileFlags:
     CompilationDatabase: .artifacts/darwin
 ---
 If:
-    PathMatch: 'libs/swift/.*/(include/.*\.h|[^/]+\.(c|m|mm))'
+    PathMatch: 'libs/swift/[^/]+/[^/]+/(include/.*\.h|[^/]+\.(c|h|m|mm))'
 CompileFlags:
     CompilationDatabase: None
     Compiler: /usr/bin/clang
@@ -24,7 +24,7 @@ CompileFlags:
     Add: [-Iinclude]
 ---
 If:
-    PathMatch: 'libs/swift/.*/include/.*\.h'
+    PathMatch: 'libs/swift/[^/]+/[^/]+/(include/.*|[^/]+)\.h'
 CompileFlags:
     Add: [-x, c-header, -std=c23]
 ---
@@ -43,6 +43,20 @@ If:
 CompileFlags:
     Add: [-std=c++26, -fno-cxx-modules]
 ---
+If:
+    PathMatch: 'tests/products/.*/fixtures/cpp/.*\.cpp'
+CompileFlags:
+    CompilationDatabase: None
+    Add: [-std=c++26]
+---
+If:
+    PathMatch: 'plugins/.*/templates/.*\.m'
+CompileFlags:
+    CompilationDatabase: None
+    Compiler: /usr/bin/clang
+    BuiltinHeaders: QueryDriver
+    Add: [-fobjc-arc, -Wall, -Werror]
+---
 # --- [DIAGNOSTICS] ----------------------------------------------------------------------
 
 Diagnostics:
@@ -53,7 +67,7 @@ Diagnostics:
         IgnoreHeader: '/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h'
 ---
 If:
-    PathExclude: ['libs/swift/.*/(include/.*\.h|[^/]+\.(c|m|mm))', libs/cpp/.*, tests/libs/cpp/.*, tests/support/cpp/.*, tests/benchmarks/cpp/.*, libs/typescript/macos/darwin/sdk\.cpp]
+    PathMatch: ['.*\.metal', '.*/Metal/.*\.h']
 Diagnostics:
     Suppress: '*'
 ---

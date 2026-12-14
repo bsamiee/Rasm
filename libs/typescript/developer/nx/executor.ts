@@ -1,4 +1,5 @@
 import { relative, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
 import { Array, Cause, Config, ConfigProvider, Console, Effect, Function, type Layer, Option, Predicate, Pull, Record, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
@@ -85,7 +86,15 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) => {
     const decode = Schema.decodeUnknownEffect(options);
     return Effect.fnUntraced(function* (raw: unknown) {
         const [stated, base] = yield* Effect.all([decode(raw), decodeRun(raw)]);
-        return { ...stated, dryRun: base.dryRun, __unparsed__: 'dryRun' in options.fields ? base.__unparsed__.filter((word) => !/^--(?:no-)?dry-?run(?:=|$)/iu.test(word)) : base.__unparsed__ };
+        const flags = Record.fromEntries(Object.entries(stated).flatMap(([key, value]) => [key, String.kebabCase(key)].map((name) => [name, { type: typeof value === 'boolean' ? 'boolean' : 'string' }] as const)));
+        const { tokens } = parseArgs({ args: [...base.__unparsed__], options: flags, strict: false, allowNegative: true, tokens: true });
+        const consumed = new Set(
+            tokens
+                .filter((token) => token.kind === 'option')
+                .filter(({ name }) => Object.hasOwn(flags, name))
+                .flatMap(({ index, inlineValue }) => (inlineValue === false ? [index, index + 1] : [index])),
+        );
+        return { ...stated, dryRun: base.dryRun, __unparsed__: base.__unparsed__.filter((_, index) => !consumed.has(index)) };
     });
 };
 

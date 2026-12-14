@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 public import CoreText
+internal import EffectsLayout
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -204,13 +205,13 @@ public struct GlyphAtlas: Sendable {
         try VisualizationStorage.check(target, reading: [texture])
         try RenderingError.require((0..<glyphCount).contains(index), .parameters)
         let crop = SIMD4(Float((index % columns) * tile.x), Float((index / columns) * tile.y), Float(tile.x), Float(tile.y))
-        let (kernel, seed, controls) = style.uniforms(reach: distanceRange)
+        let (kernel, seed, controls) = style.uniforms(crop: crop, reach: distanceRange)
         let cuts = style.cuts
         try RenderingError.require(cuts.count <= Int(UInt32.max), .capacity(cuts.count, limit: Int(UInt32.max)))
         return Pass(
             kernel,
             [
-                "output": .texture(target), "field": .texture(texture), "uniforms": .buffer(try VisualizationStorage.shared([crop] + controls + cuts, on: target.device, label: "GlyphStyle")),
+                "output": .texture(target), "field": .texture(texture), "uniforms": .value(controls), "cuts": .buffer(try VisualizationStorage.shared(cuts, on: target.device, label: "TubeBreaks")),
                 "traits": .value(SIMD2(seed, UInt32(cuts.count)))
             ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
     }
@@ -244,38 +245,38 @@ public enum GlyphFieldStyle: Sendable {
         }
     }
 
-    fileprivate func uniforms(reach: Float) -> (kernel: String, seed: UInt32, controls: [SIMD4<Float>]) {
+    fileprivate func uniforms(crop: SIMD4<Float>, reach: Float) -> (kernel: String, seed: UInt32, controls: GlyphStyleRecord) {
         let extent = { (value: Float) in min(max(value, 0), reach) }
         switch self {
         case .finish(let fill, let weight, let outline, let stroke, let glow, let halo, let shadow, let offset, let feather, let bevel, let relief, let light):
             return (
                 "glyph_shade_finish", 0,
-                [
-                    SIMD4(min(max(weight, -reach), reach), extent(stroke), extent(halo), extent(feather)), SIMD4(offset.x, offset.y, extent(bevel), relief), SIMD4(light.x, light.y, 0, 0), fill,
-                    outline, glow, shadow
-                ]
+                GlyphStyleRecord(
+                    crop: crop, geometry: SIMD4(min(max(weight, -reach), reach), extent(stroke), extent(halo), extent(feather)), optics: SIMD4(offset.x, offset.y, extent(bevel), relief),
+                    light: SIMD4(light.x, light.y, 0, 0), face: fill, outline: outline, glow: glow, shadow: shadow)
             )
         case .extrude(let face, let wall, let distance, let bevel, let light, let relief, let steps):
             let depth = simd_length(distance)
             let direction = depth > 0 ? distance / depth : .zero
             return (
-                "glyph_shade_extrude", 0, [SIMD4(0, depth, Float(max(1, steps)), 0), SIMD4(direction.x, direction.y, extent(bevel), relief), SIMD4(light.x, light.y, 0, 0), face, wall, .zero, .zero]
+                "glyph_shade_extrude", 0,
+                GlyphStyleRecord(
+                    crop: crop, geometry: SIMD4(0, depth, Float(max(1, steps)), 0), optics: SIMD4(direction.x, direction.y, extent(bevel), relief), light: SIMD4(light.x, light.y, 0, 0), face: face,
+                    outline: wall, glow: .zero, shadow: .zero)
             )
         case .neon(let core, let gas, let bloom, let wall, let radius, let halo, let wallRadius, let offset, let power, let flicker, let time, let seed, _):
             return (
                 "glyph_shade_neon", seed,
-                [
-                    SIMD4(0, extent(radius), extent(wallRadius), max(0, power)), SIMD4(offset.x, offset.y, extent(halo), VisualizationStorage.unit(flicker)),
-                    SIMD4(0, 0, 0, time.isFinite ? time.truncatingRemainder(dividingBy: 65_536) : 0), core, gas, bloom, wall
-                ]
+                GlyphStyleRecord(
+                    crop: crop, geometry: SIMD4(0, extent(radius), extent(wallRadius), max(0, power)), optics: SIMD4(offset.x, offset.y, extent(halo), VisualizationStorage.unit(flicker)),
+                    light: SIMD4(0, 0, 0, time.isFinite ? time.truncatingRemainder(dividingBy: 65_536) : 0), face: core, outline: gas, glow: bloom, shadow: wall)
             )
         case .ink(let tint, let spread, let stroke, let scale, let stretch, let density, let paper, let seed):
             return (
                 "glyph_shade_ink", seed,
-                [
-                    SIMD4(0, extent(spread), max(0.125, scale), max(0, stroke)), SIMD4(stretch.x, stretch.y, 0, 0), SIMD4(VisualizationStorage.unit(density), VisualizationStorage.unit(paper), 0, 0),
-                    tint, .zero, .zero, .zero
-                ]
+                GlyphStyleRecord(
+                    crop: crop, geometry: SIMD4(0, extent(spread), max(0.125, scale), max(0, stroke)), optics: SIMD4(stretch.x, stretch.y, 0, 0),
+                    light: SIMD4(VisualizationStorage.unit(density), VisualizationStorage.unit(paper), 0, 0), face: tint, outline: .zero, glow: .zero, shadow: .zero)
             )
         }
     }
@@ -330,7 +331,7 @@ public struct DryMedium: Sendable {
         self.seed = seed
     }
 
-    internal var uniforms: [SIMD4<Float>] { [SIMD4(grainSize, pressureCurve, tiltResponse, opacity), SIMD4(pageOrigin.x, pageOrigin.y, coarseGrain, softKnee)] }
+    internal var uniforms: DryMediaRecord { .init(grain: SIMD4(grainSize, pressureCurve, tiltResponse, opacity), paper: SIMD4(pageOrigin.x, pageOrigin.y, coarseGrain, softKnee), color: color) }
 }
 
 public enum GlyphVisualization: Sendable {
@@ -599,10 +600,7 @@ public enum GlyphVisualization: Sendable {
 
     public static func dryMedia(_ stroke: any MTLTexture, into target: any MTLTexture, medium: DryMedium, substrate: DryMedium.Substrate? = nil) throws(RenderingError) -> Pass {
         try VisualizationStorage.check(target, reading: [stroke, substrate?.height].compactMap(\.self))
-        let arguments: [String: Pass.Argument] = [
-            "output": .texture(target), "stroke": .texture(stroke), "uniforms": .buffer(try VisualizationStorage.shared(medium.uniforms + [medium.color], on: target.device, label: "DryMedia")),
-            "seed": .value(medium.seed)
-        ]
+        let arguments: [String: Pass.Argument] = ["output": .texture(target), "stroke": .texture(stroke), "uniforms": .value(medium.uniforms), "seed": .value(medium.seed)]
         return Pass(
             "dry_media", arguments.merging(substrate?.arguments ?? [:], uniquingKeysWith: { first, _ in first }), library: .bundle(EffectLibrary.bundle), constants: [0: .bool(substrate != nil)],
             grid: .threads(VisualizationStorage.grid(target)))

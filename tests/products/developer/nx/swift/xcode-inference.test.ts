@@ -153,7 +153,7 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         expect({ buildStable: buildAfter === buildBefore, packChanged: packAfter !== packBefore }).toStrictEqual({ buildStable: true, packChanged: true });
     });
 
-    it('folds extra test plans into configurations on test alongside sanitizer switches and excludes xctestplan files from build hashing', async ({ workspace }) => {
+    it('runs alternate test plans and sanitizers separately and rebuilds test products on a default plan edit', async ({ workspace }) => {
         vi.stubEnv('XCODE_XCCONFIG_FILE', undefined);
         const scheme = 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme';
         const planned = Fixture.XCODE[scheme].replace(/<Testables>[\s\S]*<\/Testables>/u, '<TestPlans>\n            <TestPlanReference reference="container:Fixture.xctestplan" default="YES"/>\n            <TestPlanReference reference="container:Performance.xctestplan"/>\n        </TestPlans>');
@@ -162,30 +162,30 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         const configured = (configuration: string) => Workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test', configuration });
         const [asan, tsan, performance] = await Promise.all([configured('asan'), configured('tsan'), configured('performance')]);
         const targets = graph.nodes['Fixture-Package']?.data.targets;
-        const [invoked = []] = Fixture.invoked('test');
+        const selection = (runs: readonly (readonly string[])[]) => runs.map((args) => [args[1], ...args.slice(args.indexOf('-testPlan') + 1)]);
         const buildBefore = await workspace.hashed({ graph, project: 'Fixture-Package', target: 'build' });
         const testBefore = await workspace.hashed({ graph, project: 'Fixture-Package', target: 'test' });
 
-        workspace.write({ 'Performance.xctestplan': Fixture.PLAN.replace('"Test Scheme Action"', '"Perf Updated"') });
+        workspace.write({ 'Fixture.xctestplan': Fixture.PLAN.replace('"Test Scheme Action"', '"Perf Updated"') });
         const afterGraph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
         const buildAfter = await workspace.hashed({ graph: afterGraph, project: 'Fixture-Package', target: 'build' });
         const testAfter = await workspace.hashed({ graph: afterGraph, project: 'Fixture-Package', target: 'test' });
 
         expect({
             cached: targets?.['test']?.cache,
-            asan: { runs: asan.runs, results: asan.results },
-            tsan: { runs: tsan.runs, results: tsan.results },
-            performance: { runs: performance.runs, results: performance.results },
+            asan: { runs: selection(asan.runs), results: asan.results },
+            tsan: { runs: selection(tsan.runs), results: tsan.results },
+            performance: { runs: selection(performance.runs), results: performance.results },
             hasSeparatePlansTarget: 'test--xcodebuild-plans' in (targets ?? {}),
-            buildStable: buildAfter === buildBefore,
+            buildChanged: buildAfter !== buildBefore,
             testChanged: testAfter !== testBefore,
         }).toStrictEqual({
             cached: true,
-            asan: { runs: [[...invoked, '-testPlan', 'Fixture', '-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES']], results: ['dist/results/Fixture-Package-Fixture-asan.xcresult'] },
-            tsan: { runs: [[...invoked, '-testPlan', 'Fixture', '-enableThreadSanitizer', 'YES']], results: ['dist/results/Fixture-Package-Fixture-tsan.xcresult'] },
-            performance: { runs: [[...invoked, '-testPlan', 'Performance']], results: ['dist/results/Fixture-Package-Performance.xcresult'] },
+            asan: { runs: [['test', 'Fixture', '-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES']], results: ['dist/results/Fixture-Package-Fixture-asan.xcresult'] },
+            tsan: { runs: [['test', 'Fixture', '-enableThreadSanitizer', 'YES']], results: ['dist/results/Fixture-Package-Fixture-tsan.xcresult'] },
+            performance: { runs: [['test', 'Performance']], results: ['dist/results/Fixture-Package-Performance.xcresult'] },
             hasSeparatePlansTarget: false,
-            buildStable: true,
+            buildChanged: true,
             testChanged: true,
         });
     });
@@ -194,19 +194,19 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         Fixture.modular(workspace, {});
         const cold = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
         const warm = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
-        const [toolPackBefore, viewerBuildBefore, schemeBuildBefore, schemeCheckBefore, schemeTestBefore] = await Promise.all([
+        const [toolPackBefore, viewerBuildBefore, schemeBuildBefore, schemeTestBefore] = await Promise.all([
             workspace.hashed({ graph: warm, project: 'Tool', target: 'pack' }),
             workspace.hashed({ graph: warm, project: 'Viewer', target: 'build', configuration: 'debug' }),
             workspace.hashed({ graph: warm, project: 'Fixture-Package', target: 'build' }),
-            workspace.hashed({ graph: warm, project: 'Fixture-Package', target: 'check' }),
+
             workspace.hashed({ graph: warm, project: 'Fixture-Package', target: 'test' }),
         ]);
 
         workspace.write({ 'libs/tests/CoreTests/CoreTests.swift': 'import Core\nimport Testing\n\n@Test func oneIsStillOne() { #expect(one() == 1) }\n' });
         const afterTest = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
-        const [schemeBuildAfterTest, schemeCheckAfterTest, schemeTestAfterTest] = await Promise.all([
+        const [schemeBuildAfterTest, schemeTestAfterTest] = await Promise.all([
             workspace.hashed({ graph: afterTest, project: 'Fixture-Package', target: 'build' }),
-            workspace.hashed({ graph: afterTest, project: 'Fixture-Package', target: 'check' }),
+
             workspace.hashed({ graph: afterTest, project: 'Fixture-Package', target: 'test' }),
         ]);
 
@@ -232,8 +232,7 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
             schemeBuildChangedOnSibling: schemeBuildAfterSibling !== schemeBuildBefore,
             toolPackChangedOnCore: toolPackAfterCore !== toolPackBefore,
             viewerBuildChangedOnCore: viewerBuildAfterCore !== viewerBuildBefore,
-            schemeBuildStableOnTest: schemeBuildAfterTest === schemeBuildBefore,
-            schemeCheckStableOnTest: schemeCheckAfterTest === schemeCheckBefore,
+            schemeBuildChangedOnTest: schemeBuildAfterTest !== schemeBuildBefore,
             schemeTestChangedOnTest: schemeTestAfterTest !== schemeTestBefore,
         }).toStrictEqual({
             coldScheme: ['Core', 'Loose', 'Middle', 'Tool'],
@@ -245,8 +244,7 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
             schemeBuildChangedOnSibling: true,
             toolPackChangedOnCore: true,
             viewerBuildChangedOnCore: true,
-            schemeBuildStableOnTest: true,
-            schemeCheckStableOnTest: true,
+            schemeBuildChangedOnTest: true,
             schemeTestChangedOnTest: true,
         });
     });

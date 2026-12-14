@@ -117,7 +117,7 @@ public sealed partial class OutputConvention {
             : None;
     }
 
-    private static string Padded(int number, int digits) => number.ToString($"D{digits}", CultureInfo.InvariantCulture);
+    private static string Padded(int number, int digits) => number.ToString(string.Create(CultureInfo.InvariantCulture, $"D{digits}"), CultureInfo.InvariantCulture);
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]

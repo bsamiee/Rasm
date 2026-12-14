@@ -76,14 +76,14 @@ def test_catalog_rivals_enforce_exclusivity_for_tones_and_singleton_slots(darkro
     first_exp = darkroom.place(camera_scene, exposure)
     second_exp = darkroom.place(camera_scene, exposure)
     assert first_exp != second_exp
-    assert len(exposure.entries(darkroom.identity, camera_scene)) == 2
+    assert tuple(exposure.entries(darkroom.identity, camera_scene)) == (first_exp, second_exp)
 
     neutral = darkroom.module("effects.formation.tone").neutral
     hable = darkroom.module("effects.formation.tone").hable
     kept = darkroom.place(camera_scene, neutral)
     returned = settled(chain.placed(darkroom.identity, camera_scene, hable, darkroom.render.Entry(record=hable.record())))
     assert returned == kept
-    assert len(hable.entries(darkroom.identity, camera_scene)) == 0
+    assert next(hable.entries(darkroom.identity, camera_scene), None) is None
 
 
 @pytest.mark.parametrize("look_name,expected_stops,expected_slope", [("Rhino Filmic, Low Contrast", 4.0, 0.5), ("Rhino Filmic, Medium Contrast", 1.0, 1.0), ("Rhino Filmic, High Contrast", -1.0, 2.0)])

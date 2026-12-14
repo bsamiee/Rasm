@@ -12,12 +12,12 @@ def watch_rust:
     "^(libs/rust/|products/(ai|developer/(dylint|nx/rust))/|tests/((libs|support|benchmarks)/rust|products/(ai|developer/(dylint|nx/rust)))/|Cargo\\.(toml|lock)$|rust-toolchain\\.toml$|\\.cargo/|\\.config/(clippy|dylint|nextest|rustfmt))";
 
 def watch_dotnet:
-    "^(libs/dotnet/|products/(apps/rhino|developer/(nx/dotnet|rhino|roslyn))/|tests/((libs|support|benchmarks)/dotnet|products/(apps/rhino|developer/nx/dotnet))|Directory\\.(Build|Packages)\\.|NuGet\\.config$|global\\.json$|\\.config/dotnet/|\\.editorconfig$|plugins/.*/scripts/.*\\.cs$)";
+    "^(libs/dotnet/|products/(apps/rhino|developer/(nx/dotnet|rhino|roslyn))/|tests/((libs|support|benchmarks)/dotnet|e2e/rhino|products/(apps/rhino|developer/(nx/dotnet|rhino|roslyn)|ai/derang/fixtures/dotnet))/|Workspace\\.slnx$|(tests/)?Directory\\.(Build|Packages)\\.|NuGet\\.config$|global\\.json$|\\.config/dotnet/|\\.editorconfig$|plugins/.*/scripts/.*\\.cs$)";
 
 def watch_cpp:
     "^(libs/cpp/|products/developer/nx/cpp/|tests/((libs|support|benchmarks)/cpp|products/developer/nx/cpp)/|CMakeLists\\.txt(\\.in)?$|CMakePresets\\.json$|vcpkg|\\.config/cmake/|\\.clang-|\\.gersemirc$)|\\.cmake(\\.in)?$";
 
-def check_lanes:
+def check_lanes($projects):
     [
         {name: "Lint", env: "ci-lint", deps: ["ast-grep", "pnpm"], hk: "lint", keep: ["typescript"], projects: {targets: [], root: ["check--jscpd"]}, watch: "."},
         {name: "Java · Linux", env: "ci-java", hk: "java", watch: "(\\.java$|^\\.config/(java/|pmd\\.xml$)|ghidra)"},
@@ -45,7 +45,7 @@ def check_lanes:
             hk: "python",
             keep: ["python", "blender", "typescript", "vitest"],
             projects: {targets: ["check", "test", "build", "pack"], root: ["check--python"], require: {technologies: ["python", "blender"]}, extra: ["@rasm/test-nx-python", "@rasm/test-nx-blender"]},
-            watch: "^(libs/python/|products/(apps/blender|developer/(nx/(python|blender)|refurb))/|tests/((libs|support|benchmarks)/python|products/(apps/blender|developer/nx/(python|blender)))/|pyproject\\.toml$|uv\\.lock$|\\.python-version$)|\\.py(\\.lock)?$"
+            watch: "^(\\.config/python|libs/python|products/(apps/blender|developer/(nx/(python|blender)|refurb))|tests/((libs|support|benchmarks)/python|products/(apps/blender|developer/nx/(python|blender))))/|(^|/)(pyproject\\.toml|uv\\.(lock|toml)|ty\\.toml|\\.python-versions?|py\\.typed)$|\\.py(i|\\.lock)?$"
         },
         {
             name: ".NET · Linux",
@@ -66,7 +66,7 @@ def check_lanes:
             presets: true,
             keep: ["cpp", "typescript", "vitest"],
             projects: {targets: ["check", "test", "build"], root: ["check--cpp"], require: {technologies: ["cpp"]}, extra: ["@rasm/test-nx-cpp"]},
-            watch: watch_cpp
+            watch: "\(watch_cpp)|\\.(c|cc|cpp|cppm|cxx|h|hh|hpp|hxx|inl|ipp|ixx|m|mm|metal|tpp)$"
         },
         {name: "Rust check · Linux", env: "ci-rust", deps: ["pnpm"], hk: "rust", cargo: "read", dylint: true, keep: ["rust"], projects: {targets: ["check"], root: ["check--rust"], require: {technologies: ["rust"]}}, watch: watch_rust},
         {name: "Rust test · Linux", env: "ci-rust", deps: ["pnpm"], cargo: "write", keep: ["rust", "typescript", "vitest"], projects: {targets: ["test", "build"], require: {technologies: ["rust"]}, extra: ["@rasm/test-nx-rust"]}, watch: watch_rust},
@@ -91,14 +91,15 @@ def check_lanes:
             watch: "^(libs/typescript/(web|graphics|typography|documents|imaging|color)|products/(apps/chrome|web|developer/nx/(playwright|chrome|vite|vitest))|tests/(e2e/|products/(apps/chrome|web|developer/nx/(playwright|chrome))))"
         },
         {
-            name: "Swift · macOS",
+            name: "Apple · macOS",
             system: "aarch64-darwin",
             env: "ci-apple",
             deps: ["pnpm"],
             hk: "swift",
             keep: ["swift", "cpp", "typescript", "vite", "vitest"],
             projects: {targets: ["check", "test", "build"], require: {technologies: ["swift", "xcode", "typescript", "vite", "vitest"], hosted: [false]}, native: true},
-            watch: "^(libs/(swift|cpp/graphics|typescript/macos)/|products/(macos|developer/nx/swift)/|tests/((libs|support|benchmarks)/swift|products/(macos|developer/nx/swift))|Package\\.(swift|resolved)$|\\.config/(xcode|metal|swiftlint|swift-format))"
+            roots: [$projects[] | select(endswith(".xcproj")) | split("/")[:-2] | join("/") + "/"],
+            watch: "^((tests/)?(libs/(swift|cpp/graphics|typescript/(macos|ai))|products/developer/nx/swift)/|plugins/.*/templates/.*\\.m$|\\.clang-tidy$|tests/(support/cpp/metal|benchmarks/typescript/libraries/(ai|macos))/|\\.config/(xcode/|cmake/digest\\.cmake$|metal\\.cfg$|swiftlint\\.yml$|swift-format\\.json$))|(^|/)Package\\.resolved$|\\.(swift|metal|xcproj|xcscheme|xctestplan|xcconfig|xcworkspacedata|xcstrings|entitlements|plist)$"
         },
         {
             name: ".NET · macOS",
@@ -155,24 +156,26 @@ def graph_nodes: .graph.nodes // .nodes;
 def select_lanes($lanes; $changed; $full):
     [
         $lanes[]
-        | .watch as $watch
-        | select($full or any($changed[]; test($watch)))
+        | . as {$watch, $roots}
+        | select($full or any($changed[];
+            . as $file | test($watch) or (endswith(".md") | not) and any($roots[]?; . as $dir | $file | startswith($dir))
+        ))
         | (select(.keep or .drop) |= . + {disable_plugins: ((.drop // (all_plugins - .keep)) | join(","))})
-        | del(.watch, .keep, .drop)
+        | del(.watch, .roots, .keep, .drop)
     ];
 
-def plan($changed; $has_uproject; $runners; $ref; $event):
+def plan($changed; $projects; $runners; $ref; $event):
     ($event == "workflow_dispatch" or ($changed | length == 0) or any($changed[]; test(full_pattern))) as $full
     | ($ref == "refs/heads/main" and $event != "pull_request") as $main
     | {
         changed: ($changed | length),
         full: $full,
-        check: select_lanes(check_lanes; $changed; $full) | map(({system: "x86_64-linux"} + .) | . + {
+        check: select_lanes(check_lanes($projects); $changed; $full) | map(({system: "x86_64-linux"} + .) | . + {
             runner: ((select(.env == "ci-apple" and $main) | "metal") // $runners[.system].runner),
             timeout: $runners[.system].timeout
         }),
         windows: select_lanes(windows_lanes; $changed; $full),
-        unreal: ($has_uproject and $main and ($full or any($changed[]; test("^(products/.*unreal|libs/cpp/|products/developer/nx/unreal/)|\\.u(project|plugin)$"))))
+        unreal: (any($projects[]; endswith(".uproject")) and $main and ($full or any($changed[]; test("^(products/.*unreal|libs/cpp/|products/developer/nx/unreal/)|\\.u(project|plugin)$"))))
     };
 
 def plan_outputs($base; $head):

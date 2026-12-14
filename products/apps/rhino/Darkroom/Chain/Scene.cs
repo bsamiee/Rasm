@@ -64,14 +64,15 @@ internal sealed record ChainScene {
 
     private static Fin<ViewWindow> Window(ViewportInfo viewport, double meters)
         => Fault.Unless(viewport.GetFrustum(out double left, out double right, out double bottom, out double top, out double near, out _), DarkroomReason.Frustum, viewport.Id)
-            .Bind(_ => (float)(viewport.IsParallelProjection ? meters : 1d / near) switch {
-                var scale => ViewWindow.Validated(new Vector2((float)(left + right) / 2f, (float)(bottom + top) / 2f) * scale, new Vector2((float)(right - left), (float)(top - bottom)) * scale),
+            .Bind(_ => {
+                float scale = (float)(viewport.IsParallelProjection ? meters : 1d / near);
+                return ViewWindow.Validated(new Vector2((float)(left + right) / 2f, (float)(bottom + top) / 2f) * scale, new Vector2((float)(right - left), (float)(top - bottom)) * scale);
             });
 
-    private static Fin<Matrix4x4> Pose(Transform xform, double meters)
-        => (xform with { M03 = xform.M03 * meters, M13 = xform.M13 * meters, M23 = xform.M23 * meters }).ToFloatArray(rowDominant: false) switch {
-            var entries => Fault.Unless(xform.IsValid && entries.All(float.IsFinite), DarkroomReason.Precision, xform).Map(_ => MemoryMarshal.Cast<float, Matrix4x4>(entries.AsSpan())[0]),
-        };
+    private static Fin<Matrix4x4> Pose(Transform xform, double meters) {
+        float[] entries = (xform with { M03 = xform.M03 * meters, M13 = xform.M13 * meters, M23 = xform.M23 * meters }).ToFloatArray(rowDominant: false);
+        return Fault.Unless(xform.IsValid && entries.All(float.IsFinite), DarkroomReason.Precision, xform).Map(_ => MemoryMarshal.Cast<float, Matrix4x4>(entries.AsSpan())[0]);
+    }
 
     private static Fin<SceneLights> Lit(RhinoDoc doc, Seq<Guid> targets, Option<Vector3d> sun, double meters)
         => (

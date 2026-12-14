@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using SuperLinq;
 
@@ -37,7 +38,7 @@ internal sealed class Pool<T>(rasm_rhino_display_pool kind) : Pool(kind) where T
     }
 
     private T[] Grown(int needed) {
-        T[] grown = GC.AllocateUninitializedArray<T>((int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)needed), pinned: true);
+        T[] grown = GC.AllocateUninitializedArray<T>((int)BitOperations.RoundUpToPowerOf2((uint)needed), pinned: true);
         Rows.CopyTo(grown);
         return grown;
     }

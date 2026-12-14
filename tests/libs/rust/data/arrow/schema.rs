@@ -6,8 +6,7 @@ use arrow::error::ArrowError;
 use arrow_schema::extension::{ExtensionType as _, Uuid};
 use jiff::Timestamp;
 use newtype_uuid::GenericUuid as _;
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_arrow::{Column as _, TablesError, Units, key};
 use rstest::rstest;
 use uom::si::f64::{AmountOfSubstance, Area, ElectricCurrent, Force, Length, LuminousIntensity, Pressure, Ratio, ThermodynamicTemperature, Velocity};
@@ -28,11 +27,12 @@ use crate::fixtures::{Failure, ItemKind, ItemUuid};
 #[case::amount(AmountOfSubstance::field("n".to_owned()), "mol")]
 #[case::luminous_intensity(LuminousIntensity::field("j".to_owned()), "cd")]
 #[case::ratio_dimensionless(Ratio::field("r".to_owned()), "1")]
-fn quantity_column_field_encodes_si_dimensions_as_units_extension(#[case] field: Field, #[case] want_units: &str) {
+fn quantity_column_field_encodes_si_dimensions_as_units_extension(#[case] field: Field, #[case] want_units: &str) -> Result<(), ArrowError> {
     assert_eq!(field.data_type(), &DataType::Float64, "quantity column data type for {want_units}");
     assert!(!field.is_nullable(), "bare quantity column is non-nullable for {want_units}");
     assert_eq!(field.extension_type_name(), Some("rasm.units"), "units extension name for {want_units}");
-    assert_eq!(field.extension_type_metadata(), Some(want_units), "units metadata for {want_units}");
+    assert_eq!(field.try_extension_type::<Units>()?.metadata(), want_units);
+    Ok(())
 }
 
 #[rstest]
@@ -50,13 +50,6 @@ fn nested_required_lists_keep_both_levels_non_nullable() {
     assert_eq!(<Vec<Vec<Timestamp>>>::field("times".to_owned()), Field::new_list("times", Field::new_list("item", inner, false), false));
 }
 
-#[test]
-fn units_extension_round_trips_metadata() -> Result<(), Failure> {
-    let units = Units::try_new(&DataType::Float64, Units::deserialize_metadata(Some("kg m2 s-3"))?)?;
-    assert_eq!((units.metadata().as_str(), units.serialize_metadata().as_deref()), ("kg m2 s-3", Some("kg m2 s-3")));
-    Ok(())
-}
-
 #[rstest]
 #[case::float32(DataType::Float32)]
 #[case::int64(DataType::Int64)]
@@ -70,24 +63,28 @@ fn units_extension_requires_metadata() {
 }
 
 #[rstest]
-#[case::unix_epoch("1970-01-01T00:00:00Z", [0, 0, 0, 0, 0, 0])]
-#[case::millisecond("1970-01-01T00:00:00.001Z", [0, 0, 0, 0, 0, 1])]
-fn version_7_key_encodes_rfc_9562_timestamp_and_version(#[case] text: &str, #[case] milliseconds: [u8; 6]) -> Result<(), Failure> {
-    let uuid = key::<ItemKind, _>(&ContextV7::new(), text.parse()?)?.into_untyped_uuid();
-    assert_eq!((&uuid.as_bytes()[..6], uuid.get_version_num(), uuid.get_variant()), (milliseconds.as_slice(), 7, uuid::Variant::RFC4122), "{text}");
+#[case::unix_epoch(0, 0)]
+#[case::submillisecond(999_999, 0)]
+#[case::millisecond(1_000_000, 1)]
+fn version_7_key_encodes_whole_milliseconds(#[case] nanos: i128, #[case] millis: u8) -> Result<(), Failure> {
+    let uuid = key::<ItemKind, _>(&ContextV7::new(), Timestamp::from_nanosecond(nanos)?)?.into_untyped_uuid();
+    assert_eq!(&uuid.as_bytes()[..6], &[0, 0, 0, 0, 0, millis]);
+    assert_eq!((uuid.get_version(), uuid.get_variant()), (Some(uuid::Version::SortRand), uuid::Variant::RFC4122));
     Ok(())
 }
 
-#[rstest]
-#[case::one_nanosecond("1969-12-31T23:59:59.999999999Z")]
-fn version_7_key_refuses_pre_epoch_timestamp(#[case] text: &str) -> Result<(), Failure> {
-    let at = text.parse()?;
+#[test]
+fn version_7_key_refuses_the_nanosecond_before_the_epoch() -> Result<(), Failure> {
+    let at = Timestamp::from_nanosecond(-1)?;
     assert_matches!(key::<ItemKind, _>(&ContextV7::new(), at), Err(TablesError::Key { at: refused, .. }) if refused == at);
     Ok(())
 }
 
 #[property_test]
-fn version_7_keys_order_strictly_with_increasing_timestamps(#[strategy = 0_i64..2_000_000_000_000_i64] start: i64, #[strategy = 1_i64..100_000_000_i64] offset: i64) -> Result<(), TestCaseError> {
+fn version_7_keys_order_strictly_with_increasing_timestamps(
+    #[strategy = 0_i64..2_000_000_000_000_i64] start: i64,
+    #[strategy = 1_i64..100_000_000_i64] offset: i64,
+) -> proptest::test_runner::TestCaseResult {
     let first = Timestamp::from_millisecond(start)?;
     let second = Timestamp::from_millisecond(start + offset)?;
     let context = ContextV7::new();

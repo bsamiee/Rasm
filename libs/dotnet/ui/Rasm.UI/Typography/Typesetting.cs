@@ -226,9 +226,8 @@ internal sealed class Paragraph {
             static (direction, members) => (direction, toSeq(members), members.Sum(static run => run.Width)))).Strict();
         float extent = groups.Fold(0f, static (sum, directional) => sum + directional.Width);
         return new Typeset.Line(toSeq(
-            from directional in groups.Offsets(0f, static (sum, held) => sum + held.Width, (held, start) => (held.Direction, held.Runs, held.Width, Left: origin + (rtl ? extent - start - held.Width : start)))
-            from placed in directional.Runs.Offsets(0f, static (sum, run) => sum + run.Width, (run, start) => (run, directional.Left + (directional.Direction is TextDirection.LTR ? start : directional.Width - start - run.Width)))
-            select placed).Strict(), plan.End, top);
+            groups.Offsets(0f, static (sum, held) => sum + held.Width, (held, start) => (held.Direction, held.Runs, held.Width, Left: origin + (rtl ? extent - start - held.Width : start))).SelectMany(static directional =>
+                directional.Runs.Offsets(0f, static (sum, run) => sum + run.Width, (run, start) => (run, directional.Left + (directional.Direction is TextDirection.LTR ? start : directional.Width - start - run.Width))))).Strict(), plan.End, top);
     }
 
     // --- [BREAKS]

@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
-using NetTopologySuite.Algorithm;
 using NetTopologySuite.Algorithm.Locate;
 using NetTopologySuite.Geometries;
 using SkiaSharp;
@@ -29,7 +28,11 @@ public static partial class Arrangements {
         float[] heights = new float[width * (field.Rows + 2)];
         System.Array.Fill(heights, float.NegativeInfinity);
         field.Values.Values.Span.AsSpan2D(field.Rows, field.Columns).CopyTo(new Span2D<float>(heights, field.Rows + 2, width)[1..^1, 1..^1]);
-        Vector2 Center(int node) => Math.DivRem(node, width) switch { var (row, column) => new Vector2((column - 0.5f) / field.Columns, (row - 0.5f) / field.Rows) };
+        Vector2 Center(int node) {
+            (int row, int column) = Math.DivRem(node, width);
+            return new Vector2((column - 0.5f) / field.Columns, (row - 0.5f) / field.Rows);
+        }
+
         return thresholds.Bind(threshold => Ringed(threshold).Map(ring => (Ring: ring, Threshold: threshold)))
             .Map(static (held, index) => new Arranged(new Key.Ordinal((uint)index), held.Ring.Vertices[0], held.Threshold, held.Ring)).Strict();
 
@@ -72,14 +75,16 @@ public static partial class Arrangements {
     public static Seq<Arranged> Hexbins(PlotFrame frame, Seq<Vector2> points, Factor radius) {
         (Vector2 origin, Vector2 pair, Vector2 half) = (frame.Box.Location, new Vector2(MathF.Sqrt(3f), 3f) * (float)radius, new Vector2(0.5f));
         Vector2[] corners = [.. Enumerable.Range(0, 6).Select(corner => Circled((corner + 0.5f) / 6f, (float)radius))];
-        return toSeq(System.Array.ConvertAll(frame.Placed(points), static at => (Vector2)at).Where(static at => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(at))).CountBy(at => Binned(at - origin))).Choose(bin =>
-            (origin + bin.Key * pair) switch {
-                var middle => from center in frame.Valued((SKPoint)middle)
-                              from outline in Unframed(frame, System.Array.ConvertAll(corners, corner => (SKPoint)(middle + corner)))
-                              select new Arranged(new Key.Ordinal(unchecked((ushort)int.CreateSaturating(MathF.Floor(bin.Key.X)) | ((uint)(ushort)int.CreateSaturating(2f * bin.Key.Y) << 16))), center, bin.Value, new Figure.Path(outline) { Closed = true }),
-            }).Strict();
+        return toSeq(System.Array.ConvertAll(frame.Placed(points), static at => (Vector2)at).Where(static at => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(at))).CountBy(at => Binned(at - origin))).Choose(bin => {
+            Vector2 middle = origin + bin.Key * pair;
+            return from center in frame.Valued((SKPoint)middle)
+                   from outline in Unframed(frame, System.Array.ConvertAll(corners, corner => (SKPoint)(middle + corner)))
+                   select new Arranged(new Key.Ordinal(unchecked((ushort)int.CreateSaturating(MathF.Floor(bin.Key.X)) | ((uint)(ushort)int.CreateSaturating(2f * bin.Key.Y) << 16))), center, bin.Value, new Figure.Path(outline) { Closed = true });
+        }).Strict();
 
-        Vector2 Binned(Vector2 at)
-            => (Vector2.Round(at / pair), Vector2.Round(at / pair - half) + half) switch { var (even, odd) => Vector2.DistanceSquared(at, even * pair) <= Vector2.DistanceSquared(at, odd * pair) ? even : odd };
+        Vector2 Binned(Vector2 at) {
+            (Vector2 even, Vector2 odd) = (Vector2.Round(at / pair), Vector2.Round(at / pair - half) + half);
+            return Vector2.DistanceSquared(at, even * pair) <= Vector2.DistanceSquared(at, odd * pair) ? even : odd;
+        }
     }
 }

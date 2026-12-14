@@ -57,5 +57,6 @@ fn main() {
 
     let transfer = Transfer { state: (), code: 3, message: String::from("payload") };
     let received = Transfer { state: black_box(5_u32), code: transfer.code, message: transfer.message }; //~ manual_type_changing_struct_update write the changed fields
-    black_box((received.state, received.code, received.message));
+    let reset = Transfer { state: (), ..received };
+    black_box((received.state, reset.code, reset.message));
 }

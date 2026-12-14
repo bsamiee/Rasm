@@ -11,7 +11,7 @@ requires-python = ">=3.15"
 # --- [TOOLING]
 
 dev     = [
-    { include-group = "imaging" },                            # Third-party types of the standalone imaging probes
+    { include-group = "imaging" },                            # Types for the Rhino rendered-frame probe
 
     # --- [CHECKERS]
 
@@ -38,17 +38,16 @@ dev     = [
 test    = ["rasm-testing"]
 bench   = [{ include-group = "test" }, "rasm-testing[bench]"]
 imaging = [
-    "msgspec",
-    "numpy",
-    "openexr",
-    "openimageio",
-    "pillow",
+    "numpy",                                                  # Pixel arrays
+    "openexr",                                                # Named-channel, multipart, and tiled EXR read and write
+    "pillow",                                                 # Image IO and WebP decoding
 ]
 
 # --- [RUNTIME]
 
 core          = [
     "beartype",                                         # Runtime type checks over annotations
+    "msgspec",                                          # Typed records and codecs
     "pydantic-settings",                                # Settings models read from environment and files
     "pyobjc-framework-Cocoa; sys_platform == 'darwin'", # AppKit, Foundation, and CoreFoundation for apps and main run loop
     "xxhash",                                           # Content identity hashes matching C# System.IO.Hashing
@@ -290,88 +289,88 @@ life-cycle-assessment = [
 # --- [PUBLISHING]
 
 diagrams       = [
-    "drawpyo",                  # draw.io export
-    "drawsvg",                  # Hierarchical named-layer SVG authoring
-    "ezdxf",                    # DXF read, write, and render
-    "fast-sugiyama",            # Sugiyama layered placement
-    "grandalf",                 # Sugiyama and routed diagram layout until fast-sugiyama covers both
-    "igraph",                   # Leiden, Louvain, and Infomap community detection
-    "kiwisolver",               # Cassowary constraint layout
-    "latex2mathml",             # LaTeX-to-MathML front end for ziamath
-    "networkx",                 # Graph structures and algorithms
-    "pyelk",                    # ELK layered and orthogonal diagram layout with ports and nesting
-    "resvg-py",                 # In-process SVG-to-PNG rasterization over resvg
-    "rustworkx",                # Graph algorithms
-    "schemdraw",                # SVG schematic diagrams
-    "svgelements",              # SVG geometry, transform, and parse helpers
-    "ziafont",                  # Text to SVG glyph paths
-    "ziamath",                  # Math-to-SVG rendering
+    "drawpyo",                     # draw.io export
+    "drawsvg",                     # Hierarchical named-layer SVG authoring
+    "ezdxf",                       # DXF read, write, and render
+    "fast-sugiyama",               # Sugiyama layered placement
+    "grandalf",                    # Sugiyama and routed diagram layout until fast-sugiyama covers both
+    "igraph",                      # Leiden, Louvain, and Infomap community detection
+    "kiwisolver",                  # Cassowary constraint layout
+    "latex2mathml",                # LaTeX-to-MathML front end for ziamath
+    "networkx",                    # Graph structures and algorithms
+    "pyelk",                       # ELK layered and orthogonal diagram layout with ports and nesting
+    "resvg-py",                    # In-process SVG-to-PNG rasterization over resvg
+    "rustworkx",                   # Graph algorithms
+    "schemdraw",                   # SVG schematic diagrams
+    "svgelements",                 # SVG geometry, transform, and parse helpers
+    "ziafont",                     # Text to SVG glyph paths
+    "ziamath",                     # Math-to-SVG rendering
 ]
 documents      = [
-    "docxtpl",                  # Template-driven docx authoring
-    "jupytext",                 # Notebook round-trip text source
-    "msoffcrypto-tool",         # ECMA-376 Office decrypt and encrypt
-    "nbclient",                 # Headless notebook execution client
-    "nbconvert",                # Executed-notebook export to HTML and Markdown
-    "ocrmypdf",                 # OCR to PDF/A with sidecar text
-    "odfpy",                    # OpenDocument text, spreadsheet, and presentation writes
-    "openpyxl",                 # xlsx read and write with styles
-    "types-openpyxl",           # Type stubs of openpyxl
-    "papermill",                # Parameterized notebook runs
-    "pdf-oxide",                # Rust PDF extract, render, create, and forms (abi3)
-    "pdfimpose",                # Press signatures, creep, cuts, and folds
-    "pdfplumber",               # Ruled-table extraction over pdfminer.six
-    "pikepdf",                  # PDF structure edits over qpdf
-    "pyhanko",                  # PDF digital signing and PAdES
-    "pymupdf",                  # PDF render, text extraction, and edits over MuPDF
-    "pypdf",                    # Pure-Python PDF read, merge, and split
-    "pypdfium2",                # PDF rasterization over PDFium
-    "python-calamine",          # xlsx, xlsb, xls, and ods reader
-    "python-docx",              # docx read and write
-    "python-pptx",              # pptx read and write
-    "reportlab",                # Programmatic PDF drawing and layout
-    "types-reportlab",          # Type stubs of reportlab
-    "typst",                    # Typst PDF typesetting
-    "weasyprint",               # HTML and CSS to PDF
-    "xlsxwriter",               # Streaming write-only xlsx
+    "docxtpl",                     # Template-driven docx authoring
+    "jupytext",                    # Notebook round-trip text source
+    "msoffcrypto-tool",            # ECMA-376 Office decrypt and encrypt
+    "nbclient",                    # Headless notebook execution client
+    "nbconvert",                   # Executed-notebook export to HTML and Markdown
+    "ocrmypdf",                    # OCR to PDF/A with sidecar text
+    "odfpy",                       # OpenDocument text, spreadsheet, and presentation writes
+    "openpyxl",                    # xlsx read and write with styles
+    "types-openpyxl",              # Type stubs of openpyxl
+    "papermill",                   # Parameterized notebook runs
+    "pdf-oxide",                   # Rust PDF extract, render, create, and forms (abi3)
+    "pdfimpose",                   # Press signatures, creep, cuts, and folds
+    "pdfplumber",                  # Ruled-table extraction over pdfminer.six
+    "pikepdf",                     # PDF structure edits over qpdf
+    "pyhanko",                     # PDF digital signing and PAdES
+    "pymupdf",                     # PDF render, text extraction, and edits over MuPDF
+    "pypdf",                       # Pure-Python PDF read, merge, and split
+    "pypdfium2",                   # PDF rasterization over PDFium
+    "python-calamine",             # xlsx, xlsb, xls, and ods reader
+    "python-docx",                 # docx read and write
+    "python-pptx",                 # pptx read and write
+    "reportlab",                   # Programmatic PDF drawing and layout
+    "types-reportlab",             # Type stubs of reportlab
+    "typst",                       # Typst PDF typesetting
+    "weasyprint",                  # HTML and CSS to PDF
+    "xlsxwriter",                  # Streaming write-only xlsx
 ]
 identification = [
-    "c2pa-python",              # Cross-format C2PA content credentials
-    "puremagic",                # Pure-Python format sniffer, default detection beside libmagic
-    "pyexiftool",               # Descriptive metadata read and write over exiftool binary
-    "python-barcode",           # Linear barcode generation beside Segno
-    "python-magic",             # libmagic fallback for signatures puremagic lacks
-    "segno",                    # QR and Micro-QR vector codes
-    "zxing-cpp",                # 2D matrix code encode and decode
+    "c2pa-python",                 # Cross-format C2PA content credentials
+    "puremagic",                   # Pure-Python format sniffer, default detection beside libmagic
+    "pyexiftool",                  # Descriptive metadata read and write over exiftool binary
+    "python-barcode",              # Linear barcode generation beside Segno
+    "python-magic",                # libmagic fallback for signatures puremagic lacks
+    "segno",                       # QR and Micro-QR vector codes
+    "zxing-cpp",                   # 2D matrix code encode and decode
 ]
 media          = [
-    "av",                       # PyAV video and audio mux and encode
-    "colour-cxf",               # CxF3 spot and spectral color exchange
-    "openexr",                  # Named-channel, multipart, and tiled EXR read and write
-    "pillow",                   # Image IO and WebP decoding
-    "pillow-heif",              # HEVC HEIF read and write
-    "psd-tools",                # PSD read and pixel authoring
-    "pysubs2",                  # Subtitle parse, convert, retime, and restyle
-    "pyvips[binary]",           # Fused decode, downscale, ICC, and smartcrop over libvips
-    "rawpy",                    # Camera RAW decode over LibRaw
-    "simpleidml",               # IDML package mutation and composition
+    { include-group = "imaging" },
+
+    "av",                          # PyAV video and audio mux and encode
+    "colour-cxf",                  # CxF3 spot and spectral color exchange
+    "pillow-heif",                 # HEVC HEIF read and write
+    "psd-tools",                   # PSD read and pixel authoring
+    "pysubs2",                     # Subtitle parse, convert, retime, and restyle
+    "pyvips[binary]",              # Fused decode, downscale, ICC, and smartcrop over libvips
+    "rawpy",                       # Camera RAW decode over LibRaw
+    "simpleidml",                  # IDML package mutation and composition
 ]
 typography     = [
-    "blackrenderer",            # COLRv1 color-glyph SVG rasterization
-    "fontbakery",               # Font QA profiles over built binaries
-    "opentype-feature-freezer", # Freeze OpenType features into default glyph set
-    "PyICU",                    # ICU line breaking, bidi, and collation
-    "pyphen",                   # Language-aware hyphenation dictionaries
-    "types-pyphen",             # Type stubs of pyphen
-    "python-bidi",              # UAX 9 bidi reorder pass before HarfBuzz shaping
-    "uniseg",                   # Unicode line, word, and grapheme segmentation
-    "vharfbuzz",                # HarfBuzz shaping QA and buffer-diff
+    "blackrenderer",               # COLRv1 color-glyph SVG rasterization
+    "fontbakery",                  # Font QA profiles over built binaries
+    "opentype-feature-freezer",    # Freeze OpenType features into default glyph set
+    "PyICU",                       # ICU line breaking, bidi, and collation
+    "pyphen",                      # Language-aware hyphenation dictionaries
+    "types-pyphen",                # Type stubs of pyphen
+    "python-bidi",                 # UAX 9 bidi reorder pass before HarfBuzz shaping
+    "uniseg",                      # Unicode line, word, and grapheme segmentation
+    "vharfbuzz",                   # HarfBuzz shaping QA and buffer-diff
 ]
 visualization  = [
-    "altair",                   # Declarative Vega-Lite charts
-    "great-tables",             # Display tables for documents
-    "vegafusion",               # Server-side Vega transform and pre-transform export
-    "vl-convert-python",        # Vega and Vega-Lite rendering to SVG, PNG, and PDF
+    "altair",                      # Declarative Vega-Lite charts
+    "great-tables",                # Display tables for documents
+    "vegafusion",                  # Server-side Vega transform and pre-transform export
+    "vl-convert-python",           # Vega and Vega-Lite rendering to SVG, PNG, and PDF
 ]
 
 # --- [UV] -------------------------------------------------------------------------------
@@ -645,15 +644,13 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 
 # --- [TESTS]
 
-"**/tests/**"                                                   = ["assert", "implicit-namespace-package"]                                     # pytest imports each test file by rootdir path, a test root holds no package
-"tests/libs/python/runtime/telemetry/test_records.py"           = ["banned-api"]                                                               # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
-"tests/products/cli/foundry/test_checks.py"                     = ["import-private-name"]                                                      # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
-"tests/products/developer/refurb/taraz/test_defaults.py"        = ["eval", "exec"]
-"tests/products/developer/refurb/taraz/test_python_versions.py" = ["eval"]
-"tests/libs/python/runtime/telemetry/test_process.py"           = ["banned-api"]                                                               # Cases log through third-party stdlib loggers and read the logger class the scope restores
-"tests/support/python/blender_host/bootstrap.py"                = ["import-outside-top-level", "import-private-name", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
-"tests/support/python/blender_host/plugin.py"                   = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
-"tests/support/python/testing/telemetry.py"                     = ["banned-api"]                                                               # The fixture restores third-party process logging and structlog configuration
+"**/tests/**"                                         = ["assert", "implicit-namespace-package"]                                     # pytest imports each test file by rootdir path, a test root holds no package
+"tests/libs/python/runtime/telemetry/test_records.py" = ["banned-api"]                                                               # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
+"tests/products/cli/foundry/test_checks.py"           = ["import-private-name"]                                                      # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
+"tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api"]                                                               # Cases log through third-party stdlib loggers and read the logger class the scope restores
+"tests/support/python/blender_host/bootstrap.py"      = ["import-outside-top-level", "import-private-name", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
+"tests/support/python/blender_host/plugin.py"         = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
+"tests/support/python/testing/telemetry.py"           = ["banned-api"]                                                               # The fixture restores third-party process logging and structlog configuration
 
 # --- [LIBRARIES]
 

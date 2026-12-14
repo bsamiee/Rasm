@@ -1,3 +1,4 @@
+internal import EffectsLayout
 public import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -28,11 +29,7 @@ public struct ViewportCamera: Sendable {
         }
     }
 
-    var uniforms: [SIMD4<Float>] {
-        let (a, b, c, d) = clipFromWorld.columns
-        let (e, f, g, h) = worldFromClip.columns
-        return [a, b, c, d, e, f, g, h, SIMD4(forward, 0), SIMD4(nearCenter, 0)]
-    }
+    var uniforms: ViewCameraRecord { .init(projection: clipFromWorld, inverse: worldFromClip, forward: forward, origin: nearCenter) }
 
     public func jittered(pixels: SIMD2<Float>, extent: SIMD2<Float>) -> Self? {
         let offset = pixels * SIMD2(2, -2) / extent
@@ -71,7 +68,7 @@ public struct ViewportPlane: Sendable {
         }
     }
 
-    var uniforms: [SIMD4<Float>] { [SIMD4(origin, 0), SIMD4(xAxis, 0), SIMD4(yAxis, 0)] }
+    var uniforms: ViewPlaneRecord { .init(origin: origin, across: xAxis, up: yAxis) }
 }
 
 extension SIMD4 where Scalar == Float { fileprivate var xyz: SIMD3<Float> { SIMD3(x, y, z) } }

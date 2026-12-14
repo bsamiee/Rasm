@@ -35,12 +35,13 @@ inline constexpr std::array<std::uint16_t, 9> font_family{u'H', u'e', u'l', u'v'
 
 inline constexpr std::size_t pointer_count = 256U;
 
-inline constexpr std::array<std::pair<ON::view_projection, std::array<double, 6>>, 2> frustums{
-    std::pair{ON::perspective_view, std::array{-1.6, 1.6, -0.9, 0.9, 1.0, 400.0}},
-    std::pair{ON::parallel_view, std::array{-80.0, 80.0, -45.0, 45.0, 1.0, 400.0}},
-};
-
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct Frustum {
+    ON::view_projection kind;
+    double half_width;
+    double half_height;
+};
 
 struct Display_list {
     std::vector<rasm_rhino_part> parts;
@@ -207,16 +208,18 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
 
 inline auto draggable(Display_list list) -> Display_list {
     constexpr std::uint32_t axes = 3U;
-    list.motions = {rasm_rhino_motion{
-        .plane = world_plane(0.0),
-        .origin = {},
-        .spans = {},
-        .components = {.first = 0U, .count = axes},
-        .rail = 0U,
-        .axes = (1U << axes) - 1U,
-        .kind = rasm_rhino_motion_kind_translate,
-        .flags = rasm_rhino_motion_flags_none,
-    }};
+    list.motions = {
+        rasm_rhino_motion{
+            .plane = world_plane(0.0),
+            .origin = {},
+            .spans = {},
+            .components = {.first = 0U, .count = axes},
+            .rail = 0U,
+            .axes = (1U << axes) - 1U,
+            .kind = rasm_rhino_motion_kind_translate,
+            .flags = rasm_rhino_motion_flags_none,
+        },
+    };
     list.drags.front().motions = {.first = 0U, .count = 1U};
     std::ranges::for_each(list.components | std::views::take(axes), [](rasm_rhino_component& component) { component.range = std::bit_cast<rasm_rhino_interval>(ON_Interval{-1000.0, 1000.0}); });
     return list;
@@ -231,45 +234,52 @@ inline auto with_list(benchmark::State& state, const Display_list& fixture, auto
     const auto session = open_session();
     const auto spec = fixture.spec();
     rasm_rhino_handle handle{};
-    const bool added = session && rasm_rhino_display_list_add(session.get(), &spec, callbacks_for(releases), &handle) == rasm_rhino_status_done;
-    verify_oracle(state, added, "Rhino refused the display list");
-    std::ranges::for_each(added ? std::optional{handle} : std::nullopt, [&](auto list) {
+    const auto added = session && rasm_rhino_display_list_add(session.get(), &spec, callbacks_for(releases), &handle) == rasm_rhino_status_done ? std::optional{handle} : std::nullopt;
+    verify_oracle(state, added.has_value(), "Rhino refused the display list");
+    std::ranges::for_each(added, [&](auto list) {
         work(session.get(), list);
         verify_oracle(state, rasm_rhino_release(session.get(), list) == rasm_rhino_status_done && releases == 1U, "display-list callback ownership was not released exactly once");
     });
 }
 
-inline auto bounds_of(rasm_rhino_session* session, rasm_rhino_handle list) -> ON_BoundingBox {
+inline auto bounds_of(rasm_rhino_session& session, rasm_rhino_handle list) -> ON_BoundingBox {
     rasm_rhino_bounding_box bounds{};
-    return rasm_rhino_display_list_bounds_read(session, list, &bounds) == rasm_rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
+    return rasm_rhino_display_list_bounds_read(&session, list, &bounds) == rasm_rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
 }
 
 // --- [FRAMES]
 
 inline auto screen_of(CRhinoViewport& viewport, Projection projection) -> std::optional<ON_Xform> {
-    const auto& [kind, frustum] = frustums[std::to_underlying(projection)];
-    const auto [left, right, bottom, top, near, far] = frustum;
+    const auto [kind, width, height] = [projection] -> Frustum {
+        switch (projection) {
+        case Projection::perspective:
+            return {.kind = ON::perspective_view, .half_width = 1.6, .half_height = 0.9};
+        case Projection::parallel:
+            return {.kind = ON::parallel_view, .half_width = 80.0, .half_height = 45.0};
+        }
+    }();
     ON_Viewport projected;
     ON_Xform world_to_screen;
     const bool configured = projected.SetProjection(kind) && projected.SetCameraLocation(ON_3dPoint{45.0, -55.0, 38.0}) && projected.SetCameraDirection(ON_3dVector{-45.0, 55.0, -38.0})
-                            && projected.SetCameraUp(ON_3dVector::ZAxis) && projected.SetFrustum(left, right, bottom, top, near, far) && projected.SetScreenPort(0, 1920, 1080, 0, 0, 1)
+                            && projected.SetCameraUp(ON_3dVector::ZAxis) && projected.SetFrustum(-width, width, -height, height, 1.0, 400.0) && projected.SetScreenPort(0, 1920, 1080, 0, 0, 1)
                             && viewport.SetVP(projected, FALSE, FALSE) && viewport.VP().GetXform(ON::world_cs, ON::screen_cs, world_to_screen);
     return configured ? std::optional{world_to_screen} : std::nullopt;
 }
 
 inline auto with_frame(benchmark::State& state, std::uint32_t serial, Projection projection, auto work) -> void {
-    auto* const view = CRhinoView::FromRuntimeSerialNumber(CRhinoView::CreateView(serial, nullptr, false));
-    verify_oracle(state, view != nullptr, "Rhino could not create a hidden view for the display pipeline");
-    std::ranges::for_each(view != nullptr ? std::optional{view} : std::nullopt, [&](auto* window) {
-        auto& viewport = window->ActiveViewport();
+    auto* const created = CRhinoView::FromRuntimeSerialNumber(CRhinoView::CreateView(serial, nullptr, false));
+    const auto view = created == nullptr ? std::nullopt : std::optional<CRhinoView&>{*created};
+    verify_oracle(state, view.has_value(), "Rhino could not create a hidden view for the display pipeline");
+    std::ranges::for_each(view, [&](CRhinoView& window) {
+        auto& viewport = window.ActiveViewport();
         const auto screen = screen_of(viewport, projection);
-        CRhinoDisplayPipeline_GDI pipeline{*window, viewport};
+        CRhinoDisplayPipeline_GDI pipeline{window, viewport};
         pipeline.SetFrameSize(1920, 1080);
         const bool opened = screen && pipeline.OpenPipeline();
         const auto close = boost::scope::make_scope_exit([&] { pipeline.ClosePipeline(); }, opened);
-        const bool ready = opened && pipeline.GetRhinoVP() != nullptr && pipeline.DisplayAttrs() != nullptr;
-        verify_oracle(state, ready, "the offscreen viewport lacks a projected display pipeline");
-        std::ranges::for_each(ready ? screen : std::nullopt, [&](const ON_Xform& transform) { work(pipeline, viewport, transform); });
+        const auto ready = opened && pipeline.GetRhinoVP() != nullptr && pipeline.DisplayAttrs() != nullptr ? screen : std::nullopt;
+        verify_oracle(state, ready.has_value(), "the offscreen viewport lacks a projected display pipeline");
+        std::ranges::for_each(ready, [&](const ON_Xform& transform) { work(pipeline, viewport, transform); });
     });
 }
 

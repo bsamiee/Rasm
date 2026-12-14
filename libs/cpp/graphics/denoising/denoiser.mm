@@ -77,22 +77,22 @@ struct Denoise_job {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::array statuses{
-    Row{oidn::Error::None, rasm_metal_status_done},
-    Row{oidn::Error::OutOfMemory, rasm_metal_status_out_of_memory},
-    Row{oidn::Error::InvalidArgument, rasm_metal_status_invalid},
-    Row{oidn::Error::InvalidOperation, rasm_metal_status_invalid},
-    Row{oidn::Error::UnsupportedHardware, rasm_metal_status_unsupported},
+    Row{.key = oidn::Error::None, .value = rasm_metal_status_done},
+    Row{.key = oidn::Error::OutOfMemory, .value = rasm_metal_status_out_of_memory},
+    Row{.key = oidn::Error::InvalidArgument, .value = rasm_metal_status_invalid},
+    Row{.key = oidn::Error::InvalidOperation, .value = rasm_metal_status_invalid},
+    Row{.key = oidn::Error::UnsupportedHardware, .value = rasm_metal_status_unsupported},
 };
 
 constexpr std::array qualities{
-    Row{rasm_metal_denoise_quality_fast, oidn::Quality::Fast},
-    Row{rasm_metal_denoise_quality_balanced, oidn::Quality::Balanced},
-    Row{rasm_metal_denoise_quality_high, oidn::Quality::High},
+    Row{.key = rasm_metal_denoise_quality_fast, .value = oidn::Quality::Fast},
+    Row{.key = rasm_metal_denoise_quality_balanced, .value = oidn::Quality::Balanced},
+    Row{.key = rasm_metal_denoise_quality_high, .value = oidn::Quality::High},
 };
 
 constexpr std::array pixel_layouts{
-    Row{rasm_metal_pixel_format_float4, Pixel_layout{.format = oidn::Format::Float3, .stride = 4U * sizeof(float)}},
-    Row{rasm_metal_pixel_format_half4, Pixel_layout{.format = oidn::Format::Half3, .stride = 4U * sizeof(std::uint16_t)}},
+    Row{.key = rasm_metal_pixel_format_float4, .value = Pixel_layout{.format = oidn::Format::Float3, .stride = 4U * sizeof(float)}},
+    Row{.key = rasm_metal_pixel_format_half4, .value = Pixel_layout{.format = oidn::Format::Half3, .stride = 4U * sizeof(std::uint16_t)}},
 };
 
 constexpr std::array beauty_options{
@@ -104,10 +104,10 @@ constexpr std::array beauty_options{
 constexpr std::array lightmap_options{Filter_option{.name = "directional", .flag = rasm_metal_denoise_flags_directional, .when = true}};
 
 constexpr std::array kinds{
-    Row{rasm_metal_denoise_kind_beauty, Filter_kind{.type = "RT", .primary = "color", .options = beauty_options, .scaled = true, .guided = true}},
-    Row{rasm_metal_denoise_kind_lightmap, Filter_kind{.type = "RTLightmap", .primary = "color", .options = lightmap_options, .scaled = true, .guided = false}},
-    Row{rasm_metal_denoise_kind_albedo, Filter_kind{.type = "RT", .primary = "albedo", .options = {}, .scaled = false, .guided = false}},
-    Row{rasm_metal_denoise_kind_normal, Filter_kind{.type = "RT", .primary = "normal", .options = {}, .scaled = false, .guided = false}},
+    Row{.key = rasm_metal_denoise_kind_beauty, .value = Filter_kind{.type = "RT", .primary = "color", .options = beauty_options, .scaled = true, .guided = true}},
+    Row{.key = rasm_metal_denoise_kind_lightmap, .value = Filter_kind{.type = "RTLightmap", .primary = "color", .options = lightmap_options, .scaled = true, .guided = false}},
+    Row{.key = rasm_metal_denoise_kind_albedo, .value = Filter_kind{.type = "RT", .primary = "albedo", .options = {}, .scaled = false, .guided = false}},
+    Row{.key = rasm_metal_denoise_kind_normal, .value = Filter_kind{.type = "RT", .primary = "normal", .options = {}, .scaled = false, .guided = false}},
 };
 
 static_assert(std::ranges::equal(kinds, std::views::indices(kinds.size()), {}, [](const auto& row) static { return std::to_underlying(row.key); }));
@@ -118,7 +118,7 @@ static_assert(std::ranges::equal(kinds, std::views::indices(kinds.size()), {}, [
 
 struct rasm_metal_denoiser {
     struct Lane {
-        oidn::FilterRef filter{};
+        std::optional<oidn::FilterRef> filter;
         std::optional<Filter_shape> committed{};
         bool used{};
     };
@@ -218,9 +218,9 @@ auto configure(const oidn::DeviceRef& device, oidn::FilterRef& filter, const Den
 
 auto commit_filter(rasm_metal_denoiser& denoiser, rasm_metal_denoiser::Lane& lane, const Denoise_job& job) -> std::expected<void, Failure> {
     settle(denoiser, std::exchange(lane.committed, std::nullopt) != job.shape);
-    lane.filter = lane.filter ? std::move(lane.filter) : denoiser.device.newFilter(job.kind.type);
-    configure(denoiser.device, lane.filter, job);
-    lane.filter.commit();
+    auto& filter = lane.filter ? *lane.filter : lane.filter.emplace(denoiser.device.newFilter(job.kind.type));
+    configure(denoiser.device, filter, job);
+    filter.commit();
     return check_device(denoiser.device).transform([&] { lane.committed = job.shape; });
 }
 
@@ -234,20 +234,23 @@ auto make_denoiser(id<MTLCommandQueue> queue) -> std::expected<std::unique_ptr<r
 auto synchronize(rasm_metal_denoiser& denoiser) -> std::expected<void, Failure> {
     const std::scoped_lock lock{denoiser.mutex};
     auto current = wait_for_filters(denoiser);
-    std::ranges::for_each(denoiser.lanes, [](rasm_metal_denoiser::Lane& lane) static { lane = std::exchange(lane.used, false) ? std::move(lane) : rasm_metal_denoiser::Lane{}; });
+    std::ranges::for_each(denoiser.lanes, [](rasm_metal_denoiser::Lane& lane) static { lane.used ? static_cast<void>(lane.used = false) : static_cast<void>(lane = {}); });
     auto previous = std::exchange(denoiser.deferred_failure, std::nullopt);
     return previous ? std::unexpected{std::move(*previous)} : std::move(current);
 }
 
 auto log_failure(const std::expected<void, Failure>& synchronized) noexcept -> void {
-    std::ranges::for_each(synchronized ? std::nullopt : std::optional<const Failure&>{synchronized.error()},
-        [](const Failure& failure) static { os_log_error(OS_LOG_DEFAULT, "Unable to synchronize the native denoiser (%u): %{public}s", std::to_underlying(failure.status), failure.message.c_str()); });
+    const auto log = [](const Failure& failure) static {
+        os_log_error(OS_LOG_DEFAULT, "Unable to synchronize the native denoiser (%u): %{public}s", std::to_underlying(failure.status), failure.message.c_str());
+    };
+    const auto failure = synchronized ? std::nullopt : std::optional<const Failure&>{synchronized.error()};
+    std::ranges::for_each(failure, log);
 }
 
 auto submit(rasm_metal_denoiser& denoiser, rasm_metal_denoiser::Lane& lane) -> std::expected<void, Failure> {
     denoiser.pending = true;
     lane.used = true;
-    lane.filter.executeAsync();
+    lane.filter->executeAsync();
     return check_device(denoiser.device).or_else([&](Failure failure) -> std::expected<void, Failure> {
         log_failure(wait_for_filters(denoiser));
         return std::unexpected{std::move(failure)};

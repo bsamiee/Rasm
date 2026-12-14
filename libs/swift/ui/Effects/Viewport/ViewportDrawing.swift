@@ -1,3 +1,4 @@
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
@@ -5,10 +6,18 @@ public import Rendering
 
 public struct ViewportDrawing: Sendable {
     public struct Stroke: Sendable {
-        public enum Cap: UInt32, Sendable {
+        public enum Cap: Sendable {
             case round
             case butt
             case square
+
+            fileprivate var tag: DraftCap {
+                switch self {
+                case .round: .round
+                case .butt: .butt
+                case .square: .square
+                }
+            }
         }
         public let width: Float
         public let color: SIMD4<Float>
@@ -24,12 +33,12 @@ public struct ViewportDrawing: Sendable {
             self.cap = cap
         }
 
-        fileprivate var uniforms: [SIMD4<Float>] {
+        fileprivate var uniforms: DraftStrokeRecord {
             let pattern = Array(dash.prefix(8)).map { length in length.isFinite ? max(0, length) : 0 }
             let lengths = pattern + Array(repeating: 0, count: 8 - pattern.count)
             let first = SIMD4(lengths[0], lengths[1], lengths[2], lengths[3])
             let second = SIMD4(lengths[4], lengths[5], lengths[6], lengths[7])
-            return [SIMD4(max(0, width), phase, Float(cap.rawValue), 0), color, first, second]
+            return DraftStrokeRecord(width: max(0, width), phase: phase, cap: cap.tag, color: color, first: first, second: second)
         }
     }
 
@@ -141,10 +150,9 @@ public struct ViewportDrawing: Sendable {
             case (.some, .some): pencilHidden
             }
         let passes = pencilStyle?.passes ?? 1
-        let settings =
-            camera.uniforms + [SIMD4(Float(target.width), Float(target.height), Float(passes), 0)] + stroke.uniforms + (hiddenStyle?.stroke ?? stroke).uniforms + [pencilStyle?.uniforms ?? .zero] + [
-                SIMD4(max(0, hiddenStyle?.depthBias ?? 0), min(max(0, hiddenStyle?.fade ?? 0), 1), max(1e-7, hiddenStyle?.fadeDepth ?? 0), 0)
-            ]
+        let settings = DraftLinesRecord(
+            camera: camera.uniforms, options: SIMD4(Float(target.width), Float(target.height), Float(passes), 0), visible: stroke.uniforms, hidden: (hiddenStyle?.stroke ?? stroke).uniforms,
+            pencil: pencilStyle?.uniforms ?? .zero, visibility: SIMD4(max(0, hiddenStyle?.depthBias ?? 0), min(max(0, hiddenStyle?.fade ?? 0), 1), max(1e-7, hiddenStyle?.fadeDepth ?? 0), 0))
         let arguments = try renderArguments(settings, into: &graph, geometry: segments.buffer, inputs: [scene])
         try graph.renderPass(descriptor: viewportRenderDescriptor(target, load: load), label: "Viewport.Drafting", usages: arguments.usages) { scope in
             scope.setRenderPipelineState(pipeline)
@@ -161,7 +169,7 @@ public struct ViewportDrawing: Sendable {
         let winding = try viewportRenderTexture(target, format: .r32Float)
         let bounds = SIMD4(Float(target.width), Float(target.height), max(0, surfaceBias), 0)
         let pattern = SIMD4(max(0, material.spacing), material.angle, max(0, material.hatchWidth), Float(min(max(0, material.cutWidth), 64)))
-        let settings = camera.uniforms + plane.uniforms + [bounds, pattern, material.color, material.ink]
+        let settings = SectionCutRecord(camera: camera.uniforms, plane: plane.uniforms, bounds: bounds, pattern: pattern, color: material.color, ink: material.ink)
         let mesh = try renderArguments(settings, into: &graph, geometry: closedMesh.buffer)
         let fill = try renderArguments(settings, into: &graph, inputs: [winding, positions], uniformStages: .fragment)
         try graph.renderPass(descriptor: viewportRenderDescriptor(winding, load: .clear), label: "Viewport.Section.Winding", usages: mesh.usages) { scope in
@@ -188,7 +196,7 @@ public struct ViewportDrawing: Sendable {
         descriptor.colorAttachments[1].storeAction = .dontCare
         let style = SIMD4(max(0, density), max(0.01, rimExponent), min(max(0, minimumDensity), 1), focusedObject == nil ? 1 : min(max(0, otherObjectDensity), 1))
         let selection = SIMD4(Float(bitPattern: focusedObject ?? .max), max(0, depthBias), 0, 0)
-        let geometry = try renderArguments(camera.uniforms + [style, selection], into: &graph, geometry: mesh.buffer, inputs: [opaquePositions])
+        let geometry = try renderArguments(XrayRecord(camera: camera.uniforms, style: style, selection: selection), into: &graph, geometry: mesh.buffer, inputs: [opaquePositions])
         try graph.renderPass(descriptor: descriptor, label: "Viewport.Xray", usages: geometry.usages) { scope in
             scope.setRenderPipelineState(xrayAccumulate)
             scope.setArgumentTable(geometry.table, atStages: [.vertex, .fragment])
@@ -203,7 +211,7 @@ public struct ViewportDrawing: Sendable {
         into graph: inout PassGraph, load: MTLLoadAction = .load
     ) throws(RenderingError) {
         try validate(target, inputs: [opaquePositions], device: graph.commandQueue.device, geometry: mesh)
-        let settings = camera.uniforms + [tint, SIMD4(max(0, depthBias), 0, 0, 0)]
+        let settings = GlassLayersRecord(camera: camera.uniforms, tint: tint, bias: SIMD4(max(0, depthBias), 0, 0, 0))
         let arguments = try renderArguments(settings, into: &graph, geometry: mesh.buffer, inputs: [opaquePositions])
         let descriptor = viewportRenderDescriptor(target, load: load)
         descriptor.imageblockSampleLength = max(glassInitialize.imageblockSampleLength, glassAccumulate.imageblockSampleLength, glassResolve.imageblockSampleLength)
@@ -240,9 +248,9 @@ func renderReads(_ textures: [any MTLTexture], vertexBuffers: [any MTLBuffer] = 
 }
 
 private func renderArguments(
-    _ uniforms: [SIMD4<Float>], into graph: inout PassGraph, geometry: (any MTLBuffer)? = nil, inputs: [(any MTLTexture)?] = [], uniformStages: MTLStages = [.vertex, .fragment]
+    _ uniforms: borrowing some BitwiseCopyable, into graph: inout PassGraph, geometry: (any MTLBuffer)? = nil, inputs: [(any MTLTexture)?] = [], uniformStages: MTLStages = [.vertex, .fragment]
 ) throws(RenderingError) -> (table: any MTL4ArgumentTable, usages: [PassResourceUsage]) {
-    let constants = try graph.scratch.allocate(uniforms.span)
+    let constants = try graph.scratch.allocate(uniforms)
     let vertices = [geometry].compactMap(\.self)
     let buffers: [BufferBinding] = [.buffer(constants.buffer, offset: constants.offset)] + vertices.map { .buffer($0) }
     let table = try graph.argumentTable(buffers: buffers, textures: inputs)

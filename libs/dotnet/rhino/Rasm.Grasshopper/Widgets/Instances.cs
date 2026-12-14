@@ -83,13 +83,10 @@ internal sealed record Knob(KnobAt At, string Caption, MeasureComponent Measure,
 internal sealed record KnobState(HashMap<KnobAt, double> Values, string Text) : IObjectState {
     public KnobState(GrasshopperIO.IReader reader) : this(Read(reader), reader.String(nameof(Text))) { }
 
-    public static KnobState Of(Seq<Knob> knobs, Func<Knob, double> value)
-        => knobs.Map(knob => (Knob: knob, Value: value(knob))).Strict() switch {
-            var shown => new(toHashMap(shown.Map(static entry => (entry.Knob.At, entry.Value))), string.Join(", ", shown.Map(static entry => entry.Knob.Text(entry.Value)))),
-        };
-
-    public HashMap<KnobAt, double> Toward(KnobState end, double fraction)
-        => Values.Map((at, value) => end.Values.Find(at).Map(last => double.Lerp(value, last, fraction)).IfNone(value));
+    public static KnobState Of(Seq<Knob> knobs, Func<Knob, double> value) {
+        Seq<(Knob Knob, double Value)> shown = knobs.Map(knob => (Knob: knob, Value: value(knob))).Strict();
+        return new(toHashMap(shown.Map(static entry => (entry.Knob.At, entry.Value))), string.Join(", ", shown.Map(static entry => entry.Knob.Text(entry.Value))));
+    }
 
     public void Store(GrasshopperIO.IWriter writer) {
         Seq<(KnobAt Key, double Value)> pairs = toSeq(Values.AsIterable());
@@ -105,12 +102,12 @@ internal sealed record KnobState(HashMap<KnobAt, double> Values, string Text) : 
     public void Display(Context context, RectangleF bounds, Color background)
         => context.Graphics.DrawAnchoredText(StandardFonts.Mono(), background.Contrast(), Text, TextAnchor.CentreMiddle, bounds.Centre());
 
-    private static HashMap<KnobAt, double> Read(GrasshopperIO.IReader reader)
-        => (reader.Integer32Array(nameof(KnobAt.Display)), reader.Integer32Array(nameof(KnobAt.At.Twig)), reader.Integer32Array(nameof(KnobAt.At.Item)),
-                reader.Integer32Array(nameof(KnobAt.Position)), reader.Integer32Array(nameof(KnobAt.Component))) switch {
-                    var (displays, twigs, items, positions, components) => toHashMap(toSeq(reader.Number64Array(nameof(Values)))
-                        .Map((value, at) => (new KnobAt(displays[at], new WidgetAddress(twigs[at], items[at]), positions[at], components[at]), value))),
-                };
+    private static HashMap<KnobAt, double> Read(GrasshopperIO.IReader reader) {
+        (int[] displays, int[] twigs, int[] items, int[] positions, int[] components) = (reader.Integer32Array(nameof(KnobAt.Display)), reader.Integer32Array(nameof(KnobAt.At.Twig)), reader.Integer32Array(nameof(KnobAt.At.Item)),
+            reader.Integer32Array(nameof(KnobAt.Position)), reader.Integer32Array(nameof(KnobAt.Component)));
+        return toHashMap(toSeq(reader.Number64Array(nameof(Values)))
+            .Map((value, at) => (new KnobAt(displays[at], new WidgetAddress(twigs[at], items[at]), positions[at], components[at]), value)));
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -120,15 +117,15 @@ internal sealed class DisplayWatch(Document document) {
     private EventHandler? _changed;
     private (bool Enabled, bool OnlySelected, bool DrawWires, bool DrawMeshes, Guises? Guises, Guises User) _settings = Read(document);
 
-    public static HostEvent<Unit> Of(Document document)
-        => s_watches.GetOrAdd(document, static held => new DisplayWatch(held)) switch {
-            var watch => Subscriptions.On<EventHandler, EventArgs>(h => watch.Listen(watch._changed + h), h => watch.Listen(watch._changed - h), static handler => handler.Invoke).Signal,
-        };
+    public static HostEvent<Unit> Of(Document document) {
+        DisplayWatch watch = s_watches.GetOrAdd(document, static held => new DisplayWatch(held));
+        return Subscriptions.On<EventHandler, EventArgs>(h => watch.Listen(watch._changed + h), h => watch.Listen(watch._changed - h), static handler => handler.Invoke).Signal;
+    }
 
-    private static (bool Enabled, bool OnlySelected, bool DrawWires, bool DrawMeshes, Guises? Guises, Guises User) Read(Document document)
-        => document.Display switch {
-            var display => (display.Enabled, display.OnlySelected, display.DrawWires, display.DrawMeshes, display.Guises, Defaults.UserDefault),
-        };
+    private static (bool Enabled, bool OnlySelected, bool DrawWires, bool DrawMeshes, Guises? Guises, Guises User) Read(Document document) {
+        DocumentDisplay display = document.Display;
+        return (display.Enabled, display.OnlySelected, display.DrawWires, display.DrawMeshes, display.Guises, Defaults.UserDefault);
+    }
 
     private void Listen(EventHandler? next) {
         RhinoApp.Idle -= Compare;
@@ -229,8 +226,9 @@ internal sealed class WidgetInstances<TState>(
     private readonly ConditionalWeakTable<Instance<TState>, Func<UnitsAndTolerances, Declaration>> _declared = [];
 
     private Declaration Declared(Ref<Instance<TState>> cell, Instance<TState> row, UnitsAndTolerances tolerances)
-        => _declared.GetOrAdd(row, held => memoUnsafe((UnitsAndTolerances units) => Hosts.Declare(held.State, units, definition, held.Locks) switch {
-            var properties => new Declaration(properties, memo(() => Knobbed(cell, held.At, properties))),
+        => _declared.GetOrAdd(row, held => memoUnsafe((UnitsAndTolerances units) => {
+            Seq<DeclaredProperty<TState>> properties = Hosts.Declare(held.State, units, definition, held.Locks);
+            return new Declaration(properties, memo(() => Knobbed(cell, held.At, properties)));
         }))(tolerances);
 
     private IO<Func<Instance<TState>, Instance<TState>>> Presented
@@ -242,14 +240,15 @@ internal sealed class WidgetInstances<TState>(
             bool visible = owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true } display } }
                 && (display.DrawWires || display.DrawMeshes)
                 && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
-            return fun((Instance<TState> row) => presence(row.State) switch {
-                var stated => row with {
+            return fun((Instance<TState> row) => {
+                WidgetPresence stated = presence(row.State);
+                return row with {
                     Presence = stated with {
                         Visible = stated.Visible && visible,
                         StyleSheet = Tinted(row.Tint.IfNone(standard)).Combine(stated.StyleSheet).Combine(selected),
                     },
                     Driven = driven,
-                },
+                };
             });
         });
 
@@ -258,7 +257,10 @@ internal sealed class WidgetInstances<TState>(
     // --- [KNOBS]
 
     public Seq<Knob> Knobs(UnitsAndTolerances tolerances)
-        => Cells.Bind(cell => cell.Value switch { var row => row.Presence.Enabled ? Declared(cell, row, tolerances).Knobs.Value : [] }).Strict();
+        => Cells.Bind(cell => {
+            Instance<TState> row = cell.Value;
+            return row.Presence.Enabled ? Declared(cell, row, tolerances).Knobs.Value : [];
+        }).Strict();
 
     private Seq<Knob> Knobbed(Ref<Instance<TState>> cell, WidgetAddress address, Seq<DeclaredProperty<TState>> properties)
         => properties.Map((property, position) => property.Locked ? [] : property.Measure.Components.Map((component, at) => new Knob(
@@ -316,10 +318,10 @@ internal sealed class WidgetInstances<TState>(
            from closed in when(applies, _gesture.Exchange(static _ => None).Map(static _ => unit)).As()
            select unit;
 
-    private Unit Stored(Seq<WidgetInput<TState>> moved)
-        => _shown.Value.Map(static slot => slot.Value.Cell.Value.State) switch {
-            var states => moved.Iter(port => port.Write(states)),
-        };
+    private Unit Stored(Seq<WidgetInput<TState>> moved) {
+        HashMap<WidgetAddress, TState> states = _shown.Value.Map(static slot => slot.Value.Cell.Value.State);
+        return moved.Iter(port => port.Write(states));
+    }
 
     private IO<Unit> Restored
         => _gesture.Exchange(static _ => None).Bind(open => open.Traverse(begun =>

@@ -21,21 +21,25 @@ const IMPORTING = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('checker targets', () => {
-    test.for([
-        { case: 'at the Nx workspace root', folder: '.', repeats: true },
-        { case: 'in a nested folder, below the pytest configuration', folder: 'nested', repeats: false },
-    ])('runs member check and test of a uv root $case in one environment per dependency group under environmentPath, each tool cache beside them, and reuses each', async ({ folder, repeats }, { workspace, check }) => {
+    test.for(['.', 'nested'])('isolates checker and test environments for a uv root at %s', async (folder, { workspace, check }) => {
         uv.lock(workspace, { ...Record.mapKeys({ ...uv.workspace(['mypy'], [], ['pytest>=8']), ...uv.tested }, (file) => posix.join(folder, file)), 'pytest.toml': '[pytest]\n' }, folder);
         vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
 
-        const firstCheck = await check({ graph, project: 'library', target: 'check' });
-        const firstTest = await workspace.run({ graph, project: 'library', target: 'test' });
-        const second = repeats ? [await check({ graph, project: 'library', target: 'check' }), await workspace.run({ graph, project: 'library', target: 'test' }).then(({ success }) => success)] : [];
-        const kept = [...workspace.files('.venv')].map((file) => file.replace(/^tmp\/environments\/library\/[^/]+\/(?<group>dev|test)\//u, 'tmp/environments/library/$<group>/'));
+        const checked = await check({ graph, project: 'library', target: 'check' });
+        const tested = await workspace.run({ graph, project: 'library', target: 'test' });
+        const files = workspace.files('.venv');
+        const environments = files.values().filter((file) => file.startsWith('tmp/environments/library/') && file.endsWith('/pyvenv.cfg'));
 
-        expect([firstCheck, firstTest.success, ...second]).toStrictEqual(repeats ? [true, true, true, true] : [true, true]);
-        expect(kept).toStrictEqual(expect.arrayContaining(['dev/pyvenv.cfg', 'test/pyvenv.cfg', '.mypy_cache/CACHEDIR.TAG', '.pytest_cache/CACHEDIR.TAG'].map((file) => `tmp/environments/library/${file}`)));
+        expect([checked, tested.success]).toStrictEqual([true, true]);
+        expect(
+            environments
+                .map((file) => posix.basename(posix.dirname(file)))
+                .toArray()
+                .toSorted(),
+        ).toStrictEqual(['dev', 'test']);
+        expect(files.has('.cache/mypy/library/CACHEDIR.TAG')).toBe(true);
+        expect(files.has('.cache/pytest/library/CACHEDIR.TAG')).toBe(true);
     });
 
     test.for([
@@ -104,14 +108,37 @@ describe('checker targets', () => {
         });
     });
 
-    test('keeps the Refurb mypy build cache under .cache/refurb, apart from the mypy cache', async ({ workspace, check }) => {
-        uv.lock(workspace, uv.workspace(['refurb']));
+    test('checks and hashes shared sources in the uv workspace that supplies their dependencies', async ({ workspace }) => {
+        const source = 'shared/plugin.py';
+        uv.lock(workspace, { ...Record.mapKeys(uv.workspace(['ty']), (file) => posix.join('host', file)), [source]: 'value: int = 1\n' }, 'host');
+        const options = { typeCheckFiles: { host: [source] } };
+        const graph = await workspace.graph(python, options);
+        const task = { project: 'uv-tutorial', target: 'check' };
+        const before = await workspace.hashed({ graph, ...task });
+
+        await expect(workspace.execute(runCommands, { graph, ...task })).resolves.toMatchObject({ success: true });
+
+        const edited = await workspace.write({ [source]: 'value: int = None\n' }).graph(python, options);
+
+        await expect(workspace.hashed({ graph: edited, ...task })).resolves.not.toBe(before);
+        await expect(workspace.execute(runCommands, { graph: edited, ...task })).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 1 } }] });
+    });
+
+    test('respects configured mypy arguments when Refurb uses a separate cache', async ({ workspace }) => {
+        const files = uv.workspace(['refurb']);
+        const invalid = 'def incomplete(\n';
+        uv.lock(workspace, {
+            ...files,
+            'pyproject.toml': `${files['pyproject.toml']}\n[tool.refurb]\nmypy_args = ["--exclude", "generated[.]py$"]\n`,
+            'proj/library/src/library/generated.py': invalid,
+        });
         const graph = await workspace.graph(python);
+        const task = { graph, project: 'library', target: 'check' };
 
-        const passed = await check({ graph, project: 'library', target: 'check' });
+        await expect(workspace.execute(runCommands, task)).resolves.toMatchObject({ success: true });
 
-        expect(passed).toBe(true);
-        expect(workspace.files('.venv').has('.cache/refurb/CACHEDIR.TAG')).toBe(true);
-        expect([...workspace.files('.venv')].filter((file) => file.includes('.mypy_cache/'))).toStrictEqual([]);
+        workspace.write({ 'proj/library/src/library/handwritten.py': invalid });
+
+        await expect(workspace.execute(runCommands, task)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 1 } }] });
     });
 });

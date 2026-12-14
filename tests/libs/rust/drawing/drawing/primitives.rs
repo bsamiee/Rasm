@@ -8,8 +8,8 @@ use kurbo::{Affine, BezPath, Line, ParamCurve as _, Point, Rect, Shape as _, Vec
 use linesweeper::FillRule;
 use nonempty_collections::{NEVec, nev};
 use parlance::{FontFamily, GenericFamily};
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::strategy::{Just, Strategy};
+use proptest::{prop_oneof, property_test};
 use rasm_drawing::{
     Alignment, Color, Content, Dash, Dashes, DashesError, Deflection, DeflectionError, Descriptor, Element, Family, FamilyError, FontWeight, FontWeightError, Linetype, LineworkError, MiterLimit,
     MiterLimitError, Path, Pattern, Pen, Placement, PositiveLength, PositiveLengthError, Region, Resolution, ResolutionError, Side, Slant, SlantError, Target, Text, rebase, transform,

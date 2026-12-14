@@ -188,7 +188,7 @@ inline constexpr Overloaded each_leaf{
 - `each_leaf(row, visit)` reaches a field added later, which a list misses, and a union fails to compile until decoded to a variant
 - `self` is the whole `Overloaded`, `Choice` tests `valueless_by_exception()`, and `Record` is an aggregate and no `input_range`, so one arm fits each
 - Binding packs compile in a template alone, so a function of one known type takes `const std::same_as<Rows> auto& rows`
-- Packs pass through a lambda, as clang-analyzer reads a fold over bindings as uninitialized
+- Clang's analyzer can report binding packs passed to a function as uninitialized, including calls through a lambda. Where members already have a decoding table, derive validation from the same member pointers
 - `traits(Kind) -> Traits` reads the enumerator table, and `ranges::find(magic_enum::enum_values<Kind>(), host, host_of)` reverses it
 - `magic_enum::enum_cast<Kind>(raw)` decodes C input, and values outside -128 to 127 drop silently without `customize::enum_range` or `as_flags<>`
 - `std::array{Column{.name = "width", .value = &Row::width}, ...}` drives each reader, members of unlike types taking `std::tuple` and `std::apply`

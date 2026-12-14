@@ -186,10 +186,12 @@ auto Defined_drag::run(Subject& subject, std::uint32_t document, std::optional<c
     Defined_drag getter{subject};
     getter.SetDocument(document);
     getter.AcceptNothing(pressed ? FALSE : TRUE);
-    return pressed.transform([&getter](const Settings& settings) { return getter.configure(settings); }).value_or(std::expected<void, Refusal>{}).and_then([&getter] { return getter.get(); });
+    return pressed.transform([&getter](const Settings& settings) { return getter.configure(settings); }).value_or(std::expected<void, Refusal>{}).and_then([&getter] {
+        return getter.get(scene::Clock::now);
+    });
 }
 
-auto Defined_drag::get() -> std::expected<Drag_result, Refusal> {
+auto Defined_drag::get(decltype(scene::Clock::now)& clock) -> std::expected<Drag_result, Refusal> {
     const Protected_region region;
     const bool feedback = ObjectList().DisplayFeedbackEnabled();
     show_feedback(true);
@@ -206,7 +208,7 @@ auto Defined_drag::get() -> std::expected<Drag_result, Refusal> {
     };
     const auto complete = [&](CRhinoViewport& viewport) {
         const ON_2iPoint window = Point2d();
-        return sample(viewport, Point(), borrowed(window == ON_2iPoint::Unset ? nullptr : &window), scene::Clock::now()).and_then([&](const Sampled& final) {
+        return sample(viewport, Point(), borrowed(window == ON_2iPoint::Unset ? nullptr : &window), clock()).and_then([&](const Sampled& final) {
             const auto settled = [&](const Sampled& prior) {
                 Pointer held = prior.pointer;
                 held.at = final.pointer.at;
@@ -654,7 +656,7 @@ auto enter_pressed(const Gesture& gesture, std::uint32_t part, NSEvent* event, s
         .value_or(false);
 }
 
-auto handle_event(Gesture& gesture, NSEvent* event) -> bool {
+auto handle_event(Gesture& gesture, NSEvent* event, scene::Clock::time_point now) -> bool {
     const std::shared_ptr<scene::List> list = gesture.list.lock();
     const bool presses = event.type == NSEventTypePressure;
     const auto deep = [&](std::uint32_t part) {
@@ -663,7 +665,6 @@ auto handle_event(Gesture& gesture, NSEvent* event) -> bool {
     };
     const auto handle = [&](std::uint32_t part) {
         const Protected_region region;
-        const scene::Clock::time_point now = time_of(event);
         return presses ? enter_pressed(gesture, part, event, now) : track_gesture(gesture, list, part, event, now);
     };
     return borrowed(list.get())
@@ -688,7 +689,7 @@ Gestures::Gestures(std::weak_ptr<scene::List> list,
           .document = document,
       })) {
     const std::shared_ptr<Gesture> gesture = gesture_;
-    monitor_ = monitor_of(NSEventMaskRotate | NSEventMaskMagnify | NSEventMaskPressure, [gesture](NSEvent* event) { return handle_event(*gesture, event); });
+    monitor_ = monitor_of(NSEventMaskRotate | NSEventMaskMagnify | NSEventMaskPressure, [gesture](NSEvent* event, scene::Clock::time_point now) { return handle_event(*gesture, event, now); });
 }
 
 Gestures::~Gestures() {
@@ -700,11 +701,12 @@ Gestures::~Gestures() {
 
 // --- [POINTERS]
 
-auto monitor_of(NSEventMask mask, std::function<bool(NSEvent* _Nonnull event)> consumes) -> boost::scope::unique_resource<id, Remove_monitor> {
-    const auto held = std::make_shared<const std::function<bool(NSEvent*)>>(std::move(consumes));
+auto monitor_of(NSEventMask mask, std::function<bool(NSEvent* _Nonnull, scene::Clock::time_point)> consumes) -> boost::scope::unique_resource<id, Remove_monitor> {
+    const auto held = std::make_shared<const std::function<bool(NSEvent* _Nonnull, scene::Clock::time_point)>>(std::move(consumes));
     const id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
                                                              handler:^NSEvent* _Nullable(NSEvent* _Nonnull event) {
-                                                                 return contain(false, [held, event] { return std::invoke(*held, event); }) ? nil : event;
+                                                                 const auto now = scene::Clock::after(scene::Clock::now(), event.timestamp - NSProcessInfo.processInfo.systemUptime);
+                                                                 return contain(false, [held, event, now] { return std::invoke(*held, event, now); }) ? nil : event;
                                                              }];
     return boost::scope::make_unique_resource_checked(monitor, static_cast<id>(nil), Remove_monitor{});
 }
@@ -712,8 +714,6 @@ auto monitor_of(NSEventMask mask, std::function<bool(NSEvent* _Nonnull event)> c
 auto measured(std::optional<Caption>& held, const Caption_key& caption) -> const scene::Run& {
     return scene::current(held, caption, [](const Caption_key& key) { return scene::measure(key.text, *key.rows, *key.style, key.measures[0], key.measures[1]); }).run;
 }
-
-auto time_of(NSEvent* event) -> scene::Clock::time_point { return scene::Clock::after(scene::Clock::now(), event.timestamp - NSProcessInfo.processInfo.systemUptime); }
 
 auto modifiers() -> std::uint32_t { return modifiers_of(NSApp.currentEvent); }
 
@@ -786,8 +786,9 @@ auto result_of(const std::expected<void, Refusal>& outcome) noexcept -> CRhinoCo
 
 auto Cancel_hold::operator()(Holding* held) const noexcept -> void {
     const std::unique_ptr<Holding> owned{held};
-    contain([&owned] {
-        release(*owned, scene::Clock::now());
+    const auto now = scene::Clock::now();
+    contain([&owned, now] {
+        release(*owned, now);
         abandon(*owned->list, owned->document);
     });
 }

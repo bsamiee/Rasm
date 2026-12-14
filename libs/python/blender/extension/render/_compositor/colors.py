@@ -100,15 +100,17 @@ def _logarithmic(direction: PyOpenColorIO.TransformDirection) -> Outcome[NodeGro
     """Builds OCIO channel stop coordinates from LogCamera parameters."""
     transform = lin_to_log()
     base, forward = transform.getBase(), direction == PyOpenColorIO.TRANSFORM_DIR_FORWARD
-    log_slope, log_offset, lin_slope, lin_offset, lin_break, linear_slope = (
+    log_slope, log_offset, lin_slope, lin_offset, lin_break = (
         transform.getLogSideSlopeValue(),
         transform.getLogSideOffsetValue(),
         transform.getLinSideSlopeValue(),
         transform.getLinSideOffsetValue(),
         transform.getLinSideBreakValue(),
-        transform.getLinearSlopeValue(),
     )
-    log_break = tuple(side * log(slope * point + offset, base) + shift for side, shift, slope, offset, point in zip(log_slope, log_offset, lin_slope, lin_offset, lin_break))
+    argument = tuple(slope * point + offset for slope, point, offset in zip(lin_slope, lin_break, lin_offset))
+    log_break = tuple(side * log(value, base) + shift for side, value, shift in zip(log_slope, argument, log_offset))
+    # OCIO uses the tangent at the break when the transform leaves the linear slope unset.
+    linear_slope = transform.getLinearSlopeValue() if transform.isLinearSlopeValueSet() else tuple(side * slope / (value * log(base)) for side, slope, value in zip(log_slope, lin_slope, argument))
     linear_offset = tuple(held - slope * point for held, slope, point in zip(log_break, linear_slope, lin_break))
 
     def encoded(value: Expr, at: int) -> Expr:

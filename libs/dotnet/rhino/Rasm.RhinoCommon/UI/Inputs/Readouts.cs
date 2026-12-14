@@ -114,8 +114,8 @@ public sealed record ComputedRow<TRequest, TValue>(TRequest Request, Func<TReque
            select unit;
 
     private IO<Loading<TValue>> Computed
-        => +(Products.Acquired(Compute(Request), Release).Map(static Loading<TValue> (value) => new Loading<TValue>.Ready(value))
-            | @catch(static error => !error.IsCancellation, static error => IO.lift(() => Session.Failed(error, nameof(ComputedRow<,>))).Map(Loading<TValue> (_) => new Loading<TValue>.Failed(error))));
+        => Products.Acquired(Compute(Request), Release).Map(static Loading<TValue> (value) => new Loading<TValue>.Ready(value))
+            | @catch(static error => !error.IsCancellation, static error => IO.lift(() => Session.Failed(error, nameof(ComputedRow<,>))).Map(Loading<TValue> (_) => new Loading<TValue>.Failed(error)));
 
     private static IO<Control> Placed(Loading<TValue> content, Func<TValue, IO<Control>> shown, IO<Unit> retry, RowScope scope)
         => content.Switch(

@@ -51,7 +51,10 @@ internal sealed partial class LayoutAxis {
     [UseDelegateFromConstructor]
     private partial (float Low, float Size) Extent(RectangleF box);
 
-    public float Edge(RectangleF box, float fraction) => Extent(box) switch { var (low, size) => low + (size * fraction) };
+    public float Edge(RectangleF box, float fraction) {
+        (float low, float size) = Extent(box);
+        return low + size * fraction;
+    }
 
     [UseDelegateFromConstructor]
     public partial float Rank(RectangleF box);
@@ -75,8 +78,9 @@ public abstract partial record ObjectPlacement {
         tidy: static _ => "Tidy", layered: static _ => "Layer", frame: static _ => "Frame", grid: static _ => "Snap");
 
     public Nomen Nomen => Switch(Verb,
-        align: static (verb, p) => LayoutAxis.Get(p.Axis).Sides[int.Clamp(int.CreateSaturating(MathF.Round(p.Edge * 2f, MidpointRounding.ToEven)), 0, 2)] switch {
-            var side => new Nomen($"{verb} {CultureInfo.InvariantCulture.TextInfo.ToTitleCase(side)}", $"{verb} the selected objects to the {side}."),
+        align: static (verb, p) => {
+            string side = LayoutAxis.Get(p.Axis).Sides[int.Clamp(int.CreateSaturating(MathF.Round(p.Edge * 2f, MidpointRounding.ToEven)), 0, 2)];
+            return new Nomen($"{verb} {CultureInfo.InvariantCulture.TextInfo.ToTitleCase(side)}", $"{verb} the selected objects to the {side}.");
         },
         space: static (verb, p) => new Nomen($"{verb} {p.Axis}", $"{verb} the selected objects {LayoutAxis.Get(p.Axis).Adverb}."),
         level: static (_, _) => new Nomen("Level Wires", "Move the selected objects so their wires run straight."),
@@ -147,9 +151,10 @@ public static class Placements {
                 .Map(static document => (Document: document, Rows: Rows(document, toSeq(document.Objects.SelectedObjects))))
                 .Filter(static move => !move.Rows.IsEmpty)
                 .Iter(move => {
-                    _ = atomic(() => gesture.Swap(held => held.Map(static nudge => nudge.Started).IfNone(HashMap<Guid, PivotAction>()) switch {
-                        var started => Some(new Nudge(move.Document, started.TryAddRange(
-                            move.Rows.Filter(row => !started.ContainsKey(row.InstanceId)).Map(static row => (row.InstanceId, new PivotAction(row)))))),
+                    _ = atomic(() => gesture.Swap(held => {
+                        HashMap<Guid, PivotAction> started = held.Map(static nudge => nudge.Started).IfNone(HashMap<Guid, PivotAction>());
+                        return Some(new Nudge(move.Document, started.TryAddRange(
+                            move.Rows.Filter(row => !started.ContainsKey(row.InstanceId)).Map(static row => (row.InstanceId, new PivotAction(row))))));
                     }));
                     move.Rows.Iter(row => row.Attributes.Pivot += offset);
                     args.Handled = true;
@@ -230,12 +235,16 @@ public static class Placements {
 
         private readonly Seq<Variable> _pivots = Boxes.Map(static _ => new Variable()).Strict();
 
+        private Seq<Rule> Aligned(float edge) {
+            (float low, float high) = Places.Map(at => Edge(at, edge))
+                .Fold((Low: float.MaxValue, High: float.MinValue), static (range, value) => (float.Min(range.Low, value), float.Max(range.High, value)));
+            float coordinate = float.Lerp(low, high, edge);
+            return Places.Map(at => new Rule(Constraint.Equal(Side(at, edge), coordinate, Strength.Strong), at));
+        }
+
         public Seq<float> Solved(Seq<ObjectPlacement> placements) {
             Seq<Rule> rules = placements.Bind(placement => placement.Switch(this,
-                align: static (held, p) => p.Axis != held.Axis.Key ? [] : held.Places.Map(at => held.Edge(at, p.Edge))
-                    .Fold((Low: float.MaxValue, High: float.MinValue), static (range, value) => (float.Min(range.Low, value), float.Max(range.High, value))) switch {
-                        var (low, high) => held.Places.Map(at => new Rule(Constraint.Equal(held.Side(at, p.Edge), float.Lerp(low, high, p.Edge), Strength.Strong), at)),
-                    },
+                align: static (held, p) => p.Axis == held.Axis.Key ? held.Aligned(p.Edge) : [],
                 space: static (held, p) => p.Axis == held.Axis.Key ? held.Spaced(toSeq(held.Places.OrderBy(at => held.Edge(at, 0f))), p.Gap) : [],
                 level: static (held, _) => held.Levelled(),
                 tidy: static (held, _) => held.Tidied(),
@@ -287,9 +296,10 @@ public static class Placements {
             + (Settings.AlignWires ? Levelled() : []);
 
         private Seq<Rule> Columns()
-            => Paired(Layers.Value).Bind(adjacent => new Variable() switch {
-                var boundary => adjacent.A.Map(a => new Rule(Constraint.LessEqual(Side(a, 1f), boundary, Strength.Strong), a, adjacent.B[0]))
-                    + adjacent.B.Map(b => new Rule(Constraint.GreaterEqual(Side(b, 0f) - boundary, Axis.Gap(Settings), Strength.Strong), adjacent.A[0], b)),
+            => Paired(Layers.Value).Bind(adjacent => {
+                Variable boundary = new();
+                return adjacent.A.Map(a => new Rule(Constraint.LessEqual(Side(a, 1f), boundary, Strength.Strong), a, adjacent.B[0]))
+                    + adjacent.B.Map(b => new Rule(Constraint.GreaterEqual(Side(b, 0f) - boundary, Axis.Gap(Settings), Strength.Strong), adjacent.A[0], b));
             }) + Layers.Value.Bind(Paired).Map(pair => new Rule(Constraint.Equal(Side(pair.A, 0f), Side(pair.B, 0f), Strength.Strong), pair.A, pair.B));
 
         private static Seq<(T A, T B)> Paired<T>(Seq<T> ordered) => ordered.Zip(ordered.Tail, static (a, b) => (a, b)).Strict();

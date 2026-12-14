@@ -316,13 +316,9 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
             target: Target::Model,
         }),
     };
-    let original_fill = Element::Fill {
-        region: rect_region(0.0, 0.0, x, y).map_err(|error| TestCaseError::fail(error.to_string()))?,
-        color: rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(40, 50, 60)),
-        opacity: NormalizedF64::ONE,
-    };
+    let original_fill = Element::Fill { region: rect_region(0.0, 0.0, x, y)?, color: rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(40, 50, 60)), opacity: NormalizedF64::ONE };
     let original_hatch = Element::Hatch {
-        region: rect_region(0.0, 0.0, x, y).map_err(|error| TestCaseError::fail(error.to_string()))?,
+        region: rect_region(0.0, 0.0, x, y)?,
         pattern: Pattern {
             families: nev![
                 Family::try_new(Descriptor { angle: Angle::ZERO, origin: Point::new(1.0, 2.0), delta: kurbo::Vec2::new(0.0, 2.5), dashes: None })
@@ -330,7 +326,7 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
             ],
             target: Target::Model,
         },
-        placement: placement(Affine::IDENTITY).map_err(|error| TestCaseError::fail(error.to_string()))?,
+        placement: placement(Affine::IDENTITY)?,
         pen: srgb_pen(50, 60, 70, as_const!(PositiveFinite, 0.35)),
     };
     let original_text = Element::Text {
@@ -338,17 +334,16 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
             content: Arc::from("Grid A"),
             size: as_const!(StrictlyPositiveFinite, 3.0),
             family: FontFamily::Single(FontFamilyName::Generic(GenericFamily::SansSerif)),
-            placement: placement(Affine::translate((x, y)) * Affine::FLIP_Y).map_err(|error| TestCaseError::fail(error.to_string()))?,
+            placement: placement(Affine::translate((x, y)) * Affine::FLIP_Y)?,
             ..
         },
         color: rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(80, 90, 100)),
         opacity: NormalizedF64::ONE,
     };
-    let doc = drawing(vec![visible_layer("A", vec![stroke, original_fill, original_hatch, original_text])], mm_unit().map_err(|error| TestCaseError::fail(error.to_string()))?, &AUTHORING)
-        .map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
+    let doc = drawing(vec![visible_layer("A", vec![stroke, original_fill, original_hatch, original_text])], mm_unit()?, &AUTHORING).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
     let mut bytes = Cursor::new(Vec::new());
-    write(&doc, format, |_| false, &mut bytes).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let mut reloaded = read(Cursor::new(bytes.into_inner()), Reading { options: DwgReadOptions::default(), .. }).map_err(|error| TestCaseError::fail(error.to_string()))?.document;
+    write(&doc, format, |_| false, &mut bytes)?;
+    let mut reloaded = read(Cursor::new(bytes.into_inner()), Reading { options: DwgReadOptions::default(), .. })?.document;
     let (_, out) = layers(&mut reloaded, &PROJECTION).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
     let elems: Vec<_> = out.into_iter().flat_map(|layer| layer.elements).collect();
     let (path, linetype, pen, fill, hatch, pattern, text) = match &elems {

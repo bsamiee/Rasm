@@ -6,7 +6,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -16,7 +15,6 @@
 
 #include "rhino/core/decoding.hpp"
 #include "rhino/core/interop.hpp"
-#include "rhino/core/status.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
@@ -136,7 +134,7 @@ auto ink_of(ON_Color color, const Look& look, float spread, const std::optional<
     const bool dashed = pattern[0] > 0.0F && pattern[1] > 0.0F;
     const float thickness = static_cast<float>(look.width * look.dpi) + spread;
     const auto pen = [&] {
-        return create_native_pen(std::bit_cast<std::int32_t>(argb_of(color)),
+        return decltype(Ink::pen){create_native_pen(std::bit_cast<std::int32_t>(argb_of(color)),
             halo ? std::bit_cast<std::int32_t>(argb_of(halo->color)) : 0,
             dashed ? ON::LineCapStyle::Flat : ON::LineCapStyle::Round,
             ON::LineJoinStyle::Round,
@@ -152,9 +150,9 @@ auto ink_of(ON_Color color, const Look& look, float spread, const std::optional<
             0.5F,
             -1.0F,
             -1.0F,
-            halo ? halo->spread : 0.0F);
+            halo ? halo->spread : 0.0F)};
     };
-    return {.color = color, .thickness = thickness, .pen{dashed || halo ? pen() : nullptr}};
+    return {.color = color, .thickness = thickness, .pen = dashed || halo ? pen() : nullptr};
 }
 
 auto halo_of(const Look& look) -> std::optional<Halo> {
@@ -189,8 +187,14 @@ auto draw_fill(CRhinoDisplayPipeline& pipeline, const ON_Hatch& hatch, ON_Color 
     type == ON_GradientType::Linear || type == ON_GradientType::Radial ? gradient() : flat(fill);
 }
 
-auto draw_curve(CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, const Ink& ink, CRhinoCacheHandle* _Nullable cache) -> void {
-    ink.pen ? pipeline.Engine()->DrawCurve(curve, *ink.pen, cache) : pipeline.DrawCurve(curve, ink.color, ink.thickness, cache);
+auto point_style(const Look& look, bool visible) -> std::optional<ERhinoPointStyle> {
+    const auto style = point_styles.decode(look.row.get().point_style);
+    return visible && style ? std::optional{*style} : std::nullopt;
+}
+
+auto draw_curve(CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, const Ink& ink, std::optional<CRhinoCacheHandle&> cache) -> void {
+    auto* const handle = cache ? &*cache : nullptr;
+    ink.pen ? pipeline.Engine()->DrawCurve(curve, *ink.pen, handle) : pipeline.DrawCurve(curve, ink.color, ink.thickness, handle);
 }
 
 auto draw_cache(State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
@@ -198,21 +202,19 @@ auto draw_cache(State& state, const Reader& reader, std::uint32_t primitive, con
     const double extent = look.extent * look.dpi;
     const auto halo = halo_of(look);
     const Layer base{.spread = 0.0F, .stroke = painted(look.stroke, look.opacity), .accent = painted(look.ink, look.opacity)};
-    const auto ticks = as<rasm_rhino_ruler>(reader.rows().primitives[primitive]).and_then([&](const rasm_rhino_ruler&) {
-        const std::span<const ON_Line> lines{marks_of(reader, primitive, view, pipeline).lines};
-        return lines.empty() ? std::nullopt : std::optional{lines};
-    });
-    const bool layered = built.strokes.size() > 1U || ticks;
+    const auto ticks = as<rasm_rhino_ruler>(reader.rows().primitives[primitive]) ? std::span<const ON_Line>{marks_of(reader, primitive, view, pipeline).lines} : std::span<const ON_Line>{};
+    const auto marks = ticks.empty() ? std::nullopt : std::optional{ticks};
+    const bool layered = built.strokes.size() > 1U || marks.has_value();
     const auto trace = [&](const Layer& layer) {
         const auto inked = [&](const ON_Color& color) { return ink_of(color, look, layer.spread, layered ? std::nullopt : halo); };
         const std::array inks{layer.stroke.transform(inked), layer.accent.transform(inked)};
         const auto outline = [&](Stroke& stroke, const Ink& ink) {
             const ON_Interval domain = stroke.curve->Domain();
             std::ranges::for_each(shaft_of(stroke, heads_of(state, pipeline, stroke, extent)), [&](const ON_Interval& span) {
-                span == domain ? draw_curve(pipeline, *stroke.curve, ink, &stroke.cache) : draw_curve(pipeline, ON_CurveProxy{stroke.curve.get(), span}, ink, nullptr);
+                span == domain ? draw_curve(pipeline, *stroke.curve, ink, stroke.cache) : draw_curve(pipeline, ON_CurveProxy{stroke.curve.get(), span}, ink, std::nullopt);
             });
         };
-        std::ranges::for_each(ticks, [&](std::span<const ON_Line> lines) {
+        std::ranges::for_each(marks, [&](std::span<const ON_Line> lines) {
             std::ranges::for_each(layer.stroke,
                 [&](const ON_Color& color) { pipeline.Engine()->DrawLinesNoClip(static_cast<int>(lines.size()), lines.data(), color, static_cast<float>(look.width * look.dpi) + layer.spread); });
         });
@@ -228,7 +230,7 @@ auto draw_cache(State& state, const Reader& reader, std::uint32_t primitive, con
             });
         });
     };
-    const auto fill = borrowed(built.fill.get()).and_then([&](const ON_Hatch&) { return painted(look.fill, look.opacity); });
+    const auto fill = built.fill ? painted(look.fill, look.opacity) : std::nullopt;
     std::ranges::for_each(fill, [&](const ON_Color& color) { draw_fill(pipeline, *built.fill, color, look.opacity, built.filled); });
     draw_layers(pipeline, layered ? halo : std::nullopt, base, trace);
     std::ranges::for_each(built.strokes, [&](Stroke& stroke) { std::ranges::for_each(stroke.inked ? base.accent : base.stroke, std::bind_front(draw_heads, std::ref(stroke))); });
@@ -260,9 +262,8 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
     };
     geometry.visit(Overloaded{
         [&](const std::shared_ptr<const ON_PointCloud>& cloud) {
-            const auto _ = require(outline.has_value(), Refusal::declined).and_then([&] { return point_styles.decode(look.row.get().point_style); }).transform([&](ERhinoPointStyle shape) {
-                pipeline.DrawPointCloud(*cloud, static_cast<float>(look.extent * look.dpi), shape, stroke, &built.filled);
-            });
+            std::ranges::for_each(
+                point_style(look, outline.has_value()), [&](ERhinoPointStyle shape) { pipeline.DrawPointCloud(*cloud, static_cast<float>(look.extent * look.dpi), shape, stroke, &built.filled); });
         },
         [&](const std::shared_ptr<const ON_Mesh>& mesh) {
             std::ranges::for_each(
@@ -323,13 +324,12 @@ auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitiv
 }
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void {
-    const std::expected<ERhinoPointStyle, Refusal> style = point_styles.decode(look.row.get().point_style);
     const auto diameter = static_cast<float>(look.extent * look.dpi);
     const auto width = static_cast<float>(look.width * look.dpi);
     const auto inner = static_cast<float>(look.inner * look.dpi);
     const ON_Color clear{0, 0, 0, 255};
     const auto paint = [&](const Layer& layer) {
-        const auto _ = require(layer.stroke || layer.accent, Refusal::declined).and_then([&] { return style; }).transform([&](ERhinoPointStyle shape) {
+        const auto draw_points = [&](ERhinoPointStyle shape) {
             pipeline.DrawPoints(static_cast<int>(points.size()),
                 points.data(),
                 shape,
@@ -341,7 +341,8 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
                 0.0F,
                 true,
                 false);
-        });
+        };
+        std::ranges::for_each(point_style(look, layer.stroke || layer.accent), draw_points);
     };
     draw_layers(pipeline, halo_of(look), {.spread = 0.0F, .stroke = painted(look.stroke, look.opacity), .accent = painted(look.fill, look.opacity)}, paint);
 }

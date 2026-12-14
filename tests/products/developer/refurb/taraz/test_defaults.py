@@ -1,12 +1,11 @@
 """TRZ102: keyword arguments restating the literal default a same-module function or a `msgspec.Struct` field declares, which a caller can omit with no change to what the call returns or prints."""
 
-import ast
-from contextlib import redirect_stdout
-from io import StringIO
+from pathlib import Path
+from runpy import run_path
 from textwrap import dedent
 
+import pytest
 from refurb_taraz.defaults import ErrorRestatedDefault
-lazy from refurb.error import Error
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -41,9 +40,9 @@ CASES = frozendict(
             value: T
             width: int = 80
 
-        framed("title", width=80)  # expect: TRZ102 `width=80` `framed`
-        Frame(width=80)  # expect: TRZ102 `width=80` `Frame`
-        Generic[int](value=1, width=80)  # expect: TRZ102 `width=80` `Generic`
+        print(framed("title", width=80))  # expect: TRZ102 `width=80` `framed`
+        print(Frame(width=80))  # expect: TRZ102 `width=80` `Frame`
+        print(Generic[int](value=1, width=80))  # expect: TRZ102 `width=80` `Generic`
         framed("title", width=60, height=WIDTH)
         counted(width=80)
         ObservedFrame(width=80)
@@ -96,19 +95,19 @@ CASES = frozendict(
 
         alias = framed
         Other = Frame
-        alias(width=80)  # expect: TRZ102 `width=80` `framed`
-        Other(width=80)  # expect: TRZ102 `width=80` `Frame`
+        print(alias(width=80))  # expect: TRZ102 `width=80` `framed`
+        print(Other(width=80))  # expect: TRZ102 `width=80` `Frame`
         Service().framed(width=80)
-        Service().fixed(width=80)  # expect: TRZ102 `width=80` `fixed`
+        print(Service().fixed(width=80))  # expect: TRZ102 `width=80` `fixed`
         Required(width=80)
         Changed(width=80)
         Factory(width=80)
-        Tools.static(width=80)  # expect: TRZ102 `width=80` `static`
-        Tools.classed(width=80)  # expect: TRZ102 `width=80` `classed`
-        shown = t"{framed(width=80)}"  # expect: TRZ102 `width=80` `framed`
-        Changed(width=60, title="Title")  # expect: TRZ102 `width=60` `Changed`; TRZ102 `title="Title"` `Changed`
+        print(Tools.static(width=80))  # expect: TRZ102 `width=80` `static`
+        print(Tools.classed(width=80))  # expect: TRZ102 `width=80` `classed`
+        print(t"{framed(width=80)}".values)  # expect: TRZ102 `width=80` `framed`
+        print(Changed(width=60, title="Title"))  # expect: TRZ102 `width=60` `Changed`; TRZ102 `title="Title"` `Changed`
         sized(1, width=80)
-        sized("title", width=90)  # expect: TRZ102 `width=90` `sized`
+        print(sized("title", width=90))  # expect: TRZ102 `width=90` `sized`
     """),
     wrapped=dedent("""\
         from collections.abc import Callable
@@ -178,13 +177,6 @@ REPAIRS = frozendict(
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _ran(call: str, namespace: dict[str, object], /) -> tuple[object, str]:
-    """Value one call expression returns in the case namespace, and the text it prints."""
-    with redirect_stdout(StringIO()) as printed:
-        value = eval(call, namespace)
-    return value, printed.getvalue()
-
-
 def test_a_keyword_restating_the_literal_default_its_call_resolves_to_reports(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """A function keyword and a struct field equal to their literal default report, through every declaration a call resolves to.
 
@@ -194,20 +186,13 @@ def test_a_keyword_restating_the_literal_default_its_call_resolves_to_reports(un
     assert unmatched[case] == ((), ())
 
 
-def test_omitting_a_reported_keyword_leaves_the_call_result_and_output_unchanged(findings: frozendict[str, tuple[Error, ...]], case: str) -> None:
-    """Running the case, each reported call returns an equal value and prints the same text with its reported keyword omitted, so a callee, wrapper, or metaclass that observes the keyword shows the difference."""
-    namespace: dict[str, object] = {}
-    with redirect_stdout(StringIO()):
-        exec(CASES[case], namespace)
-    calls = {(keyword.value.lineno, keyword.value.col_offset): (call, keyword) for call in ast.walk(ast.parse(CASES[case])) if isinstance(call, ast.Call) for keyword in call.keywords}
-    assert findings[case], f"{case} reports no keyword to omit"
-    assert [
-        f"{kept} against {omitted}"
-        for error in findings[case]
-        for call, dropped in (calls[error.line, error.column],)
-        for kept, omitted in ((ast.unparse(call), ast.unparse(ast.Call(call.func, call.args, [keyword for keyword in call.keywords if keyword is not dropped]))),)
-        if _ran(omitted, namespace) != _ran(kept, namespace)
-    ] == []
+def test_omitting_restatements_preserves_results_and_observable_keywords(sources: frozendict[str, Path], rewritten: frozendict[str, Path], case: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """A wrapper or metaclass can observe even an argument equal to its default."""
+    assert rewritten[case].read_bytes() != sources[case].read_bytes()
+    run_path(str(sources[case]))
+    before = capsys.readouterr()
+    run_path(str(rewritten[case]))
+    assert capsys.readouterr() == before
 
 
 def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:

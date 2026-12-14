@@ -54,8 +54,10 @@ public sealed partial class ChartSamples {
     public Gamut Gamut { get; }
     public Seq<Vector3> Patches { get; }
 
-    public static ChartSamples Reference(ColorChart chart, Gamut gamut)
-        => (s_adaptation * gamut.FromXyz) switch { var matrix => new(chart, gamut, chart.D50.Map(xyz => Vector3.Transform(xyz, matrix)).Strict()) };
+    public static ChartSamples Reference(ColorChart chart, Gamut gamut) {
+        Matrix4x4 matrix = s_adaptation * gamut.FromXyz;
+        return new(chart, gamut, chart.D50.Map(xyz => Vector3.Transform(xyz, matrix)).Strict());
+    }
 
     public static Fin<ChartSamples> Validated(ColorChart chart, Gamut gamut, Seq<Vector3> patches)
         => (Fault.Unless(patches.Count == chart.D50.Count, ImagingReason.Miscounted, patches.Count), ColorChart.Finite(patches))
@@ -73,10 +75,10 @@ public abstract partial record ChartPlacement {
     public float Footprint { get; }
 
     public Seq<Seq<Vector2>> Footprints
-        => toSeq(Enumerable.Range(0, Chart.D50.Count).Select(patch => s_corners.Map(corner =>
-            Vector4.Transform((Vector2.Lerp(new Vector2(0.5f), corner, Footprint) + new Vector2(patch % Chart.Columns, patch / Chart.Columns)) / new Vector2(Chart.Columns, Chart.Rows), Quad.Homography) switch {
-                var at => at.AsVector2() / at.W,
-            }).Strict()).ToArray());
+        => toSeq(Enumerable.Range(0, Chart.D50.Count).Select(patch => s_corners.Map(corner => {
+            Vector4 at = Vector4.Transform((Vector2.Lerp(new Vector2(0.5f), corner, Footprint) + new Vector2(patch % Chart.Columns, patch / Chart.Columns)) / new Vector2(Chart.Columns, Chart.Rows), Quad.Homography);
+            return at.AsVector2() / at.W;
+        }).Strict()).ToArray());
 
     public Seq<ChartFinding> Findings(PixelExtent frame, Angle skew) {
         Angle right = Angle.FromDegrees(90d);

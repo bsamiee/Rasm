@@ -358,7 +358,7 @@ def rendered(faults: tuple[Fault, ...], /) -> tuple[tuple["rna_enums.WmReportIte
 
 def redrawn() -> Outcome[Option[str]]:
     """Tags every area of every window for redraw, pushing no undo step."""
-    seq.iter(bpy.types.Area.tag_redraw)(area for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows for area in window.screen.areas)
+    seq.iter(lambda area: area.tag_redraw())(area for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows for area in window.screen.areas)
     return Ok(NOTHING)
 
 

@@ -40,7 +40,7 @@ internal sealed class StyleEnvironment(HashMap<ThemeKey, Unicolour> palette, Uni
         : _colors[(binding, ground, floor, opaque)] = _earlier.TryGetValue((binding, ground, floor, opaque), out Fin<rasm_rhino_color>? earlier) ? earlier
         : from color in RhinoTheme.Resolved(binding, palette, ground, floor)
           let shown = opaque ? ground.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color
-          select new rasm_rhino_color { argb = unchecked((uint)RhinoTheme.ToColor(shown).ToArgb()) };
+          select Native.Argb(RhinoTheme.ToColor(shown));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -140,10 +140,10 @@ internal static class Styles {
     extension(DisplayList list) {
         internal (rasm_rhino_style Shown, rasm_rhino_style Alternate) Style(WidgetStyle style, StyleEnvironment environment, (Unicolour Shown, Unicolour Alternate) on) {
             WidgetStyle idle = style with { States = [] };
-            (rasm_rhino_paint Shown, rasm_rhino_paint Alternate) preview = list.Paint(style.Preview, idle: None, environment, on, Floor(environment, 4.5d), opaque: false);
+            (rasm_rhino_paint preview, rasm_rhino_paint alternatePreview) = list.Paint(style.Preview, idle: None, environment, on, Floor(environment, 4.5d), opaque: false);
             (rasm_rhino_state_style Shown, rasm_rhino_state_style Alternate) resting = list.Surface(idle, idle, marked: false, environment, on);
             rasm_rhino_style lowered = new() {
-                preview = preview.Shown,
+                preview = preview,
                 shadow = style.Shadow.Bind(cast => environment.Shadows.Find((cast.Blur, cast.Alpha, list.Settled(CornerOf(style)))).Map(image =>
                     new rasm_rhino_shadow { image = image, offset = cast.Offset, blur = cast.Blur })).IfNone(default(rasm_rhino_shadow)),
                 font = list.Lowered((
@@ -163,7 +163,7 @@ internal static class Styles {
                 point_style = style.Point.IfNone(PointStyle.Simple),
                 flags = style.Uppercase.IfNone(noneValue: false) ? rasm_rhino_style_flags.uppercase : default,
             };
-            rasm_rhino_style alternate = lowered with { preview = preview.Alternate };
+            rasm_rhino_style alternate = lowered with { preview = alternatePreview };
             ImmutableArray<(rasm_rhino_state_style Shown, rasm_rhino_state_style Alternate)> states = ImmutableArray.CreateRange(s_entered, row => (
                 Own: row.Of.Bind(style.States.Find),
                 Marked: environment.Accessibility.DifferentiateWithoutColor && row.State is rasm_rhino_style_state.hover or rasm_rhino_style_state.pressed or rasm_rhino_style_state.selected) switch {
@@ -187,16 +187,16 @@ internal static class Styles {
         private (rasm_rhino_state_style Shown, rasm_rhino_state_style Alternate) Surface(
             WidgetStyle idle, WidgetStyle state, bool marked, StyleEnvironment environment, (Unicolour Shown, Unicolour Alternate) on) {
             bool solid = environment.Accessibility.ReduceTransparency || environment.Accessibility.IncreaseContrast;
-            (rasm_rhino_paint Shown, rasm_rhino_paint Alternate) fill = list.Paint(state.Fill, idle.Fill, environment, on, Floor(environment, 4.5d), solid && state.Ink.IsSome);
-            (rasm_rhino_paint Shown, rasm_rhino_paint Alternate) stroke = list.Paint(state.Stroke, idle.Stroke, environment, on, Floor(environment, 4.5d), opaque: false);
-            (rasm_rhino_paint Shown, rasm_rhino_paint Alternate) ink = list.Paint(state.Ink, idle.Ink, environment, on, Floor(environment, 7d), opaque: false);
-            (rasm_rhino_paint Shown, rasm_rhino_paint Alternate) halo =
+            (rasm_rhino_paint fill, rasm_rhino_paint alternateFill) = list.Paint(state.Fill, idle.Fill, environment, on, Floor(environment, 4.5d), solid && state.Ink.IsSome);
+            (rasm_rhino_paint stroke, rasm_rhino_paint alternateStroke) = list.Paint(state.Stroke, idle.Stroke, environment, on, Floor(environment, 4.5d), opaque: false);
+            (rasm_rhino_paint ink, rasm_rhino_paint alternateInk) = list.Paint(state.Ink, idle.Ink, environment, on, Floor(environment, 7d), opaque: false);
+            (rasm_rhino_paint halo, rasm_rhino_paint alternateHalo) =
                 list.Paint(marked ? state.Halo | Some<WidgetPaint>(GroundHalo) : state.Halo, idle.Halo, environment, on, Floor(environment, 4.5d), opaque: false);
             rasm_rhino_state_style shown = new() {
-                fill = fill.Shown,
-                stroke = stroke.Shown,
-                ink = ink.Shown,
-                halo = halo.Shown,
+                fill = fill,
+                stroke = stroke,
+                ink = ink,
+                halo = halo,
                 width = list.Lowered(state.Width.IfNone(0d) * Math.Max(state.WidthFactor.IfNone(1d), marked ? 1.5d : 0d) + Floor(environment, 0.5d)),
                 opacity = list.Lowered(state.Opacity.Map(stated => solid && stated is Scalar.Constant(> 0d and < 1d) ? 1d : stated).IfNone(1d)),
                 extent = list.Lowered(state.Extent.IfNone(0d)),
@@ -208,7 +208,7 @@ internal static class Styles {
                 dash_on = state.Dash.Map(static dash => dash.On).IfNone(0d),
                 dash_off = state.Dash.Map(static dash => dash.Off).IfNone(0d),
             };
-            return (shown, shown with { fill = fill.Alternate, stroke = stroke.Alternate, ink = ink.Alternate, halo = halo.Alternate });
+            return (shown, shown with { fill = alternateFill, stroke = alternateStroke, ink = alternateInk, halo = alternateHalo });
         }
 
         private (rasm_rhino_paint Shown, rasm_rhino_paint Alternate) Paint(

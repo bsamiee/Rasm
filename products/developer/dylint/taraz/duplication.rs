@@ -356,4 +356,9 @@ where
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-rules!(duplicate_body, duplicate_trait_constant, duplicate_type);
+
+rules! {
+    mod duplicate_body;
+    mod duplicate_trait_constant;
+    mod duplicate_type;
+}

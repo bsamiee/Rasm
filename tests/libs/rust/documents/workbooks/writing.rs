@@ -2,8 +2,10 @@ use core::{assert_matches, mem};
 
 use calamine::{CellErrorType, Data, ExcelDateTime, ExcelDateTimeType, Range, Reader as _};
 use jiff::{SignedDuration, civil};
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::arbitrary::any;
+use proptest::strategy::Strategy;
+use proptest::test_runner::TestCaseError;
+use proptest::{prop_assert, prop_assert_eq, prop_oneof, property_test};
 use rasm_workbooks::{Value, WorkbooksError, open, value, writing};
 use rstest::rstest;
 use rust_xlsxwriter::{Workbook, XlsxError};
@@ -88,24 +90,24 @@ fn writing_block_round_trips_arbitrary_grids_at_arbitrary_origins(
     #[strategy = 1_u32..5] width: u32,
     #[strategy = 0_u32..8] row_origin: u32,
     #[strategy = 0_u16..8] col_origin: u16,
-    #[strategy = prop::collection::vec(cell_strategy(), 16)] pool: Vec<Data>,
-) -> Result<(), TestCaseError> {
+    #[strategy = proptest::collection::vec(cell_strategy(), 16)] pool: Vec<Data>,
+) -> proptest::test_runner::TestCaseResult {
     let cells = || (0..height).flat_map(|row| (0..width).map(move |column| (row, column))).zip(&pool);
     let mut block = Range::new((7, 9), (6 + height, 8 + width));
     cells().for_each(|((row, column), cell)| {
         block.set_value((7 + row, 9 + column), cell.clone());
     });
     let mut book = Workbook::new();
-    writing::block(book.add_worksheet(), (row_origin, col_origin), &block).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let bytes = book.save_to_buffer().map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let mut reopened = open(bytes, None).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let loaded = reopened.worksheet_range_at(0).ok_or_else(|| TestCaseError::fail("missing sheet"))?.map_err(|error| TestCaseError::fail(error.to_string()))?;
+    writing::block(book.add_worksheet(), (row_origin, col_origin), &block)?;
+    let bytes = book.save_to_buffer()?;
+    let mut reopened = open(bytes, None)?;
+    let loaded = reopened.worksheet_range_at(0).ok_or_else(|| TestCaseError::fail("missing sheet"))??;
     cells().try_for_each(|((row, column), expected)| {
         let target = (row_origin + row, u32::from(col_origin) + column);
         let actual = loaded.get_value(target).ok_or_else(|| TestCaseError::fail(format!("missing cell ({}, {})", target.0, target.1)))?;
         match (expected, actual) {
             (Data::Int(expected), Data::Float(actual)) => {
-                let integer = i32::try_from(*expected).map_err(|error| TestCaseError::fail(error.to_string()))?;
+                let integer = i32::try_from(*expected)?;
                 prop_assert_eq!(actual.to_bits(), f64::from(integer).to_bits(), "cell ({}, {})", target.0, target.1);
             }
             (Data::Float(expected), Data::Float(actual)) => prop_assert!((actual - expected).abs() < 1.0e-9, "cell ({}, {}): {} != {}", target.0, target.1, actual, expected),

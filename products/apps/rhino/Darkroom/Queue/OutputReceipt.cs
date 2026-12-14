@@ -2,6 +2,7 @@ using System.IO.Hashing;
 using Mono.Unix.Native;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Document.Files;
+using Rasm.Traversals;
 
 namespace Darkroom.Queue;
 
@@ -41,37 +42,37 @@ internal sealed record FramePublication(SequenceNumber Frame, Guid Stage, Seq<st
     public OutputPath Staged(OutputPath path) => OutputPath.Of(Path.Join(Folder(path), Path.GetFileName(path))).ThrowIfFail();
 
     public IO<Unit> Open()
-        => IO.lift(Paths).Bind(paths => paths.Map(Folder).Distinct().TraverseM(static folder => IO.lift(() => Directory.CreateDirectory(folder))).As().Map(unit));
+        => IO.lift(Paths).Bind(paths => paths.Map(Folder).Distinct().MapM(static folder => IO.lift(() => Directory.CreateDirectory(folder))).Map(unit));
 
     public IO<FramePublication> Encoded(Guid session, NodaTime.Duration duration)
         => from paths in IO.lift(Paths)
-           from found in paths.TraverseM(path => OutputReceipt.Of(path, Staged(path))).As()
+           from found in paths.MapM(path => OutputReceipt.Of(path, Staged(path)))
            select this with { Rendered = Some(new RenderedOutputs(session, duration, found)) };
 
     public IO<NodaTime.Duration> Published(bool overwrite)
         => (from rendered in IO.lift(Rendered.ToFin(Fault.Of(DarkroomReason.Unsaved, Frame)))
             from paths in IO.lift(Paths)
             from matched in IO.lift(Fault.Unless(rendered.Receipts.Map(static receipt => receipt.Destination) == Destinations, DarkroomReason.Unsaved, Frame))
-            from prepared in paths.Zip(rendered.Receipts).TraverseM(row => iff(
+            from prepared in paths.Zip(rendered.Receipts).MapM(row => iff(
                 row.Second.Owns(row.First),
                 IO.pure(Option<(OutputPath Staged, OutputPath Destination)>.None),
                 from free in IO.lift(() => Fault.Unless(overwrite || !Path.Exists(row.First), RhinoReason.Taken, (string)row.First))
                 from owned in row.Second.Owns(Staged(row.First))
                 from held in IO.lift(Fault.Unless(owned, DarkroomReason.Missing, (string)Staged(row.First)))
-                select Some((Staged: Staged(row.First), Destination: row.First))).As()).As()
-            from placed in prepared.Somes().TraverseM(row => FilePublication.Publish(row.Staged, row.Destination, overwrite)).As()
+                select Some((Staged: Staged(row.First), Destination: row.First))).As())
+            from placed in prepared.Somes().MapM(row => FilePublication.Publish(row.Staged, row.Destination, overwrite))
             from cleared in Clear()
             select rendered.Elapsed).Uninterruptible();
 
     public IO<Unit> Clear()
         => from paths in IO.lift(Paths)
-           from removed in paths.TraverseM(path => when(
+           from removed in paths.MapM(path => when(
                Rendered.Bind(held => held.Receipts.Find(receipt => string.Equals(receipt.Destination, path, StringComparison.Ordinal)))
                    .Match(Some: receipt => receipt.Owns(Staged(path)), None: () => IO.pure(Rendered.IsNone)),
-               IO.lift(() => File.Delete(Staged(path)))).As()).As()
-           from pruned in paths.Map(Folder).Distinct().TraverseM(static folder => when(
+               IO.lift(() => File.Delete(Staged(path)))).As())
+           from pruned in paths.Map(Folder).Distinct().MapM(static folder => when(
                IO.lift(() => Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()),
-               IO.lift(() => Directory.Delete(folder))).As() | @catch(static error => error.HasException<DirectoryNotFoundException>(), IO.pure(unit))).As()
+               IO.lift(() => Directory.Delete(folder))).As() | @catch(static error => error.HasException<DirectoryNotFoundException>(), IO.pure(unit)))
            select unit;
 
     private Fin<Seq<OutputPath>> Paths() => Destinations.Traverse(OutputPath.Of).As();

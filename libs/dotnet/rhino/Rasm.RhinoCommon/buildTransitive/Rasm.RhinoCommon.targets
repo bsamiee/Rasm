@@ -143,6 +143,11 @@
         <Csc Sources="%(PlugInShell.Sources);$(TargetFrameworkMonikerAssemblyAttributesPath)" References="@(ReferencePath);%(PlugInShell.References)" Resources="%(PlugInShell.Resources)" Analyzers="@(Analyzer)" AnalyzerConfigFiles="@(EditorConfigFiles)" OutputAssembly="%(PlugInShell.FullPath)" TargetType="Library" LangVersion="$(LangVersion)" Nullable="$(Nullable)" Deterministic="true" Optimize="true" NoConfig="true" NoStandardLib="true" NoLogo="true" DisabledWarnings="$(NoWarn)" TreatWarningsAsErrors="$(TreatWarningsAsErrors)" ToolExe="$(CscToolExe)" ToolPath="$(CscToolPath)" UseSharedCompilation="$(UseSharedCompilation)" />
         <ItemGroup>
             <FileWrites Include="@(PlugInShell)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="CollectPlugInShells" AfterTargets="BuildPlugInShells" BeforeTargets="GetCopyToPublishDirectoryItems" DependsOnTargets="ListPlugInShells" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'">
+        <ItemGroup>
             <ContentWithTargetPath Include="@(PlugInShell)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         </ItemGroup>
     </Target>

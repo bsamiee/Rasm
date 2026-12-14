@@ -378,8 +378,7 @@
       "rasm.traversals": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
-          "SuperLinq": "[6.5.0, )"
+          "LanguageExt.Core": "[5.0.0-beta-78, )"
         }
       },
       "Microsoft.Extensions.Configuration.Binder": {

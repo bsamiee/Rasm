@@ -6,6 +6,8 @@ using Rhino;
 using Rhino.DocObjects;
 using SuperLinq;
 
+using Rasm.Traversals;
+
 namespace Rasm.RhinoCommon.Widgets;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -71,11 +73,11 @@ public static partial class Hosts {
              from valid in Fault.Unless(next.IsValid, RhinoReason.Invalid, (owner.Id, grip.Index))
              select (Owner: owner, Grip: grip, Previous: previous, Next: next)))
             let owners = toSeq(moves.Filter(static move => move.Previous != move.Next).GroupBy(static move => move.Owner.Id).ToArray())
-            let update = owners.TraverseM(members =>
+            let update = owners.MapM(members =>
                 IO.lift(() => {
                     members.ForEach(static move => move.Grip.Move(move.Next));
                     return Conversions.Required(doc.Objects.GripUpdate(members.First().Owner, deleteOriginal: true), subject: members.Key).Map(static updated => updated.Id);
-                }).Catch(error => IO.lift(() => members.ForEach(static move => move.Grip.Move(move.Previous))) >> IO.fail<Guid>(error)).As()).As()
+                }).Catch(error => IO.lift(() => members.ForEach(static move => move.Grip.Move(move.Previous))) >> IO.fail<Guid>(error)).As())
             from changed in owners.IsEmpty
                 ? IO.pure(Seq<Guid>())
                 : Commits.Commit(doc, "Morph selected grips", new RedrawPolicy.AllViews(Deferred: true), update).Map(static committed => committed.Value)
@@ -89,11 +91,11 @@ public static partial class Hosts {
             .Strict();
 
     private static IO<Unit> Written<T>(RhinoDoc doc, ObjectDefinition<T> objects, Seq<(Guid Id, T State)> states) where T : notnull
-        => Commits.Commit(doc, objects.Codec.Name, new RedrawPolicy.AllViews(Deferred: true), states.TraverseM(held =>
+        => Commits.Commit(doc, objects.Codec.Name, new RedrawPolicy.AllViews(Deferred: true), states.MapM(held =>
                 from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(held.Id)))
                 from current in IO.lift(objects.State(owner))
                 from edited in unless(current.Equals(held.State), objects.Edit(doc, owner, _ => held.State)).As()
-                select unit).As())
+                select unit))
             .Map(static _ => unit);
 
     private static HostEvent<Unit> Selections(RhinoDoc doc)

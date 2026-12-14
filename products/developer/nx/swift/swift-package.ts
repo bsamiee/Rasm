@@ -89,16 +89,15 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
 
     static readonly toolchain = Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const [developer, swift, compilerVersion, buildCaching, toolchains, externalToolchains] = yield* Effect.all(
+        const [developer, swift, selected, compilerVersion, buildCaching, toolchains, externalToolchains] = yield* Effect.all(
             [
                 Effect.firstSuccessOf([Config.option(Config.NonEmptyString('DEVELOPER_DIR')).pipe(Effect.flatMap(Effect.fromOption)), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())]).pipe(Effect.tap(fs.access), Effect.option),
-                Effect.firstSuccessOf([
-                    Effect.map(runSanitized(['xcrun', '--sdk', 'macosx', '--find', 'swift']), ({ stdout }) => stdout.trim()).pipe(
-                        Effect.filterOrFail(String.isNonEmpty, () => new Cause.NoSuchElementError('xcrun returned empty swift path')),
-                        Effect.tap(fs.access),
-                    ),
-                    Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr)),
-                ]).pipe(Effect.option),
+                Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.option),
+                Effect.map(runSanitized(['xcrun', '--sdk', 'macosx', '--find', 'swift']), ({ stdout }) => stdout.trim()).pipe(
+                    Effect.filterOrFail(String.isNonEmpty, () => new Cause.NoSuchElementError('xcrun returned empty swift path')),
+                    Effect.tap(fs.access),
+                    Effect.option,
+                ),
                 runSanitized(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']).pipe(
                     Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout)),
                     Effect.map(Struct.get('compilerVersion')),
@@ -113,7 +112,7 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
             ],
             { concurrency: 'unbounded' },
         );
-        const installed = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => [join(dev, '..', 'version.plist'), bin] });
+        const installed = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => Array.dedupe([join(dev, '..', 'version.plist'), bin, ...Option.toArray(selected)]) });
         return {
             developer,
             installed,

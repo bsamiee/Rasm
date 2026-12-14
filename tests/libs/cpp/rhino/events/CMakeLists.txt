@@ -13,5 +13,5 @@ target_link_libraries(
 )
 target_link_options(rasm-rhino-events-tests PRIVATE "SHELL:-framework Foundation" "SHELL:-framework CoreFoundation")
 set_target_properties(rasm-rhino-events-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
-target_precompile_headers(rasm-rhino-events-tests REUSE_FROM rasm-rhino-core)
+reuse_rhino_headers(rasm-rhino-events-tests)
 rasm_test(rasm-rhino-events-tests TIMEOUT 30)

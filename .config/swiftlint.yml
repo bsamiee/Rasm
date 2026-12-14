@@ -49,7 +49,6 @@ only_rules:
     - identical_operands
     - implicit_optional_initialization
     - implicitly_unwrapped_optional
-    - incompatible_concurrency_annotation
     - invalid_swiftlint_command
     - invisible_character
     - is_disjoint
@@ -119,7 +118,6 @@ only_rules:
     - unused_optional_binding
     - unused_parameter
     - unused_setter_value
-    - void_function_in_ternary
     - weak_delegate
     - yoda_condition
 

@@ -21,7 +21,6 @@ typedef struct Flare_ramp {
     float offset;
 } Flare_ramp;
 
-// Ranges index the same texture row. An offset of 0 samples at endpoints and 0.5 samples at midpoints.
 typedef struct Flare_spectra {
     Flare_ramp hotspot;
     Flare_ramp starburst;

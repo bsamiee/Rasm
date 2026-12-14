@@ -77,7 +77,7 @@ internal static class Containers {
 
     private static IO<Control> Tabs(ContainerRow.Tabs tabs, RowScope scope)
         => from control in use(static () => new TabControl())
-           from pages in toSeq(tabs.Pages.IndexBy(static page => page.Caption)).MapM(held =>
+           from pages in toSeq(tabs.Pages.IndexBy(static page => page.Caption, StringComparer.Ordinal)).MapM(held =>
                from tab in use(static () => new TabPage())
                let page = held.item
                let paged = scope.Within(page.Caption, held.index).Separated(visible: false)

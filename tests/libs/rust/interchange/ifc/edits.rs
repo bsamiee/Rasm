@@ -2,8 +2,7 @@ use std::assert_matches;
 
 use indexmap::IndexMap;
 use nonempty_collections::nev;
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::{prop_assert_eq, property_test};
 use rasm_ifc::composition::{compose, federate};
 use rasm_ifc::edits::{diff, effective_diff, merge, overlay};
 use rasm_ifc::{ArrayRestrictions, DataType, IfcError, Node, Value, ValueDescription};
@@ -103,20 +102,14 @@ fn effective_diff_retains_local_occurrence_changes_without_rewriting_reference_i
 }
 
 #[property_test]
-fn federating_diff_onto_before_reconstructs_after_including_reordered_inherits(
-    #[strategy = any::<bool>()] flip_order: bool,
-    #[strategy = -50_i64..50] v1: i64,
-    #[strategy = -50_i64..50] v2: i64,
-    #[strategy = any::<bool>()] drop_b: bool,
-) {
+fn federating_diff_onto_before_reconstructs_after_including_reordered_inherits(flip_order: bool, #[strategy = -50_i64..50] v1: i64, #[strategy = -50_i64..50] v2: i64, drop_b: bool) {
     let schemas = IndexMap::from([("x".into(), schema(DataType::Integer))]);
-    let mut p1 = Node::new(path("P1").map_err(|error| TestCaseError::fail(error.to_string()))?);
+    let mut p1 = Node::new(path("P1")?);
     p1.attributes.insert("x".into(), Some(json!(v1)));
-    let mut p2 = Node::new(path("P2").map_err(|error| TestCaseError::fail(error.to_string()))?);
+    let mut p2 = Node::new(path("P2")?);
     p2.attributes.insert("x".into(), Some(json!(v2)));
-    let node = path("Node").map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let inherited =
-        [(name("a").map_err(|error| TestCaseError::fail(error.to_string()))?, Some(p1.path.clone())), (name("b").map_err(|error| TestCaseError::fail(error.to_string()))?, Some(p2.path.clone()))];
+    let node = path("Node")?;
+    let inherited = [(name("a")?, Some(p1.path.clone())), (name("b")?, Some(p2.path.clone()))];
     let mut n_before = Node::new(node.clone());
     n_before.inherits = inherited.clone().into_iter().collect();
     let mut n_after = Node::new(node);
@@ -128,7 +121,7 @@ fn federating_diff_onto_before_reconstructs_after_including_reordered_inherits(
     let before = layer("before", schemas.clone(), vec![p1.clone(), p2.clone(), n_before]);
     let after = layer("after", schemas, vec![p1, p2, n_after]);
     let patch = diff(&before, &after);
-    let reconstructed = compose(nev![federate(nev![patch, before])]).map_err(|error| TestCaseError::fail(Failure::from(error).to_string()))?;
-    let want = compose(nev![after]).map_err(|error| TestCaseError::fail(Failure::from(error).to_string()))?;
+    let reconstructed = compose(nev![federate(nev![patch, before])]).map_err(Failure::from)?;
+    let want = compose(nev![after]).map_err(Failure::from)?;
     prop_assert_eq!(reconstructed.head("Node"), want.head("Node"));
 }

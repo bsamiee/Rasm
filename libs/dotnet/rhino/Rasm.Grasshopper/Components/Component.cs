@@ -1,35 +1,18 @@
 using System.Collections.Generic;
-using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Eto.Drawing;
 using Grasshopper2.Animation;
 using Grasshopper2.Components;
-using Grasshopper2.Data;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
-using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Parameters;
-using Grasshopper2.Parameters.Standard;
-using Grasshopper2.Parsing;
-using Grasshopper2.Types.Assistant;
-using Grasshopper2.Types.Linguistic;
-using Grasshopper2.Types.Numeric;
 using Grasshopper2.UI;
-using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.InputPanel;
-using Grasshopper2.UI.Skinning;
-using Grasshopper2.UI.Toolbar;
-using Grasshopper2.Undo;
 using GrasshopperIO;
 using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon;
-using Rasm.RhinoCommon.Document.Units;
-using Rasm.RhinoCommon.Persistence;
-using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
-using static UnitsNet.Length;
 
 namespace Rasm.Grasshopper.Components;
 
@@ -111,16 +94,22 @@ public abstract class DefinedComponent : ModularComponent, ICustomIoId, IPinCush
         return KnobState.Of(knobs, static knob => knob.Value);
     }
 
-    public IObjectState Animate(IObjectState start, IObjectState end, long currentFrame, long totalFrames)
-        => Session.Run(
-            from posed in (start, end) is (KnobState first, KnobState last)
-                ? first.Toward(last, totalFrames switch { > 1 => double.Clamp((double)currentFrame / (totalFrames - 1), 0d, 1d), _ => 0d }) switch {
-                    var values => Widgets.MapM(widget => widget.Posed(values)).Map(unit),
-                }
-                : unitIO
+    public IObjectState Animate(IObjectState start, IObjectState end, long currentFrame, long totalFrames) {
+        IO<Unit> pose = (start, end) is (KnobState first, KnobState last)
+            ? Posed(first, last)
+            : unitIO;
+        return Session.Run(
+            from posed in pose
             from knobs in Knob.All(Widgets)
             select (IObjectState)KnobState.Of(knobs, static knob => knob.Value),
             KnobState.Of([], static knob => knob.Value));
+
+        IO<Unit> Posed(KnobState first, KnobState last) {
+            double fraction = totalFrames > 1 ? double.Clamp((double)currentFrame / (totalFrames - 1), 0d, 1d) : 0d;
+            HashMap<KnobAt, double> values = first.Values.Map((at, value) => last.Values.Find(at).Map(endValue => double.Lerp(value, endValue, fraction)).IfNone(value));
+            return Widgets.MapM(widget => widget.Posed(values)).Map(unit);
+        }
+    }
 
     // --- [PANELS]
 

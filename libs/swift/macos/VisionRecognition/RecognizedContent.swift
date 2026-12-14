@@ -179,12 +179,7 @@ public struct RecognizedDocument: Encodable, Sendable {
                     })
             }
             tables = document.tables.map { table in
-                let cells = table.rows.joined().reduce(into: (seen: Set<DocumentObservation.Container.Table.Cell>(), unique: [DocumentObservation.Container.Table.Cell]())) { state, cell in
-                    switch state.seen.insert(cell).inserted {
-                    case true: state.unique.append(cell)
-                    case false: ()
-                    }
-                }.unique
+                let cells = Set(table.rows.joined()).sorted { lhs, rhs in (lhs.rowRange.lowerBound, lhs.columnRange.lowerBound) < (rhs.rowRange.lowerBound, rhs.columnRange.lowerBound) }
                 return Table(
                     bounds: geometry.bounds(table.boundingRegion),
                     cells: cells.map { cell in Table.Cell(rows: cell.rowRange, columns: cell.columnRange, content: Self(cell.content, geometry: geometry, read: read)) })

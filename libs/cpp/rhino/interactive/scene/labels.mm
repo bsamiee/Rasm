@@ -318,7 +318,8 @@ auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board) -> v
 }
 
 auto declutter(const State& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void {
-    std::ranges::for_each(unlabeled_frame_of(evaluation).and_then([&pipeline](const Frame&) { return borrowed(pipeline.GetRhinoVP()); }), [&](const CRhinoViewport& view) {
+    const auto viewport = unlabeled_frame_of(evaluation) ? borrowed(pipeline.GetRhinoVP()) : std::nullopt;
+    std::ranges::for_each(viewport, [&](const CRhinoViewport& view) {
         const auto shown = [&](const List& list) {
             return &list != &drawing && !magic_enum::enum_flags_test(list.rows->presence, rasm_rhino_presence_flags_hidden) && hosted(state, list.handle, view, &Host::shows);
         };

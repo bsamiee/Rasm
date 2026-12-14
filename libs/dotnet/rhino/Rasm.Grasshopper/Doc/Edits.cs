@@ -114,7 +114,7 @@ public static class DocumentEdits {
            from ends in IO.lift(Conversions.Required(parameter.Attributes as IParameterAttributes, subject: parameter.Nomen.Name))
            from offset in IO.lift(() => {
                inserted.Attributes.Layout(Shape.Default);
-               return new SizeF(SnappingSettings.Current.HorizontalGapSize + (inserted.Attributes.Bounds.Width / 2f), 0f);
+               return new SizeF(SnappingSettings.Current.HorizontalGapSize + inserted.Attributes.Bounds.Width / 2f, 0f);
            })
            let placed = side switch {
                Side.Input => (At: ends.Inlet - offset, Wired: IO.lift(() => ignore(Connections.MigrateAllInputs(parameter, inserted, actions))) >> Connect(inserted, parameter, actions)),

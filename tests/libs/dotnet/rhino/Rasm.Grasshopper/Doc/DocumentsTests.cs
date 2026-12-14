@@ -9,6 +9,7 @@ using Grasshopper2.Undo;
 using Rasm.Grasshopper.Doc;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon;
+using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Doc;
@@ -126,7 +127,7 @@ public sealed class DocumentsTests(Fixtures fixtures) {
     private static IO<Fixture<Document>> Relayed(Seq<string> inputs)
         => from document in IO.lift(static () => Document.NewInertDocument())
            from shout in DocumentEdits.Add(document, new Shout { UserName = "y", ClusterOutput = true })
-           from listens in inputs.TraverseM(name => DocumentEdits.Add(document, new Listen { UserName = name, ClusterInput = true }).Bind(listen => DocumentEdits.Connect(listen, shout, ActionList.Empty))).As()
+           from listens in inputs.MapM(name => DocumentEdits.Add(document, new Listen { UserName = name, ClusterInput = true }).Bind(listen => DocumentEdits.Connect(listen, shout, ActionList.Empty)))
            select new Fixture<Document>(document, _ => IO.lift(document.Close));
 
     private static IO<Seq<double>> Evaluated(Document document, string input, Seq<double> values)

@@ -191,8 +191,8 @@ const plugin = Plugin({
         const tsRoots = new Set(context.configFiles.filter((file) => posix.basename(file) === TSCONFIG && owners.has(posix.dirname(file))).map(posix.dirname));
         const manifestFiles = context.configFiles.filter((file) => posix.basename(file) === MANIFEST && owners.has(posix.dirname(file)));
         const rootMissed = missed.includes(MANIFEST);
-        const manifests = new Map<string, Partial<PackageJson>>();
-        const manifestOf = (root: string): Partial<PackageJson> => manifests.getOrInsertComputed(root, (at) => readJsonFile(join(workspaceRoot, at, MANIFEST)));
+        const manifests = new Map<string, Partial<PackageJson> & { readonly os?: readonly string[] }>();
+        const manifestOf = (root: string) => manifests.getOrInsertComputed(root, (at) => readJsonFile(join(workspaceRoot, at, MANIFEST)));
         const packageEntries = manifestFiles.flatMap((file) => {
             const root = posix.dirname(file);
             return root === '.' ? [] : [{ file, root, manifest: manifestOf(root) }];
@@ -217,7 +217,12 @@ const plugin = Plugin({
         );
         const darwinRoots = yield* walkEffect(darwinSeeds, (at) => Effect.succeed((dependentsByRoot.get(at) ?? []).map(Struct.get('root'))), new Set());
         const darwinSources = darwinSeeds.map((at) => escapeGlob(posix.join(at, MANIFEST)));
-        const isForeignRoot = (root: string): boolean => platform !== 'darwin' && darwinRoots.has(root);
+        const platformsOf = (root: string) => {
+            const { os = [] } = manifestOf(root);
+            const allowed = os.filter((system) => !system.startsWith('!'));
+            return NxWorkspace.Platform.literals.filter((system) => (system === 'darwin' || !darwinRoots.has(root)) && !os.includes(`!${system}`) && (allowed.length === 0 || allowed.includes(system)));
+        };
+        const isForeignRoot = (root: string): boolean => !platformsOf(root).some((system) => system === platform);
         const missedTsconfigs = Array.dedupe([...missed.filter((file) => posix.basename(file) === TSCONFIG && owners.has(posix.dirname(file))), ...(rootMissed && tsRoots.has('.') ? [TSCONFIG] : [])]);
         const namedInputs = context.nxJsonConfiguration.namedInputs ?? {};
         const upstreamManifest = 'manifest' in namedInputs ? '^manifest' : `^{projectRoot}/${MANIFEST}`;
@@ -627,7 +632,8 @@ const plugin = Plugin({
                         ),
                 });
                 const foreign = packageEntries.flatMap(({ root, manifest }) => (manifest.name !== undefined && isForeignRoot(root) ? [`!${manifest.name}`] : []));
-                const generated = { projects: ['*', ...foreign], target: targetName('codegen') };
+                const codegen = targetName('codegen');
+                const generated = packageEntries.some(({ root, manifest }) => manifest.nx?.targets?.[codegen] !== undefined && !isForeignRoot(root)) ? { projects: ['*', ...foreign], target: codegen } : `^${codegen}`;
                 const knip = yield* Option.fromUndefinedOr(NxWorkspace.findManifest('knip', base)).pipe(
                     Option.map((manifest) =>
                         Effect.tryPromise({
@@ -732,7 +738,7 @@ const plugin = Plugin({
                 const buildFiles = executableFiles(manifest?.publishConfig?.['executableFiles'])
                     .pipe(Option.getOrElse(Array.empty<string>))
                     .map((at) => posix.join(root, at));
-                const platforms = darwinRoots.has(root) ? (['darwin'] as const) : [];
+                const platforms = manifest === undefined ? [] : platformsOf(root);
                 const hasTs = tsRoots.has(root);
                 const publint = publishable && !hasTs ? NxWorkspace.findManifest('publint', join(workspaceRoot, file)) : undefined;
                 const stylelint = hasTs ? emptyStylelint : stylelintTargets(root);

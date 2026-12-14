@@ -60,17 +60,17 @@ public readonly record struct WidgetKey {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ModifierMasks {
-    private static readonly ImmutableArray<(ModifierKey Key, NSEventModifierMask Mask)> s_masks = [
-        (ModifierKey.MacCommand, NSEventModifierMask.CommandKeyMask),
-        (ModifierKey.MacControl, NSEventModifierMask.ControlKeyMask),
-        (ModifierKey.Shift, NSEventModifierMask.ShiftKeyMask),
-        (ModifierKey.Alt, NSEventModifierMask.AlternateKeyMask),
+    private static readonly ImmutableArray<(ModifierKey Key, uint Mask)> s_masks = [
+        (ModifierKey.MacCommand, (uint)NSEventModifierMask.CommandKeyMask),
+        (ModifierKey.MacControl, (uint)NSEventModifierMask.ControlKeyMask),
+        (ModifierKey.Shift, (uint)NSEventModifierMask.ShiftKeyMask),
+        (ModifierKey.Alt, (uint)NSEventModifierMask.AlternateKeyMask),
     ];
 
     internal static ModifierKey Supported { get; } = s_masks.Aggregate(ModifierKey.None, static (all, row) => all | row.Key);
 
     extension(ModifierKey modifiers) {
-        internal NSEventModifierMask AppKitMask
-            => s_masks.Aggregate((Held: modifiers, Mask: default(NSEventModifierMask)), static (state, row) => state.Held.HasFlag(row.Key) ? (state.Held, state.Mask | row.Mask) : state).Mask;
+        internal uint AppKitMask
+            => s_masks.Aggregate((Held: modifiers, Mask: 0u), static (state, row) => state.Held.HasFlag(row.Key) ? (state.Held, state.Mask | row.Mask) : state).Mask;
     }
 }

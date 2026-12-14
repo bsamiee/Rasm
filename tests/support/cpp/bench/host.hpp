@@ -25,7 +25,7 @@ auto thermal_state() noexcept -> std::optional<Thermal>;
 
 auto thread_meter() -> std::function<Reading()>;
 
-auto reset_footprint() noexcept -> void;
+auto reset_footprint() noexcept -> bool;
 
 auto footprint() noexcept -> Reading;
 

@@ -244,14 +244,18 @@ auto film_quadrature_of(const Compute_harness& harness) -> std::expected<id<MTLT
                 const auto& [marks_buf, flicker_buf, rule, damaged, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> source) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
-                        Dispatch{.entry = "damage_marks",
+                        Dispatch{
+                            .entry = "damage_marks",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = marks_buf}},
-                            .textures = {{.index = 0, .texture = damaged}, {.index = 1, .texture = source}, {.index = 2, .texture = rule}}},
-                        Dispatch{.entry = "flicker_gain",
+                            .textures = {{.index = 0, .texture = damaged}, {.index = 1, .texture = source}, {.index = 2, .texture = rule}},
+                        },
+                        Dispatch{
+                            .entry = "flicker_gain",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = flicker_buf}},
-                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = damaged}}},
+                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = damaged}},
+                        },
                     };
                 };
                 return Workload{
@@ -281,10 +285,12 @@ auto film_quadrature_of(const Compute_harness& harness) -> std::expected<id<MTLT
                 const auto frame = [&](id<MTLTexture> source) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>> {
                     return {
                         Dispatch{.entry = "glitch_offsets", .grid = extent.size(), .buffers = {{.index = 0, .buffer = off_buf}}, .textures = {{.index = 0, .texture = offsets}}},
-                        Dispatch{.entry = "glitch_corruption",
+                        Dispatch{
+                            .entry = "glitch_corruption",
                             .grid = extent.size(),
                             .buffers = {{.index = 0, .buffer = corr_buf}},
-                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}}},
+                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}},
+                        },
                     };
                 };
                 return Workload{
@@ -442,7 +448,15 @@ auto film_quadrature_of(const Compute_harness& harness) -> std::expected<id<MTLT
                 };
                 const Snow_parameters snow_p{.lines = 480, .length = 12.0F, .amount = 0.25F, .density = 0.08F, .hum = 0.05F, .hum_phase = 0.2F, .luma = rec709_luminance, .seed = default_seed(1U)};
                 const Cross_color_parameters cross_p{
-                    .lowpass = table_handle(lowpass), .subcarrier = 227.5F, .phase = 0.0F, .advance = 0.5F, .lines = 480, .alternates = 1U, .odd = 0U, .amount = 0.35F};
+                    .lowpass = table_handle(lowpass),
+                    .subcarrier = 227.5F,
+                    .phase = 0.0F,
+                    .advance = 0.5F,
+                    .lines = 480,
+                    .alternates = 1U,
+                    .odd = 0U,
+                    .amount = 0.35F,
+                };
                 const std::array parts{record_bytes(photon), record_bytes(grain_p), record_bytes(raster_p), record_bytes(snow_p), record_bytes(cross_p)};
                 return uploaded(harness, concat_records(parts)).transform([&](id<MTLBuffer> steps_buf) {
                     const auto frame = [&](id<MTLTexture> source) {

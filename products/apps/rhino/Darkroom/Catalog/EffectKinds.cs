@@ -5,6 +5,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Tone;
 using Rhino.Render.PostEffects;
 using Wacton.Unicolour;
 
@@ -16,15 +17,15 @@ internal static class EffectKinds {
 
     // --- [ROWS]
 
-    private static EffectRow<Wacton.Unicolour.Temperature> WhiteBalance { get; } = new Unicolour(Configuration.Default, Configuration.Default.Xyz.WhitePoint.Chromaticity).Temperature switch {
-        var neutral => new(neutral, (state, input, context) => EqualityComparer<Wacton.Unicolour.Temperature>.Default.Equals(state, neutral) ? None
-            : Some<PixelPass>(new PixelPass.Point(input, new ColorTransform.Affine(context.Working.Adapting(state.WhitePoint))))) {
-            Name = nameof(WhiteBalance), StatePath = ["White"],
-            Looks = StandardObserver.Illuminants.Map(static illuminant =>
-                new Unicolour(Configuration.Default, illuminant.GetWhitePoint(Observer.Degree2).Chromaticity).Temperature switch {
-                    var white => (illuminant.Name, (Func<Wacton.Unicolour.Temperature, Wacton.Unicolour.Temperature>)(_ => white)),
-                }),
-        },
+    private static readonly Wacton.Unicolour.Temperature s_whitePoint = new Unicolour(Configuration.Default, Configuration.Default.Xyz.WhitePoint.Chromaticity).Temperature;
+
+    private static EffectRow<Wacton.Unicolour.Temperature> WhiteBalance { get; } = new(s_whitePoint, static (state, input, context) => EqualityComparer<Wacton.Unicolour.Temperature>.Default.Equals(state, s_whitePoint) ? None
+        : Some<PixelPass>(new PixelPass.Point(input, new ColorTransform.Affine(context.Working.Adapting(state.WhitePoint))))) {
+        Name = nameof(WhiteBalance), StatePath = ["White"],
+        Looks = StandardObserver.Illuminants.Map(static illuminant => {
+            Wacton.Unicolour.Temperature white = new Unicolour(Configuration.Default, illuminant.GetWhitePoint(Observer.Degree2).Chromaticity).Temperature;
+            return (illuminant.Name, (Func<Wacton.Unicolour.Temperature, Wacton.Unicolour.Temperature>)(_ => white));
+        }),
     };
 
     private static EffectRow<float> VeilingGlare { get; } = new(0.5f,
@@ -34,18 +35,18 @@ internal static class EffectKinds {
         Name = nameof(VeilingGlare), StatePath = ["Size"],
     };
 
-    private static EffectRow<GradingWheels> ColorWheels { get; } = new GradingRgbm(1f, 1f, 1f, 1f) switch {
-        var neutral => new(new GradingWheels(neutral, neutral, neutral, neutral, 0.333f, 0.55f, 0.45f),
-            static (state, input, context) => state.Graded(context.Working).Map(PixelPass (wheels) => new PixelPass.Point(input, wheels))) {
-            Name = nameof(ColorWheels),
-        },
+    private static readonly GradingRgbm s_unitGain = new(1f, 1f, 1f, 1f);
+
+    private static EffectRow<GradingWheels> ColorWheels { get; } = new(new GradingWheels(s_unitGain, s_unitGain, s_unitGain, s_unitGain, 0.333f, 0.55f, 0.45f),
+        static (state, input, context) => state.Graded(context.Working).Map(PixelPass (wheels) => new PixelPass.Point(input, wheels))) {
+        Name = nameof(ColorWheels),
     };
 
-    private static EffectRow<ColorTransform.Cdl> ColorDecisionList { get; } = new ColorTransform.Cdl(CdlStyle.FwdNoClamp, Vector3.One, Vector3.Zero, Vector3.One, 1f) switch {
-        var neutral => new(neutral, (state, input, context) => state == neutral ? None
-            : Some<PixelPass>(new PixelPass.Point(input, FormationTables.AgXLog.Around(new ColorEncoding(context.Working, context.Signal), state)))) {
-            Name = nameof(ColorDecisionList), StatePath = ["Correction"],
-        },
+    private static readonly ColorTransform.Cdl s_identityCdl = new(CdlStyle.FwdNoClamp, Vector3.One, Vector3.Zero, Vector3.One, 1f);
+
+    private static EffectRow<ColorTransform.Cdl> ColorDecisionList { get; } = new(s_identityCdl, static (state, input, context) => state == s_identityCdl ? Option<PixelPass>.None
+        : AgXBase.Log.Map(space => Some<PixelPass>(new PixelPass.Point(input, space.Around(new ColorEncoding(context.Working, context.Signal), state))))) {
+        Name = nameof(ColorDecisionList), StatePath = ["Correction"],
     };
 
     private static EffectRow<GradingTone> ToneZones { get; } = new(GradingTone.Neutral(GradingStyle.Linear),

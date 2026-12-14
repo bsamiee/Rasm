@@ -1,8 +1,7 @@
 use core::assert_matches;
 
 use calamine::{CellErrorType, Data, ExcelDateTime, ExcelDateTimeType, Range, Reader as _};
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::{prop_assert_eq, property_test};
 use rasm_workbooks::{Refusal, WorkbooksError, fill, open, recalculate};
 use rstest::rstest;
 use umya_spreadsheet::{DefinedName, Workbook, writer};
@@ -153,27 +152,27 @@ fn fill_writes_every_non_empty_cell_and_preserves_footer_row(
     #[strategy = 1_u32..4] template_rows: u32,
     #[strategy = 1_u32..6] block_rows: u32,
     #[strategy = 1_u32..4] cols: u32,
-) -> Result<(), TestCaseError> {
+) -> proptest::test_runner::TestCaseResult {
     let mut book = umya_spreadsheet::new_file();
-    let sheet_name = book.sheet(0).map_err(|error| TestCaseError::fail(error.to_string()))?.name().to_owned();
+    let sheet_name = book.sheet(0)?.name().to_owned();
     let first_row = 2_u32;
     let last_row = first_row + template_rows - 1;
     let footer_before = last_row + 1;
     {
-        let sheet = book.sheet_mut(0).map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let sheet = book.sheet_mut(0)?;
         sheet.cell_mut((1, footer_before)).set_value_string("FOOTER")
     };
-    let last_col_char = char::from(b'A' + u8::try_from(cols - 1).map_err(|error| TestCaseError::fail(error.to_string()))?);
-    add_named(&mut book, "Grid", &format!("{sheet_name}!$A${first_row}:${last_col_char}${last_row}"), None).map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let last_col_char = char::from(b'A' + u8::try_from(cols - 1)?);
+    add_named(&mut book, "Grid", &format!("{sheet_name}!$A${first_row}:${last_col_char}${last_row}"), None)?;
 
     let mut block = Range::new((0, 0), (block_rows - 1, cols - 1));
     (0..block_rows).flat_map(|row| (0..cols).map(move |col| (row, col))).for_each(|(row, col)| {
         block.set_value((row, col), Data::Int(i64::from(row * 10 + col + 1)));
     });
-    fill(&mut book, "Grid", &block).map_err(|error| TestCaseError::fail(error.to_string()))?;
+    fill(&mut book, "Grid", &block)?;
 
     let extra = block_rows.saturating_sub(template_rows);
-    let sheet = book.sheet(0).map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let sheet = book.sheet(0)?;
     prop_assert_eq!(sheet.cell((1, footer_before + extra)).map(|cell| cell.value().to_string()), Some("FOOTER".to_owned()));
     (0..block_rows).flat_map(|row| (0..cols).map(move |col| (row, col))).try_for_each(|(row, col)| {
         prop_assert_eq!(sheet.cell((col + 1, first_row + row)).and_then(umya_spreadsheet::Cell::value_number), Some(f64::from(row * 10 + col + 1)));

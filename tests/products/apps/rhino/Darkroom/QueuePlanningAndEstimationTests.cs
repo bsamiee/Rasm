@@ -52,7 +52,7 @@ public sealed class QueuePlanningAndEstimationTests {
 
         Assert.Equal(extent, framed.Frame);
         Assert.Equal((padX, padY), (framed.Pad.Width, framed.Pad.Height));
-        Assert.Equal(new Rectangle(-padX, -padY, width + (2 * padX), height + (2 * padY)), framed.DataWindow);
+        Assert.Equal(new Rectangle(-padX, -padY, width + 2 * padX, height + 2 * padY), framed.DataWindow);
     }
 
     [Fact]
@@ -64,8 +64,8 @@ public sealed class QueuePlanningAndEstimationTests {
 
             Assert.Equal(width, frame.DataWindow.Left + frame.DataWindow.Right);
             Assert.Equal(height, frame.DataWindow.Top + frame.DataWindow.Bottom);
-            Assert.InRange(Math.Abs(frame.Pad.Width - (width * ratio)), 0, 0.500000001);
-            Assert.InRange(Math.Abs(frame.Pad.Height - (height * ratio)), 0, 0.500000001);
+            Assert.InRange(Math.Abs(frame.Pad.Width - width * ratio), 0, 0.500000001);
+            Assert.InRange(Math.Abs(frame.Pad.Height - height * ratio), 0, 0.500000001);
         });
 
     [Fact]

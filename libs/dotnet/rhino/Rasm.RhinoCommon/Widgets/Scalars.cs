@@ -106,7 +106,9 @@ public abstract partial record Scalar {
             rasm_rhino_operation_kind.cosine => left * Math.Cos(right),
             rasm_rhino_operation_kind.sine => left * Math.Sin(right),
             rasm_rhino_operation_kind.arctangent => Math.Atan2(left, right),
-            _ => null,
+            rasm_rhino_operation_kind.constant or rasm_rhino_operation_kind.component or rasm_rhino_operation_kind.initial
+                or rasm_rhino_operation_kind.requested or rasm_rhino_operation_kind.placed or rasm_rhino_operation_kind.state
+                or rasm_rhino_operation_kind.modifier or rasm_rhino_operation_kind.point_size or rasm_rhino_operation_kind.equal => null,
         };
 
     private static double? Stated(Scalar scalar) => scalar is Constant(var value) ? value : null;

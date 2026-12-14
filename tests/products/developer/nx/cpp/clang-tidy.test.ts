@@ -801,7 +801,7 @@ describe('authored native aliases', () => {
             source: `namespace sdk { struct Size {}; }
 namespace short_name = sdk; // no-type-alias-cpp
 template<class T> using Forwarded = T; // no-type-alias-cpp
-struct Unused { using value_type = int; }; // no-type-alias-cpp
+struct Unused { using Payload = int; }; // no-type-alias-cpp
 struct Cursor {
     using value_type = int;
     int& operator*();

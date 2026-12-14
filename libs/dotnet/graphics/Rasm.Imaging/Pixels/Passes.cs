@@ -129,24 +129,42 @@ public abstract partial class PixelPass {
     private static readonly PixelContent s_values = new PixelContent.Values();
     private static readonly PixelContent s_colors = new PixelContent.Colors(AlphaConvention.Associated);
 
-    public PixelContent Content => this switch {
-        Image { Source: ImageSource.Frame { Data.Content: PixelContent.Values values } } => values,
-        Image { Source: ImageSource.File { Content.IsSome: true } file } => file.Content.IfNone(s_colors),
-        Guide guide => guide.Role == GuideRole.Albedo ? s_colors : s_values,
-        Generated {
-            Field: ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface
-        } => s_values,
-        Positional { Operation: PositionalOperation.WorldPosition or PositionalOperation.Reciprocal or PositionalOperation.BokehDepth } => s_values,
-        Positional { Operation: PositionalOperation.Unpremultiply, Input: var input } => input.Content is PixelContent.Values values ? values : new PixelContent.Colors(AlphaConvention.Straight),
-        Positional { Operation: PositionalOperation.Opaque or PositionalOperation.Channels, Input: var input } => Carried(input),
-        Point { Transform: ColorTransform.Affine, Input: var input } => Carried(input),
-        Filtered { Input: var input } => Carried(input),
-        Warped { Input: var input } => Carried(input),
-        Sorted { Input: var input } => Carried(input),
-        Denoised { Input: var input } => Carried(input),
-        Upscaled { Input: var input } => Carried(input),
-        _ => s_colors,
-    };
+    public PixelContent Content => Switch(
+        frame: static _ => s_colors,
+        guide: static guide => guide.Role == GuideRole.Albedo ? s_colors : s_values,
+        image: static image => image.Source.Switch(
+            frame: static frame => frame.Data.Content is PixelContent.Values values ? values : s_colors,
+            file: static file => file.Content.IfNone(s_colors)),
+        point: static point => point.Transform is ColorTransform.Affine ? Carried(point.Input) : s_colors,
+        positional: static pass => pass.Operation.Switch(pass.Input,
+            pull: static (_, _) => s_colors,
+            matte: static (_, _) => s_colors,
+            worldPosition: static (_, _) => s_values,
+            photonNoise: static (_, _) => s_colors,
+            grain: static (_, _) => s_colors,
+            sharpen: static (_, _) => s_colors,
+            brightPass: static (_, _) => s_colors,
+            raster: static (_, _) => s_colors,
+            snow: static (_, _) => s_colors,
+            crossColor: static (_, _) => s_colors,
+            channels: static (input, _) => Carried(input),
+            opaque: static (input, _) => Carried(input),
+            unpremultiply: static (input, _) => input.Content is PixelContent.Values values ? values : new PixelContent.Colors(AlphaConvention.Straight),
+            premultiply: static (_, _) => s_colors,
+            edgeSource: static (_, _) => s_colors,
+            bokehDepth: static (_, _) => s_values,
+            reciprocal: static (_, _) => s_values),
+        filtered: static pass => Carried(pass.Input),
+        warped: static pass => Carried(pass.Input),
+        generated: static pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface ? s_values : s_colors,
+        convolved: static _ => s_colors,
+        composited: static _ => s_colors,
+        measured: static _ => s_colors,
+        quantized: static _ => s_colors,
+        sorted: static pass => Carried(pass.Input),
+        denoised: static pass => Carried(pass.Input),
+        upscaled: static pass => Carried(pass.Input),
+        kernel: static _ => s_colors);
 
     private static PixelContent Carried(PixelPass input) => input.Content is PixelContent.Values values ? values : s_colors;
 

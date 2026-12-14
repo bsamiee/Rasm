@@ -44,8 +44,9 @@ public static partial class Arrangements {
         return toSeq(mesh.GetVoronoiCellsBasedOnCircumcenters()).Filter(cell => cell.Index < framed.Length)
             .Map(cell => (framed[cell.Index].Index, Ring: clipper.Clip([.. cell.Points.Append(cell.Points[0]).Select(static at => new Coordinate(at.X, at.Y))])))
             .Filter(static cell => cell.Ring.Length > 3)
-            .Choose(cell => GeometryFactory.Default.CreatePolygon(cell.Ring) switch {
-                var polygon => Celled(frame, (uint)cell.Index, [.. polygon.ExteriorRing.Vertices], new Vector2((float)polygon.Centroid.X, (float)polygon.Centroid.Y), (float)polygon.Area),
+            .Choose(cell => {
+                Polygon polygon = GeometryFactory.Default.CreatePolygon(cell.Ring);
+                return Celled(frame, (uint)cell.Index, [.. polygon.ExteriorRing.Vertices], new Vector2((float)polygon.Centroid.X, (float)polygon.Centroid.Y), (float)polygon.Area);
             }).Strict();
     }
 

@@ -3,6 +3,7 @@ using Darkroom.Chain;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Tone;
 
 namespace Darkroom.Catalog;
 
@@ -17,28 +18,28 @@ internal sealed record OutputDither(Dither Method, float Amount) : IPixelStage<O
 
 [SmartEnum<string>]
 internal sealed partial class GradingLog {
-    public static readonly GradingLog AgXLog = new("agx-log", FormationTables.AgXLog);
+    public static readonly GradingLog AgXLog = new("agx-log", AgXBase.Log);
     public static readonly GradingLog FilmicLog = new("filmic-log", LutSpace.Filmic);
 
-    public LutSpace Space { get; }
+    public Fin<LutSpace> Space { get; }
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [JsonDerivedType(typeof(Encoded), nameof(Encoded))]
 [JsonDerivedType(typeof(Log), nameof(Log))]
 internal abstract partial record LutInput {
-    public abstract LutSpace Space { get; }
+    public abstract Fin<LutSpace> Space { get; }
 
     public sealed record Encoded(Gamut Gamut, Transfer Transfer) : LutInput {
         public static Encoded Default { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
 
-        public override LutSpace Space => LutSpace.Of(new ColorEncoding(Gamut, Transfer));
+        public override Fin<LutSpace> Space => LutSpace.Of(new ColorEncoding(Gamut, Transfer));
     }
 
     public sealed record Log(GradingLog Grading) : LutInput {
         public static Log Default { get; } = new(GradingLog.AgXLog);
 
-        public override LutSpace Space => Grading.Space;
+        public override Fin<LutSpace> Space => Grading.Space;
     }
 }
 
@@ -48,5 +49,7 @@ internal sealed record ColorLut(Option<string> Lut, LutInput Input) : IPixelStag
     static StageNeeds IPixelStage<ColorLut>.Needs(ColorLut state) => new() { Luts = state.Lut.ToSeq() };
 
     public static Fin<Option<PixelPass>> Pass(ColorLut state, PixelPass input, PassContext context)
-        => state.Lut.Traverse(path => context.Luts.Find(path).ToFin(Fault.Of(DarkroomReason.Missing, path)).Map(PixelPass (table) => new PixelPass.Point(input, state.Input.Space.Around(new ColorEncoding(context.Working, context.Signal), table)))).As();
+        => state.Lut.Traverse(path => (
+                context.Luts.Find(path).ToFin(Fault.Of(DarkroomReason.Missing, path)), state.Input.Space)
+            .Apply(PixelPass (table, space) => new PixelPass.Point(input, space.Around(new ColorEncoding(context.Working, context.Signal), table))).As()).As();
 }

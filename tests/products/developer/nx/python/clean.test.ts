@@ -5,39 +5,31 @@ import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
 import { uv } from '#/uv';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const FILES = {
-    'pyproject.toml': '[project]\nname = "root"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[dependency-groups]\ndev = ["mypy"]\ntest = ["pytest>=8"]\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n',
-    ...uv.library,
-    ...uv.tested,
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const kept = (file: string) => file.startsWith('tmp/environments/library/') || (file.startsWith('proj/library/') && file.includes('/__pycache__/'));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('python clean', () => {
-    test('keeps what the checkers and tests of a member wrote under plain clean, and removes its environments, tool caches, and __pycache__ folders under configuration cache', async ({ workspace }) => {
-        uv.lock(workspace, FILES);
+    test('only cache clean removes the member environments and bytecode, preserving sibling caches', async ({ workspace }) => {
+        uv.lock(workspace, { ...uv.workspace(['mypy', 'refurb'], [], ['pytest>=8']), ...uv.application, ...uv.tested, 'proj/application/src/application/__init__.py': '' });
         vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
         vi.stubEnv('PYTHONPYCACHEPREFIX', undefined);
-        const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
-        const before = workspace.files();
+        const graph = await workspace.graph(python, { environmentPath: '.cache/uv/envs' });
+        const caches = () => new Set([...workspace.files()].filter((file) => file.startsWith('.cache/') || (file.startsWith('proj/library/') && file.includes('/__pycache__/'))));
+        await workspace.execute(runCommands, { graph, project: 'application', target: 'check' });
+        const sibling = caches();
         const checked = await workspace.execute(runCommands, { graph, project: 'library', target: 'check' });
         const tested = await workspace.run({ graph, project: 'library', target: 'test' });
-        const written = [...workspace.files().difference(before)].filter(kept);
+        const written = caches().difference(sibling);
 
         await workspace.execute(clean, { graph, project: 'library', target: 'clean' });
-        const plain = [...workspace.files()].filter(kept);
+        const plain = caches();
         await workspace.execute(clean, { graph, project: 'library', target: 'clean', configuration: 'cache' });
-        const emptied = [...workspace.files()].filter(kept);
+        const remaining = caches();
 
         expect([checked.success, tested.success]).toStrictEqual([true, true]);
-        expect(written).toStrictEqual(expect.arrayContaining([expect.stringMatching(/^tmp\/environments\/library\/[^/]+\/dev\/pyvenv\.cfg$/u), 'tmp/environments/library/.mypy_cache/CACHEDIR.TAG', 'tmp/environments/library/.pytest_cache/CACHEDIR.TAG']));
-        expect(written.some((file) => file.startsWith('proj/library/'))).toBe(true);
-        expect([plain.toSorted(), emptied]).toStrictEqual([written.toSorted(), []]);
+        expect([...written].filter((file) => file.endsWith('/pyvenv.cfg'))).toHaveLength(2);
+        expect([...written].some((file) => file.startsWith('proj/library/'))).toBe(true);
+        expect(['mypy', 'refurb', 'pytest'].every((tool) => written.has(`.cache/${tool}/library/CACHEDIR.TAG`))).toBe(true);
+        expect(written.isSubsetOf(plain)).toBe(true);
+        expect(remaining.symmetricDifference(sibling).size).toBe(0);
     });
 });

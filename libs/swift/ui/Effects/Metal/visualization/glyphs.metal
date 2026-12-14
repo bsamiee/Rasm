@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/effects/visualization.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
@@ -11,8 +12,6 @@
 
 #pragma METAL fp math_mode(relaxed)
 
-using namespace metal;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Glyph_vertex {
@@ -22,13 +21,13 @@ struct Glyph_vertex {
 };
 
 struct Glyph_curve {
-    float3x2 points;
+    metal::float3x2 points;
     uint channels;
 };
 
 struct Glyph_instance {
     float4 extent;
-    float4x4 transform;
+    metal::float4x4 transform;
     float4 bitmap_bounds;
     uint4 bitmap;
 };
@@ -52,25 +51,23 @@ struct Glyph_bitmap {
 
 struct Glyph_field {
     float4 crop;
-    texture2d<float> image;
+    metal::texture2d<float> image;
     float weight;
 
     auto sample(const float2 place) const -> float {
-        constexpr sampler lookup(coord::pixel, address::clamp_to_edge, filter::linear);
-        const float2 edge = clamp(place, crop.xy + 0.5F, crop.xy + crop.zw - 0.5F);
+        constexpr metal::sampler lookup(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
+        const float2 edge = metal::clamp(place, crop.xy + 0.5F, crop.xy + crop.zw - 0.5F);
         const float4 values = image.sample(lookup, edge);
-        const float median = max(min(values.x, values.y), min(max(values.x, values.y), values.z));
-        const float border = fast::length(place - edge);
-        return (border > 0.0F ? max(median, 0.0F) + border : median) - weight;
+        const float median = metal::max(metal::min(values.x, values.y), metal::min(metal::max(values.x, values.y), values.z));
+        const float border = metal::fast::length(place - edge);
+        return (border > 0.0F ? metal::max(median, 0.0F) + border : median) - weight;
     }
 };
 
 struct Glyph_surface {
-    float4 geometry;
-    float4 optics;
-    float4 light;
     Glyph_field field;
-    const constant float4* uniforms;
+    const constant shader_glyph_style& style;
+    const device float4* cuts;
     float2 at;
     float pixel;
     float distance;
@@ -102,26 +99,26 @@ constexpr constant float2 glyph_cross[] = {float2(-1.0F, 0.0F), float2(1.0F, 0.0
 static inline auto glyph_curve(const device float4* const curves, const uint index) -> Glyph_curve {
     const float4 ends = curves[index * 2U];
     const float4 control = curves[index * 2U + 1U];
-    return {float3x2(ends.xy, control.xy, ends.zw), as_type<uint>(control.z)};
+    return {metal::float3x2(ends.xy, control.xy, ends.zw), as_type<uint>(control.z)};
 }
 
-static inline auto cubic_point(const float4x2 curve, const float t) -> float2 {
-    const float2 a = mix(curve[0], curve[1], t);
-    const float2 b = mix(curve[1], curve[2], t);
-    const float2 c = mix(curve[2], curve[3], t);
-    return t <= 0.0F ? curve[0] : t >= 1.0F ? curve[3] : mix(mix(a, b, t), mix(b, c, t), t);
+static inline auto cubic_point(const metal::float4x2 curve, const float t) -> float2 {
+    const float2 a = metal::mix(curve[0], curve[1], t);
+    const float2 b = metal::mix(curve[1], curve[2], t);
+    const float2 c = metal::mix(curve[2], curve[3], t);
+    return t <= 0.0F ? curve[0] : t >= 1.0F ? curve[3] : metal::mix(metal::mix(a, b, t), metal::mix(b, c, t), t);
 }
 
-static inline auto cubic_winding(const float4x2 curve, const float2 pixel) -> int {
+static inline auto cubic_winding(const metal::float4x2 curve, const float2 pixel) -> int {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
     const float a = curve[3].y - 3.0F * curve[2].y + 3.0F * curve[1].y - curve[0].y;
     const float b = 2.0F * (curve[2].y - 2.0F * curve[1].y + curve[0].y);
     const float c = curve[1].y - curve[0].y;
     const float disc = b * b - 4.0F * a * c;
-    const float q = -0.5F * (b + copysign(sqrt(max(disc, 0.0F)), b));
-    const float2 cuts = a == 0.0F ? float2(b == 0.0F ? 0.0F : saturate(-c / b)) : disc >= 0.0F && q != 0.0F ? saturate(float2(q / a, c / q)) : float2(0.0F);
-    const float2 ordered = float2(min(cuts.x, cuts.y), max(cuts.x, cuts.y));
+    const float q = -0.5F * (b + metal::copysign(metal::sqrt(metal::max(disc, 0.0F)), b));
+    const float2 cuts = a == 0.0F ? float2(b == 0.0F ? 0.0F : metal::saturate(-c / b)) : disc >= 0.0F && q != 0.0F ? metal::saturate(float2(q / a, c / q)) : float2(0.0F);
+    const float2 ordered = float2(metal::min(cuts.x, cuts.y), metal::max(cuts.x, cuts.y));
     const float2 cube = curve[3] - curve[0] + 3.0F * (curve[1] - curve[2]);
     const float2 square = 3.0F * (curve[2] - 2.0F * curve[1] + curve[0]);
     const float2 linear = 3.0F * (curve[1] - curve[0]);
@@ -136,10 +133,10 @@ static inline auto cubic_winding(const float4x2 curve, const float2 pixel) -> in
                 const float slope = (3.0F * cube.y * t + 2.0F * square.y) * t + linear.y;
                 const float bend = 3.0F * cube.y * t + square.y;
                 const float2 kept = (value > 0.0F) == above ? float2(t, span.y) : float2(span.x, t);
-                const float next = t - 2.0F * value / (slope + copysign(sqrt(max(slope * slope - 4.0F * value * bend, 0.0F)), slope));
+                const float next = t - 2.0F * value / (slope + metal::copysign(metal::sqrt(metal::max(slope * slope - 4.0F * value * bend, 0.0F)), slope));
                 return steps == 0U ? t : self(self, next > kept.x && next < kept.y ? next : 0.5F * (kept.x + kept.y), kept, steps - 1U);
             };
-            const float root = refine(refine, mix(interval.x, interval.y, (first - pixel.y) / (first - last)), interval, 4U);
+            const float root = refine(refine, metal::mix(interval.x, interval.y, (first - pixel.y) / (first - last)), interval, 4U);
             return ((cube.x * root + square.x) * root + linear.x) * root + origin.x > 0.0F ? (above ? -1 : 1) : 0;
         };
         return above != (last > pixel.y) ? intersection() : 0;
@@ -158,11 +155,11 @@ static inline auto glyph_winding(const device float4* const curves, const device
             const float2 start = axis(ends.xy);
             const float2 end = axis(ends.zw);
             const float2 control = axis(controls.xy);
-            const bool cubic = isfinite(controls.z);
+            const bool cubic = metal::isfinite(controls.z);
             const float2 second = cubic ? axis(controls.zw) : control;
-            const auto solved = [&]() { return cubic ? cubic_winding(float4x2(start, control, second, end), point) : -sq_bezier_winding(float3x2(start, control, end), point); };
-            const float2 lower = min(min(start, end), min(control, second));
-            const float2 upper = max(max(start, end), max(control, second));
+            const auto solved = [&]() { return cubic ? cubic_winding(metal::float4x2(start, control, second, end), point) : -sq_bezier_winding(metal::float3x2(start, control, end), point); };
+            const float2 lower = metal::min(metal::min(start, end), metal::min(control, second));
+            const float2 upper = metal::max(metal::max(start, end), metal::max(control, second));
             const int side = int(end.y > point.y) - int(start.y > point.y);
             return upper.x > point.x ? self(self, index + 1U, winding + (lower.x > point.x ? side : lower.y <= point.y && upper.y > point.y ? solved() : 0)) : winding;
         };
@@ -180,103 +177,105 @@ static inline auto glyph_signed_distances(const device float4* const curves, con
         const float2 start = curve[1] - curve[0];
         const float2 end = curve[2] - curve[1];
         const float2 sides = float2(wedge(start, from), wedge(end, to));
-        const float2 lines = sides * sides / (float2(length_squared(start), length_squared(end)) + FLT_MIN);
-        const bool2 past = bool2(dot(start, from) < 0.0F && length_squared(from) <= exact + 1e-6F, dot(end, to) > 0.0F && length_squared(to) <= exact + 1e-6F);
-        const float2 distances = select(float2(exact), lines, past);
-        const float extended = min(distances.x, distances.y);
+        const float2 lines = sides * sides / (float2(metal::length_squared(start), metal::length_squared(end)) + FLT_MIN);
+        const bool2 past = bool2(metal::dot(start, from) < 0.0F && metal::length_squared(from) <= exact + 1e-6F, metal::dot(end, to) > 0.0F && metal::length_squared(to) <= exact + 1e-6F);
+        const float2 distances = metal::select(float2(exact), lines, past);
+        const float extended = metal::min(distances.x, distances.y);
         const bool3 taken = bool3(channels & uint3(1U, 2U, 4U)) && (exact < held.exact * (1.0F - 1e-5F) || (exact <= held.exact * (1.0F + 1e-5F) && extended > held.extended));
-        return Glyph_nearest{select(held.exact, float3(exact), taken), select(held.extended, float3(extended), taken), held.winding};
+        return Glyph_nearest{metal::select(held.exact, float3(exact), taken), metal::select(held.extended, float3(extended), taken), held.winding};
     };
-    const auto traverse = [&](const auto& self, const uint index, const Glyph_nearest held) -> Glyph_nearest {
+    const auto finish = [](const Glyph_nearest nearest) {
+        const float overall = metal::min3(nearest.exact.x, nearest.exact.y, nearest.exact.z);
+        return metal::fast::sqrt(float4(metal::select(float3(overall), nearest.extended, nearest.extended >= 0.0F), overall)) * (nearest.winding == 0 ? 1.0F : -1.0F);
+    };
+    const auto traverse = [&](const auto& self, const uint index, const Glyph_nearest held) -> float4 {
         const auto step = [&]() __attribute__((always_inline)) {
             const Glyph_curve entry = glyph_curve(curves, index);
-            const float2 lower = min3(entry.points[0], entry.points[1], entry.points[2]);
-            const float2 upper = max3(entry.points[0], entry.points[1], entry.points[2]);
-            const float gap = length_squared(max(max(lower - at, at - upper), 0.0F));
+            const float2 lower = metal::min3(entry.points[0], entry.points[1], entry.points[2]);
+            const float2 upper = metal::max3(entry.points[0], entry.points[1], entry.points[2]);
+            const float gap = metal::length_squared(metal::max(metal::max(lower - at, at - upper), 0.0F));
             const Glyph_nearest wound{held.exact, held.extended, held.winding + sq_bezier_winding(entry.points, at)};
-            return self(self, index + 1U, gap > max3(held.exact.x, held.exact.y, held.exact.z) * (1.0F + 1e-5F) ? wound : nearer(entry, wound));
+            return self(self, index + 1U, gap > metal::max3(held.exact.x, held.exact.y, held.exact.z) * (1.0F + 1e-5F) ? wound : nearer(entry, wound));
         };
-        return index < span.y ? step() : held;
+        return index < span.y ? step() : finish(held);
     };
-    const Glyph_nearest nearest = traverse(traverse, span.x, {float3(INFINITY), float3(-1.0F), 0});
-    const float overall = min3(nearest.exact.x, nearest.exact.y, nearest.exact.z);
-    return fast::sqrt(float4(select(float3(overall), nearest.extended, nearest.extended >= 0.0F), overall)) * (nearest.winding == 0 ? 1.0F : -1.0F);
+    return traverse(traverse, span.x, {float3(INFINITY), float3(-1.0F), 0});
 }
 
 // --- [STYLES]
 
 inline auto glyph_finish(const Glyph_surface surface) -> float4 {
-    const float4 geometry = surface.geometry;
-    const float4 optics = surface.optics;
+    const float4 geometry = surface.style.geometry;
+    const float4 optics = surface.style.optics;
     const float distance = surface.distance;
-    const float4 face = surface.uniforms[4];
+    const float4 face = surface.style.face;
     const float stroke = geometry.y > 0.0F ? sdf_aa_stroke(distance, geometry.y, surface.pixel) : 0.0F;
-    const float falloff = max(distance, 0.0F) / max(geometry.z, FLT_MIN);
-    const float halo = geometry.z > 0.0F ? fast::exp2(-3.0F * falloff) * (1.0F - smoothstep(0.8F, 1.0F, falloff)) : 0.0F;
+    const float falloff = metal::max(distance, 0.0F) / metal::max(geometry.z, FLT_MIN);
+    const float halo = geometry.z > 0.0F ? metal::fast::exp2(-3.0F * falloff) * (1.0F - metal::smoothstep(0.8F, 1.0F, falloff)) : 0.0F;
     const float shade = geometry.w > 0.0F ? sdf_analytic_shadow(surface.field.sample(surface.at - optics.xy), geometry.w) : 0.0F;
-    const float bevel = optics.z > 0.0F ? dot(surface.slope(surface.at), surface.light.xy) * saturate(1.0F + distance / optics.z) * optics.w : 0.0F;
-    const float4 behind = blend_normal_premul(premultiply(surface.uniforms[7], shade), premultiply(surface.uniforms[6], halo));
-    return blend_normal_premul(blend_normal_premul(behind, premultiply(float4(face.rgb * (1.0F + bevel), face.a), surface.fill())), premultiply(surface.uniforms[5], stroke));
+    const float bevel = optics.z > 0.0F ? metal::dot(surface.slope(surface.at), surface.style.light.xy) * metal::saturate(1.0F + distance / optics.z) * optics.w : 0.0F;
+    const float4 behind = blend_normal_premul(premultiply(surface.style.shadow, shade), premultiply(surface.style.glow, halo));
+    return blend_normal_premul(blend_normal_premul(behind, premultiply(float4(face.rgb * (1.0F + bevel), face.a), surface.fill())), premultiply(surface.style.outline, stroke));
 }
 
 inline auto glyph_extrude(const Glyph_surface surface) -> float4 {
-    const float4 optics = surface.optics;
-    const float depth = surface.geometry.y;
+    const float4 optics = surface.style.optics;
+    const float depth = surface.style.geometry.y;
     const float pixel = surface.pixel;
     const auto solid = [&]() {
         const auto walk = [&](const auto& self, const float travel, const uint step) -> float {
             const float gap = surface.field.sample(surface.at - optics.xy * travel);
-            return gap <= 0.0F || travel >= depth || step == 0U ? travel : self(self, min(depth, travel + max(pixel * 0.25F, gap * 0.8F)), step - 1U);
+            return gap <= 0.0F || travel >= depth || step == 0U ? travel : self(self, metal::min(depth, travel + metal::max(pixel * 0.25F, gap * 0.8F)), step - 1U);
         };
-        const float2 hit = surface.at - optics.xy * walk(walk, 0.0F, uint(max(surface.geometry.z, 1.0F)));
-        const float directional = dot(surface.slope(hit), surface.light.xy) * optics.w;
-        const float4 face = surface.uniforms[4];
-        const float4 wall = surface.uniforms[5];
-        const float lift = 1.0F + directional * saturate(1.0F + surface.distance / max(optics.z, pixel));
+        const float2 hit = surface.at - optics.xy * walk(walk, 0.0F, uint(metal::max(surface.style.geometry.z, 1.0F)));
+        const float directional = metal::dot(surface.slope(hit), surface.style.light.xy) * optics.w;
+        const float4 face = surface.style.face;
+        const float4 wall = surface.style.outline;
+        const float lift = 1.0F + directional * metal::saturate(1.0F + surface.distance / metal::max(optics.z, pixel));
         return blend_normal_premul(
-            premultiply(float4(wall.rgb * max(0.0F, 1.0F + directional), wall.a), sdf_aa_fill(surface.field.sample(hit), pixel)), premultiply(float4(face.rgb * lift, face.a), surface.fill()));
+            premultiply(float4(wall.rgb * metal::max(0.0F, 1.0F + directional), wall.a), sdf_aa_fill(surface.field.sample(hit), pixel)), premultiply(float4(face.rgb * lift, face.a), surface.fill()));
     };
     return surface.distance > depth + pixel ? float4(0.0F) : solid();
 }
 
 inline auto glyph_neon(const Glyph_surface surface) -> float4 {
-    const float4 geometry = surface.geometry;
-    const float4 optics = surface.optics;
+    const float4 geometry = surface.style.geometry;
+    const float4 optics = surface.style.optics;
     const float pixel = surface.pixel;
     const float radius = geometry.y;
-    const float flicker = mix(1.0F, 0.65F + 0.35F * unit_draws(int4(int(floor(surface.light.w * 24.0F)), 0, 0, 0), surface.seed).x, optics.w);
+    const float flicker = metal::mix(1.0F, 0.65F + 0.35F * unit_draws(int4(int(metal::floor(surface.style.light.w * 24.0F)), 0, 0, 0), surface.seed).x, optics.w);
     const float power = geometry.w * flicker;
-    const float tube = abs(surface.distance);
+    const float tube = metal::abs(surface.distance);
     const auto nearest_gap = [&](const auto& self, const uint index, const float nearest) -> float {
         const auto closer = [&]() __attribute__((always_inline)) {
-            const float4 entry = surface.uniforms[8U + index];
-            return self(self, index + 1U, min(nearest, fast::length(surface.at - (surface.field.crop.xy + entry.xy * surface.field.crop.zw)) - entry.z));
+            const float4 entry = surface.cuts[index];
+            return self(self, index + 1U, metal::min(nearest, metal::fast::length(surface.at - (surface.field.crop.xy + entry.xy * surface.field.crop.zw)) - entry.z));
         };
         return index < surface.breaks ? closer() : nearest;
     };
     const float open = sdf_aa_fill(-nearest_gap(nearest_gap, 0U, INFINITY), pixel);
     const float core = field_stroke(tube, radius * 0.65F, pixel) * open;
-    const float gas = fast::exp2(-2.0F * tube * tube / max(radius * radius, FLT_MIN)) * open;
-    const float2 reach = float2(tube, abs(surface.field.sample(surface.at - optics.xy))) / max(float2(optics.z, geometry.z), pixel);
-    const float2 glows = fast::exp2(-2.0F * reach) * (1.0F - smoothstep(0.8F, 1.0F, reach));
-    const auto emission = [=](const float4 tint, const float amount) { return float4(tint.rgb * tint.a * amount * power, tint.a * saturate(amount * power)); };
-    const float4 wall_light = emission(surface.uniforms[7], glows.y * 0.55F);
-    const float4 halo = emission(surface.uniforms[6], glows.x * mix(0.55F, 1.0F, open) * 0.4F);
-    return blend_normal_premul(blend_normal_premul(blend_normal_premul(wall_light, halo), emission(surface.uniforms[5], gas)), emission(surface.uniforms[4], core));
+    const float gas = metal::fast::exp2(-2.0F * tube * tube / metal::max(radius * radius, FLT_MIN)) * open;
+    const float2 reach = float2(tube, metal::abs(surface.field.sample(surface.at - optics.xy))) / metal::max(float2(optics.z, geometry.z), pixel);
+    const float2 glows = metal::fast::exp2(-2.0F * reach) * (1.0F - metal::smoothstep(0.8F, 1.0F, reach));
+    const auto emission = [=](const float4 tint, const float amount) { return float4(tint.rgb * tint.a * amount * power, tint.a * metal::saturate(amount * power)); };
+    const float4 wall_light = emission(surface.style.shadow, glows.y * 0.55F);
+    const float4 halo = emission(surface.style.glow, glows.x * metal::mix(0.55F, 1.0F, open) * 0.4F);
+    return blend_normal_premul(blend_normal_premul(blend_normal_premul(wall_light, halo), emission(surface.style.outline, gas)), emission(surface.style.face, core));
 }
 
 inline auto glyph_ink(const Glyph_surface surface) -> float4 {
-    const float4 geometry = surface.geometry;
+    const float4 geometry = surface.style.geometry;
     const float pixel = surface.pixel;
     const float2 at = surface.at / geometry.z;
-    const float limited = min(geometry.y, max(geometry.w, pixel) * 0.45F);
+    const float limited = metal::min(geometry.y, metal::max(geometry.w, pixel) * 0.45F);
     const auto soaked = [&]() {
-        const float fibers = 1.0F - abs(2.0F * gradient_noise(at * surface.optics.xy, surface.seed) - 1.0F);
+        const float fibers = 1.0F - metal::abs(2.0F * gradient_noise(at * surface.style.optics.xy, surface.seed) - 1.0F);
         const float coverage = sdf_aa_fill(surface.distance - limited * fibers, pixel);
         const float paper = gradient_noise(at, surface.seed + 1U);
-        const float center = saturate(-2.0F * surface.distance / max(pixel, geometry.w));
-        const float deposit = surface.light.x * mix(1.0F, saturate(0.65F + 0.35F * paper - 0.2F * center), surface.light.y);
-        return premultiply(surface.uniforms[4], coverage * deposit);
+        const float center = metal::saturate(-2.0F * surface.distance / metal::max(pixel, geometry.w));
+        const float deposit = surface.style.light.x * metal::mix(1.0F, metal::saturate(0.65F + 0.35F * paper - 0.2F * center), surface.style.light.y);
+        return premultiply(surface.style.face, coverage * deposit);
     };
     return surface.distance > limited + pixel ? float4(0.0F) : soaked();
 }
@@ -288,13 +287,13 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     const constant float4* const mappings [[buffer(2)]],
     const constant uint4& layout [[buffer(3)]],
     const constant float& reach [[buffer(4)]],
-    const texture2d<float, access::write> output [[texture(0)]],
+    const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const uint3 gid [[thread_position_in_grid]]) -> void {
     const uint2 origin = uint2(gid.z % layout.x, gid.z / layout.x) * layout.yz;
     const uint2 span = spans[gid.z];
     const float4 map = mappings[gid.z];
     const float4 distance = span.x < span.y ? glyph_signed_distances(curves, span, (float2(gid.xy) + 0.5F - map.xy) / map.z) * map.z : float4(reach);
-    output.write(clamp(distance, -reach, reach), origin + gid.xy);
+    output.write(metal::clamp(distance, -reach, reach), origin + gid.xy);
 }
 
 [[vertex]] auto glyph_curves_vertex(const device Glyph_instance* const glyphs [[buffer(0)]],
@@ -321,8 +320,8 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     const constant float2& clip_step [[buffer(7)]],
     const device uchar4* const pixels [[buffer(8)]]) -> float4 {
     const float3 local = float3(input.local * input.position.w, input.position.w);
-    const float3 dx = dfdx(local);
-    const float3 dy = dfdy(local);
+    const float3 dx = metal::dfdx(local);
+    const float3 dy = metal::dfdy(local);
     const device Glyph_instance& glyph = glyphs[input.glyph];
     const float4 extent = glyph.extent;
     const uint3 bitmap = glyph.bitmap.xyz;
@@ -330,7 +329,7 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     const auto coverage = [&](const float2 offset) {
         const float3 at = local + dx * offset.x + dy * offset.y;
         const float2 position = at.xy / at.z;
-        const uint2 lane = min(uint2(saturate((position - extent.xy) / extent.zw) * float(count)), count - 1U);
+        const uint2 lane = metal::min(uint2(metal::saturate((position - extent.xy) / extent.zw) * float(count)), count - 1U);
         const uint base = input.glyph * 2U * count;
         const int horizontal = glyph_winding(curves, indices, bands[base + lane.y], position, [](const float2 point) { return point; });
         const int vertical = glyph_winding(curves, indices, bands[base + count + lane.x], position, [](const float2 point) { return point.yx; });
@@ -347,7 +346,7 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
             const float3 point = local + dx * offset.x + dy * offset.y;
             const float2 uv = (point.xy / point.z - bounds.xy) / bounds.zw;
             const float2 at = float2(uv.x, 1.0F - uv.y) * float2(tile.size);
-            return all(uv >= 0.0F) && all(uv <= 1.0F) ? bilinear(tile, at, rasm_metal_wrap_mode_code_black, rasm_metal_wrap_mode_code_black) : float4(0.0F);
+            return metal::all(uv >= 0.0F) && metal::all(uv <= 1.0F) ? bilinear(tile, at, rasm_metal_wrap_mode_code_black, rasm_metal_wrap_mode_code_black) : float4(0.0F);
         };
         const auto blurred = [&](const float shift) { return sample(transverse * shift); };
         const float4 base = glyph_reveal_sample<float>(blurred, reveal.z);
@@ -367,22 +366,23 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     };
     const auto tap = [&](const float shift) {
         const float2 at = transverse * shift;
-        return max(mean(glyph_grid, config.y, at, 1.0F), embolden > 0.0F ? mean(glyph_cross, 4U, at, embolden) : 0.0F);
+        return metal::max(mean(glyph_grid, config.y, at, 1.0F), embolden > 0.0F ? mean(glyph_cross, 4U, at, embolden) : 0.0F);
     };
     return bitmap.y > 0U ? raster() : premultiply(tint, glyph_reveal_sample<float>(tap, reveal.z) * opacity);
 }
 
 template <auto& Style>
-[[kernel]] auto glyph_shade(const texture2d<float, access::write> output [[texture(0)]],
-    const texture2d<float> field [[texture(1)]],
-    const constant float4* const uniforms [[buffer(0)]],
+[[kernel]] auto glyph_shade(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<float> field [[texture(1)]],
+    const constant shader_glyph_style& uniforms [[buffer(0)]],
     const constant uint2& traits [[buffer(1)]],
+    const device float4* const cuts [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) -> void {
-    const float4 crop = uniforms[0];
+    const float4 crop = uniforms.crop;
     const float2 scale = crop.zw / float2(output.get_width(), output.get_height());
     const float2 at = crop.xy + (float2(gid) + 0.5F) * scale;
-    const Glyph_field source{crop, field, uniforms[1].x};
-    output.write(Style(Glyph_surface{uniforms[1], uniforms[2], uniforms[3], source, uniforms, at, max(scale.x, scale.y), source.sample(at), traits.x, traits.y}), gid);
+    const Glyph_field source{crop, field, uniforms.geometry.x};
+    output.write(Style(Glyph_surface{source, uniforms, cuts, at, metal::max(scale.x, scale.y), source.sample(at), traits.x, traits.y}), gid);
 }
 
 template [[host_name("glyph_shade_finish")]] [[kernel]] decltype(glyph_shade<glyph_finish>) glyph_shade<glyph_finish>;
@@ -390,21 +390,21 @@ template [[host_name("glyph_shade_extrude")]] [[kernel]] decltype(glyph_shade<gl
 template [[host_name("glyph_shade_neon")]] [[kernel]] decltype(glyph_shade<glyph_neon>) glyph_shade<glyph_neon>;
 template [[host_name("glyph_shade_ink")]] [[kernel]] decltype(glyph_shade<glyph_ink>) glyph_shade<glyph_ink>;
 
-[[kernel]] auto dry_media(const texture2d<float, access::write> output [[texture(0)]],
-    const texture2d<float> stroke [[texture(1)]],
-    const texture2d<float> substrate [[texture(2), function_constant(has_dry_substrate)]],
-    const constant float4* const uniforms [[buffer(0)]],
+[[kernel]] auto dry_media(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<float> stroke [[texture(1)]],
+    const metal::texture2d<float> substrate [[texture(2), function_constant(has_dry_substrate)]],
+    const constant shader_dry_media& uniforms [[buffer(0)]],
     const constant uint& seed [[buffer(1)]],
     const constant float4& substrate_bounds [[buffer(2), function_constant(has_dry_substrate)]],
     const constant float2& substrate_height [[buffer(3), function_constant(has_dry_substrate)]],
     const uint2 gid [[thread_position_in_grid]]) -> void {
-    constexpr sampler lookup(coord::normalized, address::clamp_to_edge, filter::linear);
+    constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 position = float2(gid) + 0.5F;
     const float2 uv = position / float2(output.get_width(), output.get_height());
     const float4 input = stroke.sample(lookup, uv);
-    const float2 page = position + uniforms[1].xy;
+    const float2 page = position + uniforms.paper.xy;
     const float tooth = has_dry_substrate ? dry_tooth(page, substrate, substrate_bounds, substrate_height) : 0.0F;
-    const float threshold = dry_threshold(page, input.zw, uniforms[0], uniforms[1], seed, tooth);
-    const float coverage = saturate(input.x) * dry_contact(input.y, threshold, uniforms[0], uniforms[1].w);
-    output.write(premultiply(uniforms[2], coverage), gid);
+    const float threshold = dry_threshold(page, input.zw, uniforms.grain, uniforms.paper, seed, tooth);
+    const float coverage = metal::saturate(input.x) * dry_contact(input.y, threshold, uniforms.grain, uniforms.paper.w);
+    output.write(premultiply(uniforms.color, coverage), gid);
 }

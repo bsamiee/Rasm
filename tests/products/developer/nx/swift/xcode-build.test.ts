@@ -20,7 +20,8 @@ const test = it.extend('graph', { scope: 'file' }, ({ fileWorkspace }) =>
 
 describe('live SwiftPM build and workspace scheme test execution', () => {
     test('writes each declared output of build where swift build puts the product, checking a pure Swift package by that build', async ({ graph, fileWorkspace }) => {
-        const before = fileWorkspace.files('tmp', '.cache/swiftpm/packages/signer/.build');
+        const sources = () => fileWorkspace.files('tmp', '.cache/swiftpm/packages/signer');
+        const before = sources();
 
         const { success } = await fileWorkspace.execute(run, { graph, project: 'Signer', target: 'build' });
 
@@ -30,8 +31,7 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
             success,
             declared: declared.length,
             missing: declared.filter((output) => !existsSync(join(fileWorkspace.root, output))),
-            linkedManifest: before.has(join('node_modules', '@rasm', 'nx-swift', 'package.json')),
-            files: fileWorkspace.files('tmp', '.cache/swiftpm/packages/signer/.build'),
+            files: sources(),
             check: {
                 cache: graph.nodes['Signer']?.data.targets?.['check']?.cache,
                 dependsOn: graph.nodes['Signer']?.data.targets?.['check']?.dependsOn,
@@ -40,7 +40,6 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
             success: true,
             declared: 1,
             missing: [],
-            linkedManifest: false,
             files: before,
             check: {
                 cache: true,
@@ -49,12 +48,19 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
         });
     });
 
-    test('passes every test the scheme lists through the run executor', async ({ graph, fileWorkspace }) => {
+    test('runs the built tests even when the workspace changes after compilation', async ({ graph, fileWorkspace }) => {
         vi.stubEnv('CFFIXED_USER_HOME', fileWorkspace.root);
         vi.stubEnv('XDG_CONFIG_HOME', join(fileWorkspace.root, '.config'));
 
-        const { success } = await fileWorkspace.execute(run, { graph, project: 'Fixture-Package', target: 'test' });
+        const project = 'Fixture-Package';
+        const build = await fileWorkspace.execute(run, { graph, project, target: 'build' });
 
-        expect(success).toBe(true);
+        expect(build.success).toBe(true);
+
+        fileWorkspace.remove('Fixture.xcworkspace/contents.xcworkspacedata', 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme');
+
+        const result = await fileWorkspace.execute(run, { graph, project, target: 'test' });
+
+        expect(result.success).toBe(true);
     });
 });

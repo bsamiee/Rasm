@@ -186,13 +186,19 @@ public static class Lights {
     private static IO<Guid> Added(RhinoDoc doc, LightSpec spec, float gamma, Option<ObjectAttributes> attributes)
         => (from staged in use(static () => new Light())
             from written in Written(spec, gamma).Run(staged)
-            from index in Products.Accepted(() => doc.Lights.Add(written, attributes.ValueUnsafe()) switch { var added => (added >= 0, added) })
+            from index in Products.Accepted(() => {
+                int added = doc.Lights.Add(written, attributes.ValueUnsafe());
+                return (added >= 0, added);
+            })
             select doc.Lights[index].Id).Bracket();
 
     private static IO<Unit> Modified(RhinoDoc doc, Guid id, LightSpec spec, float gamma) => RhinoObjects.Edit(doc, id, ObjectModes.Respected, [Written(spec, gamma)]);
 
     public static IO<LightObject> Found(RhinoDoc doc, Guid id)
-        => Products.Accepted(() => doc.Lights.Find(id, ignoreDeleted: true) switch { var index => (index >= 0, index) }).Map(index => doc.Lights[index]);
+        => Products.Accepted(() => {
+            int index = doc.Lights.Find(id, ignoreDeleted: true);
+            return (index >= 0, index);
+        }).Map(index => doc.Lights[index]);
 
     // --- [RECONCILIATION]
 
@@ -205,20 +211,21 @@ public static class Lights {
             from held in Slotted(doc, owner)
             from plan in IO.lift(() => Rows.Plan(held, lights, static row => row.Slot, static light => light.Slot, StringComparer.Ordinal, Some(Prune.Delete)))
             from changes in plan.MapM(step => step.Switch(
-                create: create =>
-                    (from attributes in use(doc.CreateDefaultAttributes)
-                     from keyed in Products.Accepted(() => attributes.SetUserString(SlotKey(owner), create.Spec.Slot))
-                     from id in Added(doc, create.Spec.Spec, gamma, Some(attributes))
-                     from added in Found(doc, id)
+                (Document: doc, Owner: owner, Gamma: gamma),
+                create: static (state, create) =>
+                    (from attributes in use(state.Document.CreateDefaultAttributes)
+                     from keyed in Products.Accepted(() => attributes.SetUserString(SlotKey(state.Owner), create.Spec.Slot))
+                     from id in Added(state.Document, create.Spec.Spec, state.Gamma, Some(attributes))
+                     from added in Found(state.Document, id)
                      select new RowChanges { Created = [ComponentIdentity.Of(added)] }).Bracket(),
-                change: change => IO.lift(() => Edits.Held(change.Row.Light.LightGeometry, [Written(change.Spec.Spec, gamma)])).Bind(same => same
+                change: static (state, change) => IO.lift(() => Edits.Held(change.Row.Light.LightGeometry, [Written(change.Spec.Spec, state.Gamma)])).Bind(same => same
                     ? IO.pure(new RowChanges())
-                    : Modified(doc, change.Row.Light.Id, change.Spec.Spec, gamma).Map(_ => new RowChanges { Changed = [ComponentIdentity.Of(change.Row.Light)] })),
-                remove: remove =>
+                    : Modified(state.Document, change.Row.Light.Id, change.Spec.Spec, state.Gamma).Map(_ => new RowChanges { Changed = [ComponentIdentity.Of(change.Row.Light)] })),
+                remove: static (state, remove) =>
                     from identity in IO.lift(() => ComponentIdentity.Of(remove.Row.Light))
-                    from removed in Products.Accepted(() => doc.Lights.Delete(remove.Row.Light))
+                    from removed in Products.Accepted(() => state.Document.Lights.Delete(remove.Row.Light))
                     select new RowChanges { Removed = [identity] },
-                order: static _ => IO.pure(new RowChanges())))
+                order: static (_, _) => IO.pure(new RowChanges())))
             select RowChanges.All(changes)).OnUiThread();
 
     private static string SlotKey(KeyName owner) => $"{Session.PlugIn.Id:N}.{owner}";

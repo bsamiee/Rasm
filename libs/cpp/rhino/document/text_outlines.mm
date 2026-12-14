@@ -34,34 +34,34 @@ struct Glyph_shape {
     bool outlined;
 };
 
-struct Text_layout {
-    ON_2dPoint pen;
-    rasm_rhino_glyph_mesh_metrics metrics;
-};
-
 class Text_setting {
 public:
     Text_setting(const ON_Font& font, double height, double tolerance)
         : height_{height}, tolerance_{tolerance}, line_space_{font.FontMetrics().LineSpace() * font.FontMetrics().GlyphScale(height)} {}
 
-    auto place(const Text_layout& layout, std::span<const Text_glyph> run) -> std::expected<Text_layout, Refusal> {
+    auto place(std::span<const Text_glyph> run) -> std::expected<void, Refusal> {
         const auto* const first = run.front().rendered;
+        const auto next_line = [this] -> std::expected<void, Refusal> {
+            pen_ = ON_2dPoint{0.0, pen_.y - line_space_};
+            return {};
+        };
         return ON_FontGlyph::IsEndOfLineCodePoint(run.front().code_point)
-                   ? std::expected<Text_layout, Refusal>{Text_layout{.pen = ON_2dPoint{0.0, layout.pen.y - line_space_}, .metrics = layout.metrics}}
-                   : present(first == nullptr ? nullptr : first->Font(), Refusal::missing).and_then([&](const ON_Font& face) { return place(layout, run, face); });
+                   ? next_line()
+                   : present(first == nullptr ? nullptr : first->Font(), Refusal::missing).and_then([&](const ON_Font& face) { return place(run, face); });
     }
 
-    auto write(ON_Mesh& mesh) -> void {
+    auto write(ON_Mesh& mesh) -> rasm_rhino_glyph_mesh_metrics {
         mesh = ON_Mesh{};
         mesh.m_dV.ON_SimpleArray<ON_3dPoint>::operator=(std::move(vertices_));
         mesh.m_F = std::move(faces_);
         mesh.UpdateSinglePrecisionVertices();
         mesh.ComputeFaceNormals();
         mesh.ComputeVertexNormals();
+        return metrics_;
     }
 
 private:
-    auto place(const Text_layout& layout, std::span<const Text_glyph> run, const ON_Font& face) -> std::expected<Text_layout, Refusal> {
+    auto place(std::span<const Text_glyph> run, const ON_Font& face) -> std::expected<void, Refusal> {
         const auto outline_scale = face.FontUnitFontMetrics().GlyphScale(height_);
         const auto advance_scale = face.FontMetrics().GlyphScale(height_);
         auto codes = run | std::views::transform([](const Text_glyph& glyph) static { return glyph.rendered->CodePoint(); }) | std::ranges::to<std::vector>();
@@ -69,38 +69,31 @@ private:
         const auto pairs = codes.size() < 2U ? 0 : ON_FontGlyph::GetGlyphListKerningOffsets(static_cast<unsigned int>(codes.size()), codes.data(), &face, offsets);
         const auto kerned = std::cmp_equal(pairs + 1, run.size()) ? pairs : 0;
         return require(outline_scale > 0.0 && advance_scale > 0.0, Refusal::declined).and_then([&] {
-            return std::ranges::fold_left(std::views::zip(run, std::views::iota(0)), std::expected<Text_layout, Refusal>{layout}, [&](const auto& prior, const auto& entry) {
+            return try_for_each(std::views::zip(run, std::views::iota(0)), [&](const auto& entry) {
                 const auto& [glyph, index] = entry;
                 const auto advance = (glyph.rendered->GlyphBox().m_advance.i + (index < kerned ? offsets[index] : 0.0)) * advance_scale;
-                return prior.and_then([&](const Text_layout& held) {
-                    return shape_of(*glyph.rendered, outline_scale).and_then([&](const Glyph_shape& shape) {
-                        return require(shape.outlined || ON_IsUnicodeSpaceOrControlCodePoint(glyph.code_point) != 0, Refusal::declined).and_then([&] { return append(shape, held, advance); });
-                    });
+                return shape_of(*glyph.rendered, outline_scale).and_then([&](const Glyph_shape& shape) {
+                    return require(shape.outlined || ON_IsUnicodeSpaceOrControlCodePoint(glyph.code_point) != 0, Refusal::declined).and_then([&] { return append(shape, advance); });
                 });
             });
         });
     }
 
-    auto append(const Glyph_shape& shape, const Text_layout& held, double advance) -> std::expected<Text_layout, Refusal> {
+    auto append(const Glyph_shape& shape, double advance) -> std::expected<void, Refusal> {
         const auto& [vertices, triangles, metrics, _] = shape;
         const auto base = vertices_.Count();
         constexpr auto limit = std::numeric_limits<int>::max();
         return require(vertices.Count() <= limit - base && triangles.Count() <= limit - faces_.Count(), Refusal::out_of_range).transform([&] {
-            std::ranges::for_each(vertices, [&](const ON_2dPoint& point) { vertices_.Append(ON_3dPoint{held.pen.x + point.x, held.pen.y + point.y, 0.0}); });
+            std::ranges::for_each(vertices, [&](const ON_2dPoint& point) { vertices_.Append(ON_3dPoint{pen_.x + point.x, pen_.y + point.y, 0.0}); });
             std::ranges::for_each(triangles, [&](const ON_3udex& triangle) {
                 const auto last = base + static_cast<int>(triangle.k);
                 faces_.Append({.vi = {base + static_cast<int>(triangle.i), base + static_cast<int>(triangle.j), last, last}});
             });
-            return Text_layout{
-                .pen = ON_2dPoint{held.pen.x + advance, held.pen.y},
-                .metrics =
-                    {
-                        .boundary_area = held.metrics.boundary_area + metrics.boundary_area,
-                        .triangle_area = held.metrics.triangle_area + metrics.triangle_area,
-                        .errors = held.metrics.errors + metrics.errors,
-                        .warnings = held.metrics.warnings + metrics.warnings,
-                    },
-            };
+            pen_.x += advance;
+            metrics_.boundary_area += metrics.boundary_area;
+            metrics_.triangle_area += metrics.triangle_area;
+            metrics_.errors += metrics.errors;
+            metrics_.warnings += metrics.warnings;
         });
     }
 
@@ -130,6 +123,8 @@ private:
     double height_;
     double tolerance_;
     double line_space_;
+    ON_2dPoint pen_{ON_2dPoint::Origin};
+    rasm_rhino_glyph_mesh_metrics metrics_{};
     ankerl::unordered_dense::segmented_map<const ON_FontGlyph*, Glyph_shape> shapes_;
     ON_SimpleArray<ON_3dPoint> vertices_;
     ON_SimpleArray<ON_MeshFace> faces_;
@@ -151,15 +146,10 @@ auto text_mesh(const ON_Font& font, const ON_wString& source, double height, dou
         return Text_glyph{.code_point = glyph->CodePoint(), .rendered = glyph->IsEndOfLineCodePoint() ? nullptr : glyph->RenderGlyph(true)};
     }) | std::ranges::to<std::vector>();
     Text_setting setting{font, height, tolerance};
-    return std::ranges::fold_left(rendered | std::views::chunk_by([](const Text_glyph& left, const Text_glyph& right) static {
+    const auto same_face = [](const Text_glyph& left, const Text_glyph& right) static {
         return left.rendered != nullptr && right.rendered != nullptr && left.rendered->Font() == right.rendered->Font();
-    }),
-        std::expected<Text_layout, Refusal>{Text_layout{.pen = ON_2dPoint::Origin, .metrics = {}}},
-        [&](const auto& prior, auto run) { return prior.and_then([&](const Text_layout& layout) { return setting.place(layout, std::span<const Text_glyph>{run}); }); })
-        .transform([&](const Text_layout& placed) {
-            setting.write(out);
-            return placed.metrics;
-        });
+    };
+    return try_for_each(rendered | std::views::chunk_by(same_face), [&](auto run) { return setting.place(std::span<const Text_glyph>{run}); }).transform([&] { return setting.write(out); });
 }
 
 auto font_name(const ON_Font& font) -> std::wstring {

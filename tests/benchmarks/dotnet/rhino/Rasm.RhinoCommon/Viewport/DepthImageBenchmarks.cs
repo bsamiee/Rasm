@@ -39,7 +39,7 @@ public class DepthImageBenchmarks {
         BoundingBox bounds = _meshes.Aggregate(BoundingBox.Empty, static (box, mesh) => BoundingBox.Union(box, mesh.GetBoundingBox(accurate: true)));
         ViewportInfo projection = new();
         DigestValidator.Require(Case.Name, projection.ChangeToPerspectiveProjection(bounds.Diagonal.Length, symmetricFrustum: true, lensLength: 50d));
-        DigestValidator.Require(Case.Name, projection.SetCameraLocation(bounds.Center + (new Vector3d(-1d, -1.5d, 1d) * bounds.Diagonal.Length)));
+        DigestValidator.Require(Case.Name, projection.SetCameraLocation(bounds.Center + new Vector3d(-1d, -1.5d, 1d) * bounds.Diagonal.Length));
         DigestValidator.Require(Case.Name, projection.SetCameraDirection(bounds.Center - projection.CameraLocation));
         DigestValidator.Require(Case.Name, projection.SetCameraUp(Vector3d.ZAxis));
         projection.ScreenPort = new Rectangle(System.Drawing.Point.Empty, Case.Extent);

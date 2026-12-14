@@ -43,7 +43,8 @@ auto depth_pixels(Extent extent, std::uint32_t frame) -> std::vector<std::array<
     const float bias = 1.0F + (0.35F * static_cast<float>(frame));
     return std::views::indices(extent.pixels()) | std::views::transform([extent, bias](std::size_t at) {
         const float across = static_cast<float>(at % extent.width) / static_cast<float>(std::max(1U, extent.width));
-        const float down = static_cast<float>(at / extent.width) / static_cast<float>(std::max(1U, extent.height));
+        const auto row = at / extent.width;
+        const float down = static_cast<float>(row) / static_cast<float>(std::max(1U, extent.height));
         const float dx = (across * 2.0F) - 1.0F;
         const float dy = (down * 2.0F) - 1.0F;
         const float radius_sq = (dx * dx) + (dy * dy);
@@ -58,7 +59,8 @@ auto normal_pixels(Extent extent, std::uint32_t frame) -> std::vector<std::array
     return std::views::indices(extent.pixels()) | std::views::transform([extent, twist, fold_x](std::size_t at) {
         const float sign = (at % extent.width) >= fold_x ? -1.0F : 1.0F;
         const float across = (static_cast<float>(at % extent.width) / static_cast<float>(std::max(1U, extent.width))) * 2.0F - 1.0F;
-        const float down = (static_cast<float>(at / extent.width) / static_cast<float>(std::max(1U, extent.height))) * 2.0F - 1.0F;
+        const auto row = at / extent.width;
+        const float down = (static_cast<float>(row) / static_cast<float>(std::max(1U, extent.height))) * 2.0F - 1.0F;
         const float nx = sign * std::sin((across * 3.14F) + twist);
         const float ny = std::cos((down * 3.14F) - twist);
         const float nz = 1.25F;
@@ -69,12 +71,12 @@ auto normal_pixels(Extent extent, std::uint32_t frame) -> std::vector<std::array
 
 auto identity_pixels(Extent extent, std::uint32_t frame) -> std::vector<std::array<float, 4>> {
     const std::uint32_t shift = (frame + 1U) * 7U;
-    const std::size_t off_x = frame * 11U;
-    const std::size_t off_y = frame * 7U;
+    const std::size_t off_x = frame * 11UZ;
+    const std::size_t off_y = frame * 7UZ;
     return std::views::indices(extent.pixels()) | std::views::transform([extent, shift, off_x, off_y](std::size_t at) {
         const auto cell_x = ((at % extent.width) + off_x) / 32U;
         const auto cell_y = ((at / extent.width) + off_y) / 32U;
-        const float id = static_cast<float>(((cell_x * 13U) + (cell_y * 29U) + shift) % 19U + 1U);
+        const auto id = static_cast<float>(((cell_x * 13U) + (cell_y * 29U) + shift) % 19U + 1U);
         return std::array{id, id * 0.5F, 0.0F, 1.0F};
     }) | std::ranges::to<std::vector>();
 }
@@ -93,9 +95,9 @@ auto luma_ramp_pixels(Extent extent, std::uint32_t frame) -> std::vector<std::ar
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto open_context(const std::filesystem::path& metallib, std::function<std::chrono::steady_clock::time_point()> now_fn) -> std::expected<std::shared_ptr<Bench_context>, std::string> {
-    return test::metal::Compute_harness::open(metallib).transform_error(described).transform([clock = std::move(now_fn)](test::metal::Compute_harness harness) mutable {
+    return test::metal::Compute_harness::open(metallib).transform_error(described).transform([&now_fn](test::metal::Compute_harness harness) {
         auto inspector = test::metal::Pipeline_inspector::open(harness);
-        return std::make_shared<Bench_context>(Bench_context{.harness = std::move(harness), .inspector = std::move(inspector), .clock = std::move(clock)});
+        return std::make_shared<Bench_context>(Bench_context{.harness = std::move(harness), .inspector = std::move(inspector), .clock = std::move(now_fn)});
     });
 }
 
@@ -103,12 +105,22 @@ auto extent_of(const benchmark::State& state) -> Extent { return {.width = stati
 
 auto image_of(const test::metal::Compute_harness& harness, Extent extent, std::uint32_t frame, Content content) -> std::expected<id<MTLTexture>, test::metal::Compute_error> {
     Deterministic_lcg lcg{imaging_seed ^ (frame * 0x9E37'79B9U) ^ (extent.width * 31U) ^ extent.height};
-    const auto pixels = content == Content::flat         ? flat_pixels(extent, frame)
-                        : content == Content::depth      ? depth_pixels(extent, frame)
-                        : content == Content::normals    ? normal_pixels(extent, frame)
-                        : content == Content::identities ? identity_pixels(extent, frame)
-                        : content == Content::luma_ramp  ? luma_ramp_pixels(extent, frame)
-                                                         : natural_pixels(extent, lcg);
+    const auto pixels = [&] {
+        switch (content) {
+        case Content::flat:
+            return flat_pixels(extent, frame);
+        case Content::depth:
+            return depth_pixels(extent, frame);
+        case Content::normals:
+            return normal_pixels(extent, frame);
+        case Content::identities:
+            return identity_pixels(extent, frame);
+        case Content::luma_ramp:
+            return luma_ramp_pixels(extent, frame);
+        case Content::natural:
+            return natural_pixels(extent, lcg);
+        }
+    }();
     return harness.texture(extent.size(), MTLPixelFormatRGBA32Float, sampled_usage, std::as_bytes(std::span{pixels}));
 }
 

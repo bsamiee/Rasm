@@ -1,4 +1,3 @@
-using System.Drawing;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Document.Units;
 using Rasm.RhinoCommon.Persistence;
@@ -107,10 +106,10 @@ public sealed record GumballAppearance {
                 plane_visibility_angle = PlaneVisibilityAngle,
                 extrude_ball_size = ExtrudeBallSize,
             },
-            x_axis_color = Argb(Settings.ColorX),
-            y_axis_color = Argb(Settings.ColorY),
-            z_axis_color = Argb(Settings.ColorZ),
-            menu_ball_color = Argb(Settings.ColorMenuButton),
+            x_axis_color = Native.Argb(Settings.ColorX),
+            y_axis_color = Native.Argb(Settings.ColorY),
+            z_axis_color = Native.Argb(Settings.ColorZ),
+            menu_ball_color = Native.Argb(Settings.ColorMenuButton),
             controls = (rasm_rhino_gumball_control_flags)(Masked(Extrude) * (uint)rasm_rhino_gumball_control_flags.extrude_x)
                 | s_controls.Aggregate((Settings, Flags: default(rasm_rhino_gumball_control_flags)), static (state, row) => row.Enabled(state.Settings) ? (state.Settings, state.Flags | row.Flag) : state).Flags,
             free_translate = Settings.FreeTranslate,
@@ -137,7 +136,6 @@ public sealed record GumballAppearance {
 
     private static uint Masked(Option<Axes> axes) => axes.Map(static held => held.Mask).IfNone(0u);
 
-    private static rasm_rhino_color Argb(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -327,7 +325,7 @@ public static class Gizmos {
         double gap = Math.Clamp(GumballSettings.TipLength / (2d * radius), 1d / 32d, 1d / 4d) * radius;
         Drag free = new(new Motion.Translate(frame, Plane.WorldXY, Axes.XYZ));
         Option<Readout> moved = Some(new Readout(new ReadoutRun.Displacement()));
-        Part axis = new Part() { Role = WidgetRole.Axis, Frame = s_sized, Motions = free.Motions, Readout = moved };
+        Part axis = new() { Role = WidgetRole.Axis, Frame = s_sized, Motions = free.Motions, Readout = moved };
         return new([
             Handles.Grip(free) with { Readout = moved },
             .. s_arms.Map((arm, index) => {

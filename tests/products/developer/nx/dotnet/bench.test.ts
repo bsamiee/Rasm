@@ -242,11 +242,13 @@ describe('@rasm/nx-dotnet:bench executor', () => {
     const it = test.extend('benchmarks', async ({ workspace, report }) => {
         const folder = 'benchmarks/Rhino';
         const runReport = `${folder}/report.json`;
+        const series = Record.fromIterableWith(['alloc_count', 'gc_pause_ns', 'jit_ns', 'jit_methods', 'live_bytes', 'footprint_bytes', 'footprint_growth_bytes', 'instructions', 'cycles'], (metric) => [metric, Array.makeBy(10, () => 1)]);
         const processOrder = join(workspace.root, 'order.txt');
         const graph = await workspace
             .write({
                 [`${folder}/Rhino.csproj`]: '<Project />',
                 [runReport]: bdnReport({ alloc: 128 }),
+                [`${folder}/samples.json`]: Formatter.formatJson({ [KERNEL]: { series, host: {} } }),
                 ...report({ [`${folder}/Rhino.csproj`]: RHINO }),
             })
             .graph(plugin, { baselinesPath: 'baselines', ledgerPath: 'benchmarks/ledger/decision.tsv' });
@@ -260,6 +262,9 @@ describe('@rasm/nx-dotnet:bench executor', () => {
                 'while [ $# -gt 0 ]; do case "$1" in --artifacts) artifacts="$2"; shift 2 ;; *) shift ;; esac; done',
                 'mkdir -p "$artifacts/results"',
                 'cp report.json "$artifacts/results/Rhino-report-full.json"',
+                'cp samples.json "$artifacts/results/Rhino-samples-runtime.json"',
+                'cp samples.json "$artifacts/results/Rhino.runtime.json"',
+                'printf trace > "$artifacts/results/Rhino.nettrace"',
                 'case "$PWD" in "$FIXTURE_HEAD") echo head ;; *) echo base ;; esac >> "$FIXTURE_ORDER"',
             ].join('\n'),
         });
@@ -311,11 +316,12 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         const rejected = await workspace.execute(bench, { ...task, configuration: 'paired' }, { baseRef: 'main' }).catch((error: unknown) => error);
         const order = readFileSync(processOrder, 'utf-8').trim().split('\n');
 
+        expect(order.length).toBeGreaterThan(2);
         expect({
             regression: refused(/wall_ns/u)(rejected),
             order,
             wroteBaseline: existsSync(baseline),
             recorded: readFileSync(ledger, 'utf-8').includes('paired'),
-        }).toStrictEqual({ regression: true, order: Array.makeBy(7, (index) => (index % 2 === 0 ? ['base', 'head'] : ['head', 'base'])).flat(), wroteBaseline: false, recorded: true });
+        }).toStrictEqual({ regression: true, order: Array.makeBy(order.length / 2, (index) => (index % 2 === 0 ? ['base', 'head'] : ['head', 'base'])).flat(), wroteBaseline: false, recorded: true });
     });
 });

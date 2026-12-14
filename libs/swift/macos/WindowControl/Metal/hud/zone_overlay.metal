@@ -189,11 +189,20 @@ static inline auto zone_surface(const Zone_sample sampled, const float2 pixel, c
         const uint sector = d_center <= 0.0F ? 0U : side;
         return half2(metal::max3(box_stroke(), line(d_center, guide.line_width), diag_lines), half(sector == guide.active_sector) * 0.45H);
     };
-    const half2 ink = active_kind == overlay_guide_kind_dwindle_split  ? half2(split(), 0.0H)
-                      : active_kind == overlay_guide_kind_snap_strip   ? half2(strip(), 0.0H)
-                      : active_kind == overlay_guide_kind_resize_seam  ? half2(seam(), 0.0H)
-                      : active_kind == overlay_guide_kind_zone_divider ? half2(metal::max(line(local.x, guide.line_width), line(local.y, guide.line_width)), 0.0H)
-                                                                       : drop();
+    const half2 ink = [&]() -> half2 {
+        switch (overlay_guide_kind(active_kind)) {
+        case overlay_guide_kind_drop_zone:
+            return drop();
+        case overlay_guide_kind_dwindle_split:
+            return half2(split(), 0.0H);
+        case overlay_guide_kind_snap_strip:
+            return half2(strip(), 0.0H);
+        case overlay_guide_kind_resize_seam:
+            return half2(seam(), 0.0H);
+        case overlay_guide_kind_zone_divider:
+            return half2(metal::max(line(local.x, guide.line_width), line(local.y, guide.line_width)), 0.0H);
+        }
+    }();
     const half box_mask = half(sdf_aa_fill(d_box, aa));
     const half fade = half(metal::saturate(guide.progress));
     return blend_normal_premul(premultiply(half4(guide.secondary_color), ink.y * box_mask * fade), premultiply(half4(guide.primary_color), ink.x * box_mask * fade));

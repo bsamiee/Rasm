@@ -401,26 +401,25 @@ public static class DisplayModes {
     private static IO<Unit> Reassigned(HashMap<Guid, Guid> moves)
         => IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())).Bind(documents => Products.Each(documents.Map(doc => Reassigned(doc, moves)))).Map(unit);
 
-    private static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves)
-        => moves.Filter(static (source, target) => source != target) switch {
-            var moved =>
-                from overrides in moved.IsEmpty ? IO.pure(HashMap<Guid, (RhinoObject Found, Seq<(Guid Slot, Guid Target)> Rows)>()) : Store.Overrides(doc, moved)
-                from written in Products.Each(Seq(
-                    Viewports.Edit(
-                        doc,
-                        new ViewportSet.Every(ViewTypeFilter.All, Details: true),
-                        viewport => Shown(viewport).Bind(id => moves.Find(id)).Match(
-                            Some: target => With(target, mode => IO.lift(() => { viewport.DisplayMode = mode; })),
-                            None: static () => IO.pure(unit)),
-                        new RedrawPolicy.AllViews(Deferred: true)).Map(unit),
-                    when(!moved.IsEmpty, Products.Each(Seq(
-                        NamedViews.Reassigned(doc, moved),
-                        AttributeEdits.Modify(doc, toSeq(overrides.Values).Map(static row => row.Found), found => [Step.Write<ObjectAttributes>(staged =>
-                                Products.Each(overrides[found.Id].Rows.Map(held => DisplayModeRule.SetDisplayModeOverride(staged, held.Slot, held.Target))).Map(unit))],
-                            quiet: true).Map(unit),
-                        Animations.Reassigned(doc, moved))).Map(unit)).As()))
-                select unit,
-        };
+    private static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves) {
+        HashMap<Guid, Guid> moved = moves.Filter(static (source, target) => source != target);
+        return from overrides in moved.IsEmpty ? IO.pure(HashMap<Guid, (RhinoObject Found, Seq<(Guid Slot, Guid Target)> Rows)>()) : Store.Overrides(doc, moved)
+               from written in Products.Each(Seq(
+                   Viewports.Edit(
+                       doc,
+                       new ViewportSet.Every(ViewTypeFilter.All, Details: true),
+                       viewport => Shown(viewport).Bind(id => moves.Find(id)).Match(
+                           Some: target => With(target, mode => IO.lift(() => { viewport.DisplayMode = mode; })),
+                           None: static () => IO.pure(unit)),
+                       new RedrawPolicy.AllViews(Deferred: true)).Map(unit),
+                   when(!moved.IsEmpty, Products.Each(Seq(
+                       NamedViews.Reassigned(doc, moved),
+                       AttributeEdits.Modify(doc, toSeq(overrides.Values).Map(static row => row.Found), found => [Step.Write<ObjectAttributes>(staged =>
+                            Products.Each(overrides[found.Id].Rows.Map(held => DisplayModeRule.SetDisplayModeOverride(staged, held.Slot, held.Target))).Map(unit))],
+                           quiet: true).Map(unit),
+                       Animations.Reassigned(doc, moved))).Map(unit)).As()))
+               select unit;
+    }
 
     [SupportedOSPlatform("macos")]
     private static IO<HashMap<Guid, (RhinoObject Found, Seq<(Guid Slot, Guid Target)> Rows)>> Overrides(RhinoDoc doc, HashMap<Guid, Guid> moved)
@@ -465,11 +464,11 @@ public static class DisplayModes {
 
     private static readonly Seq<TextureType> s_slotted = [TextureType.Bitmap, TextureType.Emap, TextureType.Transparency];
 
-    public static Fin<Unit> CopyFrom(DisplayAttributeMaterial slot, Material material)
-        => Conversions.Rows(material.GetTextures()) switch {
-            var textures => Products.Each(textures, static (texture, index) => Fault.Unless(s_slotted.Exists(type => type == texture.TextureType), RhinoReason.Unsupported, texture.TextureType, index))
-                .Bind(_ => Copied(slot, material, textures)),
-        };
+    public static Fin<Unit> CopyFrom(DisplayAttributeMaterial slot, Material material) {
+        Seq<Texture> textures = Conversions.Rows(material.GetTextures());
+        return Products.Each(textures, static (texture, index) => Fault.Unless(s_slotted.Exists(type => type == texture.TextureType), RhinoReason.Unsupported, texture.TextureType, index))
+            .Bind(_ => Copied(slot, material, textures));
+    }
 
     private static Fin<Unit> Copied(DisplayAttributeMaterial slot, Material material, Seq<Texture> textures) {
         (slot.Diffuse, slot.Emission, slot.Shine, slot.Transparency, slot.IndexOfRefraction, slot.Reflectivity, slot.DisableLighting) =

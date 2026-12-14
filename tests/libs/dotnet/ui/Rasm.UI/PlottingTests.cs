@@ -324,7 +324,7 @@ public sealed class PlottingTests {
     [Fact]
     public void HexbinsConservePointCountDodgedRespectsSeparationAndMeshesCoverSites() {
         PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(0f, 0f, 200f, 200f));
-        Seq<Vector2> points = toSeq(Range(0, 25)).Map(static i => new Vector2((i % 5 * 0.2f) + 0.1f, (i / 5 * 0.2f) + 0.1f)).Strict();
+        Seq<Vector2> points = toSeq(Range(0, 25)).Map(static i => new Vector2(i % 5 * 0.2f + 0.1f, i / 5 * 0.2f + 0.1f)).Strict();
 
         Seq<Arranged> bins = Arrangements.Hexbins(frame, points, Factor.Validated(15f).ThrowIfFail());
         Assert.Equal(points.Count, (int)bins.Sum(static b => b.Weight));
@@ -336,7 +336,7 @@ public sealed class PlottingTests {
             from i in Enumerable.Range(0, placed.Count)
             from j in Enumerable.Range(i + 1, placed.Count - i - 1)
             select SKPoint.Distance(placed[i], placed[j]),
-            distance => Assert.True(distance >= (2f * (float)radius) - 0.1f));
+            distance => Assert.True(distance >= 2f * (float)radius - 0.1f));
 
         Seq<Vector2> sites = [new(0.1f, 0.1f), new(0.9f, 0.1f), new(0.5f, 0.9f), new(0.5f, 0.4f)];
         Network mesh = Arrangements.Triangulated(frame, sites);

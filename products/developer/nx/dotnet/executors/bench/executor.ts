@@ -163,7 +163,7 @@ const bench = Object.assign(
                                     (target) =>
                                         run(['node', join(tree, 'node_modules', 'nx', 'bin', 'nx.js'), 'run', target, '--outputStyle=static'], {
                                             cwd: tree,
-                                            env: { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: join(tree, '.cache', 'nx', 'workspace-data'), ARTIFACTS_DIR: join(tree, '.artifacts') },
+                                            env: { NX_DAEMON: 'false', ...NxWorkspace.isolatedDirectories(join(tree, '.cache', 'nx')), ARTIFACTS_DIR: join(tree, '.artifacts') },
                                             ...STDIO,
                                         }),
                                     { discard: true },

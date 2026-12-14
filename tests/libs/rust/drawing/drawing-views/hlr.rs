@@ -7,8 +7,7 @@ use enum_map::EnumMap;
 use itertools::Itertools as _;
 use kurbo::{BezPath, Line, ParamCurve as _, Point, Rect, Shape as _};
 use nalgebra::{Isometry3, Orthographic3, Point3, Translation3, UnitQuaternion, Vector3};
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::{prop_assert, property_test};
 use rasm_drawing::{Class, Color, Deflection, Edge, EdgeKind, Element, Path, Pen, Visibility};
 use rasm_drawing_views::{Body, Projection, View, edges, faces, strokes, window};
 use rstest::rstest;
@@ -153,11 +152,11 @@ fn surface_in_front_of_near_plane_does_not_occlude_visible_cube() -> Result<(), 
     Ok(())
 }
 
-#[property_test(config = ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+#[property_test(config = proptest::test_runner::Config::with_cases(24))]
 fn hlr_and_faces_are_equivariant_under_3d_rigid_isometry(
     #[strategy = proptest::array::uniform3(-10.0_f64..10.0)] shift: [f64; 3],
     #[strategy = proptest::array::uniform3(-PI..PI)] axis: [f64; 3],
-) -> Result<(), TestCaseError> {
+) -> proptest::test_runner::TestCaseResult {
     let deflection = Deflection::try_new(Angle::new::<radian>(0.35))?;
     let base_cube = box_solid([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
     let base_eye = Isometry3::look_at_rh(&Point3::new(4.3, 2.9, 5.1), &Point3::new(0.5, 0.5, 0.5), &Vector3::z());

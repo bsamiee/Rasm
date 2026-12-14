@@ -2,7 +2,8 @@ use std::ffi::OsStr;
 use std::process::Command;
 
 use opentelemetry::propagation::Injector as _;
-use proptest::prelude::*;
+use proptest::test_runner::TestCaseError;
+use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_telemetry::Environment;
 use rstest::rstest;
 
@@ -21,12 +22,12 @@ fn carrier_normalizes_header_names_and_preserves_values(#[case] key: &str, #[cas
     assert_eq!(command.get_envs().collect::<Vec<_>>(), vec![(OsStr::new(expected), Some(OsStr::new(" Mixed=Case;  ")))]);
 }
 
-#[proptest::property_test]
-fn every_injected_key_is_a_portable_variable_and_value_is_unchanged(key: String, #[strategy = "[^\\x00]*"] value: String) -> Result<(), TestCaseError> {
+#[property_test]
+fn every_injected_key_is_a_portable_variable_and_value_is_unchanged(key: String, #[strategy = "[^\\x00]*"] value: String) -> proptest::test_runner::TestCaseResult {
     let mut command = Command::new("fixture");
     Environment(&mut command).set(&key, value.clone());
     let (name, held) = command.get_envs().next().ok_or_else(|| TestCaseError::fail("missing environment entry"))?;
-    let pattern = regex::Regex::new("^[A-Z_][A-Z0-9_]*$").map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let pattern = regex::Regex::new("^[A-Z_][A-Z0-9_]*$")?;
     prop_assert!(pattern.is_match(name.to_str().ok_or_else(|| TestCaseError::fail("non-Unicode inserted name"))?), "non-portable variable {name:?} for {key:?}");
     prop_assert_eq!(held, Some(OsStr::new(&value)));
     Ok(())

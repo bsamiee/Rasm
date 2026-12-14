@@ -128,7 +128,7 @@ public sealed class CatalogStageTests {
     public void BlackbodyRampHasPhysicalWarmToCoolChromaticityAndMidpointTemperature() {
         ColorRamp glow = new Blackbody(1800d, 6200d).Glow(Gamut.StandardRgb);
         int midpoint = glow.Samples.Length / 2;
-        Unicolour middle = new Wacton.Unicolour.Temperature(1800d + (4400d * midpoint / (glow.Samples.Length - 1))).Emission(Gamut.StandardRgb);
+        Unicolour middle = new Wacton.Unicolour.Temperature(1800d + 4400d * midpoint / (glow.Samples.Length - 1)).Emission(Gamut.StandardRgb);
 
         Assert.Equal(RampSampling.Endpoint, glow.Sampling);
         Vector4 center = glow.Samples[midpoint];

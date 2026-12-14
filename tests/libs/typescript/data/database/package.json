@@ -28,6 +28,6 @@
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vite": "catalog:",
-        "vitest": "catalog:"
+        "vitest": "catalog:workers"
     }
 }

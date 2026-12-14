@@ -37,7 +37,7 @@ public sealed class SceneView : Drawable {
             int rows = data.Flipped ? 1 : stale.Height;
             return stale is not { Width: > 0, Height: > 0 } || Range(0, stale.Height / rows).ForAll(step => {
                 int row = stale.Top + step;
-                return surface.ReadPixels(format.WithSize(stale.Width, rows), data.Data + ((data.Flipped ? target.Height - 1 - row : row) * data.ScanWidth) + (stale.Left * format.BytesPerPixel), data.ScanWidth, stale.Left, row);
+                return surface.ReadPixels(format.WithSize(stale.Width, rows), data.Data + (data.Flipped ? target.Height - 1 - row : row) * (nint)data.ScanWidth + (nint)stale.Left * format.BytesPerPixel, data.ScanWidth, stale.Left, row);
             });
         }
 
@@ -76,7 +76,7 @@ public sealed class SceneView : Drawable {
     private readonly Backing _backing;
     private readonly PixelLayout _layout = new();
     private readonly Func<Control, Func<NodaTime.Duration, bool>, IO<Func<bool, IO<Unit>>>> _linked;
-    private readonly EnvIO _scope = EnvIO.New();
+    private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly float _line = SystemFonts.Default().LineHeight;
     private PlacedControls<Placed> _controls;
     private HashMap<Seq<Key>, Popped> _popups;

@@ -62,7 +62,8 @@ public abstract partial record ImageFile {
             => from keys in IO.lift(s_keys.TryGetValue(depth, out (uint Layers, uint Transparency) format)
                 ? Fin.Succ(format)
                 : Fault.Of(ImagingReason.Unsupported, depth))
-               from counted in IO.lift(Counted(layers) switch { var records => Fault.Unless(records <= 8000, ImagingReason.Oversize, records) })
+               let records = Counted(layers)
+               from counted in IO.lift(Fault.Unless(records <= 8000, ImagingReason.Oversize, records))
                from canvas in IO.lift(Canvas(Rasters(layers).Bind(static raster => raster.Frame.Cons(raster.Mask.ToSeq())), windowed: true))
                let content = new PixelContent.Colors(AlphaConvention.Associated, canvas.Encoding)
                let clear = PixelPass.Of(new PixelFrame(canvas.Frame.Origin, canvas.Frame.Size, canvas.Frame.Extent, content, static cleared => cleared.Clear()))
@@ -114,11 +115,12 @@ public abstract partial record ImageFile {
         private Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> Records(Seq<DocumentLayer> held, ILookup<DocumentLayer, (short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> channels)
             => held.Bind(layer => layer.Switch(
                 (Document: this, Channels: channels),
-                raster: static (state, raster) => Seq(toSeq(state.Channels[raster]).Strict() switch {
-                    var planes => Record(
+                raster: static (state, raster) => {
+                    Seq<(short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> planes = toSeq(state.Channels[raster]).Strict();
+                    return Seq(Record(
                         planes[0].Window, planes.Map(static plane => (plane.Id, plane.Data)), raster.Mode.BlendModeKey, raster.Opacity, raster.Visible, raster.Name, [],
-                        planes.Find(static plane => plane.Id is MaskChannel).Map(static plane => plane.Window)),
-                }),
+                        planes.Find(static plane => plane.Id is MaskChannel).Map(static plane => plane.Window)));
+                },
                 folder: static (state, folder) => [
                     Record(Rectangle.Empty, s_groupChannels, BlendingMode.Normal.BlendModeKey, 1f, visible: true, "</Layer group>", [3u], None),
                     .. state.Document.Records(folder.Children, state.Channels),
@@ -129,26 +131,28 @@ public abstract partial record ImageFile {
 
         private ILookup<DocumentLayer, (short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> Channels(CancellationToken token)
             => Rasters(_layers).AsEnumerable().Distinct<DocumentLayer>(ReferenceEqualityComparer.Instance).Cast<DocumentLayer.Raster>()
-                .SelectMany(static raster => Trimmed(raster.Frame) switch {
-                    var window => s_colorChannels.Map(channel => (Layer: raster, raster.Frame, Window: window, channel.Id, channel.Component))
-                        + raster.Mask.Map(mask => (Layer: raster, Frame: mask, Window: Trimmed(mask), Id: MaskChannel, Component: 3)).ToSeq(),
+                .SelectMany(static raster => {
+                    Rectangle window = Trimmed(raster.Frame);
+                    return s_colorChannels.Map(channel => (Layer: raster, raster.Frame, Window: window, channel.Id, channel.Component))
+                        + raster.Mask.Map(mask => (Layer: raster, Frame: mask, Window: Trimmed(mask), Id: MaskChannel, Component: 3)).ToSeq();
                 })
                 .AsParallel().AsOrdered().Select(plane => (plane.Layer, plane.Id, plane.Window, Data: Encoded(plane.Frame, plane.Window, plane.Component, token))).AsSequential()
-                .ToLookup(static coded => (DocumentLayer)coded.Layer, static coded => (coded.Id, coded.Window, coded.Data), (IEqualityComparer<DocumentLayer>)ReferenceEqualityComparer.Instance);
+                .ToLookup(static coded => coded.Layer, static coded => (coded.Id, coded.Window, coded.Data), (IEqualityComparer<DocumentLayer>)ReferenceEqualityComparer.Instance);
 
         private static (byte[] Fields, Seq<ReadOnlyMemory<byte>> Data) Record(
             Rectangle bounds, Seq<(short Id, ReadOnlyMemory<byte> Data)> channels, uint mode, float opacity, bool visible, string name, Seq<uint> section, Option<Rectangle> mask) {
             static byte[] Edges(Rectangle rectangle) => Words(rectangle.Top, rectangle.Left, rectangle.Bottom, rectangle.Right);
-            ReadOnlySpan<byte> pascal = s_macRoman.GetBytes(name) switch { var bytes => bytes.AsSpan(0, int.Min(bytes.Length, byte.MaxValue)) };
+            byte[] bytes = s_macRoman.GetBytes(name);
+            ReadOnlySpan<byte> pascal = bytes.AsSpan(0, int.Min(bytes.Length, byte.MaxValue));
             ReadOnlySpan<byte> unicode = Encoding.Unicode.GetBytes(name);
             byte[] extra = [
-                .. mask.Match<byte[]>(Some: static window => [.. Words(20u), .. Edges(window), .. Words(0u)], None: static () => Words(0u)), .. Words(0u),
+                .. mask.Match(Some: static window => [.. Words(20u), .. Edges(window), .. Words(0u)], None: static () => Words(0u)), .. Words(0u),
                 (byte)pascal.Length, .. pascal, .. new byte[~pascal.Length & 3],
                 .. Words(s_signature, BinaryPrimitives.ReadUInt32BigEndian("luni"u8), (uint)((sizeof(uint) + unicode.Length + 3) & ~3), (uint)name.Length), .. unicode, .. new byte[-unicode.Length & 3],
-                .. section.IsEmpty ? [] : Words<uint>([s_signature, BinaryPrimitives.ReadUInt32BigEndian("lsct"u8), (uint)(sizeof(uint) * section.Count), .. section]),
+                .. section.IsEmpty ? [] : Words([s_signature, BinaryPrimitives.ReadUInt32BigEndian("lsct"u8), (uint)(sizeof(uint) * section.Count), .. section]),
             ];
             return ([
-                .. Edges(bounds), .. Words((ushort)channels.Count), .. channels.Bind(static channel => toSeq((byte[])[.. Words(channel.Id), .. Words((uint)channel.Data.Length)])),
+                .. Edges(bounds), .. Words((ushort)channels.Count), .. channels.Bind(static channel => toSeq([.. Words(channel.Id), .. Words((uint)channel.Data.Length)])),
                 .. Words(s_signature, mode), byte.CreateSaturating(float.Round(opacity * byte.MaxValue, MidpointRounding.ToEven)), 0, (byte)((visible ? 8 : 10) + (section.IsEmpty ? 0 : 16)), 0,
                 .. Words((uint)extra.Length), .. extra,
             ], channels.Map(static channel => channel.Data));

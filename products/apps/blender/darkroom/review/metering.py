@@ -332,7 +332,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
         """Redraws the viewports of followed window scenes each interval."""
 
         def redrawn(located: tuple[Located, ...]) -> Option[float]:
-            seq.iter(bpy.types.Area.tag_redraw)(at.area for at in located)
+            seq.iter(lambda at: at.area.tag_redraw())(located)
             return Some(0.12)
 
         return AutoExposure.followed(identity, bpy.context).map(redrawn)

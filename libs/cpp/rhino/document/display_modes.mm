@@ -59,7 +59,7 @@ public:
     auto SaveProfileString(const wchar_t* section, const wchar_t* key, const char* value) const -> bool override { return SaveProfileString(section, key, ON_wString{value}.Array()); }
 
     auto SaveProfileString(const wchar_t* section, const wchar_t* key, const wchar_t* value) const -> bool override {
-        const auto name = name_of(section, key);
+        const auto name = name_of(section == nullptr ? L"" : section, key == nullptr ? std::nullopt : std::optional<std::wstring_view>{key});
         std::ranges::for_each(name, [&](const Profile_key<std::wstring_view>& held) {
             rows_.insert_or_assign(rows_.lower_bound(held), Profile_key<std::wstring>{.section = std::wstring{held.section}, .name = std::wstring{held.name}}, ON_wString{value});
         });
@@ -67,10 +67,11 @@ public:
     }
 
     auto LoadProfileString(const wchar_t* section, const wchar_t* key, ON_wString& value) const -> bool override {
-        const auto held = name_of(section, key).and_then([this](const Profile_key<std::wstring_view>& name) {
-            const auto found = rows_.find(name);
-            return borrowed(found == rows_.end() ? nullptr : &found->second);
-        });
+        const auto held =
+            name_of(section == nullptr ? L"" : section, key == nullptr ? std::nullopt : std::optional<std::wstring_view>{key}).and_then([this](const Profile_key<std::wstring_view>& name) {
+                const auto found = rows_.find(name);
+                return borrowed(found == rows_.end() ? nullptr : &found->second);
+            });
         std::ranges::for_each(held, [&value](const ON_wString& text) { value = text; });
         return held.has_value();
     }
@@ -90,11 +91,10 @@ private:
         return std::wstring{section_root} + L'\\' + ON_UuidToString(id, uuid);
     }
 
-    auto name_of(const wchar_t* section, const wchar_t* key) const -> std::optional<Profile_key<std::wstring_view>> {
-        const std::wstring_view path{section == nullptr ? L"" : section};
-        const bool rooted = key != nullptr && path.starts_with(root_);
+    auto name_of(std::wstring_view path, std::optional<std::wstring_view> key) const -> std::optional<Profile_key<std::wstring_view>> {
+        const bool rooted = key.has_value() && path.starts_with(root_);
         const auto suffix = path.substr(rooted ? root_.size() : 0U);
-        return rooted && (suffix.empty() || suffix.front() == L'\\') ? std::optional{Profile_key<std::wstring_view>{.section = suffix.substr(suffix.empty() ? 0U : 1U), .name = key}} : std::nullopt;
+        return rooted && (suffix.empty() || suffix.front() == L'\\') ? std::optional{Profile_key<std::wstring_view>{.section = suffix.substr(suffix.empty() ? 0U : 1U), .name = *key}} : std::nullopt;
     }
 
     std::wstring root_;

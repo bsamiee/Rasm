@@ -1,10 +1,12 @@
 #include "bench/call_sites.hpp"
 
 #include <cpptrace/basic.hpp>
+#include <cpptrace/forward.hpp>
 #include <cpptrace/utils.hpp>
 
 #include <algorithm>
 #include <bit>
+#include <functional>
 #include <ranges>
 #include <string>
 #include <vector>

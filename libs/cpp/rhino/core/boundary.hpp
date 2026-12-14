@@ -18,29 +18,23 @@
 
 namespace rasm::rhino {
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-[[gnu::cold]] inline auto logged() noexcept -> rasm_rhino_status try { throw; } catch (NSException* __unsafe_unretained caught) {
-    os_log_error(OS_LOG_DEFAULT, "%{public}@: %{public}@", caught.name, caught.reason);
-    return rasm_rhino_status_failed;
-} catch (const std::bad_alloc&) {
-    os_log_error(OS_LOG_DEFAULT, "out of memory");
-    return rasm_rhino_status_out_of_memory;
-} catch (const std::exception& caught) {
-    os_log_error(OS_LOG_DEFAULT, "%{public}@", @(caught.what()));
-    return rasm_rhino_status_failed;
-} catch (...) {
-    os_log_error(OS_LOG_DEFAULT, "exception of an unknown type");
-    return rasm_rhino_status_failed;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <std::invocable<rasm_rhino_status> Recover, std::invocable Operation>
 auto unpooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> try {
     return std::invoke(std::forward<Operation>(operation));
+} catch (NSException* __unsafe_unretained caught) {
+    os_log_error(OS_LOG_DEFAULT, "%{public}@: %{public}@", caught.name, caught.reason);
+    return std::invoke(std::forward<Recover>(recover), rasm_rhino_status_failed);
+} catch (const std::bad_alloc&) {
+    os_log_error(OS_LOG_DEFAULT, "out of memory");
+    return std::invoke(std::forward<Recover>(recover), rasm_rhino_status_out_of_memory);
+} catch (const std::exception& caught) {
+    os_log_error(OS_LOG_DEFAULT, "%{public}@", @(caught.what()));
+    return std::invoke(std::forward<Recover>(recover), rasm_rhino_status_failed);
 } catch (...) {
-    return std::invoke(std::forward<Recover>(recover), logged());
+    os_log_error(OS_LOG_DEFAULT, "exception of an unknown type");
+    return std::invoke(std::forward<Recover>(recover), rasm_rhino_status_failed);
 }
 
 template <std::invocable<rasm_rhino_status> Recover, std::invocable Operation>

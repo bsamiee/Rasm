@@ -7,7 +7,7 @@ using Rhino.Geometry;
 namespace Taraz.Analyzers.Templates;
 
 internal static class RhinoCommonTemplates {
-    [Rule("TRZ2028", "`File3dm` reads one part of an archive by itself, where `Read` loads every table and object into a model that needs disposal.")]
+    [Rule("TRZ2031", "`File3dm` reads one part of an archive by itself, where `Read` loads every table and object into a model that needs disposal.")]
     internal static Template[] ArchivePart() => [
         new((string path) => File3dm.ReadNotes(path), (string path) => File3dm.Read(path).Notes.Notes),
         new((string path) => File3dm.ReadArchiveVersion(path), (string path) => File3dm.Read(path).ArchiveVersion),

@@ -257,7 +257,7 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
            where !aim.Scene.Owners(aim.Owner.Layout.Path.Init).Exists(static owner => owner.Part is Viewport)
            select Session(DragCursor(frame)) with {
                Step = (start, gesture) => gesture.SwitchPartially(
-                   (Handles: this, Start: start, Point: point, Frame: frame, Dimensions: frame.Plane.Dimensions, Notch: Extent(aim, point.Key)),
+                   (Handles: this, Start: start, Point: point, Frame: frame, frame.Plane.Dimensions, Notch: Extent(aim, point.Key)),
                    @default: static (_, _) => Option<State>.None,
                    scroll: static (held, scroll) => {
                        Seq<(PhysicalAxis Along, int Count)> steps = held.Dimensions

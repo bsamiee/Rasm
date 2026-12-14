@@ -10,8 +10,7 @@ use hayro_syntax::Pdf;
 use hayro_syntax::object::DateTime;
 use indexmap::IndexMap;
 use itertools::Itertools as _;
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::{prop_assert_eq, property_test};
 use rasm_typst::{File, Raster, TypesetError, bundle, compile, paged, timestamp, write};
 use rayon::iter::ParallelIterator as _;
 use rstest::rstest;
@@ -207,33 +206,27 @@ fn unchanged_document_has_no_new_or_removed_svg_artifacts() -> Result<(), Failur
     Ok(())
 }
 
-#[property_test(config = ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+#[property_test(config = proptest::test_runner::Config::with_cases(24))]
 fn incremental_paged_svg_cache_matches_direct_cold_export_over_page_edits(
-    #[strategy = prop::collection::vec("[a-z]{1,6}", 1..5)] before: Vec<String>,
-    #[strategy = prop::collection::vec("[a-z]{1,6}", 1..5)] after: Vec<String>,
-) -> Result<(), TestCaseError> {
+    #[strategy = proptest::collection::vec("[a-z]{1,6}", 1..5)] before: Vec<String>,
+    #[strategy = proptest::collection::vec("[a-z]{1,6}", 1..5)] after: Vec<String>,
+) -> proptest::test_runner::TestCaseResult {
     let first_refs = before.iter().map(String::as_str).collect::<Vec<_>>();
     let second_refs = after.iter().map(String::as_str).collect::<Vec<_>>();
     let options = BundleOptions::default();
     let empty = IndexMap::new();
     let default_raster = Raster::default();
-    let project_1 = memory_project("main.typ", &[("main.typ", &page_source(&first_refs))], Features::default()).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let doc_1 = compile::<PagedDocument>(&project_1).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let export_1 = paged(&project_1, &doc_1.output, PagedFormat::Svg, &options, &default_raster, &empty).ok().map_err(|error| TestCaseError::fail(error.first().to_string()))?;
-    let mut store = export_1
-        .files
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| TestCaseError::fail(error.to_string()))?
-        .into_iter()
-        .map(|file| (file.path.get_without_slash().to_owned(), file.bytes.as_slice().to_vec()))
-        .collect::<BTreeMap<_, _>>();
-    let project_2 = memory_project("main.typ", &[("main.typ", &page_source(&second_refs))], Features::default()).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let doc_2 = compile::<PagedDocument>(&project_2).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let export_2 = paged(&project_2, &doc_2.output, PagedFormat::Svg, &options, &default_raster, &export_1.cache).ok().map_err(|error| TestCaseError::fail(error.first().to_string()))?;
+    let project_1 = memory_project("main.typ", &[("main.typ", &page_source(&first_refs))], Features::default())?;
+    let doc_1 = compile::<PagedDocument>(&project_1)?;
+    let export_1 = paged(&project_1, &doc_1.output, PagedFormat::Svg, &options, &default_raster, &empty).ok().map_err(Failure::Errors)?;
+    let mut store = export_1.files.collect::<Result<Vec<_>, _>>()?.into_iter().map(|file| (file.path.get_without_slash().to_owned(), file.bytes.as_slice().to_vec())).collect::<BTreeMap<_, _>>();
+    let project_2 = memory_project("main.typ", &[("main.typ", &page_source(&second_refs))], Features::default())?;
+    let doc_2 = compile::<PagedDocument>(&project_2)?;
+    let export_2 = paged(&project_2, &doc_2.output, PagedFormat::Svg, &options, &default_raster, &export_1.cache).ok().map_err(Failure::Errors)?;
     export_2.removed.iter().for_each(|removed| {
         store.remove(removed.get_without_slash());
     });
-    export_2.files.collect::<Result<Vec<_>, _>>().map_err(|error| TestCaseError::fail(error.to_string()))?.into_iter().for_each(|file| {
+    export_2.files.collect::<Result<Vec<_>, _>>()?.into_iter().for_each(|file| {
         store.insert(file.path.get_without_slash().to_owned(), file.bytes.as_slice().to_vec());
     });
     let cold = doc_2.output.pages().iter().enumerate().map(|(index, page)| (format!("main.{}.svg", index + 1), typst_svg::svg(page, &options.svg).into_bytes())).collect::<BTreeMap<_, _>>();

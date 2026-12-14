@@ -14,7 +14,7 @@ public sealed record EntryKey(string Owner, Seq<string> Path) {
 
     public Seq<string> Path { get; init => field = value.Strict(); } = Path.Strict();
 
-    public bool Equals(EntryKey? other)
+    public bool Equals([NotNullWhen(true)] EntryKey? other)
         => other is not null && string.Equals(Owner, other.Owner, StringComparison.Ordinal) && Path.AsSpan().SequenceEqual(other.Path.AsSpan());
 
     public override int GetHashCode() => HashCode.Combine(Owner, Path.AsSpan().GetDjb2HashCode());
@@ -139,7 +139,7 @@ public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed record ValueBinding(ValueSet Defaults, IO<ValueSet> Capture, Func<ValueSet, IO<IO<ValueDiff>>> Prepare) {
-    internal Seq<string> Owners { get; } = toSeq(Defaults.Entries.Keys).Map(static key => key.Owner).Distinct().Strict();
+    internal Seq<string> Owners => toSeq(Defaults.Entries.Keys).Map(static key => key.Owner).Distinct().Strict();
 
     public static ValueBinding Of<TValue>(string owner, TValue @default, Preference<TValue> preference) where TValue : notnull
         => new(ValueSet.Fields(owner, @default),

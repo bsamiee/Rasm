@@ -61,10 +61,10 @@ internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 
     public static ShapeStyle Default { get; } = new(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), Inverted: false) { Fill = new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d) };
 
-    public PixelPass Layer(DistanceField field, PassContext context, int seed)
-        => FieldPlacement.Default.Frame(context.Extent) switch {
-            var frame => Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, NoiseStream.Shapes.Seed(seed)),
-        };
+    public PixelPass Layer(DistanceField field, PassContext context, int seed) {
+        Matrix3x2 frame = FieldPlacement.Default.Frame(context.Extent);
+        return Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, NoiseStream.Shapes.Seed(seed));
+    }
 
     public PixelPass Layer(PixelPass distances, Matrix3x2 frame, PassContext context, HashSeed seed)
         => new PixelPass.Generated(context.Extent, new ProceduralField.ShapeLayer(
@@ -91,17 +91,17 @@ internal sealed record Lightning(
     FieldPlacement Placement, ShortSideLength Length, ShortSideLength Thickness, int Depth, float Displacement, int Branches, float Reach, Angle Spread, float Taper, float Speed,
     ShapeStyle Style, GeneratedLayer Layer, int Seed, Timing Timing, Hold Hold) : IPixelStage<Lightning> {
     public static Lightning Default { get; } = new(
-        FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(0.01f / (5f - (4.5f * 0.5f)) * ReferenceFrame.GreaterSide), ProceduralField.Bolt.Levels, 0.5f, 3, 0.4f,
+        FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(0.01f / (5f - 4.5f * 0.5f) * ReferenceFrame.GreaterSide), ProceduralField.Bolt.Levels, 0.5f, 3, 0.4f,
         Angle.FromRadians(0.5m), 0.5f, 1f / 0.05f, ShapeStyle.Default, GeneratedLayer.Added with { Exposure = 3f }, 0, Timing.Default, Hold.Create(NodaTime.Duration.FromMilliseconds(50)));
 
-    public static Fin<Option<PixelPass>> Pass(Lightning state, PixelPass input, PassContext context)
-        => (Frame: state.Placement.Frame(context.Extent), Seed: NoiseStream.Lightning.Seed(state.Seed)) switch {
-            var (frame, seed) => Some(state.Layer.Over(input, state.Style.Layer(
-                new PixelPass.Generated(context.Extent, new ProceduralField.Bolt(
-                    frame, state.Length, state.Thickness, state.Displacement, state.Reach, state.Spread, state.Taper,
-                    2f * state.Speed * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds, state.Depth, state.Branches, seed)),
-                frame, context, seed))),
-        };
+    public static Fin<Option<PixelPass>> Pass(Lightning state, PixelPass input, PassContext context) {
+        (Matrix3x2 frame, HashSeed seed) = (state.Placement.Frame(context.Extent), NoiseStream.Lightning.Seed(state.Seed));
+        return Some(state.Layer.Over(input, state.Style.Layer(
+            new PixelPass.Generated(context.Extent, new ProceduralField.Bolt(
+                frame, state.Length, state.Thickness, state.Displacement, state.Reach, state.Spread, state.Taper,
+                2f * state.Speed * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds, state.Depth, state.Branches, seed)),
+            frame, context, seed)));
+    }
 }
 
 internal sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int Seed) : IPixelStage<Letterbox> {
@@ -124,7 +124,7 @@ internal sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int See
         => Some(state.Layer.Over(input, state.Style.Layer(state.Window(new Vector2(context.Extent.Width, context.Extent.Height) / context.Extent.ShortSide), context, state.Seed)));
 
     private DistanceField Window(Vector2 frame)
-        => ((Aspect.Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect))).IfNone(frame) / 2f) - new Vector2(Inset.Share)) switch {
+        => (Aspect.Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect))).IfNone(frame) / 2f - new Vector2(Inset.Share)) switch {
             var half when Vector2.GreaterThanAll(half, Vector2.Zero) => new DistanceField.Box(half, float.Min(Radius.Share / float.Min(half.X, half.Y), 1f)),
             _ => new DistanceField.Empty(),
         };

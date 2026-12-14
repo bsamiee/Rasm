@@ -15,7 +15,7 @@ public sealed record SliderRow(RowValue<double> Value, NumberRange Range) : IRow
 
     static IO<RowCells> IRow<SliderRow>.Realize(IO<SliderRow> latest, LocalizeStringPair label, RowScope scope)
         => from environment in IO.env
-           from editor in RowEditor<double>.Open(latest.Map(static row => row.Value))
+           from editor in RowValue.Open(latest.Map(static row => row.Value))
            from frame in Containers.Frame(static () => new Panel())
            from held in IO.lift(static () => Ref(Option<Owned<(NumberRange Range, Func<Option<double>, IO<Unit>> Show)>>.None))
            let shown =

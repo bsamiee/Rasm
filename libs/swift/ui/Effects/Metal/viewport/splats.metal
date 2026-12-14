@@ -1,7 +1,5 @@
 #include "viewport/viewport.h"
 
-using namespace viewport;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Splat_vertex {
@@ -26,7 +24,7 @@ static_assert(sizeof(Splat_projection) == 48U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto splat_ellipse(const float4x4 projection, const float4 clip, const float3x3 axes, const float2 size, const float variance_floor) -> Splat_ellipse {
+static inline auto splat_ellipse(const metal::float4x4 projection, const float4 clip, const metal::float3x3 axes, const float2 size, const float variance_floor) -> Splat_ellipse {
     const float2 ndc = clip.xy / clip.w;
     const auto column = [&](const float3 axis) {
         const float4 stretch = projection * float4(axis, 0.0F);
@@ -35,20 +33,20 @@ static inline auto splat_ellipse(const float4x4 projection, const float4 clip, c
     const float2 p = column(axes[0]);
     const float2 q = column(axes[1]);
     const float2 r = column(axes[2]);
-    const float2 magnitude = max(abs(p), max(abs(q), abs(r)));
-    const float scale = max(max(magnitude.x, magnitude.y), FLT_MIN);
+    const float2 magnitude = metal::max(metal::abs(p), metal::max(metal::abs(q), metal::abs(r)));
+    const float scale = metal::max(metal::max(magnitude.x, magnitude.y), FLT_MIN);
     const float3 horizontal = float3(p.x, q.x, r.x) / scale;
     const float3 vertical = float3(p.y, q.y, r.y) / scale;
-    const float2 lengths(length_squared(horizontal), length_squared(vertical));
-    const float covariance = dot(horizontal, vertical);
+    const float2 lengths(metal::length_squared(horizontal), metal::length_squared(vertical));
+    const float covariance = metal::dot(horizontal, vertical);
     const float skew = 0.5F * (lengths.x - lengths.y);
-    const float spread = fast::length(float2(skew, covariance));
+    const float spread = metal::fast::length(float2(skew, covariance));
     const float turn = spread > 0.0F ? skew / spread : 1.0F;
-    const float2 heading = fast::sqrt(saturate(0.5F + 0.5F * float2(turn, -turn))) * float2(1.0F, covariance < 0.0F ? -1.0F : 1.0F);
-    const float major = fast::sqrt(0.5F * (lengths.x + lengths.y) + spread);
-    const float2 radii = float2(major, fast::length(cross(horizontal, vertical)) / max(major, FLT_MIN)) * scale;
-    const float2 filtered = fast::sqrt(radii * radii + variance_floor);
-    const float2 coverage = radii / max(filtered, FLT_MIN);
+    const float2 heading = metal::fast::sqrt(metal::saturate(0.5F + 0.5F * float2(turn, -turn))) * float2(1.0F, covariance < 0.0F ? -1.0F : 1.0F);
+    const float major = metal::fast::sqrt(0.5F * (lengths.x + lengths.y) + spread);
+    const float2 radii = float2(major, metal::fast::length(metal::cross(horizontal, vertical)) / metal::max(major, FLT_MIN)) * scale;
+    const float2 filtered = metal::fast::sqrt(radii * radii + variance_floor);
+    const float2 coverage = radii / metal::max(filtered, FLT_MIN);
     return {heading * filtered.x, float2(-heading.y, heading.x) * filtered.y, coverage.x * coverage.y};
 }
 
@@ -69,35 +67,36 @@ static inline auto spherical_color(const device float4* coefficients, const floa
                + coefficients[12].rgb * (0.373176333F * z * (5.0F * zz - 3.0F)) + coefficients[13].rgb * (-0.457045800F * x * (5.0F * zz - 1.0F))
                + coefficients[14].rgb * (1.445305721F * z * (xx - yy)) + coefficients[15].rgb * (-0.590043590F * x * (xx - 3.0F * yy));
     };
-    return max(0.0F, 0.5F + 0.282094792F * coefficients[0].rgb + (degree >= 1U ? band_1() : float3(0.0F)) + (degree >= 2U ? band_2() : float3(0.0F)) + (degree >= 3U ? band_3() : float3(0.0F)));
+    return metal::max(0.0F, 0.5F + 0.282094792F * coefficients[0].rgb + (degree >= 1U ? band_1() : float3(0.0F)) + (degree >= 2U ? band_2() : float3(0.0F)) + (degree >= 3U ? band_3() : float3(0.0F)));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void viewport_splat_keys(device uint2* keys [[buffer(0)]],
     const device float4* splats [[buffer(1)]],
-    const constant float4* settings [[buffer(2)]],
+    const constant shader_splat_view& settings [[buffer(2)]],
     const device float4* harmonics [[buffer(3)]],
     device Splat_projection* projections [[buffer(4)]],
-    device atomic_uint* draw [[buffer(5)]],
+    device metal::atomic_uint* draw [[buffer(5)]],
     const uint index [[thread_position_in_grid]]) {
-    const Camera view = camera(settings);
-    const uint count = as_type<uint>(settings[10].x);
-    const uint degree = as_type<uint>(settings[10].y);
-    const float4 extent = settings[13];
+    const shader_view_camera view = settings.camera;
+    const uint count = settings.counts.x;
+    const uint degree = settings.counts.y;
+    const float4 extent = settings.extent;
     const device float4* const entry = splats + 4U * index;
     const auto project_splat = [&]() {
         const float4 center = entry[0];
         const float4 clip = view.projection * float4(center.xyz, 1.0F);
-        const float depth = view_depth(view, center.xyz);
-        const bool alive = center.w > 0.0F && all(center.xyz >= settings[11].xyz) && all(center.xyz <= settings[12].xyz) && clip.w > 0.0F && clip.z >= 0.0F && clip.z <= clip.w && depth > 0.0F;
+        const float depth = viewport::view_depth(view, center.xyz);
+        const bool alive =
+            center.w > 0.0F && metal::all(center.xyz >= settings.lower.xyz) && metal::all(center.xyz <= settings.upper.xyz) && clip.w > 0.0F && clip.z >= 0.0F && clip.z <= clip.w && depth > 0.0F;
         const auto seen = [&]() {
-            const auto [major, minor, coverage] = splat_ellipse(view.projection, clip, float3x3(entry[1].xyz, entry[2].xyz, entry[3].xyz), extent.xy, extent.w);
+            const auto [major, minor, coverage] = splat_ellipse(view.projection, clip, metal::float3x3(entry[1].xyz, entry[2].xyz, entry[3].xyz), extent.xy, extent.w);
             const float2 reach = float2(2.0F, -2.0F) * extent.z * clip.w / extent.xy;
             const float4 axes(major * reach, minor * reach);
-            const bool onscreen = all(abs(clip.xy) <= clip.w + abs(axes.xy) + abs(axes.zw));
+            const bool onscreen = metal::all(metal::abs(clip.xy) <= clip.w + metal::abs(axes.xy) + metal::abs(axes.zw));
             const auto record = [&, strength = center.w * coverage]() {
-                const float3 direction = view_ray(view, uint2(extent.xy), ndc_to_pixel(clip.xy / clip.w, extent.xy)).direction;
+                const float3 direction = viewport::view_ray(view, uint2(extent.xy), viewport::ndc_to_pixel(clip.xy / clip.w, extent.xy)).direction;
                 projections[index] = {clip, axes, float4(spherical_color(harmonics + index * (degree + 1U) * (degree + 1U), direction, degree), strength)};
                 return as_type<uint>(depth);
             };
@@ -106,24 +105,25 @@ static inline auto spherical_color(const device float4* coefficients, const floa
         return alive ? seen() : 0U;
     };
     const uint key = index < count ? project_splat() : 0U;
-    const uint living = simd_sum(uint(key > 0U));
-    static_cast<void>(simd_is_first() ? atomic_fetch_add_explicit(draw + 1U, living, memory_order_relaxed) : 0U);
+    const uint living = metal::simd_sum(uint(key > 0U));
+    static_cast<void>(metal::simd_is_first() ? metal::atomic_fetch_add_explicit(draw + 1U, living, metal::memory_order_relaxed) : 0U);
     keys[index] = uint2(key, index);
 }
 
 [[vertex]] Splat_vertex viewport_splat_vertex(const uint index [[vertex_id]],
     const uint instance [[instance_id]],
-    const constant float4* settings [[buffer(0)]],
+    const constant shader_splat_view& settings [[buffer(0)]],
     const device Splat_projection* projections [[buffer(1)]],
     const device uint2* order [[buffer(2)]]) {
     const device Splat_projection& splat = projections[order[instance].y];
     const float2 corner = float2(float(index & 1U), float((index >> 1U) & 1U)) * 2.0F - 1.0F;
-    return {splat.clip + float4(corner.x * splat.axes.xy + corner.y * splat.axes.zw, 0.0F, 0.0F), settings[13].z * corner, splat.color};
+    return {splat.clip + float4(corner.x * splat.axes.xy + corner.y * splat.axes.zw, 0.0F, 0.0F), settings.extent.z * corner, splat.color};
 }
 
-[[fragment]] float4 viewport_splat_fragment(const Splat_vertex in [[stage_in]], const texture2d<float, access::read> opaque [[texture(0)]], const constant float4* settings [[buffer(0)]]) {
+[[fragment]] float4 viewport_splat_fragment(
+    const Splat_vertex in [[stage_in]], const metal::texture2d<float, metal::access::read> opaque [[texture(0)]], const constant shader_splat_view& settings [[buffer(0)]]) {
     const float4 world = opaque.read(uint2(in.position.xy));
-    const float rim = fast::exp(-0.5F * settings[13].z * settings[13].z);
-    const float alpha = in.color.a * max(0.0F, (fast::exp(-0.5F * length_squared(in.gaussian)) - rim) / (1.0F - rim));
-    return with_coverage(float4(in.color.rgb, 1.0F), in.position.z <= scene_depth(load_matrix(settings), world) ? alpha : 0.0F);
+    const float rim = metal::fast::exp(-0.5F * settings.extent.z * settings.extent.z);
+    const float alpha = in.color.a * metal::max(0.0F, (metal::fast::exp(-0.5F * metal::length_squared(in.gaussian)) - rim) / (1.0F - rim));
+    return viewport::with_coverage(float4(in.color.rgb, 1.0F), in.position.z <= viewport::scene_depth(settings.camera.projection, world) ? alpha : 0.0F);
 }

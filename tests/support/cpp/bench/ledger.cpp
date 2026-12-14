@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
+#include <span>
 
 #include "bench/trace.hpp"
 
@@ -41,12 +42,12 @@ struct Site {
 struct Ledger {
     static Ledger process;
 
-    std::array<Site, rasm_bench_site_capacity + 1U> sites{};
     alignas(128) std::atomic<std::uint64_t> count{};
     std::atomic<std::uint64_t> bytes{};
     std::atomic<std::int64_t> live{};
     std::int64_t base{};
     std::int64_t peak{};
+    std::array<Site, rasm_bench_site_capacity + 1U> sites{};
     alignas(128) std::atomic<std::uint64_t> contention{};
 };
 
@@ -59,17 +60,17 @@ static_assert(std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<con
 
 auto rasm::bench::moved(std::size_t taken, std::size_t released, const std::array<const void*, rasm_bench_stack_depth>& stack) noexcept -> void {
     constexpr std::size_t capacity = rasm_bench_site_capacity;
-    auto& ledger = Ledger::process;
     const auto blocks = taken == 0U ? 0U : 1U;
     const auto growth = static_cast<std::int64_t>(taken) - static_cast<std::int64_t>(released);
-    ledger.count.fetch_add(blocks, std::memory_order_relaxed);
-    ledger.bytes.fetch_add(taken, std::memory_order_relaxed);
-    __atomic_fetch_max(&ledger.peak, ledger.live.fetch_add(growth, std::memory_order_relaxed) + growth, __ATOMIC_RELAXED);
-    const std::uint64_t key = XXH3_64bits(stack.data(), sizeof(stack)) | 1U;
+    Ledger::process.count.fetch_add(blocks, std::memory_order_relaxed);
+    Ledger::process.bytes.fetch_add(taken, std::memory_order_relaxed);
+    __atomic_fetch_max(&Ledger::process.peak, Ledger::process.live.fetch_add(growth, std::memory_order_relaxed) + growth, __ATOMIC_RELAXED);
+    const auto bytes = std::as_bytes(std::span{stack});
+    const std::uint64_t key = XXH3_64bits(bytes.data(), bytes.size()) | 1U;
     const auto probes = std::views::indices(stack.front() == nullptr ? 0UZ : capacity) | std::views::transform([key](std::size_t step) { return ((key >> 1U) + step) % capacity; });
-    const auto found = std::ranges::find_if(probes, [&](std::size_t index) { return ledger.sites[index].claim(key); });
+    const auto found = std::ranges::find_if(probes, [&](std::size_t index) { return Ledger::process.sites[index].claim(key); });
     const bool claimed = found != probes.end();
-    auto& site = ledger.sites[claimed ? *found : capacity];
+    auto& site = Ledger::process.sites[claimed ? *found : capacity];
     site.hold(claimed ? stack : std::array<const void*, rasm_bench_stack_depth>{});
     site.count.fetch_add(blocks, std::memory_order_relaxed);
     site.bytes.fetch_add(taken, std::memory_order_relaxed);
@@ -105,6 +106,6 @@ extern "C" auto rasm_bench_ledger_read() noexcept -> rasm_bench_reading {
 extern "C" auto rasm_bench_ledger_site(std::size_t index) noexcept -> rasm_bench_site {
     const auto& site = Ledger::process.sites[index];
     rasm_bench_site held{.stack = {}, .count = site.count.load(std::memory_order_relaxed), .bytes = site.bytes.load(std::memory_order_relaxed)};
-    std::ranges::transform(site.stack, held.stack, [](const std::atomic<const void*>& frame) static noexcept { return frame.load(std::memory_order_relaxed); });
+    std::ranges::for_each(std::views::indices(site.stack.size()), [&](std::size_t depth) noexcept { std::span{held.stack}[depth] = site.stack[depth].load(std::memory_order_relaxed); });
     return held;
 }

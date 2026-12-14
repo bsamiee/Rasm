@@ -23,7 +23,7 @@ internal sealed record Context(SKMatrix Device, Func<StatePalette, SKColorF> Pal
     internal SKMatrix Grid => Device with { TransX = Phased(Device.TransX), TransY = Phased(Device.TransY) };
 
     internal SKPoint Snapped(SKPoint shift) => Device switch {
-        { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, ScaleX: not 0f, ScaleY: not 0f } => new SKPoint(MathF.Round(shift.X * Device.ScaleX) / Device.ScaleX, MathF.Round(shift.Y * Device.ScaleY) / Device.ScaleY),
+        { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, ScaleX: not 0f, ScaleY: not 0f } => new SKPoint(MathF.Round(shift.X * Device.ScaleX, MidpointRounding.ToEven) / Device.ScaleX, MathF.Round(shift.Y * Device.ScaleY, MidpointRounding.ToEven) / Device.ScaleY),
         _ => shift,
     };
 
@@ -36,7 +36,10 @@ internal sealed record Context(SKMatrix Device, Func<StatePalette, SKColorF> Pal
 
     internal Pen Pen(RoleStyle style) => new(style.Metrics[Metric.Stroke], style.Metrics[Metric.Spacing]) { Device = Device, Icon = style.Metrics[Metric.Icon] };
 
-    private static float Phased(float offset) => MathF.Round(offset * Phases) / Phases switch { var held => held - MathF.Floor(held) };
+    private static float Phased(float offset) {
+        float aligned = MathF.Round(offset * Phases, MidpointRounding.ToEven) / Phases;
+        return aligned - MathF.Floor(aligned);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

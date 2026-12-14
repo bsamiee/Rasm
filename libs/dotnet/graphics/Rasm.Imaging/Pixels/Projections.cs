@@ -19,24 +19,23 @@ public sealed partial class FrameQuad {
 
     internal bool Mirrored => Turn(BottomLeft, TopLeft, TopRight) < 0f;
 
-    public static Fin<FrameQuad> Validated(Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft)
-        => (topLeft, topRight, bottomRight, bottomLeft) switch {
-            var corners =>
-                from _ in Fault.Unless(
-                    Seq(topLeft, topRight, bottomRight, bottomLeft).ForAll(static corner => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(corner)))
-                    && (Turn(bottomLeft, topLeft, topRight), Turn(topLeft, topRight, bottomRight), Turn(topRight, bottomRight, bottomLeft), Turn(bottomRight, bottomLeft, topLeft))
-                    is ( > 0f, > 0f, > 0f, > 0f) or ( < 0f, < 0f, < 0f, < 0f),
-                    ImagingReason.Degenerate, corners)
-                from relative in Try.lift(() => new ProjectiveTransformBuilder()
-                        .AppendQuadDistortion(Vector2.Zero, topRight - topLeft, bottomRight - topLeft, bottomLeft - topLeft)
-                        .BuildMatrix(new Size(1, 1)))
-                    .Run()
-                    .MapFail(error => Fault.Of(ImagingReason.Degenerate, corners, inner: error))
-                from inverse in float.IsNormal(relative.GetDeterminant()) && Matrix4x4.Invert(relative, out Matrix4x4 inverted) ? Fin.Succ(inverted) : Fault.Of(ImagingReason.Degenerate, corners)
-                select new FrameQuad(
-                    topLeft, topRight, bottomRight, bottomLeft,
-                    relative * Matrix4x4.CreateTranslation(new Vector3(topLeft, 0f)), Matrix4x4.CreateTranslation(new Vector3(-topLeft, 0f)) * inverse),
-        };
+    public static Fin<FrameQuad> Validated(Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft) {
+        (Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft) corners = (topLeft, topRight, bottomRight, bottomLeft);
+        return from _ in Fault.Unless(
+                Seq(topLeft, topRight, bottomRight, bottomLeft).ForAll(static corner => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(corner)))
+                && (Turn(bottomLeft, topLeft, topRight), Turn(topLeft, topRight, bottomRight), Turn(topRight, bottomRight, bottomLeft), Turn(bottomRight, bottomLeft, topLeft))
+                is ( > 0f, > 0f, > 0f, > 0f) or ( < 0f, < 0f, < 0f, < 0f),
+                ImagingReason.Degenerate, corners)
+               from relative in Try.lift(() => new ProjectiveTransformBuilder()
+                       .AppendQuadDistortion(Vector2.Zero, topRight - topLeft, bottomRight - topLeft, bottomLeft - topLeft)
+                       .BuildMatrix(new Size(1, 1)))
+                   .Run()
+                   .MapFail(error => Fault.Of(ImagingReason.Degenerate, corners, inner: error))
+               from inverse in float.IsNormal(relative.GetDeterminant()) && Matrix4x4.Invert(relative, out Matrix4x4 inverted) ? Fin.Succ(inverted) : Fault.Of(ImagingReason.Degenerate, corners)
+               select new FrameQuad(
+                   topLeft, topRight, bottomRight, bottomLeft,
+                   relative * Matrix4x4.CreateTranslation(new Vector3(topLeft, 0f)), Matrix4x4.CreateTranslation(new Vector3(-topLeft, 0f)) * inverse);
+    }
 
     private static float Turn(Vector2 previous, Vector2 corner, Vector2 next) => Vector2.Cross(corner - previous, next - corner);
 

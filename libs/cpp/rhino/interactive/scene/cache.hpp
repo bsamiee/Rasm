@@ -121,9 +121,9 @@ struct Major {
 };
 
 struct Lettering {
-    std::uint64_t defined;
+    std::uint64_t defined{};
     Formatting formatting;
-    bool dark;
+    bool dark{};
 
     auto operator==(const Lettering&) const -> bool = default;
 };
@@ -279,7 +279,7 @@ struct Candidate {
 
 struct Projection {
     ON_Xform camera;
-    std::array<std::array<double, 4>, 3> device;
+    std::array<std::array<double, 4>, 3> device{};
     ON_Xform clip;
 
     auto operator==(const Projection&) const -> bool = default;
@@ -312,16 +312,16 @@ struct Memo {
 
 struct Values_key {
     Lettering lettering;
-    std::uint64_t revision;
-    Clock::rep tick;
-    std::array<double, 2> sizes;
+    std::uint64_t revision{};
+    Clock::rep tick{};
+    std::array<double, 2> sizes{};
 
     auto operator==(const Values_key&) const -> bool = default;
 };
 
 struct View_key {
     Projection projection;
-    std::uint64_t cells;
+    std::uint64_t cells{};
 
     auto operator==(const View_key&) const -> bool = default;
 };

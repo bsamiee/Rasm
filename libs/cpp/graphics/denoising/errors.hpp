@@ -44,18 +44,23 @@ constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcep
     return found == nullptr ? std::nullopt : std::optional<Value&>{*found};
 }
 
-inline auto described_failure(rasm_metal_status status, std::string_view text) noexcept -> Failure try { return Failure{.status = status, .message = std::string{text}}; } catch (...) {
-    return Failure{.status = rasm_metal_status_out_of_memory};
+template <std::invocable Operation>
+auto allocating(Operation operation) noexcept -> std::optional<std::invoke_result_t<Operation&>> try {
+    return std::invoke(operation);
+} catch (...) {
+    return std::nullopt;
 }
 
-inline auto owned_error(std::string& message) noexcept -> const rasm_metal_error* _Nonnull try { return std::make_unique<const rasm_metal_error>(std::move(message)).release(); } catch (...) {
-    return &out_of_memory_error;
+inline auto described_failure(rasm_metal_status status, std::string_view text) noexcept -> Failure {
+    return allocating([&] { return Failure{.status = status, .message = std::string{text}}; }).value_or(Failure{.status = rasm_metal_status_out_of_memory});
 }
 
-inline auto report(std::optional<const rasm_metal_error* _Nullable&> error_out, Failure& failure) noexcept -> rasm_metal_status {
-    const rasm_metal_error* const error = error_out && !failure.message.empty() ? owned_error(failure.message) : failure.status == rasm_metal_status_out_of_memory ? &out_of_memory_error : nullptr;
-    std::ranges::fill(error_out, error);
-    return error == &out_of_memory_error ? rasm_metal_status_out_of_memory : failure.status;
+inline auto report(std::optional<const rasm_metal_error* _Nullable&> error_out, Failure failure) noexcept -> rasm_metal_status {
+    const bool requested = error_out && !failure.message.empty();
+    auto owned = requested ? allocating([&] { return std::make_unique<const rasm_metal_error>(std::move(failure.message)); }) : std::nullopt;
+    const auto* const reported = owned ? (*owned).release() : requested || failure.status == rasm_metal_status_out_of_memory ? &out_of_memory_error : nullptr;
+    std::ranges::fill(error_out, reported);
+    return reported == &out_of_memory_error ? rasm_metal_status_out_of_memory : failure.status;
 }
 
 template <std::invocable Operation>
@@ -79,7 +84,7 @@ auto contain(Operation&& operation) noexcept -> std::invoke_result_t<Operation&>
 template <std::invocable Operation>
 auto boundary(std::optional<const rasm_metal_error* _Nullable&> error_out, Operation&& operation) noexcept {
     std::ranges::fill(error_out, nullptr);
-    return contain(std::forward<Operation>(operation)).transform_error([&](Failure&& failure) noexcept { return report(error_out, failure); });
+    return contain(std::forward<Operation>(operation)).transform_error([&](Failure failure) noexcept { return report(error_out, std::move(failure)); });
 }
 
 }

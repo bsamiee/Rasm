@@ -2,8 +2,7 @@ use approx::assert_abs_diff_eq;
 use kurbo::Axis;
 use manatee::{FcoseRandomPolicy, FcoseRandomSource, NoopWorkControl};
 use petgraph::stable_graph::NodeIndex;
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_graph_layout::force;
 use rstest::rstest;
 
@@ -11,8 +10,8 @@ use crate::{Failure, Missing, canvas_encloses, encloses, extent, graph};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[property_test(config = ProptestConfig::with_cases(16))]
-fn seeded_force_layout_is_deterministic_and_preserves_graph_geometry(#[strategy = 3_usize..7] count: usize, seed: u64) -> Result<(), TestCaseError> {
+#[property_test(config = proptest::test_runner::Config::with_cases(16))]
+fn seeded_force_layout_is_deterministic_and_preserves_graph_geometry(#[strategy = 3_usize..7] count: usize, seed: u64) -> proptest::test_runner::TestCaseResult {
     let mut graph = graph(count)?;
     (2..count).for_each(|index| {
         graph[NodeIndex::new(index)].parent = Some(NodeIndex::new(0));
@@ -47,12 +46,12 @@ fn seeded_force_layout_is_deterministic_and_preserves_graph_geometry(#[strategy 
     Ok(())
 }
 
-#[property_test(config = ProptestConfig::with_cases(32))]
+#[property_test(config = proptest::test_runner::Config::with_cases(32))]
 fn aligned_centers_and_relative_gap_hold(
     #[strategy = proptest::sample::select(vec![Axis::Horizontal, Axis::Vertical])] alignment: Axis,
     #[strategy = 0_u32..=160] gap: u32,
     seed: u64,
-) -> Result<(), TestCaseError> {
+) -> proptest::test_runner::TestCaseResult {
     let placement = match alignment {
         Axis::Horizontal => Axis::Vertical,
         Axis::Vertical => Axis::Horizontal,

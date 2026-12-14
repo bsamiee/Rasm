@@ -1,6 +1,6 @@
 """Findings of the Taraz rules a test module names over its case table, from one refurb build per module and Python version, against the `# expect:` markers each case source carries."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import redirect_stdout
 from functools import reduce
 from io import StringIO
@@ -13,7 +13,9 @@ import pytest
 lazy from refurb.error import Error, ErrorCode
 lazy from refurb.main import run_refurb
 lazy from refurb.settings import load_settings
+lazy from refurb_taraz.edits import applied
 lazy from refurb_taraz.fixes import main
+lazy from refurb_taraz.rules import Rule
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -22,18 +24,32 @@ _ITEM = re.compile(r'(?:(?P<version>\d+\.\d+)\s+)?(?P<code>[A-Z]+\d+)(?:\s+@(?P<
 _SPAN = re.compile(r"`([^`]+)`")
 _PHRASE = re.compile(r'"([^"]+)"')
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _written(folder: Path, name: str, source: str, /) -> Path:
+    path = folder / f"{name}.py"
+    path.write_text(source, encoding="utf-8")
+    return path
+
+
+def _arguments(version: str, rules: tuple[type[Error], ...], files: Iterable[Path], /) -> list[str]:
+    enabled = (arg for rule in rules for arg in ("--enable", str(ErrorCode.from_error(rule))))
+    return ["--python-version", version, "--disable-all", *enabled, *map(str, files), "--", "-n0"]
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     """Collect each source as its own pytest case."""
     match metafunc.module:
-        case None:
+        case module if module is not None and "case" in metafunc.fixturenames:
+            metafunc.parametrize("case", tuple(module.CASES))
+        case module if module is not None and "repair" in metafunc.fixturenames:
+            metafunc.parametrize("repair", tuple(module.REPAIRS))
+        case _:
             return
-        case module:
-            for name, table in (("case", "CASES"), ("repair", "REPAIRS")):
-                if name in metafunc.fixturenames:
-                    metafunc.parametrize(name, tuple(getattr(module, table)))
 
 
 @pytest.fixture(scope="module")
@@ -47,12 +63,10 @@ def check_sources(version: str) -> Callable[[Path, tuple[Path, ...], tuple[type[
     """Run the selected installed Refurb checks and surface compiler failures before assertions."""
 
     def run(folder: Path, files: tuple[Path, ...], rules: tuple[type[Error], ...]) -> tuple[Error, ...]:
-        enabled = tuple(str(ErrorCode.from_error(rule)) for rule in rules)
         with pytest.MonkeyPatch.context() as patch:
             patch.chdir(folder)
             patch.setattr(sys, "path", sys.path.copy())
-            settings = load_settings(["--python-version", version, "--disable-all", *(arg for code in enabled for arg in ("--enable", code)), *map(str, files), "--", "-n0"])
-            found = run_refurb(settings)
+            found = run_refurb(load_settings(_arguments(version, rules, files)))
         failures = tuple(error for error in found if isinstance(error, str))
         match failures:
             case ():
@@ -64,37 +78,41 @@ def check_sources(version: str) -> Callable[[Path, tuple[Path, ...], tuple[type[
 
 
 @pytest.fixture(scope="module")
+def sources(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> frozendict[str, Path]:
+    """Keep the same source files for analysis and execution."""
+    folder = tmp_path_factory.mktemp("refurb")
+    return frozendict({case: _written(folder, case, source) for case, source in request.module.CASES.items()})
+
+
+@pytest.fixture(scope="module")
 def findings(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, check_sources: Callable[[Path, tuple[Path, ...], tuple[type[Error], ...]], tuple[Error, ...]]
+    request: pytest.FixtureRequest, sources: frozendict[str, Path], check_sources: Callable[[Path, tuple[Path, ...], tuple[type[Error], ...]], tuple[Error, ...]]
 ) -> frozendict[str, tuple[Error, ...]]:
     """Build all source cases together so cross-module rules can see their imports."""
-    folder = tmp_path_factory.mktemp("refurb")
-
-    def written(case: str, source: str) -> Path:
-        path = folder / f"{case}.py"
-        path.write_text(source, encoding="utf-8")
-        return path
-
-    files = frozendict({case: written(case, source) for case, source in request.module.CASES.items()})
-    found = check_sources(folder, tuple(sorted(files.values())), request.module.RULES)
-    paths = frozenset(map(str, files.values()))
+    files = tuple(sorted(sources.values()))
+    found = check_sources(files[0].parent, files, request.module.RULES)
+    paths = frozenset(map(str, files))
     unexpected = tuple(str(error) for error in found if error.filename not in paths)
     assert not unexpected, unexpected
-    return frozendict({case: tuple(error for error in found if error.filename == str(path)) for case, path in files.items()})
+    return frozendict({case: tuple(error for error in found if error.filename == str(path)) for case, path in sources.items()})
+
+
+@pytest.fixture(scope="module")
+def rewritten(request: pytest.FixtureRequest, findings: frozendict[str, tuple[Error, ...]], tmp_path_factory: pytest.TempPathFactory) -> frozendict[str, Path]:
+    """Apply each case's proposed edits to a fresh module for execution."""
+    folder = tmp_path_factory.mktemp("rewritten")
+    return frozendict({case: _written(folder, case, applied(request.module.CASES[case], (error.edits for error in errors if isinstance(error, Rule)))) for case, errors in findings.items() if errors})
 
 
 @pytest.fixture(scope="module")
 def repaired(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, version: str) -> frozendict[str, str]:
     """Sources the fix command leaves of each repair, run until no edit changes a file, with no finding of the module's rules left."""
     folder = tmp_path_factory.mktemp("repairs")
-    files = frozendict({repair: folder / f"{repair}.py" for repair in request.module.REPAIRS})
-    for repair, (source, _) in request.module.REPAIRS.items():
-        files[repair].write_text(source, encoding="utf-8")
-    enabled = tuple(arg for rule in request.module.RULES for arg in ("--enable", str(ErrorCode.from_error(rule))))
+    files = frozendict({repair: _written(folder, repair, source) for repair, (source, _) in request.module.REPAIRS.items()})
     with pytest.MonkeyPatch.context() as patch, redirect_stdout(StringIO()) as printed:
         patch.chdir(folder)
         patch.setattr(sys, "path", sys.path.copy())
-        patch.setattr(sys, "argv", ["refurb-taraz", "--python-version", version, "--disable-all", *enabled, *map(str, files.values()), "--", "-n0"])
+        patch.setattr(sys, "argv", ["refurb-taraz", *_arguments(version, request.module.RULES, files.values())])
         left = main()
     assert left == 0, printed.getvalue()
     return frozendict({repair: path.read_text(encoding="utf-8") for repair, path in files.items()})

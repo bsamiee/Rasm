@@ -70,12 +70,12 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     public static ViewTransform AgX(LutSpace space, Seq<ColorTransform> looks, ColorTransform table, ColorEncoding signal)
         => new(s_agXScene, [.. looks.IsEmpty ? [] : Seq(space.Around(s_agXScene, ColorTransform.Of(looks))), LutSpace.Filmic.Into, table], Some(signal));
 
-    public static ViewTransform FalseColor(LutSpace space, Seq<ColorTransform> looks, ColorTransform table, Lut1D key)
-        => AgX(space, looks, table, DisplayDevice.Rec1886.Encoding) switch {
-            var view => view with {
-                Steps = [.. view.Steps, DisplayDevice.Rec1886.Encoding.Transfer.Decode, AgXGreyscale, new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2.5f), Vector3.Zero), new ColorTransform.ChannelCurve(key)],
-            },
+    public static ViewTransform FalseColor(LutSpace space, Seq<ColorTransform> looks, ColorTransform table, Lut1D key) {
+        ViewTransform view = AgX(space, looks, table, DisplayDevice.Rec1886.Encoding);
+        return view with {
+            Steps = [.. view.Steps, DisplayDevice.Rec1886.Encoding.Transfer.Decode, AgXGreyscale, new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2.5f), Vector3.Zero), new ColorTransform.ChannelCurve(key)],
         };
+    }
 
     public static ViewTransform Filmic(Lut3D desaturation, Option<Lut1D> look)
         => new(LutSpace.Filmic.Encoding, [
@@ -100,8 +100,9 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
             new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), [new ColorTransform.Aces(rendering)], Some(new ColorEncoding(device.LimitingGamut, new Transfer.Linear()))));
 
     public static Fin<ViewTransform> Curve(Gamut basis, ToneCurveShape shape, float preserveHue = 1f, float purity = 0f, Vector3 inset = default, Vector3 rotation = default)
-        => (basis.Inset(inset, rotation), basis.Inset(purity * inset, rotation)).Apply((rendering, recovery) => new ColorEncoding(basis, new Transfer.Linear()) switch {
-            var linear => Of(linear, (linear with { Gamut = rendering }).To(linear), new ColorTransform.ToneCurve(shape, preserveHue), linear.To(linear with { Gamut = recovery })),
+        => (basis.Inset(inset, rotation), basis.Inset(purity * inset, rotation)).Apply((rendering, recovery) => {
+            ColorEncoding linear = new(basis, new Transfer.Linear());
+            return Of(linear, (linear with { Gamut = rendering }).To(linear), new ColorTransform.ToneCurve(shape, preserveHue), linear.To(linear with { Gamut = recovery }));
         }).As();
 
     public static ViewTransform Photoreceptor(Gamut working, float intensity, Option<float> contrast, float light, float chromatic)
@@ -124,10 +125,10 @@ public sealed record FilmStock(
 
     public Fin<ViewTransform> Developed() {
         ColorEncoding linear = new(Gamut.StandardRgb, new Transfer.Linear());
-        Matrix4x4 extension = Matrix4x4.Transpose(Gamut.Columns(primary =>
-            new Unicolour(ColourSpace.Hsb, new Unicolour(ColourSpace.Rgb, primary.X, primary.Y, primary.Z).Hsb.H + double.RadiansToDegrees(Vector3.Dot(primary, Rotation)), 1d / Vector3.Dot(primary, Scale), 1d).Rgb.Tuple switch {
-                var (red, green, blue) => new Vector3((float)red, (float)green, (float)blue) * (float)(Vector3.Dot(primary, Multiplier) / (red + green + blue)),
-            }));
+        Matrix4x4 extension = Matrix4x4.Transpose(Gamut.Columns(primary => {
+            (double red, double green, double blue) = new Unicolour(ColourSpace.Hsb, new Unicolour(ColourSpace.Rgb, primary.X, primary.Y, primary.Z).Hsb.H + double.RadiansToDegrees(Vector3.Dot(primary, Rotation)), 1d / Vector3.Dot(primary, Scale), 1d).Rgb.Tuple;
+            return new Vector3((float)red, (float)green, (float)blue) * (float)(Vector3.Dot(primary, Multiplier) / (red + green + blue));
+        }));
         return LogRange.X != LogRange.Y && Toe != Shoulder && float.IsNormal(extension.GetDeterminant()) && Matrix4x4.Invert(extension, out Matrix4x4 back)
             ? new ViewTransform(linear, [new ColorTransform.Range(Some((0f, 0f)), None), new ColorTransform.Film(this, extension, back)], Some(linear))
             : Fault.Of(ImagingReason.Degenerate, (LogRange, Toe, Shoulder, extension));

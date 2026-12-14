@@ -8,8 +8,8 @@ use image_compare::Algorithm;
 use kurbo::{Rect, Size};
 use lopdf::{Dictionary, Object, dictionary, text_string};
 use nonempty_collections::{NEVec, nev};
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::test_runner::TestCaseError;
+use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_drawing::Visibility;
 use rasm_drawing::pages::{Destination, Layer, Link, Page};
 use rasm_pdf::{Document, Part, PdfError, Raster, Subject, assemble, author, compare, groups, split};
@@ -74,7 +74,7 @@ fn add_widget_field(document: &Document, field_name: &str) -> Result<Document, F
 fn assemble_duplicates_page_stripping_annots_and_struct_parents_and_merges_layers() -> Result<(), Failure> {
     let doc_a = colored_doc(&[[0.9, 0.1, 0.1]], "LayerA", Visibility::Visible)?;
     let doc_b = colored_doc(&[[0.1, 0.1, 0.9]], "LayerB", Visibility::Hidden)?;
-    let with_widget = add_widget_field(&tagged(&doc_a)?, "FieldA")?;
+    let with_widget = add_widget_field(&tagged(&doc_a, Object::Reference)?, "FieldA")?;
 
     let merged = assemble(nev![Part { document: with_widget, pages: Some(nev![0, 0]) }, Part { document: doc_b, pages: None },], "rasm-test")?;
     assert_eq!(merged.pages().len(), 3);
@@ -133,7 +133,7 @@ fn split_drops_links_targeting_excluded_pages_and_keeps_internal_links() -> Resu
     Ok(())
 }
 
-fn tagged(document: &Document) -> Result<Document, Failure> {
+fn tagged(document: &Document, kids: impl FnOnce(lopdf::ObjectId) -> Object) -> Result<Document, Failure> {
     let mut structure = lopdf::Document::load_mem(document.data().as_ref())?;
     let page = structure.page_iter().next().ok_or(Failure::Missing(Missing::Page))?;
     let content = structure.get_page_content(page);
@@ -142,7 +142,7 @@ fn tagged(document: &Document) -> Result<Document, Failure> {
     let root = structure.try_new_object_id()?;
     let child = structure.try_add_object(dictionary! { "Type" => "StructElem", "S" => "P", "P" => root, "Pg" => page, "K" => 0 })?;
     let parents = structure.try_add_object(dictionary! { "Nums" => vec![Object::Integer(0), Object::Array(vec![child.into()])] })?;
-    structure.set_object(root, dictionary! { "Type" => "StructTreeRoot", "K" => vec![Object::Reference(child)], "ParentTree" => parents, "ParentTreeNextKey" => 1 });
+    structure.set_object(root, dictionary! { "Type" => "StructTreeRoot", "K" => kids(child), "ParentTree" => parents, "ParentTreeNextKey" => 1 });
     structure.get_dictionary_mut(page)?.set(STRUCT_PARENTS, 0);
     structure.catalog_mut()?.set(STRUCT_TREE_ROOT, root);
     let mut bytes = Vec::new();
@@ -152,8 +152,8 @@ fn tagged(document: &Document) -> Result<Document, Failure> {
 
 #[test]
 fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Result<(), Failure> {
-    let alpha = tagged(&raw_pdf(&[b"BT /F1 12 Tf 20 80 Td (alpha) Tj ET"])?)?;
-    let beta = tagged(&raw_pdf(&[b"BT /F1 12 Tf 20 80 Td (beta) Tj ET"])?)?;
+    let alpha = tagged(&raw_pdf(&[b"BT /F1 12 Tf 20 80 Td (alpha) Tj ET"])?, Object::Reference)?;
+    let beta = tagged(&raw_pdf(&[b"BT /F1 12 Tf 20 80 Td (beta) Tj ET"])?, |child| Object::Array(vec![child.into()]))?;
     let doc_a = add_widget_field(&alpha, "AlphaField")?;
     let doc_b = add_widget_field(&beta, "BetaField")?;
 
@@ -176,6 +176,7 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
     let struct_root = struct_root.as_dict()?;
     let kids = struct_root.get(K)?.as_array()?;
     let children = kids.iter().map(Object::as_reference).try_collect::<Vec<_>>()?;
+    assert_eq!(children.len(), pages.len(), "both singleton and array children must survive assembly");
     let parent_tree = structure.dereference(struct_root.get(PARENT_TREE)?)?.1.as_dict()?;
     let nums = parent_tree.get(NUMS)?.as_array()?;
     let page_keys = pages.iter().map(|&page| structure.get_dictionary(page)?.get(STRUCT_PARENTS)?.as_i64()).try_collect::<Vec<_>>()?;
@@ -244,28 +245,30 @@ fn assemble_resolves_legacy_named_link_to_selected_page() -> Result<(), Failure>
     Ok(())
 }
 
-#[property_test(config = ProptestConfig { cases: 8, ..ProptestConfig::default() })]
-fn split_of_assemble_round_trips_page_counts_and_renders_identically(#[strategy = 1..=3_usize] left_pages: usize, #[strategy = 1..=3_usize] right_count: usize) -> Result<(), TestCaseError> {
+#[property_test(config = proptest::test_runner::Config::with_cases(8))]
+fn split_of_assemble_round_trips_page_counts_and_renders_identically(
+    #[strategy = 1..=3_usize] left_pages: usize,
+    #[strategy = 1..=3_usize] right_count: usize,
+) -> proptest::test_runner::TestCaseResult {
     let left_colors = [0.2, 0.4, 0.6].into_iter().take(left_pages).map(|red| [red, 0.1, 0.8]).collect::<Vec<_>>();
     let right_colors = [0.2, 0.4, 0.6].into_iter().take(right_count).map(|blue| [0.1, 0.8, blue]).collect::<Vec<_>>();
-    let left_doc = colored_doc(&left_colors, "Left", Visibility::Visible).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let right_doc = colored_doc(&right_colors, "Right", Visibility::Visible).map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let left_doc = colored_doc(&left_colors, "Left", Visibility::Visible)?;
+    let right_doc = colored_doc(&right_colors, "Right", Visibility::Visible)?;
 
-    let merged =
-        assemble(nev![Part { document: left_doc.clone(), pages: None }, Part { document: right_doc.clone(), pages: None }], "rasm-test").map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let merged = assemble(nev![Part { document: left_doc.clone(), pages: None }, Part { document: right_doc.clone(), pages: None }], "rasm-test")?;
     prop_assert_eq!(merged.pages().len(), left_pages + right_count);
 
     let left_sel = NEVec::try_from_vec((0..left_pages).collect()).ok_or_else(|| TestCaseError::fail("empty left"))?;
     let right_sel = NEVec::try_from_vec((left_pages..(left_pages + right_count)).collect()).ok_or_else(|| TestCaseError::fail("empty right"))?;
-    let pieces = split(&merged, [left_sel, right_sel], "rasm-test").map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let pieces = split(&merged, [left_sel, right_sel], "rasm-test")?;
     prop_assert_eq!(pieces[0].pages().len(), left_pages);
     prop_assert_eq!(pieces[1].pages().len(), right_count);
 
-    let raster = low_dpi_raster().map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let raster = low_dpi_raster()?;
     let scores = [(&left_doc, &pieces[0], left_pages), (&right_doc, &pieces[1], right_count)]
         .into_iter()
         .flat_map(|(original, part, count)| (0..count).map(move |index| (original, part, index)))
-        .map(|(original, part, index)| compare([(original, index), (part, index)], &raster, &Algorithm::MSSIMSimple).map(|score| score.score).map_err(|error| TestCaseError::fail(error.to_string())))
+        .map(|(original, part, index)| compare([(original, index), (part, index)], &raster, &Algorithm::MSSIMSimple).map(|score| score.score))
         .try_collect::<Vec<_>>()?;
     prop_assert!(scores.iter().all(|&score| score > 0.999), "all corresponding page scores: {:?}", scores);
     Ok(())

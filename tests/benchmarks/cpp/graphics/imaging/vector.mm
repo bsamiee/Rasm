@@ -116,8 +116,8 @@ constexpr std::array<Vector_row, 7> vector_rows{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto pack_point16(float coord_x, float coord_y, bool curved) noexcept -> std::uint32_t {
-    const auto qx = static_cast<std::uint32_t>(std::clamp(coord_x, 0.0F, 1.0F) * 32767.0F + 0.5F) & 0x7FFFU;
-    const auto qy = static_cast<std::uint32_t>(std::clamp(coord_y, 0.0F, 1.0F) * 32767.0F + 0.5F) & 0x7FFFU;
+    const auto qx = static_cast<std::uint32_t>(std::round(std::clamp(coord_x, 0.0F, 1.0F) * 32767.0F)) & 0x7FFFU;
+    const auto qy = static_cast<std::uint32_t>(std::round(std::clamp(coord_y, 0.0F, 1.0F) * 32767.0F)) & 0x7FFFU;
     return qx | (curved ? 0x8000U : 0U) | (qy << 16U);
 }
 
@@ -209,9 +209,9 @@ auto uploaded_bytes(const Compute_harness& harness, const auto& values) -> std::
 
 auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn) -> std::expected<std::shared_ptr<Bench_context>, std::string> {
     const std::filesystem::path metallib{RASM_VECTOR_METALLIB};
-    return Compute_harness::open(metallib).transform_error(described).transform([clock = std::move(now_fn)](Compute_harness harness) mutable {
+    return Compute_harness::open(metallib).transform_error(described).transform([&now_fn](Compute_harness harness) {
         auto inspector = Pipeline_inspector::open(harness);
-        return std::make_shared<Bench_context>(Bench_context{.harness = std::move(harness), .inspector = std::move(inspector), .clock = std::move(clock)});
+        return std::make_shared<Bench_context>(Bench_context{.harness = std::move(harness), .inspector = std::move(inspector), .clock = std::move(now_fn)});
     });
 }
 
@@ -255,13 +255,16 @@ auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn)
                         Dispatch{
                             .entry = "vector_resolve_compute",
                             .grid = MTLSizeMake(extent.width, extent.height, 1U),
-                            .buffers = {{.index = 0, .buffer = uni},
-                                {.index = 1, .buffer = prims},
-                                {.index = 2, .buffer = mols},
-                                {.index = 3, .buffer = bins},
-                                {.index = 4, .buffer = indices},
-                                {.index = 5, .buffer = spans},
-                                {.index = 6, .buffer = clips}},
+                            .buffers =
+                                {
+                                    {.index = 0, .buffer = uni},
+                                    {.index = 1, .buffer = prims},
+                                    {.index = 2, .buffer = mols},
+                                    {.index = 3, .buffer = bins},
+                                    {.index = 4, .buffer = indices},
+                                    {.index = 5, .buffer = spans},
+                                    {.index = 6, .buffer = clips},
+                                },
                             .textures = {{.index = 0, .texture = output}},
                             .pass_label = "resolve",
                         },
@@ -289,9 +292,16 @@ auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn)
                         },
                     };
                 };
-                const auto frames = row.path == Vector_path::tiling    ? std::vector{tiling_frame(ranges_a), tiling_frame(ranges_b)}
-                                    : row.path == Vector_path::compute ? std::vector{compute_frame(prim_a, ranges_a), compute_frame(prim_b, ranges_b)}
-                                                                       : std::vector{render_frame(prim_a), render_frame(prim_b)};
+                const auto frames = [&] {
+                    switch (row.path) {
+                    case Vector_path::tiling:
+                        return std::vector{tiling_frame(ranges_a), tiling_frame(ranges_b)};
+                    case Vector_path::compute:
+                        return std::vector{compute_frame(prim_a, ranges_a), compute_frame(prim_b, ranges_b)};
+                    case Vector_path::render:
+                        return std::vector{render_frame(prim_a), render_frame(prim_b)};
+                    }
+                }();
                 const std::variant<id<MTLBuffer>, id<MTLTexture>> target =
                     row.path == Vector_path::tiling ? std::variant<id<MTLBuffer>, id<MTLTexture>>{bins} : std::variant<id<MTLBuffer>, id<MTLTexture>>{output};
                 const std::size_t bytes = row.path == Vector_path::tiling

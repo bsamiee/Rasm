@@ -26,52 +26,44 @@ public sealed class HostingAndAutomationTests {
     public async Task PlacedControlsReconcilesAddMoveRemoveAndReleaseLifecycle() {
         using Shaping shaping = new();
         Host host = CoreStateTests.DefaultHost(size: new SKSize(200f, 100f));
-        Atom<Seq<string>> events = Atom(Seq<string>());
-        PlacedControls<string> placed = new(
-            Added: (slot, _) => IO.lift(() => {
-                string id = slot.Path.Last.Map(static k => k.Identifier).IfNone("root");
-                events.Swap(prior => prior.Add($"add:{id}"));
-                return id;
-            }),
-            Moved: (control, slot) => IO.lift(() => {
-                events.Swap(prior => prior.Add(string.Create(CultureInfo.InvariantCulture, $"move:{control}:{(int)slot.Frame.Left}")));
-                return control;
-            }),
-            Removed: control => IO.lift(() => {
-                events.Swap(prior => prior.Add($"remove:{control}"));
-                return unit;
-            }));
+        Key first = new Key.Named("first");
+        Key second = new Key.Named("second");
+        Atom<Seq<Key>> additions = Atom(Seq<Key>());
+        Atom<Seq<(Key Control, float Left)>> movements = Atom(Seq<(Key Control, float Left)>());
+        Atom<Seq<Key>> removals = Atom(Seq<Key>());
+        PlacedControls<Key> placed = new(
+            Added: (slot, _) => additions.SwapIO(prior => prior.Add(slot.Path[^1])).Map(slot.Path[^1]),
+            Moved: (control, slot) => movements.SwapIO(prior => prior.Add((control, slot.Frame.Left))).Map(control),
+            Removed: control => removals.SwapIO(prior => prior.Add(control)).Map(unit));
 
         View v1 = new View.Flex(PhysicalAxis.Horizontal, [
             new View.Box { Key = new Key.Named("pad"), Width = new Sizing.Fixed(10f), Height = new Sizing.Fixed(20f) },
-            new View.Slot { Key = new Key.Named("slot1"), Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) },
+            new View.Slot { Key = first, Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) },
         ]);
         Mount m1 = Mount.Create(host, StyleSheet.Empty, v1, shaping).ThrowIfFail();
-        PlacedControls<string> added = await placed.Reconciled(m1).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(["add:slot1"], events.Value);
-        Assert.Single(added.Controls);
-
-        PlacedControls<string> repeated = await added.Reconciled(m1).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(["add:slot1"], events.Value);
+        PlacedControls<Key> added = await placed.Reconciled(m1).RunAsync(TestContext.Current.CancellationToken);
+        PlacedControls<Key> repeated = await added.Reconciled(m1).RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([first], additions.Value);
+        Assert.Empty(movements.Value);
+        Assert.Empty(removals.Value);
 
         View v2 = new View.Flex(PhysicalAxis.Horizontal, [
             new View.Box { Key = new Key.Named("pad"), Width = new Sizing.Fixed(30f), Height = new Sizing.Fixed(20f) },
-            new View.Slot { Key = new Key.Named("slot1"), Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) },
-            new View.Slot { Key = new Key.Named("slot2"), Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) },
+            new View.Slot { Key = first, Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) },
+            new View.Slot { Key = second, Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) },
         ]);
         Mount m2 = m1.Show(v2, NodaTime.Duration.FromMilliseconds(10)).ThrowIfFail();
-        PlacedControls<string> moved = await repeated.Reconciled(m2).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Contains("move:slot1:30", events.Value, StringComparer.Ordinal);
-        Assert.Contains("add:slot2", events.Value, StringComparer.Ordinal);
-        Assert.Equal(2, moved.Controls.Count);
+        PlacedControls<Key> moved = await repeated.Reconciled(m2).RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([(first, 30f)], movements.Value);
+        Assert.Equal([first, second], additions.Value);
 
         Mount m3 = m2.Show(v1, NodaTime.Duration.FromMilliseconds(20)).ThrowIfFail();
-        PlacedControls<string> removed = await moved.Reconciled(m3).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Contains("remove:slot2", events.Value, StringComparer.Ordinal);
+        PlacedControls<Key> removed = await moved.Reconciled(m3).RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([second], removals.Value);
         Assert.Single(removed.Controls);
 
         await removed.Released.RunAsync(TestContext.Current.CancellationToken);
-        Assert.Contains("remove:slot1", events.Value, StringComparer.Ordinal);
+        Assert.Equal([second, first], removals.Value);
     }
 
     // --- [SCENE_HOST]

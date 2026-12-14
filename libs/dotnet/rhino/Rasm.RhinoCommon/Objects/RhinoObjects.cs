@@ -94,8 +94,9 @@ public static class RhinoObjects {
         // --- [SUBOBJECTS]
 
         public IO<Unit> SelectSubObjects(Seq<ComponentIndex> components, ObjectSelection selection, bool syncHighlight)
-            => IO.lift(() => Products.Each(components, (component, index) => ObjectSelection.Get(o.SelectSubObject(component, selection.On, syncHighlight, selection.PersistentSelect)) switch {
-                var applied => Fault.Unless(applied == selection, RhinoReason.Declined, applied, index),
+            => IO.lift(() => Products.Each(components, (component, index) => {
+                ObjectSelection applied = ObjectSelection.Get(o.SelectSubObject(component, selection.On, syncHighlight, selection.PersistentSelect));
+                return Fault.Unless(applied == selection, RhinoReason.Declined, applied, index);
             })).Map(unit);
 
         public IO<Unit> HighlightSubObjects(Seq<ComponentIndex> components, bool highlight)
@@ -105,8 +106,9 @@ public static class RhinoObjects {
 
         public IO<Seq<(GeometryBase Geometry, ObjectAttributes Attributes)>> Sections(Tolerances tolerances, Plane plane, string name, PlaneCut kind)
             => from cut in Products.Of(() => kind.Switch(
-                curves: _ => (o.CreateSections(plane, name, tolerances.Absolute, out ObjectAttributes[] rows), rows),
-                slab: slab => (o.CreateSlices(plane, name, slab.Thickness, tolerances.Absolute, out ObjectAttributes[] rows), rows)))
+                (Source: o, Plane: plane, Name: name, tolerances.Absolute),
+                curves: static (held, _) => (held.Source.CreateSections(held.Plane, held.Name, held.Absolute, out ObjectAttributes[] rows), rows),
+                slab: static (held, slab) => (held.Source.CreateSlices(held.Plane, held.Name, slab.Thickness, held.Absolute, out ObjectAttributes[] rows), rows)))
                from geometry in Products.Acquired(IO.pure(toSeq(cut.Value)))
                from attributes in Products.Acquired(IO.pure(toSeq(cut.Out)))
                select geometry.Zip(attributes, static (shape, style) => (Geometry: shape, Attributes: style)).Strict();

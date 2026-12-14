@@ -116,8 +116,10 @@ public sealed class PixelFrame {
     public ReadOnlyMemory2D<Vector4> View => new(_pixels, Size.Height, Size.Width);
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
 
-    public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content)
-        => texels.ToArray() switch { var row => PixelExtent.Validated(row.Length, 1).Map(extent => new PixelFrame(default, extent, extent, content, row)) };
+    public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content) {
+        Vector4[] row = texels.ToArray();
+        return PixelExtent.Validated(row.Length, 1).Map(extent => new PixelFrame(default, extent, extent, content, row));
+    }
 
     public static PixelFrame From(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelLayout layout, PixelContent content) {
         PixelFrame frame = new(origin, size, extent, content);

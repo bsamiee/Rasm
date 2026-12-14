@@ -28,7 +28,7 @@ struct Depth_field {
 
 template <typename Depth>
 struct Relight_frame {
-    viewport::Camera camera;
+    shader_view_camera camera;
     float3 point;
     Depth_field<Depth> depth;
     float2 pixel;
@@ -76,7 +76,7 @@ template <typename Depth>
     Depth texture [[texture(2)]],
     metal::texture2d<float, metal::access::read> normals [[texture(3)]],
     metal::texture2d<float, metal::access::read> albedo [[texture(4)]],
-    const constant float4* const view [[buffer(0)]],
+    const constant shader_view_camera& view [[buffer(0)]],
     constant shader_relight& record [[buffer(1)]],
     const constant shader_relight_source* const lights [[buffer(2)]],
     const uint2 id [[thread_position_in_grid]]) {
@@ -96,7 +96,7 @@ template <typename Depth>
         const float2 south = neighbor(x.yx);
         const float2 nearest = float2(metal::min(west.y, east.y), metal::min(north.y, south.y));
         const auto shaded = [&] {
-            const viewport::Camera camera = viewport::camera(view);
+            const shader_view_camera camera = view;
             const uint2 size = depth.extent();
             const auto point_at = [&](const float2 step, const float value) { return viewport::unproject(camera, size, float3(at + step, value)); };
             const float3 point = point_at(float2(0.0F), center);
@@ -132,14 +132,14 @@ template [[host_name("native_depth_relight")]] [[kernel]] decltype(depth_relight
 template <typename Depth>
 [[kernel]] void camera_velocity(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     Depth texture [[texture(1)]],
-    const constant float4* const view [[buffer(0)]],
+    const constant shader_view_camera& view [[buffer(0)]],
     constant shader_camera_blur& record [[buffer(1)]],
     const uint2 id [[thread_position_in_grid]]) {
     const Depth_field<Depth> depth{texture, record.depth};
     const uint2 size = depth.extent();
     const float2 at = viewport::sample_position(id);
     const float center = depth(at);
-    const float4 previous = record.previous * float4(viewport::unproject(viewport::camera(view), size, float3(at, center)), 1.0F);
+    const float4 previous = record.previous * float4(viewport::unproject(view, size, float3(at, center)), 1.0F);
     const auto motion = [&] {
         const float2 offset = record.shutter * (viewport::ndc_to_pixel(previous.xy / previous.w, float2(size)) - at);
         return offset * metal::min(1.0F, record.reach / metal::max(metal::length(offset), FLT_MIN));

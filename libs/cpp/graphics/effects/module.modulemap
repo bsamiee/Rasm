@@ -15,5 +15,8 @@ module EffectsLayout {
     header "procedural.h"
     header "transitions.h"
     header "luma.h"
+    header "particles.h"
+    header "viewport.h"
+    header "visualization.h"
     export *
 }

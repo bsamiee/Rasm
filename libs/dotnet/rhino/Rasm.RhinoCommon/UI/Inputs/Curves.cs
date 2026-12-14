@@ -34,7 +34,7 @@ public sealed record CurveChannel(string Name, string Caption, RowValue<Seq<Vect
     public Seq<Vector2> Inserted(Seq<Vector2> points, Seq<float> inputs)
         => toSeq((points + Fitted(Fit(points), inputs)).DistinctBy(static point => point.X).OrderBy(static point => point.X)).Strict();
 
-    public Option<Seq<Vector2>> Removed(Seq<Vector2> points, int index) => points.Count > 2 && index >= 0 && index < points.Count
+    public static Option<Seq<Vector2>> Removed(Seq<Vector2> points, int index) => points.Count > 2 && index >= 0 && index < points.Count
         ? Some(toSeq(points.Where((_, at) => at != index)).Strict())
         : None;
 
@@ -121,7 +121,7 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
            from view in Surfaces.Of(new CurvePlot(first.Channels.Head), static (graphics, bounds, plot, zone) => plot.Paint(graphics, bounds, zone))
            from sized in IO.lift(() => { (view.Height, view.CanFocus) = (RhinoLayout.FixedWidth(RhinoLayout.WidthControlType.Numeric) * 2, true); })
            let active = latest.Map(row => row.Channel(view.State.Channel.Name))
-           from editor in RowEditor<Seq<Vector2>>.Open(active.Map(static channel => channel.Points))
+           from editor in RowValue.Open(active.Map(static channel => channel.Points))
            from across in Axis(view, editor, active, CurveChannel.X, static channel => channel.Across)
            from along in Axis(view, editor, active, CurveChannel.Y, static channel => channel.Along)
            let drawn =
@@ -231,7 +231,7 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
     private static IO<Unit> Removed(RowEditor<Seq<Vector2>> editor, IO<CurveChannel> active, Surface<CurvePlot> view)
         => from channel in active
            from removed in view.State.Picked.Traverse(index => editor.Changed(new Edit<Func<Option<Seq<Vector2>>, Fin<Option<Seq<Vector2>>>>>.Changed(
-               Applies: true, held => held.Bind(points => channel.Removed(points, index))))).As()
+               Applies: true, held => held.Bind(points => CurveChannel.Removed(points, index))))).As()
            from cleared in unless(view.State.Points.Count <= 2, view.Show(view.State with { Picked = None })).As()
            select unit;
 

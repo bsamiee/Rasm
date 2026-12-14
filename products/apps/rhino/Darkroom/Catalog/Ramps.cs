@@ -11,10 +11,10 @@ namespace Darkroom.Catalog;
 
 internal sealed record Blackbody(double Cool, double Hot) {
     private static readonly Func<(Blackbody Body, Gamut Working), ColorRamp> s_glow = memo(static ((Blackbody Body, Gamut Working) key) =>
-        ColorRamp.Sampled(RampSampling.Endpoint, RampTables.Samples, position =>
-            new Wacton.Unicolour.Temperature(double.Lerp(key.Body.Cool, key.Body.Hot, position)).Emission(key.Working).RgbLinear switch {
-                var rgb => new Vector4((float)rgb.R, (float)rgb.G, (float)rgb.B, 1f),
-            }).ThrowIfFail());
+        ColorRamp.Sampled(RampSampling.Endpoint, RampTables.Samples, position => {
+            RgbLinear rgb = new Wacton.Unicolour.Temperature(double.Lerp(key.Body.Cool, key.Body.Hot, position)).Emission(key.Working).RgbLinear;
+            return new Vector4((float)rgb.R, (float)rgb.G, (float)rgb.B, 1f);
+        }).ThrowIfFail());
 
     public static Blackbody Default { get; } = new(800d, 2000d);
 

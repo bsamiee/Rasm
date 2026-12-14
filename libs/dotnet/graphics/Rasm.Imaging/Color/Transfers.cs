@@ -25,16 +25,19 @@ public abstract partial record Transfer : IConvertible<string> {
     private protected (double White, double Peak) Luminance { get; init; } = (DynamicRange.Standard.WhiteLuminance, DynamicRange.Standard.MaxLuminance);
 
     public DynamicRange Range => new(Luminance.White, Luminance.Peak, DynamicRange.High.MinLuminance);
-    public virtual ColorTransform Encode => new ColorTransform.Transfer(this);
-    public ColorTransform Decode => Encode.Inverse().ThrowIfFail();
+    public ColorTransform Encode => Transform(inverted: false);
+    public ColorTransform Decode => Transform(inverted: true);
+
+    private protected virtual ColorTransform Transform(bool inverted) => new ColorTransform.Transfer(this, inverted);
 
     internal Option<(Func<float, float> Light, Func<float, float> Signal)> Response
-        => this switch {
-            Pq => Some<(Func<float, float>, Func<float, float>)>((signal => (float)Rec2100Pq.ToLinear(signal, Range), light => (float)Rec2100Pq.FromLinear(light, Range))),
-            Hlg => Some<(Func<float, float>, Func<float, float>)>((signal => (float)Rec2100Hlg.ToLinear(signal, Range), light => (float)Rec2100Hlg.FromLinear(light, Range))),
-            Gamma => IccCurve.Of(this).Map(static curve => ((Func<float, float>)curve.Light, (Func<float, float>)curve.Signal)),
-            _ => None,
-        };
+        => Switch(
+            linear: static _ => None,
+            gamma: static gamma => IccCurve.Of(gamma).Map(static curve => ((Func<float, float>)curve.Light, (Func<float, float>)curve.Signal)),
+            pq: static pq => Some<(Func<float, float>, Func<float, float>)>((signal => (float)Rec2100Pq.ToLinear(signal, pq.Range), light => (float)Rec2100Pq.FromLinear(light, pq.Range))),
+            hlg: static hlg => Some<(Func<float, float>, Func<float, float>)>((signal => (float)Rec2100Hlg.ToLinear(signal, hlg.Range), light => (float)Rec2100Hlg.FromLinear(light, hlg.Range))),
+            acesCc: static _ => None,
+            log: static _ => None);
 
     // --- [TEXT]
 
@@ -86,10 +89,15 @@ public abstract partial record Transfer : IConvertible<string> {
     // --- [CASES]
 
     public sealed record Linear : Transfer {
-        public override ColorTransform Encode => ColorTransform.Of([]);
+        private protected override ColorTransform Transform(bool inverted) => ColorTransform.Of([]);
     }
 
     public sealed record Gamma : Transfer {
+        private protected override ColorTransform Transform(bool inverted) {
+            ExponentStyle style = Offset > 0f ? ExponentStyle.MonCurveRev : ExponentStyle.BasicRev;
+            return new ColorTransform.Exponent(inverted ? style.Inverse : style, new(Exponent), new(Offset));
+        }
+
         internal Gamma(float exponent, float offset = 0f, Option<string> key = default) => (Exponent, Offset, Key) = (exponent, offset, key);
 
         public static Gamma Srgb { get; } = new(2.4f, 0.055f, "srgb");
@@ -99,7 +107,6 @@ public abstract partial record Transfer : IConvertible<string> {
         public float Exponent { get; }
         public float Offset { get; }
         internal Option<string> Key { get; }
-        public override ColorTransform Encode => new ColorTransform.Exponent(Offset > 0f ? ExponentStyle.MonCurveRev : ExponentStyle.BasicRev, new(Exponent), new(Offset));
 
         public static Fin<Gamma> Of(float exponent, float offset = 0f)
             => Fault.Unless(
@@ -133,7 +140,12 @@ public abstract partial record Transfer : IConvertible<string> {
         internal static Log Log100 { get; } = new("log100", new(10f, new(0.5f), Vector3.One, Vector3.One, Vector3.Zero));
         internal static Log Log100Sqrt { get; } = new("log100-sqrt", new(10f, new(0.4f), Vector3.One, Vector3.One, Vector3.Zero));
 
-        internal static Seq<Log> Known { get; } = [
+        internal static Seq<Log> Known { get; }
+
+        static Log() {
+            float offset = (1f - 0.075f) / (16f * (0.7107f + 1.2359f * float.Log(128f * 16f)));
+            float slope = (1f - 0.075f) / float.Log(1f + 128f / offset);
+            Known = [
             Log100, Log100Sqrt,
             new("acescct", LogCurve.Of(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero, new(1f / 128f))),
             new("arri-logc3", LogCurve.Of(10f, new(0.247189638318671f), new(0.385536998692443f), new(5.55555555555556f), new(0.0522722750251688f), new(0.0105909904954696f))),
@@ -154,16 +166,14 @@ public abstract partial record Transfer : IConvertible<string> {
             new("apple-log", new(2f, new(0.08550479f), new(0.69336945f), Vector3.One, new(0.00964052f)), new LowerSegment.Power(0.01f, 47.28711236f, 0.05641088f, 2f)),
             new("blackmagic-film-gen5", LogCurve.Of(float.E, new(0.0869287606549122f), new(0.530013339229194f), Vector3.One, new(0.00549407243225781f), new(0.005f))),
             new("davinci-intermediate", LogCurve.Of(2f, new(0.07329248f), new(0.07329248f * 7f), Vector3.One, new(0.0075f), new(0.00262409f), new Vector3(10.44426855f))),
-            ((1f - 0.075f) / (16f * (0.7107f + 1.2359f * float.Log(128f * 16f)))) switch {
-                var offset => ((1f - 0.075f) / float.Log(1f + 128f / offset)) switch {
-                    var slope => new Log("filmlight-tlog", LogCurve.Of(float.E, new(slope), new(1f - slope * float.Log(128f + offset)), Vector3.One, new(offset), Vector3.Zero)),
-                },
-            },
+            new("filmlight-tlog", LogCurve.Of(float.E, new(slope), new(1f - slope * float.Log(128f + offset)), Vector3.One, new(offset), Vector3.Zero)),
         ];
+        }
 
         internal string Key { get; }
         public LogCurve Curve { get; }
         public Option<LowerSegment> Lower { get; }
-        public override ColorTransform Encode => Lower.IsNone ? new ColorTransform.Log(Curve) : base.Encode;
+
+        private protected override ColorTransform Transform(bool inverted) => Lower.IsNone ? new ColorTransform.Log(Curve, inverted) : base.Transform(inverted);
     }
 }

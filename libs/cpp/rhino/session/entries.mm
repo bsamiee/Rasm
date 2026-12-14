@@ -101,25 +101,29 @@ extern "C" rasm_rhino_status rasm_rhino_display_list_define(rasm_rhino_session* 
 
 extern "C" rasm_rhino_status rasm_rhino_display_list_values_set(
     rasm_rhino_session* session, rasm_rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rasm_rhino_transition transition) noexcept {
-    return entry(session_key_of(session), [handle, first, values, count, transition](rasm_rhino_session& held) {
-        return elements_of(values, count).and_then([&](std::span<const double> taken) { return scene::set_list_values(*held.scene, handle, first, taken, transition, scene::Clock::now()); });
+    const auto now = scene::Clock::now();
+    return entry(session_key_of(session), [handle, first, values, count, transition, now](rasm_rhino_session& held) {
+        return elements_of(values, count).and_then([&](std::span<const double> taken) { return scene::set_list_values(*held.scene, handle, first, taken, transition, now); });
     });
 }
 
 extern "C" rasm_rhino_status rasm_rhino_display_list_bounds_read(rasm_rhino_session* session, rasm_rhino_handle handle, rasm_rhino_bounding_box* bounds) noexcept {
-    return entry(session_key_of(session), borrowed(bounds), [handle](rasm_rhino_session& held) { return scene::read_list_bounds(*held.scene, handle, scene::Clock::now()); });
+    const auto now = scene::Clock::now();
+    return entry(session_key_of(session), borrowed(bounds), [handle, now](rasm_rhino_session& held) { return scene::read_list_bounds(*held.scene, handle, now); });
 }
 
 extern "C" rasm_rhino_status rasm_rhino_display_list_draw(rasm_rhino_session* session, rasm_rhino_handle handle, void* pipeline) noexcept {
+    const auto now = scene::Clock::now();
     return entry(
         session_key_of(session),
-        [handle](rasm_rhino_session& held, CRhinoDisplayPipeline& target) { return scene::draw_list(*held.scene, handle, target, scene::Clock::now()); },
+        [handle, now](rasm_rhino_session& held, CRhinoDisplayPipeline& target) { return scene::draw_list(*held.scene, handle, target, now); },
         borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_input_list_drag(rasm_rhino_session* session, rasm_rhino_handle handle, uint32_t document) noexcept {
-    return entry(session_key_of(session), [handle, document](rasm_rhino_session& held) {
-        return build_from([&held](const std::shared_ptr<scene::List>& list, const CRhinoDoc& target) { return input::gizmo(*held.scene, list, target, scene::Clock::now()); },
+    const auto now = scene::Clock::now();
+    return entry(session_key_of(session), [handle, document, now](rasm_rhino_session& held) {
+        return build_from([&held, now](const std::shared_ptr<scene::List>& list, const CRhinoDoc& target) { return input::gizmo(*held.scene, list, target, now); },
             held.scene->lists.find(handle),
             document_of(document));
     });
@@ -128,15 +132,17 @@ extern "C" rasm_rhino_status rasm_rhino_input_list_drag(rasm_rhino_session* sess
 // --- [HOSTS]
 
 extern "C" rasm_rhino_status rasm_rhino_host_add(rasm_rhino_session* session, rasm_rhino_handle list, const rasm_rhino_host* spec, rasm_rhino_handle* host) noexcept {
+    const auto now = scene::Clock::now();
     return entry(
         session_key_of(session),
         borrowed(host),
-        [list](rasm_rhino_session& held, const rasm_rhino_host& description) { return hosts::add(*held.scene, *held.ui, *held.widgets, *held.grips, list, description, scene::Clock::now()); },
+        [list, now](rasm_rhino_session& held, const rasm_rhino_host& description) { return hosts::add(*held.scene, *held.ui, *held.widgets, *held.grips, list, description, now); },
         borrowed(spec));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_host_focus(rasm_rhino_session* session, uint32_t document) noexcept {
-    return entry(session_key_of(session), [document](rasm_rhino_session& held) { return ui::focus_ui_object(*held.ui, document, scene::Clock::now()); });
+    const auto now = scene::Clock::now();
+    return entry(session_key_of(session), [document, now](rasm_rhino_session& held) { return ui::focus_ui_object(*held.ui, document, now); });
 }
 
 }

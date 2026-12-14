@@ -1,4 +1,5 @@
 internal import AppKit
+internal import CustomDump
 internal import Foundation
 internal import OrderedCollections
 internal import SwiftUI
@@ -23,11 +24,9 @@ internal import Testing
 
         let equalized = tree.equalized()
         let frames = equalized.normalizedFrames()
-        let frameCountThree = frames.count == 3
-        #expect(frameCountThree)
+        expectNoDifference(frames.count, 3)
         let totalArea = frames.values.reduce(0.0) { sum, rect in sum + Double(rect.width * rect.height) }
-        let totalAreaUnit = abs(totalArea - 1) < 0.001
-        #expect(totalAreaUnit)
+        #expect(abs(totalArea - 1) < 0.001)
         let frameA = try #require(frames["A"])
         let frameB = try #require(frames["B"])
         let frameC = try #require(frames["C"])
@@ -43,41 +42,30 @@ internal import Testing
         #expect(!equalized.hasSameTopology(as: equalized.swapping("A", with: "B")))
         #expect(!equalized.hasSameTopology(as: equalized.removing("C")))
         let zoomedFrames = zoomed.normalizedFrames()
-        let singleZoomedFrame = zoomedFrames.count == 1
-        let zoomedUnitBounds = zoomedFrames["B"] == SplitTree<String>.unitBounds
-        #expect(singleZoomedFrame)
-        #expect(zoomedUnitBounds)
+        expectNoDifference(zoomedFrames.count, 1)
+        expectNoDifference(zoomedFrames["B"], SplitTree<String>.unitBounds)
 
         let encoded = try JSONEncoder().encode(zoomed)
         let decoded = try JSONDecoder().decode(SplitTree<String>.self, from: encoded)
-        let codableRoundTripMatches = decoded == zoomed
-        #expect(codableRoundTripMatches)
+        expectNoDifference(decoded, zoomed)
 
         let afterRemovingZoomed = zoomed.removing("B")
-        let zoomedCleared = afterRemovingZoomed.zoomedPane == nil
-        let remainingLeavesMatch = afterRemovingZoomed.leaves == ["A", "C"]
-        #expect(zoomedCleared)
-        #expect(remainingLeavesMatch)
+        expectNoDifference(afterRemovingZoomed.zoomedPane, nil)
+        expectNoDifference(afterRemovingZoomed.leaves, ["A", "C"])
     }
 
     @Test func splitTreeSpatialNeighborFindsAdjacentPanesAcrossTSplit() {
         let tree = SplitTree(pane: "left").inserting("topRight", relativeTo: "left", placement: .trailing, ratio: 0.5).inserting("bottomRight", relativeTo: "topRight", placement: .bottom, ratio: 0.5)
 
-        let rightNeighbor = tree.neighbor(of: "left", direction: .right) == "topRight"
-        let downNeighbor = tree.neighbor(of: "topRight", direction: .down) == "bottomRight"
-        let upNeighbor = tree.neighbor(of: "bottomRight", direction: .up) == "topRight"
-        let leftNeighbor = tree.neighbor(of: "bottomRight", direction: .left) == "left"
-        let noLeftNeighbor = tree.neighbor(of: "left", direction: .left) == nil
-        #expect(rightNeighbor)
-        #expect(downNeighbor)
-        #expect(upNeighbor)
-        #expect(leftNeighbor)
-        #expect(noLeftNeighbor)
+        expectNoDifference(tree.neighbor(of: "left", direction: .right), "topRight")
+        expectNoDifference(tree.neighbor(of: "topRight", direction: .down), "bottomRight")
+        expectNoDifference(tree.neighbor(of: "bottomRight", direction: .up), "topRight")
+        expectNoDifference(tree.neighbor(of: "bottomRight", direction: .left), "left")
+        expectNoDifference(tree.neighbor(of: "left", direction: .left), nil)
 
         let offsetTree = SplitTree(pane: "topLeft").inserting("diagonal", relativeTo: "topLeft", placement: .trailing).inserting("origin", relativeTo: "topLeft", placement: .bottom, ratio: 0.4)
             .inserting("bottomLeft", relativeTo: "origin", placement: .bottom, ratio: 0.1).inserting("overlapping", relativeTo: "diagonal", placement: .bottom, ratio: 0.4)
-        let rightNeighborMatches = offsetTree.neighbor(of: "origin", direction: .right) == "overlapping"
-        #expect(rightNeighborMatches)
+        expectNoDifference(offsetTree.neighbor(of: "origin", direction: .right), "overlapping")
     }
 
     @Test func splitTreeHistoryUndoRedoAndBoundedDepth() {
@@ -86,18 +74,15 @@ internal import Testing
         history = history.committing(history.current.inserting("C", relativeTo: "B", placement: .bottom))
         history = history.committing(history.current.swapping("A", with: "C"))
 
-        let undoStackBounded = history.undoStack.count == 2
-        #expect(undoStackBounded)
+        expectNoDifference(history.undoStack.count, 2)
         let undone = history.undoing()
         #expect(undone != nil)
         history = undone ?? history
-        let undoneLeavesMatch = history.current.leaves == ["A", "B", "C"]
-        #expect(undoneLeavesMatch)
+        expectNoDifference(history.current.leaves, ["A", "B", "C"])
         let redone = history.redoing()
         #expect(redone != nil)
         history = redone ?? history
-        let redoneLeavesMatch = history.current.leaves == ["C", "B", "A"]
-        #expect(redoneLeavesMatch)
+        expectNoDifference(history.current.leaves, ["C", "B", "A"])
     }
 
     @Test func dropZoneResolvesFiveRegionsDeterministically() {
@@ -118,26 +103,20 @@ internal import Testing
         let initialTree = SplitTree(pane: "alpha").inserting("beta", relativeTo: "alpha", placement: .trailing)
         let controller = WorkbenchSplitViewController(tree: initialTree) { paneID in Text(paneID) }
         controller.loadViewIfNeeded()
-        let singleContainerAfterLoad = controller.view.subviews.count == 1
-        #expect(singleContainerAfterLoad)
+        expectNoDifference(controller.view.subviews.count, 1)
 
         let alphaHost = controller.hostController(for: "alpha")
         let betaHost = controller.hostController(for: "beta")
         #expect(alphaHost.sizingOptions.isEmpty)
 
         controller.applyTree(initialTree.settingZoom("alpha"))
-        let alphaRetainedOnZoom = controller.liveHosts["alpha"] === alphaHost
-        #expect(alphaRetainedOnZoom)
+        #expect(controller.liveHosts["alpha"] === alphaHost)
 
         controller.applyTree(initialTree.removing("beta"))
-        let alphaRetainedOnRemove = controller.liveHosts["alpha"] === alphaHost
-        let betaPrunedOnRemove = controller.liveHosts["beta"] == nil
-        let hostLookupMatches = controller.hostController(for: "alpha") === alphaHost
-        let singleContainerAfterRebuilds = controller.view.subviews.count == 1
-        #expect(alphaRetainedOnRemove)
-        #expect(betaPrunedOnRemove)
-        #expect(hostLookupMatches)
-        #expect(singleContainerAfterRebuilds)
+        #expect(controller.liveHosts["alpha"] === alphaHost)
+        expectNoDifference(controller.liveHosts["beta"], nil)
+        #expect(controller.hostController(for: "alpha") === alphaHost)
+        expectNoDifference(controller.view.subviews.count, 1)
 
         let permitsSplit = { (pane: String, _: SplitPlacement) in pane == "alpha" }
         let withGamma = controller.tree.inserting("gamma", relativeTo: "alpha", placement: .trailing, allows: permitsSplit)
@@ -168,8 +147,7 @@ internal import Testing
         #expect(controller.children.first === rootController)
         controller.equalizeSplitSizes(animated: false)
         #expect(controller.children.first === rootController)
-        let emittedFrameCount = emittedTree?.normalizedFrames().count == 3
-        #expect(emittedFrameCount)
+        expectNoDifference(emittedTree?.normalizedFrames().count, 3)
         #expect(!String(localized: WorkbenchStrings.loading).isEmpty)
         #expect(!String(localized: WorkbenchStrings.closeNamed("Tab")).isEmpty)
         _ = betaHost

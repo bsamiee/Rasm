@@ -290,7 +290,8 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
     private readonly PageFrame _frame;
 
     internal DefinedOptionsPage(View.Page row, Option<RhinoDoc> document) : base(row.Caption) {
-        (_row, _frame) = (row, new PageFrame(() => HostedView.Opened(row, document, row.Commit, Some(Marking))));
+        _row = row;
+        _frame = new PageFrame(() => HostedView.Opened(row, document, row.Commit, Some(Marking)));
         (NavigationTextIsBold, NavigationTextColor) = (row.NavigationBold, Conversions.Unset(row.NavigationColor));
     }
 
@@ -339,8 +340,10 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     private readonly View.PropertiesPage _row;
     private readonly PageFrame _frame;
 
-    internal DefinedPropertiesPage(View.PropertiesPage row)
-        => (_row, _frame) = (row, new PageFrame(() => HostedView.Opened(row, Optional(new ObjectPropertiesPageEventArgs(this).Document), new CommitMode.Targets(this), Refreshing)));
+    internal DefinedPropertiesPage(View.PropertiesPage row) {
+        _row = row;
+        _frame = new PageFrame(() => HostedView.Opened(row, Optional(new ObjectPropertiesPageEventArgs(this).Document), new CommitMode.Targets(this), Refreshing));
+    }
 
     public override string EnglishPageTitle => _row.Caption;
 

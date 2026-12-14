@@ -19,7 +19,7 @@ public sealed record PointRow(RowValue<Point3d> Value) : IRow<PointRow> {
     static IO<RowCells> IRow<PointRow>.Realize(IO<PointRow> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
            from doc in scope.DocumentIO
-           from editor in RowEditor<Point3d>.Open(latest.Map(static row => row.Value))
+           from editor in RowValue.Open(latest.Map(static row => row.Value))
            from fields in Seq(0, 1, 2).MapM(axis =>
                from field in use(static () => Values.Fielded(new NumericUpDownWithUnitParsing()))
                from digits in Values.Digits(field)
@@ -41,7 +41,7 @@ public sealed record DateSpanRow(RowValue<DateInterval> Value, DateInterval Limi
     public RowShape Shape { get; init; } = RowShape.Inline;
 
     static IO<RowCells> IRow<DateSpanRow>.Realize(IO<DateSpanRow> latest, LocalizeStringPair label, RowScope scope)
-        => from editor in RowEditor<DateInterval>.Open(latest.Map(static row => row.Value))
+        => from editor in RowValue.Open(latest.Map(static row => row.Value))
            from start in use(static () => new DateTimePicker { Mode = DateTimePickerMode.Date })
            from end in use(static () => new DateTimePicker { Mode = DateTimePickerMode.Date })
            from showStart in Dated(start, editor, latest, static (span, day) => new DateInterval(day, LocalDate.Max(day, span.End)))

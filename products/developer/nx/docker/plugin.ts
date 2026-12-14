@@ -75,7 +75,7 @@ const plugin = Plugin({
         );
         return (file) =>
             Match.value(file).pipe(
-                Match.when('nx.json', () => ({ projects: Option.getOrElse(engine, Record.empty), sources: [], environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] })),
+                Match.when('nx.json', (at) => ({ projects: Option.getOrElse(engine, Record.empty), sources: [at], environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] })),
                 Match.when(
                     (at) => !context.isProject(posix.dirname(at)),
                     (at) => context.unregistered(posix.dirname(at), [escapeGlob(at)]),

@@ -35,16 +35,16 @@ internal sealed record QueueEstimate(long Completed, long Total, Option<(NodaTim
         => Prediction.Map(prediction => LocalText.Of("{0:-H:mm:ss} left, finishing {1:g}, {2} of {3} frames rendered", prediction.Remaining, prediction.Finish.InZone(zone).LocalDateTime, Completed, Total).Local)
             .IfNone(() => LocalText.Of("{0} of {1} frames rendered", Completed, Total).Local);
 
-    private static QueueEstimate Of(RenderBatch batch, QueueProgress record, Instant now, Func<Seq<NodaTime.Duration>, Option<NodaTime.Duration>> rate)
-        => batch.Entries.Map(entry => record.Entries.Find(entry.Key).IfNone(EntryProgress.Unstarted) switch {
-            var held => (held.Times, Remaining: entry.Frames.Numbers.Count - held.Last.Map(static done => 1L + (int)done).IfNone(0L)),
-        }).Strict() switch {
-            var rows => Mean(rows.Bind(static row => row.Times)) switch {
-                var mean => new(record.Completed, batch.Frames, rows.Filter(static row => row.Remaining > 0)
-                    .Traverse(row => (rate(row.Times) || mean).Map(each => each * row.Remaining)).As()
-                    .Map(Sum).Map(remaining => (remaining, now + remaining))),
-            },
-        };
+    private static QueueEstimate Of(RenderBatch batch, QueueProgress record, Instant now, Func<Seq<NodaTime.Duration>, Option<NodaTime.Duration>> rate) {
+        Seq<(Seq<NodaTime.Duration> Times, long Remaining)> rows = batch.Entries.Map(entry => {
+            EntryProgress held = record.Entries.Find(entry.Key).IfNone(EntryProgress.Unstarted);
+            return (held.Times, Remaining: entry.Frames.Numbers.Count - held.Last.Map(static done => 1L + (int)done).IfNone(0L));
+        }).Strict();
+        Option<NodaTime.Duration> mean = Mean(rows.Bind(static row => row.Times));
+        return new(record.Completed, batch.Frames, rows.Filter(static row => row.Remaining > 0)
+            .Traverse(row => (rate(row.Times) || mean).Map(each => each * row.Remaining)).As()
+            .Map(Sum).Map(remaining => (remaining, now + remaining)));
+    }
 
     private static Option<NodaTime.Duration> Mean(Seq<NodaTime.Duration> times) => times.IsEmpty ? None : Some(Sum(times) / times.Count);
 
@@ -53,5 +53,5 @@ internal sealed record QueueEstimate(long Completed, long Total, Option<(NodaTim
     // --- [MEMORY]
 
     public static ulong Memory(DocumentStatistics statistics, PixelExtent rendered, Seq<RenderWindow.StandardChannels> components)
-        => statistics.MemoryEstimate + ((ulong)rendered.Width * (ulong)rendered.Height * sizeof(float) * (ulong)components.Count);
+        => statistics.MemoryEstimate + (ulong)rendered.Width * (ulong)rendered.Height * sizeof(float) * (ulong)components.Count;
 }

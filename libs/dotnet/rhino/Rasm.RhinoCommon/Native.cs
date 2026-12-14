@@ -19,10 +19,6 @@ internal delegate rasm_rhino_status Registration(rasm_rhino_session* session, vo
 
 internal delegate rasm_rhino_status GeometryEntry(void* source, void** made);
 
-internal partial struct rasm_rhino_color {
-    public static implicit operator rasm_rhino_color(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid(ownsHandle: true) {
@@ -85,6 +81,7 @@ internal static unsafe class NativeRows {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class Native {
+    public static rasm_rhino_color Argb(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
 
     // --- [AVAILABILITY]
 
@@ -229,19 +226,12 @@ internal static unsafe class Native {
     // --- [CALLBACKS]
 
     [SupportedOSPlatform("macos")]
-    public static rasm_rhino_status Dispatch<TContext>(void* context, Func<TContext, Fin<rasm_rhino_status>> on, [CallerMemberName] string member = "") where TContext : class {
-        try {
-            return (GCHandle<object>.FromIntPtr((nint)context).Target is TContext held ? on(held) : Fault.Of(RhinoReason.Mismatched, typeof(TContext))) switch {
+    public static rasm_rhino_status Dispatch<TContext>(void* context, Func<TContext, Fin<rasm_rhino_status>> on, [CallerMemberName] string member = "") where TContext : class
+        => Try.lift(() => GCHandle<object>.FromIntPtr((nint)context).Target is TContext held
+            ? on(held) : Fault.Of(RhinoReason.Mismatched, typeof(TContext))).Run() switch {
                 Fin<rasm_rhino_status>.Succ { Value: var status } => status,
-                var refused => Refused(refused, member),
+                var refused => Try.lift(() => Session.Run(() => refused, rasm_rhino_status.declined, member)).Run().IfFail(rasm_rhino_status.failed),
             };
-        } catch (Exception raised) {
-            return Refused(Error.New(raised), member);
-        }
-    }
-
-    private static rasm_rhino_status Refused(Fin<rasm_rhino_status> refused, string member)
-        => Try.lift(() => Session.Run(() => refused, rasm_rhino_status.declined, member)).Run().IfFail(rasm_rhino_status.failed);
 
     [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

@@ -20,7 +20,7 @@ Files of the .NET workspace and the change each owns:
 |  [10]   | `.config/dotnet/ClangSharp.targets`                            | C header bindings generated at build                                  |
 |  [11]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`                   | Native library resolver of projects setting `NativeMember`            |
 |  [12]   | `.config/dotnet/RoslynComponent.props`                         | Roslyn components: `netstandard2.0`, Roslyn references, no pinning    |
-|  [13]   | `.config/dotnet/ClosedTypes.cs`                                | Types `closed` and `union` need on `net10.0`, under `ClosedTypes`     |
+|  [13]   | `PolySharp` in `Rasm.Metal` and `Arches`                       | Types `closed` and `union` need on `net10.0`                          |
 |  [14]   | `.config/licenses/sixlabors.lic`                               | ImageSharp license `Rasm.Imaging` reads                               |
 |  [15]   | `libs/dotnet/Directory.Build.props`                            | Libraries packable, `PackageTags` from category folder                |
 |  [16]   | `libs/dotnet/rhino/Directory.Build.props`                      | `RhinoHost` on Rhino SDK libraries                                    |
@@ -141,7 +141,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [09]   | `NxImplicitDependency`                                | Implicit edge to a project (root targets derive it from `NativeLibrary`) |
 |  [10]   | `NxRuntimeInput`                                      | Command with output joining task hashes (`clang++ -dumpversion`)         |
 |  [11]   | `NxEnvironmentInput`                                  | Environment variable joining task hashes                                 |
-|  [12]   | `NxTestPackage`                                       | Project packed before `test-host` runs                                   |
+|  [12]   | `NxTestPackage`                                       | Package needed only by `test` or `test-host`                             |
 |  [13]   | `NxCheckTarget`                                       | MSBuild target `check` runs (`AnalyzeMetal`)                             |
 |  [14]   | `TestHost`, `BenchHost`                               | Host name, turning `test` into `test-host` and tagging `bench:host`      |
 |  [15]   | `NxBenchArguments`, `NxBenchSuite`                    | BenchmarkDotNet arguments and suite suffix of one configuration          |
@@ -214,7 +214,7 @@ Facts the files cannot show:
 | [INDEX] | [TARGET]             | [PROJECTS]                                 | [RUNS]                                                          |
 | :-----: | :------------------- | :----------------------------------------- | :-------------------------------------------------------------- |
 |  [01]   | `build`              | Every project                              | Batched `dotnet build`, or `dotnet publish` if publishable      |
-|  [02]   | `check`              | Every project                              | Each `NxCheckTarget`, `dotnet format style` unless builds do it |
+|  [02]   | `check`              | Every project                              | Build diagnostics, each `NxCheckTarget`, style if not in build |
 |  [03]   | `fix`                | Every project                              | `dotnet format` runs `style`, `analyzers`, then `whitespace`    |
 |  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                           |
 |  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                              |
@@ -249,7 +249,11 @@ Inference rules:
 Commands:
 - `nx build <project>` / `nx build <project> -c xcode-asan` -> builds, the second with Address Sanitizer native libraries
 - `nx test <project>` / `nx test-host <project> -c headless` -> runs a suite, the second in windowless Rhino
-- `nx check <project>` / `nx fix <project>` -> reports or applies IDE and analyzer fixes
+- `hk check` checks C# whitespace and file rules. A file alone cannot tell which imports the project uses.
+- `nx check <project>` runs the project build, including Taraz, unused imports (`IDE0005`), and implicit locals (`IDE0008`). `check` and `build` share the compilation. A failing dependency can prevent the compiler from reaching the project.
+- `nx run <project>:fix -- --verify-no-changes --include <file.cs>` checks the saved file in its project without editing it. The three formatter steps stop at the first failure. Omit `--include <file.cs>` to check the whole project.
+- `dotnet format style <project.csproj> --verify-no-changes --no-restore --severity info` includes editor suggestions such as redundant type arguments (`IDE0001`). Run it after restore and replace the project with `Workspace.slnx` for a solution pass.
+- `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis.
 - `nx bench <project>` / `nx bench <project> -c proxy` -> runs gated benchmarks, or a short diagnostic run
 - `nx check rasm` -> verifies every lock file restores unchanged
 - `nx upgrade rasm` -> moves catalog versions forward and rewrites every lock file
@@ -309,10 +313,10 @@ Rhino plug-ins:
 - Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 
 Taraz.Analyzers:
-- Workspace projects import `Taraz.Analyzers` and its fixes through `Directory.Build.targets` until the first nuget.org release
+- `Directory.Build.targets` loads the source-built `Taraz.Analyzers` at compilation. Projects using RhinoCommon, Grasshopper 2, or Eto also load `Taraz.Analyzers.Rhino`. Design-time builds include the corresponding fix providers.
 - After release, reference `Taraz.Analyzers` with `GlobalPackageReference`. Follow the README delivery steps
 - Condition `IsRoslynComponent` keeps the analyzer off Roslyn components, and its suite, referencing it as a library, loads no copy into its compiler
-- Retain GitHub releases and tags for consumed analyzer versions. Help and project links resolve `rules/<rule>.md` at `Taraz.Analyzers@<version>`
+- Retain GitHub releases and tags for consumed analyzer versions. Help links resolve rule pages and template source lines at each package’s version tag.
 
 ## [08]-[CHANGES]
 
@@ -362,8 +366,7 @@ Add a benchmark suite:
 
 Cases that cost sessions time:
 - Locked restore fails `NU1004` after an SDK move or catalog edit -> run the forced restore of the project
-- Editor and build disagree on errors -> run `nx upgrade rasm`, which moves the compiler toolset to the Roslyn the C# extension runs
-- `nx build` and `nx check` disagree on a compile error -> write forms both compilers bind, as `dotnet format` binds with the SDK's Roslyn
+- Editor and build disagree -> compare the diagnostic ID, project, target framework, and restored references. `nx check <project>` uses the build compiler. `dotnet format` uses the SDK’s Roslyn, and the editor can also report on unsaved buffers.
 - Catalog edit reruns no task -> put properties in root props, as task hashes skip `Directory.Packages.props`
 - Second version of one package needed -> change the catalog row, never `VersionOverride` or `PackageVersion Update` in a project file
 - Harness import or `Configuration` in a project body -> state both in folder props, as SDK props derive `Optimize` before the body

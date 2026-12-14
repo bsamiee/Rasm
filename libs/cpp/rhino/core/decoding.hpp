@@ -156,10 +156,7 @@ constexpr auto enumerator_of(Enumeration value) noexcept -> std::expected<Enumer
 template <typename Enumeration, typename Cases>
     requires std::is_enum_v<Enumeration>
 constexpr auto visit_enumerator(Enumeration value, Cases cases) {
-    return [&]<std::size_t... Index, typename Result = std::common_type_t<std::invoke_result_t<Cases&, magic_enum::enum_constant<magic_enum::enum_value<Enumeration, Index>()>>...>>(
-               std::index_sequence<Index...>) -> Result {
-        return magic_enum::enum_switch(cases, value, Result{std::unexpect, Refusal::invalid});
-    }(std::make_index_sequence<magic_enum::enum_count<Enumeration>()>{});
+    return magic_enum::enum_switch(cases, value, std::unexpected{Refusal::invalid});
 }
 
 // --- [FLAG_SETS]

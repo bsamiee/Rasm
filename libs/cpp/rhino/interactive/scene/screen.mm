@@ -11,6 +11,7 @@
 #include <expected>
 #include <functional>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -55,7 +56,7 @@ struct Band {
 
 auto ends_line(wchar_t point) -> bool { return point == L'\0' || ON_FontGlyph::IsEndOfLineCodePoint(static_cast<ON__UINT32>(point)); }
 
-auto is_numeral(const ON_FontGlyph* glyph) -> bool { return glyph->CodePoint() >= ON__UINT32{'0'} && glyph->CodePoint() <= ON__UINT32{'9'}; }
+auto is_numeral(const ON_FontGlyph& glyph) -> bool { return glyph.CodePoint() >= ON__UINT32{'0'} && glyph.CodePoint() <= ON__UINT32{'9'}; }
 
 auto text_xform_of(ON_2dPoint at, double angle) -> ON_Xform {
     return ON_Xform::RotationTransformationFromAngleRadians(-angle, ON_3dVector::ZAxis, ON_3dPoint{at}) * ON_Xform::TranslationTransformation(ON_2dVector{at})
@@ -80,6 +81,10 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle
         [&](const Layer& layer) { pipeline.DrawRoundedRectangle(rectangle.CenterPoint(), rectangle.Width(), rectangle.Height(), radius, layer.border, layer.breadth, layer.face); });
 }
 
+auto draw_plates(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Look& look, std::span<const Plate> plates) -> void {
+    std::ranges::for_each(plates | std::views::filter(&Plate::shown), [&](const Plate& plate) { draw_rounded_rectangle(pipeline, box, plate.spread, look, plate.face); });
+}
+
 }
 
 auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, double size, double dpi) -> Run {
@@ -102,17 +107,23 @@ auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, dou
         const int lines = ON_FontGlyph::GetGlyphList(held.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, true, 1.0, box);
         const bool laid = lines > 0 && box.IsSet();
         const bool paired = lines == 1 && laid && found.UnsignedCount() == held.UnsignedLength();
-        const bool spread = std::fabs(tracking) > 0.0 || (tabular && std::ranges::any_of(found, is_numeral));
+        const bool spread = std::fabs(tracking) > 0.0 || (tabular && std::ranges::any_of(found, is_numeral, [](const ON_FontGlyph* glyph) static -> const ON_FontGlyph& { return *glyph; }));
         const std::span<const ON_FontGlyph* const> cells = std::span{found}.first(paired && spread ? found.UnsignedCount() : 0U);
-        std::vector<ON_2dPoint> positions;
-        positions.reserve(cells.size());
-        const double end = std::ranges::fold_left(cells, 0.0, [&](double start, const ON_FontGlyph* glyph) {
-            const int advance = glyph->GlyphBox().m_advance.i;
-            const int width = is_numeral(glyph) ? tabular.value_or(advance) : advance;
-            positions.emplace_back(start + (0.5 * scale * (width - advance)), 0.0);
-            return start + (scale * width) + tracking;
-        });
+        std::vector<ON_2dPoint> positions(cells.size());
+        std::transform_inclusive_scan(
+            cells.begin(),
+            cells.end(),
+            positions.begin(),
+            [](ON_2dPoint before, ON_2dPoint next) static { return ON_2dPoint{before.y + next.x, before.y + next.y}; },
+            [&](const ON_FontGlyph* glyph) {
+                const int advance = glyph->GlyphBox().m_advance.i;
+                const int width = is_numeral(*glyph) ? tabular.value_or(advance) : advance;
+                return ON_2dPoint{0.5 * scale * (width - advance), scale * width + tracking};
+            },
+            ON_2dPoint::Origin);
         const double baseline = static_cast<double>(run.lines.size()) * leading;
+        const double end = positions.empty() ? 0.0 : positions.back().y;
+        std::ranges::fill(positions | std::views::transform(&ON_2dPoint::y), 0.0);
         run.min = ON_2dPoint{laid ? std::min(scale * box.m_bbmin.i, run.min.x) : run.min.x, std::min(descent - baseline, run.min.y)};
         run.max = ON_2dPoint{std::max(!cells.empty() ? end - tracking : laid ? scale * box.m_bbmax.i : 0.0, run.max.x), std::max(ascent - baseline, run.max.y)};
         run.lines.push_back(Line{.text = std::move(held), .positions = std::move(positions), .origin = ON_2dVector{0.0, -baseline}});
@@ -204,7 +215,7 @@ auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at,
                 draw_text(std::array<wchar_t, 2>{character, L'\0'}.data(), position + line.origin, false);
             });
         };
-        std::ranges::for_each(run.lines, [&](const Line& line) { return line.positions.empty() ? draw_text(line.text.Array(), ON_2dPoint{line.origin}, true) : spread(line); });
+        std::ranges::for_each(run.lines, [&](const Line& line) { line.positions.empty() ? draw_text(line.text.Array(), ON_2dPoint{line.origin}, true) : spread(line); });
     };
     std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& ink) { std::ranges::for_each(borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
 }
@@ -222,7 +233,7 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
         Plate{.spread = 0.0, .face = with_opacity(look.fill, look.opacity), .shown = true},
         Plate{.spread = look.inner, .face = ON_Color::UnsetColor, .shown = focused},
     };
-    std::ranges::for_each(plates | std::views::filter(&Plate::shown), [&](const Plate& plate) { draw_rounded_rectangle(pipeline, box, plate.spread, look, plate.face); });
+    draw_plates(pipeline, box, look, plates);
     write(pipeline, run, anchor.at, anchor.angle, look);
 }
 
@@ -234,12 +245,9 @@ auto blit(List& list, viewport::State& state, const rasm_rhino_image& image, CRh
         const auto existing = list.images.find(key);
         return existing != list.images.end() ? existing->second : list.images.emplace(key, viewport::Svg{.text = text_of(*list.rows, image.svg)}).first->second;
     };
-    const auto _ = (image.svg.count != 0U ? viewport::draw(svg_entry(), pipeline, destination) : state.images.find(image.image).and_then([&](viewport::Image& found) {
-        return viewport::draw(found, pipeline, destination);
-    })).or_else([&](Refusal reason) -> std::expected<void, Refusal> {
-        outline(pipeline, rectangle, look);
-        return std::unexpected{reason};
-    });
+    const auto rendered = image.svg.count != 0U ? viewport::draw(svg_entry(), pipeline, destination)
+                                                : state.images.find(image.image).and_then([&](viewport::Image& found) { return viewport::draw(found, pipeline, destination); });
+    draw_plates(pipeline, rectangle, look, std::array{Plate{.spread = look.inner, .face = ON_Color::UnsetColor, .shown = !rendered}});
 }
 
 }

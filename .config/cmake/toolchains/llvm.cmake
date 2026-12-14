@@ -83,7 +83,7 @@ if(llvm_target_system STREQUAL "Linux")
             string(APPEND CMAKE_${kind}_LINKER_FLAGS_INIT " --rtlib=compiler-rt --unwindlib=libunwind -static-libgcc -Wl,--exclude-libs,${hidden}")
         endforeach()
     endblock()
-elseif(llvm_target_system STREQUAL "Darwin")
+elseif(llvm_target_system STREQUAL "Darwin" AND NOT "address" IN_LIST TOOLCHAIN_SANITIZERS)
     set(CMAKE_LINKER_TYPE LLD)
 endif()
 

@@ -10,8 +10,12 @@ namespace Rasm.Imaging.Filtering;
 [ComplexValueObject]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class Iris {
-    public static ImmutableArray<Vector2> Quadrature { get; } =
-        new GaussLegendreRule(-1d, 1d, 16) switch { var rule => [.. rule.Abscissas.Zip(rule.Weights, static (abscissa, weight) => new Vector2((float)abscissa, (float)weight))] };
+    static Iris() {
+        GaussLegendreRule rule = new(-1d, 1d, 16);
+        Quadrature = [.. rule.Abscissas.Zip(rule.Weights, static (abscissa, weight) => new Vector2((float)abscissa, (float)weight))];
+    }
+
+    public static ImmutableArray<Vector2> Quadrature { get; }
 
     public int Blades { get; }
     public double Rotation { get; }
@@ -19,10 +23,12 @@ public sealed partial class Iris {
     public double Obstruction { get; }
     public double Squeeze { get; }
 
-    public double Circumradius
-        => (2d * double.Asin(Roundness * double.SinPi(1d / Blades))) switch {
-            var arc => double.Sqrt(double.Tau / (Blades * (double.SinPi(2d / Blades) + (arc - double.Sin(arc) is > 0d and var segment ? segment / (Roundness * Roundness) : 0d)))),
-        };
+    public double Circumradius {
+        get {
+            double arc = 2d * double.Asin(Roundness * double.SinPi(1d / Blades));
+            return double.Sqrt(double.Tau / (Blades * (double.SinPi(2d / Blades) + (arc - double.Sin(arc) is > 0d and var segment ? segment / (Roundness * Roundness) : 0d))));
+        }
+    }
 
     public double Reach => Circumradius / double.Min(Squeeze, 1d);
 

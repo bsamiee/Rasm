@@ -37,7 +37,10 @@ public sealed partial class RevisionIndex {
     public Fin<RevisionIndex> Next() => Validated(Alphabet, Ordinal + 1);
 
     public override string ToString()
-        => string.Concat(LanguageExt.List.unfold(Ordinal, rest => rest is 0 ? None : int.DivRem(rest - 1, Alphabet.Symbols.Length) switch { var (next, letter) => Some((Alphabet.Symbols[letter], next)) }).Reverse());
+        => string.Concat(LanguageExt.List.unfold(Ordinal, rest => {
+            (int next, int letter) = int.DivRem(rest - 1, Alphabet.Symbols.Length);
+            return rest is 0 ? None : Some((Alphabet.Symbols[letter], next));
+        }).Reverse());
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -102,11 +105,11 @@ public abstract partial class TitleField {
         public static readonly Custom Client = new("Client", mandatory: false, TitleFormat.Text);
         public static readonly Custom Checker = new("Checker", mandatory: false, TitleFormat.Text);
 
-        public static Fin<Custom> Validated(string name, bool mandatory, TitleFormat format)
-            => name.Trim() switch {
-                var trimmed => (Fault.Unless(trimmed.Length > 0, DraftingReason.Blank, name), Fault.Unless(!Iso7200.TryGet(trimmed, out _), DraftingReason.Repeated, name))
-                    .Apply((_, _) => new Custom(trimmed, mandatory, format)).As(),
-            };
+        public static Fin<Custom> Validated(string name, bool mandatory, TitleFormat format) {
+            string trimmed = name.Trim();
+            return (Fault.Unless(trimmed.Length > 0, DraftingReason.Blank, name), Fault.Unless(!Iso7200.TryGet(trimmed, out _), DraftingReason.Repeated, name))
+                .Apply((_, _) => new Custom(trimmed, mandatory, format)).As();
+        }
     }
 }
 
@@ -114,11 +117,13 @@ public sealed record TitleBlock {
     private TitleBlock(HashMap<TitleField, TitleValue> values) => Values = values;
     public HashMap<TitleField, TitleValue> Values { get; }
 
-    public static Fin<TitleBlock> Validated(Seq<TitleField> fields, RevisionAlphabet alphabet, HashMap<TitleField, string> entries)
-        => (Fault.Unless(fields.ToHashSet().Count == fields.Count, DraftingReason.Repeated, fields.Map(static field => field.Name)),
+    public static Fin<TitleBlock> Validated(Seq<TitleField> fields, RevisionAlphabet alphabet, HashMap<TitleField, string> entries) {
+        Seq<string> unknown = toSeq(entries.Keys.Except(fields)).Map(static field => field.Name);
+        return (Fault.Unless(fields.ToHashSet().Count == fields.Count, DraftingReason.Repeated, fields.Map(static field => field.Name)),
          fields.Traverse(field => entries.Find(field).Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
                  Some: text => field.Format.Parse(alphabet, text).Map(value => Some((Field: field, Value: value))).MapFail(error => Fault.Of(DraftingReason.TitleInvalid, field.Name, inner: error)),
                  None: () => Fault.Unless(!field.Mandatory, DraftingReason.TitleMissing, field.Name).Map(static _ => Option<(TitleField Field, TitleValue Value)>.None))).As(),
-         toSeq(entries.Keys.Except(fields)).Map(static field => field.Name) switch { var unknown => Fault.Unless(unknown.IsEmpty, DraftingReason.TitleUnknown, unknown) })
+         Fault.Unless(unknown.IsEmpty, DraftingReason.TitleUnknown, unknown))
             .Apply(static (_, values, _) => new TitleBlock(toHashMap(values.Somes()))).As();
+    }
 }

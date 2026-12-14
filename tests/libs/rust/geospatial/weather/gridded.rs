@@ -99,7 +99,7 @@ fn geographic(kind: Geographic, rotation: Option<f32>, relative: bool) -> Grid {
         90_000_000_u32.to_be_bytes().to_vec(),
         spacing.to_be_bytes().to_vec(),
         vec![0b0100_0000],
-        rotation.map_or_else(Vec::new, |angle| [signed(0).to_vec(), 0_u32.to_be_bytes().to_vec(), angle.to_be_bytes().to_vec()].concat()),
+        rotation.map_or_default(|angle| [signed(0), 0_u32.to_be_bytes(), angle.to_be_bytes()].concat()),
     ]
     .concat();
     Grid { points: 8, template: template + u16::from(rotation.is_some()), payload }
@@ -140,7 +140,7 @@ fn message(grid: &Grid, [category, number, level]: [u8; 3], forecast: Forecast, 
         (false, None) => 8,
         (false, Some(_)) => 11,
     };
-    let ensemble = member.map_or_else(Vec::new, |perturbation| vec![3, perturbation, 2]);
+    let ensemble = member.map_or_default(|perturbation| vec![3, perturbation, 2]);
     let surface = if level == 0 { 1 } else { 103 };
     let payload = [
         section(1, [vec![0, 7, 0, 0, 35, 0, 1], date(0), vec![0, 1]].concat())?,

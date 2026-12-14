@@ -252,30 +252,30 @@ struct Recording {
 };
 
 struct Shape_row {
-    rasm_rhino_shape_kind kind;
     auto (*record)(const Recording& to) -> void;
+    rasm_rhino_shape_kind kind;
     eRhSnapGeom snaps;
 };
 
 constexpr std::array shape_rows{
     Shape_row{
-        .kind = rasm_rhino_shape_kind_box,
         .record = [](const Recording& to) static { Shape_source{}.AddBoxToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid); },
+        .kind = rasm_rhino_shape_kind_box,
         .snaps = sng_box,
     },
     Shape_row{
-        .kind = rasm_rhino_shape_kind_plane,
         .record = [](const Recording& to) static { Shape_source{}.AddPlaneToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, to.capped, to.normal); },
+        .kind = rasm_rhino_shape_kind_plane,
         .snaps = sng_plane_uvw,
     },
     Shape_row{
-        .kind = rasm_rhino_shape_kind_ellipsoid,
         .record = [](const Recording& to) static { Shape_source{}.AddEllipsoidToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, to.sweep); },
+        .kind = rasm_rhino_shape_kind_ellipsoid,
         .snaps = sng_sphere,
     },
     Shape_row{
-        .kind = rasm_rhino_shape_kind_cylinder,
         .record = [](const Recording& to) static { Shape_source{}.AddCylinderToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, to.capped, to.sweep); },
+        .kind = rasm_rhino_shape_kind_cylinder,
         .snaps = sng_cylinder,
     },
 };
@@ -318,7 +318,7 @@ auto meshed_form(const ON_Brep& source, const ON_MeshParameters& parameters) -> 
     std::ranges::for_each(missing, [&](int index) {
         ON_BrepFace& face = form->m_F[index];
         const std::shared_ptr<const ON_Mesh> mesh{complete && generated[index] != nullptr ? std::exchange(generated[index], nullptr) : face.CreateMesh(parameters)};
-        const auto _ = mesh && face.SetMesh(ON::render_mesh, mesh);
+        face.SetMesh(ON::render_mesh, mesh);
     });
     return form;
 }

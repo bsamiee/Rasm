@@ -21,7 +21,7 @@ Files of the Python workspace and the change each owns:
 |  [11]   | `<script>.py`, `<script>.py.lock`              | PEP 723 script requirements and their lock                                              |
 |  [12]   | `products/developer/nx/python/`                | `@rasm/nx-python` plugin, `bench` and `install` executors, version actions              |
 |  [13]   | `products/developer/nx/blender/`               | `@rasm/nx-blender` plugin, `pack`, `install`, `test-host` executors, `vendored.py`      |
-|  [14]   | `nx.json` `@rasm/nx-python` row                | `outputPath`, `benchmarkPath`                                                           |
+|  [14]   | `nx.json` `@rasm/nx-python` row                | `outputPath`, `environmentPath`, `benchmarkPath`                                        |
 |  [15]   | `nx.json` `@rasm/nx-blender` row               | `outputPath`, `testSupport`, hosted `suites` outside `tests/<extension path>`           |
 |  [16]   | `flake.nix`                                    | Python slices and shells, native libraries, Blender route                               |
 |  [17]   | `flake.lock`                                   | Forge revision, which decides every Nix tool and interpreter release                    |
@@ -36,8 +36,9 @@ Generated paths, which Git ignores:
 |  [03]   | `.cache/{ruff,mypy,refurb,pytest}`   | Checker caches, Hypothesis storage inside `.cache/pytest`         |
 |  [04]   | `.cache/blender/wheels`              | Registry wheels `pack` downloads, named by SHA-256                |
 |  [05]   | `.cache/editor-tools`                | Nix `ruff` and `ty` the editor runs                               |
-|  [06]   | `.artifacts/uv/<project>`            | Wheel and sdist of `build`                                        |
-|  [07]   | `.artifacts/blender/<project>`       | Extension archives of `pack`                                      |
+|  [06]   | `.cache/uv/envs`                     | Nx environments per uv root, package selection and group          |
+|  [07]   | `.artifacts/uv/<project>`            | Wheel and sdist of `build`                                        |
+|  [08]   | `.artifacts/blender/<project>`       | Extension archives of `pack`                                      |
 
 Placement rules:
 - Root `pyproject.toml` holds every checker and formatter table (`mypy`, `pydantic-mypy`, `refurb`, `ruff`, `ty`, `vulture`, `pytest`, `tombi`)
@@ -171,7 +172,7 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 |  [05]   | Preview `lockfile-normalization`                             | Both roots             | Merged equivalent declarations in each lock      |
 |  [06]   | Preview `content-addressed-cache`, `detect-module-conflicts` | Both roots             | Wheel cache by content, clashing-module warnings |
 |  [07]   | Preview `venv-safe-clear`                                    | Both roots             | `--clear` refuses folders without `pyvenv.cfg`   |
-|  [08]   | Preview `lock-without-metadata`                              | Root                   | Lock without `package.metadata` tables           |
+|  [08]   | Preview `lock-without-metadata`                              | Both roots             | Lock without `package.metadata` tables           |
 |  [09]   | Preview `extra-build-dependencies`                           | Root                   | Build inputs added to one sdist's isolated build |
 |  [10]   | `extra-build-dependencies`, `extra-build-variables`          | Root                   | `cmake` and `CXXFLAGS` of named sdists alone     |
 |  [11]   | Preview `pylock`, `minimum-libc-version`                     | Blender root           | `uv pip sync` of pylocks, Linux glibc minimum    |
@@ -239,15 +240,23 @@ Tool behavior that decides where each setting sits:
 |  [06]   | `bench`              | Hosted bench suite | Benchmarks inside Blender                                        |
 
 Inference rules:
-- Tools run as `uv run --frozen --no-active --isolated --no-default-groups --all-extras`, and ty, pytest, and lock checks pass `--locked`
+- Member checkers use `--frozen`. Each workspace checks its lock with `uv lock --check`. Ty and pytest use `--locked` so stale manifests stop the run
+- Nx syncs each checker environment once with `--exact`, then runs its tools concurrently with `--no-sync`
+- `typeCheckFiles` in `nx.json` gives Blender's ty check the shared `tests/support/python/testing/ocio.py` fixture and its cache input
+- Tasks without `environmentPath` use `--isolated`
 - Each tool runs with the dependency group of its member or uv root whose closure holds it, and a tool outside every group gets no target
 - Members holding `blender_manifest.toml` or reaching a local distribution holding one are hosted and get no `test` or `bench`
 - Hosted suites at `tests/<extension path>` join `test-host` without configuration, and others need a `suites` row in `nx.json`
 - `suites` row `ui: true` adds configuration `ui` to `test-host` and `viewport` to `bench`
 - Task hashes hold the lock, uv version, interpreter path and version, platform, uv and native build variables, and projection link targets
 - `UV_PREVIEW_FEATURES`, `UV_CONFIG_FILE`, `UV_NO_CONFIG`, `UV_PYTHON`, and `UV_PYTHON_PREFERENCE` change graph discovery and its cache key
-- Option `environmentPath` switches tasks to hashed per-member environments synced with `--exact`
+- `clean -c cache` removes the selected member’s environments, bytecode and tool caches. Sibling environments under `environmentPath` remain available
 - Use `docs/Nx.md` for hashing and selection rules every plugin shares
+
+Diagnostic coverage:
+- `hk check --all --profile=ci --profile=python` runs Ruff, formatting, Vulture outside members and script lock and ty checks
+- Add `--profile=lint` for ast-grep and TOML diagnostics
+- Run both workspace checks and each member check for project diagnostics. An affected run can skip unchanged projects
 
 Commands:
 - `nx check <member>` / `nx run rasm:check--python` / `nx check rasm-blender-workspace` -> runs member checkers, or lock check and ty over one root
@@ -349,7 +358,6 @@ Cases that cost sessions time:
 - `--preview-features` or `UV_PREVIEW_FEATURES` on one command -> list features in `[tool.uv] preview-features`, as either replaces that list
 - `uv lock` fails on an empty `requires-python` intersection -> move the member pinned to Blender's minor below a `blender*` folder
 - Lower bound of a shared distribution moved -> relock both roots in one change, as the other root's lock breaks
-- `lock-without-metadata` wanted on the Blender root -> keep it on the root alone, as outside members resolve again on every check
 - Preview `resolution-inputs` or `build-lazy-imports` -> keep both out, as one rewrites the Blender lock format and the other breaks native sdists
 - Setting reading `$CACHE_DIR` or another shell variable -> name a path relative to the config folder, as outside the shell a literal folder appears
 - Ruff cache or Hypothesis storage moved through a flake variable -> edit root `cache-dir` or `rasm.testing.plugin`, which outrank the variable
@@ -367,8 +375,7 @@ Cases that cost sessions time:
 - `debugpy` wanted in a Blender `dev` group -> keep it in root `dev` alone for the skill template, as derang runs `uvx --from debugpy`
 - `PYTHONPYCACHEPREFIX` set -> unset it, as bytecode of deleted temporary environments piles up unpruned
 - Linux arm64 wanted in `environments` -> keep it out, as no machine or runner uses it and its wheel rows bloat the lock
-- `uv run` without `--isolated` in a target -> keep targets isolated, as shared environments keep packages a member removed
-- `environmentPath` set in `nx.json` -> set it in a commit of its own, with timings on the pinned uv beating isolated runs
+- Dependency from another member -> inspect `UV_PROJECT_ENVIRONMENT` and the package and group passed to `uv sync --exact`
 - Wheel of a package Blender bundles packed -> add the package to `constraint-dependencies`, as the wheel shadows Blender's copy process-wide
 - Dockerfile or `pylock.toml` per fixture in a support package -> start services from `infra/` programs or test containers
 - `[tool.uv.sources]` row with a pattern -> write one row per local package, as uv reads no pattern

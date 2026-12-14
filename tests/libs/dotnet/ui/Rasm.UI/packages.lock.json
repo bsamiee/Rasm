@@ -319,6 +319,12 @@
           "xunit.v3.extensibility.core": "[4.0.4, )"
         }
       },
+      "rasm.traversals": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78, )"
+        }
+      },
       "rasm.ui": {
         "type": "Project",
         "dependencies": {
@@ -338,6 +344,7 @@
           "ProjNET": "[2.1.0, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
           "Singulink.Collections.Weak": "[3.0.2, )",
           "SkiaSharp": "[4.159.0, )",
           "SkiaSharp.HarfBuzz": "[4.159.0, )",

@@ -12,7 +12,26 @@ target_sources(
     INTERFACE
         FILE_SET HEADERS
             BASE_DIRS ../..
-            FILES background.h blur.h color.h coverage.h effects.h finishing.h glass.h interface.h light.h luma.h material.h media.h procedural.h theme.h transitions.h warp.h
+            FILES
+                background.h
+                blur.h
+                color.h
+                coverage.h
+                effects.h
+                finishing.h
+                glass.h
+                interface.h
+                light.h
+                luma.h
+                material.h
+                media.h
+                particles.h
+                procedural.h
+                theme.h
+                transitions.h
+                viewport.h
+                visualization.h
+                warp.h
         FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES pair.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap EffectsLayout.apinotes
 )

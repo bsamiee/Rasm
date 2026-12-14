@@ -59,19 +59,20 @@ struct Interposition {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <auto Function>
-auto resize(auto... arguments) -> void* {
+auto resize(auto... arguments) {
     rasm_bench_resizing(malloc_size(std::get<void*>(std::tuple{arguments...})));
     [[clang::musttail]] return Function(arguments...);
 }
 
-auto wait_mutex(pthread_mutex_t* const mutex) -> int {
-    rasm_bench_contended();
-    return pthread_mutex_lock(mutex);
-}
-
-auto lock_mutex(pthread_mutex_t* const mutex) -> int {
+extern "C" {
+static auto lock_mutex(pthread_mutex_t* const mutex) -> int {
+    const auto wait = [mutex] {
+        rasm_bench_contended();
+        return pthread_mutex_lock(mutex);
+    };
     const int status = pthread_mutex_trylock(mutex);
-    return status == EBUSY ? wait_mutex(mutex) : status;
+    return status == EBUSY ? wait() : status;
+}
 }
 
 auto wait_unfair(os_unfair_lock_t lock) noexcept -> bool {

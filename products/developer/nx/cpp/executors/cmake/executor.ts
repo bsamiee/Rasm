@@ -61,16 +61,18 @@ const runCmake = executor(
             presets,
             Effect.fnUntraced(function* ({ configure, build }) {
                 const { projectRoots } = yield* source.exclusive(
-                    source.configure(context.project.data.root, configure, owed(build !== undefined || followsBuild)).pipe(
-                        Effect.tap(({ fixesDirs, installPrefix, build: runBuild }) =>
-                            Effect.forEach(Array.fromNullishOr(build), (held) =>
-                                runBuild(held, owed(followsBuild || fixesDirs.length > 0)).pipe(
-                                    Effect.andThen(Effect.filter(fixesDirs, (dir) => FileSystem.FileSystem.use((fs) => fs.exists(dir)), { concurrency: 'unbounded' })),
-                                    Effect.flatMap(Effect.forEach((dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(context.root, context.project.data.root), ...stdio }), { discard: true })),
-                                ),
-                            ).pipe(Effect.andThen(Effect.forEach(Array.fromNullishOr(installDirectory), (folder) => installMember(folder, { cwd, configured: installPrefix, flags: owed(commands.length > 0) }), { discard: true }))),
+                    source
+                        .configure(context.project.data.root, configure, owed(build !== undefined || followsBuild))
+                        .pipe(
+                            Effect.tap(({ fixesDirs, installPrefix, build: runBuild }) =>
+                                Effect.forEach(Array.fromNullishOr(build), (held) =>
+                                    runBuild(held, owed(followsBuild || fixesDirs.length > 0)).pipe(
+                                        Effect.andThen(Effect.filter(fixesDirs, (dir) => FileSystem.FileSystem.use((fs) => fs.exists(dir)), { concurrency: 'unbounded' })),
+                                        Effect.flatMap(Effect.forEach((dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(context.root, context.project.data.root), ...stdio }), { discard: true })),
+                                    ),
+                                ).pipe(Effect.andThen(Effect.forEach(Array.fromNullishOr(installDirectory), (folder) => installMember(folder, { cwd, configured: installPrefix, flags: owed(commands.length > 0) }), { discard: true }))),
+                            ),
                         ),
-                    ),
                     configure,
                 );
                 yield* Effect.forEach(commands, (argv, index) => run([...argv, ...owed(index < commands.length - 1)], { cwd, ...stdio }), { discard: true });

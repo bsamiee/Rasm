@@ -84,7 +84,7 @@ public sealed class PixelsWarpingProceduralTests {
             double a = 1d / first;
             double b = 1d / (first + separation);
             double c = 1d / negative;
-            LensDistortion lens = LensDistortion.Validated((c - a - b) / 3d, ((a * b) - (a * c) - (b * c)) / 5d, 0d, 0d, a * b * c / 7d).ThrowIfFail();
+            LensDistortion lens = LensDistortion.Validated((c - a - b) / 3d, (a * b - a * c - b * c) / 5d, 0d, 0d, a * b * c / 7d).ThrowIfFail();
 
             Assert.Equal(first, lens.Fold, 1e-6d);
         });

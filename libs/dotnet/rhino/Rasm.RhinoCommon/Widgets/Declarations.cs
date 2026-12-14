@@ -4,13 +4,13 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Rhino;
 using SuperLinq;
 
+using Rasm.Traversals;
+
 namespace Rasm.RhinoCommon.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Declaration<T>(string Caption, Measure Measure, bool Locked, Action<T, Span<double>> Read, Func<T, ReadOnlySpan<double>, Fin<T>> Set) {
-    public int Width => Measure.Components.Count;
-
     public Fin<T> Changed(T current, (int At, double Value)[] changes) {
         using MemoryOwner<double> row = Row();
         Read(current, row.Span);
@@ -25,7 +25,7 @@ internal sealed record Declaration<T>(string Caption, Measure Measure, bool Lock
         return Set(current, row.Span);
     }
 
-    public MemoryOwner<double> Row() => MemoryOwner<double>.Allocate(Width, AllocationMode.Clear);
+    public MemoryOwner<double> Row() => MemoryOwner<double>.Allocate(Measure.Components.Count, AllocationMode.Clear);
 }
 
 public sealed class DeclaredProperty<T> {
@@ -61,10 +61,10 @@ internal sealed class Declarations<T>(T state, StateReading reading, Option<Func
 
     public bool Observed => reading.Observed;
 
-    public int Width => _properties is [.., var last] ? last.First + last.Declared.Width : 0;
+    public int Width => _properties is [.., var last] ? last.First + last.Declared.Measure.Components.Count : 0;
 
     public Seq<DeclaredProperty<T>> Properties
-        => toSeq(_properties).Map(held => new DeclaredProperty<T>(held.Declared, state, values.Rows.Slice(held.First, held.Declared.Width))).Strict();
+        => toSeq(_properties).Map(held => new DeclaredProperty<T>(held.Declared, state, values.Rows.Slice(held.First, held.Declared.Measure.Components.Count))).Strict();
 
     // --- [DECLARATIONS]
 
@@ -75,13 +75,13 @@ internal sealed class Declarations<T>(T state, StateReading reading, Option<Func
             property => Property(new Declaration<T>(property.Caption, property.Measure, property.Locked,
                 (whole, written) => Merged(items(whole), property, written),
                 (whole, given) => Spread(items(whole), property, given).Map(changed => set(whole, changed)))),
-            run => Edit((whole, given) => items(whole).TraverseM(item => run(item, given)).As().Map<Func<T, Fin<T>>>(changes =>
+            run => Edit((whole, given) => items(whole).MapM(item => run(item, given)).Map<Func<T, Fin<T>>>(changes =>
                 current => items(current).Zip(changes).Traverse(static pair => pair.Second(pair.First)).As().Map(changed => set(current, changed))))));
 
     private uint Property(Declaration<T> property) {
         Declaration<T> held = property.Locked || !locks.Exists(reaches => property.Displaced(state).Exists(next => reaches(state, next))) ? property : property with { Locked = true };
         uint first = declared(held.Measure, held.Locked);
-        values.Add(held.Width, held.Read, state);
+        values.Add(held.Measure.Components.Count, held.Read, state);
         _properties.Add((held, (int)first));
         return first;
     }
@@ -96,14 +96,14 @@ internal sealed class Declarations<T>(T state, StateReading reading, Option<Func
     public Func<T, Fin<T>> Stepped(double[] moved, ReadOnlyMemory<double> shown, ReadOnlyMemory<double> original) {
         Func<int, bool> differs = at => !moved[at].Equals(shown.Span[at]) || !moved[at].Equals(original.Span[at]);
         (Declaration<T> Declared, (int At, double Value)[] Changes)[] changes = [.. _properties
-            .Where(property => !moved.AsSpan(property.First, property.Declared.Width).SequenceEqual(shown.Span.Slice(property.First, property.Declared.Width))
-                || !moved.AsSpan(property.First, property.Declared.Width).SequenceEqual(original.Span.Slice(property.First, property.Declared.Width)))
-            .Select(property => (property.Declared, Enumerable.Range(property.First, property.Declared.Width).Where(differs).Select(at => (at - property.First, moved[at])).ToArray()))];
+            .Where(property => !moved.AsSpan(property.First, property.Declared.Measure.Components.Count).SequenceEqual(shown.Span.Slice(property.First, property.Declared.Measure.Components.Count))
+                || !moved.AsSpan(property.First, property.Declared.Measure.Components.Count).SequenceEqual(original.Span.Slice(property.First, property.Declared.Measure.Components.Count)))
+            .Select(property => (property.Declared, Enumerable.Range(property.First, property.Declared.Measure.Components.Count).Where(differs).Select(at => (at - property.First, moved[at])).ToArray()))];
         return current => changes.Aggregate(Fin.Succ(current), static (stepped, property) => stepped.Bind(next => property.Declared.Changed(next, property.Changes)));
     }
 
     public double[] Read(T current, double[] written) {
-        _properties.ForEach(property => property.Declared.Read(current, written.AsSpan(property.First, property.Declared.Width)));
+        _properties.ForEach(property => property.Declared.Read(current, written.AsSpan(property.First, property.Declared.Measure.Components.Count)));
         return written;
     }
 
@@ -118,7 +118,7 @@ internal sealed class Declarations<T>(T state, StateReading reading, Option<Func
         items.Head.Iter(head => property.Read(head, shared.Span));
         items.Tail.AsEnumerable().ForEach(item => {
             property.Read(item, own.Span);
-            Enumerable.Range(0, property.Width).Where(at => !own.Span[at].Equals(shared.Span[at])).ForEach(at => shared.Span[at] = RhinoMath.UnsetValue);
+            Enumerable.Range(0, property.Measure.Components.Count).Where(at => !own.Span[at].Equals(shared.Span[at])).ForEach(at => shared.Span[at] = RhinoMath.UnsetValue);
         });
         shared.Span.CopyTo(written);
     }

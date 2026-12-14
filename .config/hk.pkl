@@ -100,10 +100,33 @@ local function tomlStrings(text: String, keys: String): List<String> =
 local function anyDepth(patterns: List<String>): List<String> =
   patterns.map((pattern) -> if (pattern.contains("/")) pattern else "**/\(pattern)")
 
+local function standaloneClang(pattern: String, flags: List<String>): Dependent = new Dependent {
+  glob = pattern
+  recheck_on = List("**/.clang-tidy")
+  check = new CommandSpec {
+    command = new Command {
+      argv =
+        List(
+          "clang-tidy",
+          "--experimental-custom-checks",
+          "--allow-enabling-analyzer-alpha-checkers",
+          "--checks=custom-*",
+          "--quiet",
+          "{{files}}",
+          "--",
+        ) + flags
+    }
+    effect = "read"
+  }
+  diagnostic_format = "gcc"
+}
+
 local macOS = platform.current.operatingSystem.name == "macOS"
 local nxPlugins = (new json.Parser {}.parse(read("../nx.json").text) as Dynamic).plugins.toList()
 local typescript =
   nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript").options
+local typescriptInputs =
+  List("**/tsconfig*.json", "**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
 local clangFormatConfig = "**/{.clang-format,_clang-format}"
 local checkDependsKeep = Set("pmd")
 
@@ -515,11 +538,12 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
   // --- [PYTHON]
 
   ["python"] {
-    ["ruff"] = (rechecked(Builtins.ruff, List("pyproject.toml"))) {
+    local manifests = List("**/pyproject.toml")
+    ["ruff"] = (rechecked(Builtins.ruff, manifests)) {
       cache = true
       apply_check_diff = false
     }
-    ["ruff-format"] = (rechecked(Builtins.ruff_format, List("pyproject.toml"))) {
+    ["ruff-format"] = (rechecked(Builtins.ruff_format, manifests)) {
       cache = true
       depends = "ruff"
     }
@@ -531,13 +555,16 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       check = new CommandSpec {
         command =
           #"""
-          mapfile -t -d '' scripts < <({
+          shopt -s lastpipe
+          {
             rg --files-with-matches --null '^# /// script$' -- {{files}} || [ "$?" -eq 1 ]
             printf '%s\0' {{files}} | rg --null-data --only-matching --replace '$1' '^(.+\.py)\.lock$' || [ "$?" -eq 1 ]
-          } | sort -zu)
+          } | sort -zu | mapfile -t -d '' scripts
           [ -n "${scripts[*]}" ] || exit 0
-          printf '%s\0' "${scripts[@]}" | xargs -0 -r -P 4 -n 1 uv lock --quiet --check --script
-          exec ty check --error-on-warning "${scripts[@]}"
+          status=0
+          printf '%s\0' "${scripts[@]}" | xargs -0 -r -P 4 -n 1 uv lock --quiet --check --script || status=$?
+          ty check --error-on-warning "${scripts[@]}"
+          exit "$status"
           """#
         effect = "read"
       }
@@ -628,6 +655,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       }
       fix { command { argv = clangFormat + List("-i", "{{files}}") } }
     }
+    ["clang-tidy-fixtures"] = standaloneClang("tests/**/fixtures/cpp/**/*.cpp", List("-std=c++26"))
     ["clang-tidy-config"] = new Step {
       glob = "**/.clang-tidy"
       workspace_indicator = ".clang-tidy"
@@ -710,6 +738,11 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
   ["swift"] {
     local swiftlintConfig = ".config/swiftlint.yml"
     when (macOS) {
+      ["clang-tidy-templates"] =
+        standaloneClang(
+          "plugins/**/templates/**/*.m",
+          List("-fobjc-arc", "-O2", "-Wall", "-Werror"),
+        )
       ["plutil"] = new Step {
         glob = "**/*.{plist,entitlements}"
         cache = true
@@ -726,7 +759,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
             "lint",
             "--quiet",
             "--force-exclude",
-            "--disable-sourcekit",
             "--no-cache",
             "--config",
             swiftlintConfig,
@@ -790,7 +822,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     ["oxlint"] = (
       rechecked(
         Builtins.ox_lint,
-        List(typescript.oxlintConfig, "products/developer/oxlint/**/*.{ts,json}"),
+        typescriptInputs + List(typescript.oxlintConfig, "products/developer/oxlint/**/*.{ts,json}"),
       )
     ) {
       exclude = List("tests/benchmarks/typescript/oxlint/fixtures/**")
@@ -827,12 +859,14 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
           },
         )
     }
-    ["tsc"] = new Step {
-      glob = "**/*.{ts,tsx,mts,cts}"
+    ["tsc"] = new Dependent {
+      glob = List("**/*.{ts,tsx,mts,cts}", ".config/*.mjs")
+      exclude = List("tests/benchmarks/typescript/oxlint/fixtures/**")
+      recheck_on = typescriptInputs
       shell = "bash -o errexit -o pipefail -c"
       check = new CommandSpec {
         command =
-          #"git ls-files -z -- ':(glob)**/tsconfig.json' | jq -Rrs --args 'split("\u0000") | map(select(length > 0) | rtrimstr("tsconfig.json")) as $dirs | [$ARGS.positional[] as $file | $dirs | map(select(. as $dir | $file | startswith($dir))) | max_by(length) | if . == "" then "tsconfig.node.json" else . + "tsconfig.json" end] | unique[]' {{files}} | xargs tsc --build"#
+          #"git ls-files -z --cached --others --exclude-standard --deduplicate -- ':(glob)**/tsconfig.json' | jq -Rs --raw-output0 --args 'split("\u0000") | map(select(length > 0) | rtrimstr("tsconfig.json")) as $dirs | [$ARGS.positional[] as $file | $dirs | map(select(. as $dir | $file | startswith($dir))) | max_by(length) | if . == "" then "tsconfig.node.json" else . + "tsconfig.json" end] | unique[]' {{files}} | xargs -0 tsc --build"#
         effect = "write"
       }
       diagnostic_format = "tsc"
@@ -849,20 +883,22 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       ["metal"] = new Dependent {
         local swift =
           nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-swift").options
+        local runner = "products/developer/nx/swift/metal.ts"
+        local manifest = "Package.swift"
+        local triggers = List(".config/hk.pkl", "nx.json")
         dependency_sources = swift.metalChecks.toList()
-        glob = List("**/*.metal", "**/*.metal.h", swift.metalConfig) + swift.metalHeaders.toList()
+        glob =
+          swift.metalChecks.toList()
+            + swift.metalHeaders.toList()
+            + List("**/*.h", swift.metalConfig, manifest, runner)
+            + triggers
         stdin =
           "{{ files_list | join(sep='\u{0}') }}\u{0}\u{0}{{ related_files_list | join(sep='\u{0}') }}"
         check = new CommandSpec {
           command = new Command {
             argv =
-              List(
-                "node",
-                "products/developer/nx/swift/metal.ts",
-                "--config=\(swift.metalConfig)",
-                "--manifest=Package.swift",
-              )
-                + List(".config/hk.pkl", "nx.json").map((path) -> "--trigger=\(path)")
+              List("node", runner, "--config=\(swift.metalConfig)", "--manifest=\(manifest)")
+                + triggers.map((path) -> "--trigger=\(path)")
                 + swift.metalIncludes.toList().map((dir) -> "--include=\(dir)")
                 + swift.metalHeaders.toList().map((pattern) -> "--header=\(pattern)")
           }

@@ -81,8 +81,9 @@ public sealed partial class Interpolation {
         CubicSpline across = spline(along, System.Array.ConvertAll(wound, static knot => (double)knot.X));
         CubicSpline up = spline(along, System.Array.ConvertAll(wound, static knot => (double)knot.Y));
         Vector2[] tangents = System.Array.ConvertAll(along, held => new Vector2((float)across.Differentiate(held), (float)up.Differentiate(held)));
-        return [.. Enumerable.Range(overlap + 1, knots.Length - (closed ? 0 : 1)).Select(index => (float)((along[index] - along[index - 1]) / 3d) switch {
-            var third => ((Vector2)wound[index - 1] + tangents[index - 1] * third, (Vector2)wound[index] - tangents[index] * third),
+        return [.. Enumerable.Range(overlap + 1, knots.Length - (closed ? 0 : 1)).Select(index => {
+            float third = (float)((along[index] - along[index - 1]) / 3d);
+            return ((Vector2)wound[index - 1] + tangents[index - 1] * third, (Vector2)wound[index] - tangents[index] * third);
         })];
     }
 
@@ -127,8 +128,10 @@ internal sealed class Sweep {
     private Option<int> Rank(PlotFrame frame, SKPoint local, float shift)
         => frame.Valued(new SKPoint(local.X + shift, local.Y)).Filter(static at => !float.IsNaN(at.X)).Map(at => System.Array.BinarySearch(_across, at.X) switch { < 0 and var past => ~past, var rank => rank });
 
-    private Option<(int Index, float Apart)> Within(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, int low, int high)
-        => int.Max(0, low) switch { var start => frame.Closest(_at.AsSpan(start..int.Clamp(high, start, _at.Length)), local, along).Map(held => (_order[start + held.Index], held.Apart)) };
+    private Option<(int Index, float Apart)> Within(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, int low, int high) {
+        int start = int.Max(0, low);
+        return frame.Closest(_at.AsSpan(start..int.Clamp(high, start, _at.Length)), local, along).Map(held => (_order[start + held.Index], held.Apart));
+    }
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -229,7 +232,10 @@ public abstract partial record Figure : IInterpolated<Figure> {
     internal virtual Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
         => Sampled.Match(
             Some: held => frame.At(local).Bind(at => held.Values.Nearest(held.Domain, at.X)),
-            None: () => Data.Strict() switch { var data => frame.Closest([.. data.Map(static datum => datum.Value)], local, along).Map(held => data[held.Index]) });
+            None: () => {
+                Seq<Datum> data = Data.Strict();
+                return frame.Closest([.. data.Map(static datum => datum.Value)], local, along).Map(held => data[held.Index]);
+            });
 
     internal Option<Datum> Stepped(Option<Datum> from, Option<int> by, int sign) {
         int Target(int count) => int.Clamp(from.Bind(held => by.Map(stride => held.Index + sign * stride)).IfNone(by.IsSome == (sign > 0) ? 0 : count - 1), 0, int.Max(0, count - 1));
@@ -286,9 +292,14 @@ public abstract partial record Figure : IInterpolated<Figure> {
             Vertices.Cons(Holes).AsEnumerable().ForEach((loop, index) => {
                 bool closed = Closed || index > 0;
                 Vector2[] placed = frame.Plane.Wrapped(loop);
+                SKPoint[] Segment(Vector2 from, Vector2 to) {
+                    (SKPoint start, SKPoint end) = pen.Snapped(frame.Projected(from), frame.Projected(to));
+                    return [start, end];
+                }
+
                 (closed ? Seq(Ring(placed)).Filter(static ring => ring.Length > 0) : Unbroken(placed)).Iter(line =>
                     Interpolation.Edges(path, (Interpolation == Interpolation.Linear, line) switch {
-                        (true, [var from, var to]) when !closed && frame.Plane.Separable => pen.Snapped(frame.Projected(from), frame.Projected(to)) switch { var (start, end) => [start, end] },
+                        (true, [var from, var to]) when !closed && frame.Plane.Separable => Segment(from, to),
                         (true, _) => frame.Walked(line, closed, pen),
                         _ => [.. frame.Projected(line).DistinctUntilChanged()],
                     }, Interpolation.Chords, pen.Density, closed));
@@ -366,9 +377,10 @@ public abstract partial record Figure : IInterpolated<Figure> {
                 Seq<Vector2[]> upper = Lines(frame, pen, placed, shared);
                 (Interpolation shape, Seq<Vector2[]> under) = floor.Switch(
                     (Curve: this, Frame: frame, Pen: pen, Upper: upper, Shared: shared),
-                    baseline: static (held, baseline) => (Interpolation.Linear, held.Frame.Plane.Fraction(PhysicalAxis.Vertical, baseline.Value) switch {
-                        var level => held.Upper.Map(line => (Vector2[])[line[0] with { Y = level }, line[^1] with { Y = level }]),
-                    }),
+                    baseline: static (held, baseline) => {
+                        float level = held.Frame.Plane.Fraction(PhysicalAxis.Vertical, baseline.Value);
+                        return (Interpolation.Linear, held.Upper.Map(line => (Vector2[])[line[0] with { Y = level }, line[^1] with { Y = level }]));
+                    },
                     lower: static (held, bound) => (held.Curve.Shaping(held.Frame, held.Pen), held.Curve.Lines(held.Frame, held.Pen, bound.Samples, held.Shared)));
                 upper.Zip(under.Map(static line => System.Array.ConvertAll(line, static at => at with { Y = Axis.Bounded(at.Y) }))).Iter(pair => {
                     using Outline.Traced forth = Outline.Of(traced => Traced(traced, frame, pen, shape, pair.Second));
@@ -383,8 +395,9 @@ public abstract partial record Figure : IInterpolated<Figure> {
 
         private Seq<Vector2[]> Lines(PlotFrame frame, Pen pen, Samples samples, Seq<(int Start, int End)> runs)
             => samples.Decimated(frame.Plane, Domain, Columns(frame, pen), runs).Map(line => Step.Map<Vector2[]>(step => [
-                    .. line.Window(2, pair => float.Lerp(pair[0].X, pair[1].X, (float)step) switch {
-                        var jump => (Vector2[])[pair[0], pair[0] with { X = jump }, pair[1] with { X = jump }],
+                    .. line.Window(2, pair => {
+                        float jump = float.Lerp(pair[0].X, pair[1].X, (float)step);
+                        return (Vector2[])[pair[0], pair[0] with { X = jump }, pair[1] with { X = jump }];
                     }).SelectMany(static stair => stair),
                     line[^1],
                 ]).IfNone(line)).Strict();
@@ -483,7 +496,7 @@ public abstract partial record Figure : IInterpolated<Figure> {
         private Seq<(SKPoint At, Option<float> Size)> Dots(PlotFrame frame)
             => Marker.IsSome ? [] : frame.Points(At).Map((at, index) => (At: at, Size: Sizes.Bind(sizes => sizes.At(index)))).Filter(static held => Placeable(held.At));
 
-        private static readonly ConditionalWeakTable<Points, Sweep> s_sweeps = new();
+        private static readonly ConditionalWeakTable<Points, Sweep> s_sweeps = [];
     }
 
     public sealed record Bars(AxisRange Domain, Samples Values) : Figure {
@@ -497,8 +510,9 @@ public abstract partial record Figure : IInterpolated<Figure> {
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);
 
         internal override Reach Reached(PhysicalAxis along)
-            => along.Switch(this, horizontal: static bars => (bars.Values.Slot(bars.Domain) / 2d) switch {
-                var half => Reach.Of((float)(bars.Domain.From - half), (float)(bars.Domain.To + half)),
+            => along.Switch(this, horizontal: static bars => {
+                double half = bars.Values.Slot(bars.Domain) / 2d;
+                return Reach.Of((float)(bars.Domain.From - half), (float)(bars.Domain.To + half));
             }, vertical: static bars => bars.Floor.Reach.Joined(bars.Values.Reach));
 
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) {
@@ -545,7 +559,10 @@ public abstract partial record Figure : IInterpolated<Figure> {
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => Body(frame).Exists(body => body.Hits(frame, local, reach));
 
-        private Option<Region> Body(PlotFrame frame) => Half(frame) switch { var half => Region.Spanning(At - half, At + half, Summary.Lower, Summary.Upper) };
+        private Option<Region> Body(PlotFrame frame) {
+            float half = Half(frame);
+            return Region.Spanning(At - half, At + half, Summary.Lower, Summary.Upper);
+        }
 
         private float Half(PlotFrame frame) => (float)Width * frame.Plane.Bandwidth / 2f;
     }

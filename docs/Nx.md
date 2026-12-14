@@ -7,7 +7,11 @@ Rules workspace plugins and `nx.json` follow, and Nx behavior behind them that t
 Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - Workspace plugins sit in `products/developer/nx/<name>/`, and `nx.json` `plugins` registers each
 - Plugins build on `Plugin` of `@rasm/nx/plugin`, infer targets from manifests, and read manifest `nx` fields only for facts no other row states
-- `Plugin` merges project parts into one target per verb, root-project checks alone keeping `check--{typescript,python,dotnet,cpp,rust,conformance}`
+- `Plugin` merges project parts by verb. Root checks keep a `check--<tool>` target per checker
+- `nx run-many -p rasm -t check--tsc check--oxlint check--knip check--conformance check--jscpd` runs workspace checks including clone detection
+- `hk check` checks selected files with Oxlint and builds their owning TypeScript programs. Shared compiler and package inputs trigger a full pass
+- `nx affected -t build check test` includes consumers. TypeScript `build` emits declarations and `check` runs no-emit programs and package checkers
+- Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
 - `@rasm/nx-typescript` `nx-release-publish` runs `<manager> publish --tag {args.distTag} {args.file}` over a publishable manifest's `pack` tarball
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
@@ -51,6 +55,7 @@ Task hash contents:
 
 How `nx affected` reaches tasks:
 - Selection propagates to dependent tasks only through `dependentTasksOutputFiles` inputs, never through plain `dependsOn`
+- Aggregate targets need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
 - Runtime and env inputs alter cache keys without triggering `nx affected`, and external package moves trigger selection only from JS lockfiles
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
 - Edits to `nx.json` or a root marker (`package.json`, `pnpm-lock.yaml`, `uv.lock`, `Cargo.toml`, `Workspace.slnx`, `CMakePresets.json`) select `rasm`
@@ -63,10 +68,14 @@ Task scheduling:
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
 - Nx finishes each batch before dispatching other tasks, restores cache hits per batch wave, and records results before the next wave
-- Tasks writing a shared build tree (Xcode, CMake) set `parallelism: false`, which also keeps them out of batches
+- SwiftPM and Xcode lock the scratch or DerivedData directory for each invocation, including across Nx processes
 - CMake tasks lock their source tree across concurrent Nx runs from configure through build and test
-- Xcode tests archive each scheme and test plan as `.xctestproducts`. Suites run from the archive and survive workspace rebuilds
+- Nx reuses local Xcode test products when their stamp matches the cached one. Otherwise it runs `build-for-testing` first
+- Xcode runs the built `.xctestrun` with `test-without-building`, so test execution never needs to resolve the workspace again
 - `clean -c cache` runs `nx reset` in `postTasksExecution`, after Nx writes the clean task's terminal output
+- Nx shares task outputs and their database under `~/.nx/<id>/`. Each checkout keeps its graph in `.nx/workspace-data`
+- To isolate a run, set `NX_WORKSPACE_DATA_DIRECTORY="$dir/workspace-data"` and `NX_CACHE_DIRECTORY="$dir/cache"` under one scratch directory
+- Setting only the workspace data directory disables sharing and sends task output to `.nx/cache`, even with `--skipNxCache`
 
 ## [05]-[REMOTE_CACHE]
 

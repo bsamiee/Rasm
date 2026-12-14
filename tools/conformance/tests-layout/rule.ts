@@ -58,9 +58,7 @@ const rule = createConformanceRule<{
             const cachedFiles = Array.dedupe([...fileMapCache.fileMap.nonProjectFiles, ...Record.values(fileMapCache.fileMap.projectFileMap).flat()].map(Struct.get('file')));
             const normalizedSuites = suites.map(NxWorkspace.normalizeRoot);
             const tests = Array.isReadonlyArrayNonEmpty(cachedFiles)
-                ? cachedFiles
-                      .filter((file) => normalizedSuites.some((suite) => NxWorkspace.isContained(posix.relative(suite, file))) && !ignored.isIgnoredFile(file) && tree.isFile(file))
-                      .map((file) => ({ name: posix.basename(file), file, directory: false }))
+                ? cachedFiles.filter((file) => normalizedSuites.some((suite) => NxWorkspace.isContained(posix.relative(suite, file))) && !ignored.isIgnoredFile(file) && tree.isFile(file)).map((file) => ({ name: posix.basename(file), file, directory: false }))
                 : suites.flatMap(walk).filter(({ directory }) => !directory);
             const pythonMembers = children(python.folder)
                 .filter(({ directory }) => directory)

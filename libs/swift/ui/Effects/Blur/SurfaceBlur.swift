@@ -94,11 +94,11 @@ extension BlurEffect {
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) { try encode(source: .texture(source), destination: destination, context: context, budget: budget, session: session, into: &graph) }
+    ) throws(RenderingError) { try encode(source: .texture(source), destination: destination, budget: budget, session: session, into: &graph, context: context) }
 
     public func encode(
-        source: Source, destination: any MTLTexture, context: EffectContext = .idle, budget: EffectBudget, session: ComputeEffectSession, radiusField: CoverageField.Raster? = nil,
-        applicationMask: CoverageField.Raster? = nil, into graph: inout PassGraph
+        source: Source, destination: any MTLTexture, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph, context: EffectContext = .idle,
+        radiusField: CoverageField.Raster? = nil, applicationMask: CoverageField.Raster? = nil
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         let (texture, colorSpace, pixelExtent, availableLevel): (any MTLTexture, PixelColorSpace, CGRect?, Int) =
@@ -286,18 +286,7 @@ extension CoverageField.Raster {
             case .signedDistance(let width) where width.isFinite && width > 0: width
             case .signedDistance: throw .init(.unmet(.parameters))
             }
-        return BlurRasterRecord(extent: try geometry(), fit: (override ?? fit).coverage, channel: channel.code, feather: feather)
-    }
-}
-
-extension CoverageField.Raster.Channel {
-    fileprivate var code: TextureChannel {
-        switch self {
-        case .red: .red
-        case .green: .green
-        case .blue: .blue
-        case .alpha: .alpha
-        }
+        return BlurRasterRecord(extent: try geometry(), fit: (override ?? fit).coverage, channel: channel.tag, feather: feather)
     }
 }
 

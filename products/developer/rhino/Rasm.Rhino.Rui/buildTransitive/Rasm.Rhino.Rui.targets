@@ -40,7 +40,12 @@
             <FileWrites Include="$(_RhinoToolbarReferences)" />
             <FileWrites Include="$(_RhinoToolbarFile)" Condition="Exists('$(_RhinoToolbarFile)')" />
             <FileWrites Include="$(_RhinoToolbarAbsent)" Condition="Exists('$(_RhinoToolbarAbsent)')" />
-            <ContentWithTargetPath Include="$(_RhinoToolbarFile)" TargetPath="$(TargetName).rui" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(_RhinoToolbarFile)')" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="CollectRhinoToolbar" AfterTargets="WriteRhinoToolbars" BeforeTargets="GetCopyToPublishDirectoryItems" Condition="'$(TargetExt)' == '.rhp' and Exists('$(_RhinoToolbarFile)')">
+        <ItemGroup>
+            <ContentWithTargetPath Include="$(_RhinoToolbarFile)" TargetPath="$(TargetName).rui" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         </ItemGroup>
     </Target>
 </Project>

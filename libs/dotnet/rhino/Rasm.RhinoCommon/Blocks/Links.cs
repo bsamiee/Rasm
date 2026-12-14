@@ -25,7 +25,7 @@ public abstract partial record LinkedModel {
 
 [SmartEnum]
 public sealed partial class PathStyle {
-    public static readonly PathStyle Absolute = new(static (_, _) => Fin.Succ(Option<string>.None));
+    public static readonly PathStyle Absolute = new(static (_, _) => Option<string>.None);
     public static readonly PathStyle Relative = new(static (doc, path) =>
         Conversions.Present(doc.Path).Bind(static held => Optional(Path.GetDirectoryName(held))).ToFin(Fault.Of(RhinoReason.Unqualified, doc.Name)).Map(folder => Some(Path.GetRelativePath(folder, path))));
 

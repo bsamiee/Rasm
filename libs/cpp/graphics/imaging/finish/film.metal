@@ -31,9 +31,8 @@ inline auto hairs(const thread Damage_marks& marks, const uint field, const floa
     const rasm_metal_voronoi_parameters cells{rasm_metal_voronoi_feature_code_distance_to_edge, marks.site_exponent, marks.site_randomness, 0.0F};
     const Noise_sample edge = voronoi_sample(float3(strand + curl, marks.hair_drift), marks.site_octaves, cells, branch(field, 2U));
     const float2 draw = unit_draws(int4(metal::floor(edge.site)), branch(field, 3U)).xy;
-    const float coverage = draw.x < marks.hair_share
-                               ? field_stroke(edge.value * marks.hair_length, marks.hair_width, 1.0F) * metal::smoothstep(-0.1F, 0.1F, fbm(strand, marks.strand_octaves, branch(field, 4U)))
-                               : 0.0F;
+    const float coverage =
+        draw.x < marks.hair_share ? field_stroke(edge.value * marks.hair_length, marks.hair_width, 1.0F) * metal::smoothstep(-0.1F, 0.1F, fbm(strand, marks.strand_octaves, branch(field, 4U))) : 0.0F;
     return float2(coverage, draw.y < marks.hairs.white ? coverage : 0.0F);
 }
 

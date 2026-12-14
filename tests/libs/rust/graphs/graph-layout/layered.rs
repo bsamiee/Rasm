@@ -4,8 +4,9 @@ use approx::assert_abs_diff_eq;
 use dugong::{NoopWorkControl, RankDir};
 use kurbo::Size;
 use petgraph::stable_graph::NodeIndex;
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::arbitrary::any;
+use proptest::strategy::Just;
+use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_graph_layout::{Drawing, Interpolation, Node, layered};
 use rstest::rstest;
 
@@ -13,11 +14,11 @@ use crate::{Failure, Missing, canvas_encloses, encloses, endpoints, extent, grap
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[property_test(config = ProptestConfig::with_cases(32))]
+#[property_test(config = proptest::test_runner::Config::with_cases(32))]
 fn dag_ranks_follow_every_arc_in_each_direction(
     #[strategy = (2_usize..7).prop_flat_map(|count| (Just(count), proptest::collection::vec(any::<bool>(), count * count)))] input: (usize, Vec<bool>),
     #[strategy = proptest::sample::select(vec![RankDir::TB, RankDir::BT, RankDir::LR, RankDir::RL])] direction: RankDir,
-) -> Result<(), TestCaseError> {
+) -> proptest::test_runner::TestCaseResult {
     let (count, adjacency) = input;
     let mut graph = graph(count)?;
     (0..count - 1)
@@ -45,12 +46,12 @@ fn dag_ranks_follow_every_arc_in_each_direction(
     Ok(())
 }
 
-#[property_test(config = ProptestConfig::with_cases(24))]
+#[property_test(config = proptest::test_runner::Config::with_cases(24))]
 fn nested_clusters_enclose_children_titles_and_canvas(
     #[strategy = 1_usize..5] count: usize,
     #[strategy = 15_u32..60] title_width: u32,
     #[strategy = 10_u32..30] title_height: u32,
-) -> Result<(), TestCaseError> {
+) -> proptest::test_runner::TestCaseResult {
     let mut graph = graph(count + 3)?;
     let (outer, inner) = (NodeIndex::new(0), NodeIndex::new(1));
     let title_extent = extent(f64::from(title_width), f64::from(title_height))?;

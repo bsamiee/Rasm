@@ -24,7 +24,10 @@ public sealed class EditsTests {
             Assert.Equal(toSeq(Enumerable.Range(0, declined.Map(static at => at + 1).IfNone(noneValue: outcomes.Length))), ran.Value);
             Assert.Equal(
                 declined.Map(static at => (Some(RhinoReason.Declined), Some(at))),
-                edited.Match(Succ: static _ => Option<(Option<RhinoReason>, Option<int>)>.None, Fail: static error => Assert.IsType<Fault<RhinoReason>>(error) switch { var fault => Some((fault.Reason, fault.Index)) }));
+                edited.Match(Succ: static _ => Option<(Option<RhinoReason>, Option<int>)>.None, Fail: static error => {
+                    Fault<RhinoReason> fault = Assert.IsType<Fault<RhinoReason>>(error);
+                    return Some((fault.Reason, fault.Index));
+                }));
             Assert.True(edited.Map(held => ReferenceEquals(held, line)).IfFail(static _ => true));
         });
 
@@ -70,7 +73,10 @@ public sealed class EditsTests {
                 None: () => Some((Some(RhinoReason.Mismatched), Some(at))))).Somes().Strict();
             Assert.Equal(
                 expected,
-                geometry.Within(toSeq(components)).Match(Succ: static _ => Seq<(Option<RhinoReason>, Option<int>)>(), Fail: static error => error.AsIterable().Map(static each => Assert.IsType<Fault<RhinoReason>>(each) switch { var fault => (fault.Reason, fault.Index) }).ToSeq().Strict()));
+                geometry.Within(toSeq(components)).Match(Succ: static _ => Seq<(Option<RhinoReason>, Option<int>)>(), Fail: static error => error.AsIterable().Map(static each => {
+                    Fault<RhinoReason> fault = Assert.IsType<Fault<RhinoReason>>(each);
+                    return (fault.Reason, fault.Index);
+                }).ToSeq().Strict()));
         });
 
     [Theory]

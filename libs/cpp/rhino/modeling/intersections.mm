@@ -54,16 +54,18 @@ auto intersection(const ON_Surface& first,
             const auto& [a_u, a_v, b_u, b_v] = limits;
             ON_ClassArray<ON_SSX_EVENT> crossings;
             const auto count = first.IntersectSurface(&second, crossings, options.tolerance, options.overlap, options.fitting, address(a_u), address(a_v), address(b_u), address(b_v));
-            ON_SimpleArray<ON_Curve*> output;
-            std::vector<rasm_rhino_surface_crossing> rows;
-            rows.reserve(crossings.UnsignedCount());
-            const bool complete = count == crossings.Count() && std::ranges::all_of(crossings, [&](const ON_SSX_EVENT& event) {
-                const std::array held{event.m_curve3d, event.m_curveA, event.m_curveB};
-                rows.push_back(crossing_of(event, output.Count()));
-                output.Append(event.IsCurveEvent() ? static_cast<int>(held.size()) : 0, held.data());
-                return !event.IsCurveEvent() || !std::ranges::contains(held, nullptr);
+            const bool complete = count == crossings.Count() && std::ranges::all_of(crossings, [](const ON_SSX_EVENT& event) static {
+                return !event.IsCurveEvent() || (event.m_curve3d != nullptr && event.m_curveA != nullptr && event.m_curveB != nullptr);
             });
             return require(complete, Refusal::failed).transform([&] {
+                ON_SimpleArray<ON_Curve*> output;
+                std::vector<rasm_rhino_surface_crossing> rows;
+                rows.reserve(crossings.UnsignedCount());
+                std::ranges::for_each(crossings, [&](const ON_SSX_EVENT& event) {
+                    const std::array held{event.m_curve3d, event.m_curveA, event.m_curveB};
+                    rows.push_back(crossing_of(event, output.Count()));
+                    output.Append(event.IsCurveEvent() ? static_cast<int>(held.size()) : 0, held.data());
+                });
                 receive(rows);
                 std::ranges::for_each(crossings | std::views::filter(&ON_SSX_EVENT::IsCurveEvent), [](ON_SSX_EVENT& event) static { event.m_curve3d = event.m_curveA = event.m_curveB = nullptr; });
                 curves = std::move(output);

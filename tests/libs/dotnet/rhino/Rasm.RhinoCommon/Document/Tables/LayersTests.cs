@@ -2,6 +2,7 @@ using System.Drawing;
 using CsCheck;
 using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.Document.Tables;
+using Rasm.Traversals;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -17,8 +18,9 @@ public sealed class LayersTests {
     public Task ReconcileCreatesEachAncestorOnceBeforeItsChildrenThenConverges()
         => Gen.OneOf("a", "A", "b", "c").Array[1, 3].Select(static names => string.Join(ModelComponent.NamePathSeparator, names)).Array[1, 6].SampleAsync(static async leaves => {
             Seq<string> paths = toSeq(leaves).Map(static leaf => $"R{ModelComponent.NamePathSeparator}{leaf}").Distinct(StringComparer.OrdinalIgnoreCase).AsIterable().ToSeq().Strict();
-            Seq<string> ancestry = paths.Bind(static path => path.Split(ModelComponent.NamePathSeparator) switch {
-                var names => toSeq(Enumerable.Range(1, names.Length)).Map(depth => string.Join(ModelComponent.NamePathSeparator, names.Take(depth))),
+            Seq<string> ancestry = paths.Bind(static path => {
+                string[] names = path.Split(ModelComponent.NamePathSeparator);
+                return toSeq(Enumerable.Range(1, names.Length)).Map(depth => string.Join(ModelComponent.NamePathSeparator, names.Take(depth)));
             }).Distinct(StringComparer.OrdinalIgnoreCase).AsIterable().ToSeq().Strict();
             Seq<RowSpec<Layer>> specs = paths.Map(static path => new RowSpec<Layer>(path, [])).Strict();
             Seq<(string Child, string Parent)> nested = ancestry.Filter(static path => path.Contains(ModelComponent.NamePathSeparator, StringComparison.Ordinal))
@@ -26,7 +28,7 @@ public sealed class LayersTests {
             (Seq<string> created, RowChanges again, Seq<(Guid Parent, Guid Above)> links, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from first in Layers.Table.Reconcile(doc, specs, None, new RedrawPolicy.Silent())
                 from second in Layers.Table.Reconcile(doc, specs, None, new RedrawPolicy.Silent())
-                from linked in nested.TraverseM(edge => (Layers.Table.Find(doc, new ComponentRef<Layer>.ByName(edge.Child)), Layers.Table.Find(doc, new ComponentRef<Layer>.ByName(edge.Parent))).Apply(static (child, parent) => (child.ParentLayerId, parent.Id)).As()).As()
+                from linked in nested.MapM(edge => (Layers.Table.Find(doc, new ComponentRef<Layer>.ByName(edge.Child)), Layers.Table.Find(doc, new ComponentRef<Layer>.ByName(edge.Parent))).Apply(static (child, parent) => (child.ParentLayerId, parent.Id)).As())
                 select (first.Value.Created.Map(row => doc.Layers.FindId(row.Id).FullPath).Strict(), second.Value, linked, RhinoHost.Audit(doc))));
             Assert.Equal(ancestry.Order(StringComparer.OrdinalIgnoreCase), created.Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
             Assert.All(created.Map(static (path, at) => (path, at)), each =>
@@ -56,8 +58,8 @@ public sealed class LayersTests {
             from applied in Layers.Table.Apply(doc, planned)
             from verified in IO.lift(() => {
                 Assert.Equal(Seq("S::C::G", "S::C", "S::D", "S").Order(StringComparer.Ordinal), removed.Order(StringComparer.Ordinal), StringComparer.Ordinal);
-                Assert.Equal("S::C::G", removed[0]);
-                Assert.Equal("S", removed[^1]);
+                Assert.All(removed.Index(), each =>
+                    Assert.DoesNotContain(removed.Take(each.Index), earlier => each.Item.StartsWith(earlier + ModelComponent.NamePathSeparator, StringComparison.OrdinalIgnoreCase)));
                 Assert.Equal(retained.Map(static spec => spec.Key).Order(StringComparer.Ordinal), doc.Layers.Where(static layer => !layer.IsDeleted).Select(static layer => layer.FullPath).Order(StringComparer.Ordinal), StringComparer.Ordinal);
                 Assert.Equal(4, applied.Removed.Count);
                 (bool valid, string log) = RhinoHost.Audit(doc);

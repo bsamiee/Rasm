@@ -154,7 +154,8 @@ CustomChecks:
       Query: |-
           let pointer qualType(anyOf(hasCanonicalType(pointerType()), hasCanonicalType(objcObjectPointerType())))
           let functionPointer qualType(hasCanonicalType(pointerType(pointee(functionType()))))
-          match callExpr(callee(functionDecl(hasName("::std::bit_cast"))), hasType(pointer), hasArgument(0, expr(hasType(pointer))), unless(allOf(hasType(functionPointer), hasArgument(0, expr(hasType(functionPointer)))))).bind("cast")
+          let sdkAddress allOf(hasType(qualType(hasCanonicalType(pointerType(pointee(voidType()))))), hasParent(callExpr(callee(functionDecl(isExpansionInSystemHeader())))))
+          match callExpr(callee(functionDecl(hasName("::std::bit_cast"))), hasType(pointer), hasArgument(0, expr(hasType(pointer))), unless(allOf(hasArgument(0, expr(hasType(functionPointer))), anyOf(hasType(functionPointer), sdkAddress)))).bind("cast")
       Diagnostic:
           - BindName: cast
             Message: 'Object pointer read through `std::bit_cast`, model the pointed-to value and its lifetime'
@@ -191,12 +192,14 @@ CustomChecks:
       Diagnostic:
           - BindName: test
             Message: 'Type test on a variant, fold the variant through its `visit` member'
-    # An SDK extending an interface through derived versions states no route to one but `dynamic_cast`
+    # A polymorphic SDK object can supply an SDK interface or a pure virtual extension of it.
     - Name: rtti
       Query: |-
           let typeInfo qualType(hasDeclaration(cxxRecordDecl(hasName("::std::type_info"))))
           let foreign cxxRecordDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
-          match cxxDynamicCastExpr(unless(hasDestinationType(qualType(anyOf(pointsTo(foreign), references(foreign)))))).bind("query")
+          let extension cxxRecordDecl(hasAnyBase(hasType(foreign)), hasMethod(isPure()))
+          let capability cxxRecordDecl(anyOf(foreign, extension))
+          match cxxDynamicCastExpr(unless(hasDestinationType(qualType(anyOf(pointsTo(capability), references(capability)))))).bind("query")
           match expr(hasType(typeInfo), unless(anyOf(declRefExpr(), memberExpr(), callExpr(), castExpr(), parenExpr(), unaryOperator(), binaryOperator(), conditionalOperator(), binaryConditionalOperator(), opaqueValueExpr(), cxxDefaultArgExpr(), materializeTemporaryExpr(), exprWithCleanups(), constantExpr(), substNonTypeTemplateParmExpr()))).bind("query")
       Diagnostic:
           - BindName: query
@@ -242,7 +245,7 @@ CustomChecks:
     - Name: type-name
       Query: |-
           let linked allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl())))
-          let userFn functionDecl(unless(isExpansionInSystemHeader()))
+          let userFn functionDecl(hasExternalFormalLinkage(), unless(isExpansionInSystemHeader()))
           let interface allOf(hasAncestor(linkageSpecDecl(has(userFn))), unless(hasAncestor(functionDecl())))
           let layout allOf(hasAncestor(linkageSpecDecl(unless(has(userFn)))), unless(hasAncestor(functionDecl())))
           let unit anyOf(layout, hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
@@ -288,7 +291,7 @@ CustomChecks:
           let use declRefExpr(to(varDecl(equalsBoundNode("alias")))).bind("use")
           let byValue implicitCastExpr(hasCastKind("CK_LValueToRValue"), hasSourceExpression(ignoringParens(expr(equalsBoundNode("use")))))
           let identity declRefExpr(use, unless(hasAncestor(byValue)))
-          match varDecl(authored, hasLocalStorage(), unless(decompositionDecl()), hasInitializer(ignoringParenImpCasts(variable)), hasType(lValueReferenceType(pointee(qualType(hasCanonicalType(qualType(equalsBoundNode("referent")))))))).bind("alias")
+          match varDecl(authored, hasLocalStorage(), unless(parmVarDecl()), unless(decompositionDecl()), hasInitializer(ignoringParenImpCasts(variable)), hasType(lValueReferenceType(pointee(qualType(hasCanonicalType(qualType(equalsBoundNode("referent")))))))).bind("alias")
           match varDecl(copied, unless(hasAncestor(translationUnitDecl(hasDescendant(identity)))))
       Diagnostic:
           - BindName: alias
@@ -430,7 +433,9 @@ CustomChecks:
     - Name: ambient-input
       Query: |-
           let entry functionDecl(anyOf(isMain(), isExternC(), cxxMethodDecl(anyOf(forEachOverridden(isExpansionInSystemHeader()), forEachOverridden(forEachOverridden(isExpansionInSystemHeader())), allOf(isOverride(), unless(forEachOverridden(anything())))))))
-          let site stmt(unless(forCallable(entry)), unless(isInTemplateInstantiation()))
+          let monitor blockDecl(hasAncestor(objcMessageExpr(callee(objcMethodDecl(isExpansionInSystemHeader())))))
+          let release cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), hasParameter(0, hasType(pointerType())), returns(voidType()), isNoThrow())
+          let site stmt(unless(forCallable(anyOf(entry, monitor, release))), unless(isInTemplateInstantiation()))
           match callExpr(callee(functionDecl(anyOf(matchesName("^::std::chrono::[a-z_]+_clock::now$"), hasAnyName("::std::chrono::current_zone", "::std::filesystem::current_path", "::std::filesystem::temp_directory_path", "::secure_getenv", "::getcwd", "::time", "::clock", "::clock_gettime", "::clock_gettime_nsec_np", "::gettimeofday", "::mach_absolute_time", "::mach_approximate_time", "::mach_continuous_time", "::CFAbsoluteTimeGetCurrent", "::random", "::arc4random", "::arc4random_buf", "::arc4random_uniform")))), site).bind("read")
           match cxxConstructExpr(hasDeclaration(cxxConstructorDecl(ofClass(hasName("::std::random_device")))), site).bind("read")
           match objcMessageExpr(isClassMessage(), anyOf(allOf(hasReceiverType(asString("NSDate")), hasAnySelector("date", "now")), allOf(hasReceiverType(asString("NSProcessInfo")), hasSelector("processInfo")), allOf(hasReceiverType(asString("NSLocale")), hasAnySelector("currentLocale", "autoupdatingCurrentLocale", "preferredLanguages")), allOf(hasReceiverType(asString("NSTimeZone")), hasAnySelector("localTimeZone", "systemTimeZone", "defaultTimeZone")), allOf(hasReceiverType(asString("NSUserDefaults")), hasSelector("standardUserDefaults"))), site).bind("read")
@@ -597,7 +602,7 @@ CustomChecks:
           let predicated expr(anyOf(callExpr(callee(functionDecl(hasName("::std::erase_if")))), cxxOperatorCallExpr(hasOverloadedOperatorName("()"), hasArgument(0, ignoringImplicit(declRefExpr(to(varDecl(hasAnyName("::std::ranges::views::filter", "::std::ranges::any_of", "::std::ranges::all_of", "::std::ranges::none_of", "::std::ranges::find_if", "::std::ranges::find_if_not", "::std::ranges::count_if", "::std::ranges::copy_if", "::std::ranges::remove_if", "::std::ranges::replace_if", "::std::ranges::partition", "::std::ranges::stable_partition")))))))))
           let own declRefExpr(to(parmVarDecl(hasAncestor(lambdaExpr(equalsBoundNode("predicate"))))))
           let constant expr(unless(callExpr()), unless(hasDescendant(callExpr())), unless(own), unless(hasDescendant(own)))
-          match callExpr(predicated, user, hasAnyArgument(ignoringImplicit(lambdaExpr(lambdaExpr().bind("predicate"), hasDescendant(compoundStmt(statementCountIs(1), has(returnStmt(hasReturnValue(constant)))))))))
+          match callExpr(predicated, user, hasAnyArgument(ignoringImplicit(lambdaExpr(lambdaExpr().bind("predicate"), has(compoundStmt(statementCountIs(1), has(returnStmt(hasReturnValue(constant)))))))))
           let unread lambdaExpr(lambdaExpr().bind("presence"), unless(hasDescendant(declRefExpr(to(parmVarDecl(hasAncestor(lambdaExpr(equalsBoundNode("presence")))))))))
           match cxxMemberCallExpr(callee(cxxMethodDecl(hasAnyName("transform", "and_then"))), on(expr(hasType(held))), user, hasArgument(0, ignoringImplicit(expr(unread))))
       Diagnostic:

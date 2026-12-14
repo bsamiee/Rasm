@@ -19,8 +19,7 @@ use parquet::file::metadata::{FileMetaData, PageIndexPolicy, ParquetMetaData};
 use parquet::file::properties::{EnabledStatistics, WriterProperties};
 use parquet::file::statistics::Statistics;
 use parquet::schema::types::ColumnPath;
-use proptest::prelude::*;
-use proptest::property_test;
+use proptest::{prop_assert_eq, property_test};
 use rasm_arrow::{Record, Scan, TablesError, lookup};
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
@@ -233,9 +232,9 @@ async fn lookup_does_not_use_legacy_signed_statistics_to_exclude_unsigned_uuid()
 
 #[property_test]
 fn lookup_matches_brute_force_filter_across_multi_row_group_parquet(
-    #[strategy = prop::collection::vec(0_u8..32, 1..40)] indices: Vec<u8>,
-    #[strategy = prop::collection::vec(0_u8..36, 0..10)] query_indices: Vec<u8>,
-) -> Result<(), TestCaseError> {
+    #[strategy = proptest::collection::vec(0_u8..32, 1..40)] indices: Vec<u8>,
+    #[strategy = proptest::collection::vec(0_u8..36, 0..10)] query_indices: Vec<u8>,
+) -> proptest::test_runner::TestCaseResult {
     let rows = indices.into_iter().map(sample_row).try_collect::<Vec<_>>()?;
     let queries = query_indices.into_iter().map(|idx| sample_row(idx).map(|row| row.id)).try_collect::<Vec<_>>()?;
     let wanted = queries.iter().copied().collect::<BTreeSet<_>>();

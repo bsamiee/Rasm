@@ -1,6 +1,7 @@
 using System.Globalization;
 using CsCheck;
 using Rasm.Testing;
+using Rasm.Traversals;
 using Rasm.UI.Automation;
 using Rasm.UI.Controls.Primitives;
 using Rasm.UI.Hosting;
@@ -296,7 +297,7 @@ public sealed class CoreStateTests {
 
         Mount left = at210.Receive(new InputEvent.Hover(None), NodaTime.Duration.FromMilliseconds(220));
         Mount expired = left.Tick(NodaTime.Duration.FromMilliseconds(500), []);
-        _ = await expired.Output.Effects.IfNone([]).TraverseM(identity).As().RunAsync(TestContext.Current.CancellationToken);
+        _ = await expired.Output.Effects.IfNone([]).MapM(identity).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal(1, expiredCount.Value);
     }
 

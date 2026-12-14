@@ -40,15 +40,17 @@ public abstract partial record Scope {
         public static Option<double> Cumulative(ReadOnlySpan<float> plane, int bin) {
             using SpanOwner<double> bins = SpanOwner<double>.Allocate(plane.Length);
             TensorPrimitives.ConvertTruncating(plane, bins.Span);
-            return TensorPrimitives.Sum<double>(bins.Span) is > 0d and var covered ? Some(TensorPrimitives.Sum<double>(bins.Span[..(bin + 1)]) / covered) : None;
+            return TensorPrimitives.Sum(bins.Span) is > 0d and var covered ? Some(TensorPrimitives.Sum(bins.Span[..(bin + 1)]) / covered) : None;
         }
     }
 
     public sealed record Waveform(PixelExtent Plot, Gamut Working) : Scope(planes: 4);
 
     public sealed record Vectorscope : Scope {
-        private Vectorscope(PixelExtent plot, YbrConfiguration ybr, float magnification) : base(planes: 1) => (Plot, Ybr, Magnification, ToYpbpr) = (
-            plot, ybr, magnification, new Configuration(ybrConfig: ybr) switch { var signal => Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr) });
+        private Vectorscope(PixelExtent plot, YbrConfiguration ybr, float magnification) : base(planes: 1) {
+            Configuration signal = new(ybrConfig: ybr);
+            (Plot, Ybr, Magnification, ToYpbpr) = (plot, ybr, magnification, Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr));
+        }
 
         public PixelExtent Plot { get; }
         public YbrConfiguration Ybr { get; }

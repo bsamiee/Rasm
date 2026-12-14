@@ -59,22 +59,15 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
     };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly ProcessStartInfo _start;
+    private readonly ProcessStartInfo _start = new("uv") {
+        WorkingDirectory = AppContext.BaseDirectory,
+        ArgumentList = { "run", "--locked", "--script", "image_probe.py", "--serve" },
+        UseShellExecute = false,
+        RedirectStandardInput = true,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+    };
     private (Process Process, StringBuilder Errors)? _worker;
-
-    public ImageProbeFixture()
-        : this("uv", AppContext.BaseDirectory, ["run", "--no-project", "--script", Path.Combine(AppContext.BaseDirectory, "image_probe.py"), "--serve"]) { }
-
-    private ImageProbeFixture(string executable, string directory, string[] arguments) {
-        _start = new(executable) {
-            WorkingDirectory = directory,
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        toSeq(arguments).Iter(_start.ArgumentList.Add);
-    }
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 

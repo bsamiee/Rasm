@@ -84,8 +84,9 @@ public static class Layouts {
             sheetFact: static (_, _) => IO.pure(unit));
 
     public static IO<Seq<(TextFields.InstanceAttributeField Attribute, Option<TitleField> Field)>> TitleFields(InstanceDefinition block, HashMap<TitleField, TitleSource> sources)
-        => IO.lift(() => toHashMap<EqStringOrdinalIgnoreCase, string, TitleField>(toSeq(sources.AsIterable()).Choose(static entry => entry.Value.Key.Map(key => (key, entry.Key)))) switch {
-            var fields => toSeq(TextFields.GetInstanceAttributeFields(block)).Map(attribute => (Attribute: attribute, Field: fields.Find(attribute.Key))).Strict(),
+        => IO.lift(() => {
+            HashMap<EqStringOrdinalIgnoreCase, string, TitleField> fields = toHashMap<EqStringOrdinalIgnoreCase, string, TitleField>(toSeq(sources.AsIterable()).Choose(static entry => entry.Value.Key.Map(key => (key, entry.Key))));
+            return toSeq(TextFields.GetInstanceAttributeFields(block)).Map(attribute => (Attribute: attribute, Field: fields.Find(attribute.Key))).Strict();
         });
 
     // --- [ZONES]
@@ -207,19 +208,22 @@ public static class Layouts {
     private static Seq<DrawnMark> Marks(RhinoDoc doc, FrameStyle style, DimensionStyle lettering, Sheet sheet)
         => sheet.Frame.Map(mark => mark.Switch(
             (Doc: doc, Style: style, Lettering: lettering),
-            stroke: static (state, stroke) => (PlotWeight.Of(state.Style.Lines.Width(stroke.Weight)).ToHost(), stroke.Points.Map(point => Placed(state.Doc, point)).Strict()) switch {
-                var (plotted, points) => new DrawnMark(
-                    stream => stream.Text(nameof(FrameMark.Stroke)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y)), plotted, () => new PolylineCurve(points)),
+            stroke: static (state, stroke) => {
+                (double plotted, Seq<Point3d> points) = (PlotWeight.Of(state.Style.Lines.Width(stroke.Weight)).ToHost(), stroke.Points.Map(point => Placed(state.Doc, point)).Strict());
+                return new DrawnMark(
+                    stream => stream.Text(nameof(FrameMark.Stroke)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y)), plotted, () => new PolylineCurve(points));
             },
-            label: static (state, label) => (Center: Placed(state.Doc, label.Center), Height: Quantities.As(label.Height, state.Doc.PageUnits)) switch {
-                var placed => new DrawnMark(
-                    stream => stream.Text(nameof(FrameMark.Label)).Id(state.Lettering.Id).Number(placed.Height).Text(label.Text).Number(placed.Center.X).Number(placed.Center.Y),
+            label: static (state, label) => {
+                Point3d center = Placed(state.Doc, label.Center);
+                double height = Quantities.As(label.Height, state.Doc.PageUnits);
+                return new DrawnMark(
+                    stream => stream.Text(nameof(FrameMark.Label)).Id(state.Lettering.Id).Number(height).Text(label.Text).Number(center.X).Number(center.Y),
                     None,
-                    () => Conversions.Required(TextEntity.Create(label.Text, Plane.WorldXY with { Origin = placed.Center }, state.Lettering, wrapped: false, rectWidth: 0, rotationRadians: 0))
+                    () => Conversions.Required(TextEntity.Create(label.Text, Plane.WorldXY with { Origin = center }, state.Lettering, wrapped: false, rectWidth: 0, rotationRadians: 0))
                         .Map(entity => {
-                            (entity.Justification, entity.TextHeight) = (TextJustification.MiddleCenter, placed.Height);
+                            (entity.Justification, entity.TextHeight) = (TextJustification.MiddleCenter, height);
                             return (GeometryBase)entity;
-                        })),
+                        }));
             }));
 
     private static Point3d Placed(RhinoDoc doc, (UnitsNet.Length X, UnitsNet.Length Y) point) => new(Quantities.As(point.X, doc.PageUnits), Quantities.As(point.Y, doc.PageUnits), 0);

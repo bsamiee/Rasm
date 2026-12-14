@@ -104,7 +104,7 @@ Each configure preset belongs to one family, a vcpkg triplet chainloading `.conf
 Family toolchains:
 - `llvm.cmake` takes the first `clang++` on `PATH` and resolves both drivers through `-print-prog-name`
 - `llvm.cmake` links libc++ and libc++experimental static and hidden, through `-load_hidden` on macOS and `--exclude-libs` on Linux
-- `llvm.cmake` links through LLD on macOS, as Apple `ld` reads no bitcode of a newer LLVM
+- macOS uses LLD for LLVM bitcode. The AddressSanitizer presets use Apple `ld` so C++ exceptions unwind to their handlers
 - `llvm.cmake` links through LLD or mold, compiler-rt, and libunwind with PIC and `-glldb` on Linux
 - `llvm.cmake` passes the compiler's own libc++ headers through `-stdlib++-isystem` on macOS, and compiles and clang-tidy read one header set
 - `llvm` on Windows compiles against Microsoft's STL, and its ports build Debug and Release
@@ -222,11 +222,11 @@ Triplets:
 
 Clang tooling:
 - `Checks` omits `custom-*`, which preset `tidy` adds through `--checks`
-- `clangd` reads root `.clang-tidy` and loads no custom check, and `nx check` alone runs `custom-*`
+- `hk check` validates `.clang-tidy` and runs it on standalone C++ debugger fixtures and Objective-C templates on macOS. `clangd` reads its standard checks. Project `nx check` runs `custom-*` on the translation units in the lint preset
 - `.clangd` reads `.artifacts/cmake/xcode-lint` for `graphics`, `rhino`, test support, and benchmarks, and `.artifacts/cmake/lint` for `data`
-- `.clangd` routes Swift package C sources to `/usr/bin/clang`, Swift's own compiler, without a database
-- `.clangd` reads `.artifacts/darwin` for `libs/typescript/macos/darwin`
-- `.clangd` suppresses diagnostics of every file no route covers, and skips background indexing of `.hpp` files
+- `.clangd` routes Swift package C and Objective-C++ sources, public headers and private headers to `/usr/bin/clang` without a database. The Swift Nx plugin runs clang-tidy for these Clang targets
+- `nx check @rasm/darwin` runs `check--clang-tidy` on the C++ SDK generator after `codegen`. It shares the compile database in `.artifacts/darwin` with clangd
+- `.clangd` uses the C++ dialect of the debugger fixtures and ARC for Objective-C test templates. Metal shaders and their private headers use the Metal compiler. `.hpp` files skip background indexing
 - `gersemi` reads vcpkg's, Catch2's, `.config/cmake`, and `tests/support/cpp` command definitions, and formats their keyword arguments
 
 ## [05]-[TARGETS]
@@ -285,7 +285,7 @@ Hand runs from the flake shell use the same trees: `cmake --preset <preset>`, `c
 Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(<member>-tests)` where the member is no target or a feature they read is unselected:
 - `rasm-test-catch2-main` supplies `main`, string makers, and matchers, and suites link it
 - `rasm_test(<target> [GPU] [TIMEOUT <seconds>])` registers each Catch2 case at test time as `<target>::<case>` with tags as labels
-- `rasm_test` passes `SKIP_IS_FAILURE`, and a Catch2 `SKIP` fails its CTest case
+- `rasm_test` discovers each Catch2 case as a separate CTest process. This isolates main-loop startup tests. `SKIP_IS_FAILURE` makes a Catch2 `SKIP` fail its CTest case
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
 - `rasm_test_metallib(<target> <output> SOURCES <files> ...)` compiles Metal through `xcrun metal` with `.config/metal.cfg` at the deployment target
 - `rasm-test-metal` builds on arm64 macOS in the `xcode` family alone, and Metal suites run there
