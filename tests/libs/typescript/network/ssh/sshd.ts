@@ -48,7 +48,7 @@ const policy = [
     '-f',
     '/dev/null',
     ...Record.collect(
-        { HostKey: '/keys/server', HostCertificate: '/keys/server-cert.pub', TrustedUserCAKeys: '/keys/authority.pub', AuthorizedKeysFile: '/keys/authorized', Subsystem: 'sftp internal-sftp', StrictModes: 'no', AcceptEnv: '*', MaxStartups: '100', PerSourcePenalties: 'no', PidFile: 'none' },
+        { HostKey: '/keys/server', HostCertificate: '/keys/server-cert.pub', TrustedUserCAKeys: '/keys/authority.pub', AuthorizedKeysFile: '/keys/authorized', Subsystem: 'sftp internal-sftp', StrictModes: 'no', AcceptEnv: '*', MaxStartups: '100:30:100', PerSourcePenalties: 'no', PidFile: 'none' },
         (option, value) => ['-o', `${option}=${value}`],
     ).flat(),
 ];
