@@ -36,7 +36,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
 set(CMAKE_LINK_WARNING_AS_ERROR ON)
-set(CMAKE_NO_SYSTEM_FROM_IMPORTED ON)
 
 set(warnings -Weverything -Wno-c++98-compat-pedantic -Wno-nullability-extension -Wno-pre-c23-compat)
 
@@ -97,6 +96,7 @@ foreach(header IN LISTS headers_inventory)
         file(CONFIGURE OUTPUT "${source}" CONTENT "#include \"${header}\"\n" @ONLY)
         string(MAKE_C_IDENTIFIER "${header}_${extension}" target)
         add_library(${target} OBJECT EXCLUDE_FROM_ALL "${source}")
+        set_property(TARGET ${target} PROPERTY NO_SYSTEM_FROM_IMPORTED ON)
         target_link_libraries(${target} PRIVATE rasm-denoising::rasm-denoising)
         target_compile_options(${target} PRIVATE ${warnings} -Wpadded "SHELL:-Xclang -fdump-record-layouts-complete")
         add_test(
@@ -108,7 +108,7 @@ foreach(header IN LISTS headers_inventory)
 endforeach()
 
 add_executable(denoiser denoiser.mm)
-target_link_libraries(denoiser PRIVATE rasm-denoising::rasm-denoising "${metal_framework}" "${foundation_framework}")
+target_link_libraries(denoiser PRIVATE rasm-denoising::rasm-denoising OpenImageDenoise::OpenImageDenoise "${metal_framework}" "${foundation_framework}")
 target_compile_options(denoiser PRIVATE ${warnings} -fobjc-arc)
 
 add_test(

@@ -51,7 +51,6 @@ using rasm::test::metal::upload_buffer;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr double pi = std::numbers::pi_v<double>;
 constexpr float nan = std::numeric_limits<float>::quiet_NaN();
 constexpr float inf = std::numeric_limits<float>::infinity();
 constexpr int samples = 10000;
@@ -221,8 +220,8 @@ auto expected_direction(const rasm_metal_projection_parameters& lens, std::array
     case rasm_metal_projection_code_orthographic:
         return {0.0, 0.0, -1.0, 1.0};
     case rasm_metal_projection_code_equirectangular: {
-        const double lon = ((double(pixel[0]) / width) - 0.5) * 2.0 * pi;
-        const double lat = (0.5 - (double(pixel[1]) / height)) * pi;
+        const double lon = ((double(pixel[0]) / width) - 0.5) * 2.0 * std::numbers::pi;
+        const double lat = (0.5 - (double(pixel[1]) / height)) * std::numbers::pi;
         return {std::sin(lon) * std::cos(lat), std::sin(lat), -std::cos(lon) * std::cos(lat), 1.0};
     }
     case rasm_metal_projection_code_cylindrical: {
@@ -285,7 +284,9 @@ auto filter_weight(rasm_metal_sampling_code sampling, int reach, double delta) -
                             : 0.0;
     }
     case rasm_metal_sampling_code_lanczos:
-        return dist == 0.0 ? 1.0 : dist < double(reach) ? double(reach) * std::sin(pi * dist) * std::sin(pi * dist / double(reach)) / (pi * pi * dist * dist) : 0.0;
+        return dist == 0.0            ? 1.0
+               : dist < double(reach) ? double(reach) * std::sin(std::numbers::pi * dist) * std::sin(std::numbers::pi * dist / double(reach)) / (std::numbers::pi * std::numbers::pi * dist * dist)
+                                      : 0.0;
     }
 }
 
@@ -861,9 +862,9 @@ TEST_CASE("Summed iris mass recovers the polygon or circle area under squeeze an
     };
     const auto result = texture_probe<float>("iris_probe", boxes.size(), 1, MTLSizeMake(rule.size(), 1, 1), rule, iris, std::array{radius}, boxes);
     const double area = std::ranges::fold_left(result, 0.0, std::plus{});
-    const double polygon = 0.5 * blades * std::sin(2 * pi / blades);
+    const double polygon = 0.5 * blades * std::sin(2 * std::numbers::pi / blades);
     const auto curvature = double(roundness);
-    const double half_chord = curvature * std::sin(pi / blades);
+    const double half_chord = curvature * std::sin(std::numbers::pi / blades);
     const double segment = curvature > 0 ? (std::asin(half_chord) - (half_chord * std::sqrt(1 - (half_chord * half_chord)))) / (curvature * curvature) : 0;
     const double unsqueezed = polygon + (blades * segment);
     const double expected = unsqueezed * double(radius) * double(radius) * (1.0 - (double(obstruction) * double(obstruction))) / double(squeeze);

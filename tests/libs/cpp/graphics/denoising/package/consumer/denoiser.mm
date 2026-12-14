@@ -2,6 +2,7 @@
 
 #import <Metal/MTLCommandQueue.h>
 #import <Metal/MTLDevice.h>
+#include <OpenImageDenoise/oidn.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -42,13 +43,15 @@ auto validate(id<MTLCommandQueue> queue) -> int {
     const auto opened = rasm_metal_denoiser_create(RASM_DENOISING_INTERFACE_DIGEST, (__bridge void*)queue, &denoiser, &error);
     const std::unique_ptr<rasm_metal_denoiser, decltype(&rasm_metal_denoiser_destroy)> owner{denoiser, rasm_metal_denoiser_destroy};
     const std::unique_ptr<const rasm_metal_error, decltype(&rasm_metal_error_destroy)> reason{error, rasm_metal_error_destroy};
-    return opened == rasm_metal_status_done && owner && !reason ? reject(queue, "bad_digest", owner.get())
-                                                                : fail("Installed OIDN on {}: expected done ({}), got {}{}{}",
-                                                                      queue.device.name.UTF8String,
-                                                                      std::to_underlying(rasm_metal_status_done),
-                                                                      std::to_underlying(opened),
-                                                                      reason ? ": " : "",
-                                                                      reason ? rasm_metal_error_message_read(reason.get()) : "");
+    const bool supported = oidnIsMetalDeviceSupported(queue.device);
+    const auto expected = supported ? rasm_metal_status_done : rasm_metal_status_unsupported;
+    return opened == expected && bool(owner) == supported && bool(reason) != supported ? reject(queue, "bad_digest", owner.get())
+                                                                                       : fail("Installed OIDN on {}: expected {}, got {}{}{}",
+                                                                                             queue.device.name.UTF8String,
+                                                                                             std::to_underlying(expected),
+                                                                                             std::to_underlying(opened),
+                                                                                             reason ? ": " : "",
+                                                                                             rasm_metal_error_message_read(reason.get()));
 }
 
 }
