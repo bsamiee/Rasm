@@ -1,6 +1,17 @@
 import "nx" as $nx {search: "./.."};
 
-# --- [TEXT] -----------------------------------------------------------------------------
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+def states: [
+    {state: "failed", hex: "#f85149", ansi: 31},
+    {state: "skipped", hex: "#9198a1", ansi: 37},
+    {state: "passed", hex: "#3fb950", ansi: 32},
+    {state: "cached", hex: "#59636e", ansi: 90}
+];
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [TEXT]
 
 def count($noun): "\(.) \($noun)\({"1": ""}[tostring] // "s")";
 
@@ -12,62 +23,46 @@ def duration:
 
 def size: [., 0] | until(.[0] < 1000 or .[1] == 3; [.[0] / 1000, .[1] + 1]) | "\(.[0] * 10 | round / 10) \(["B", "KB", "MB", "GB"][.[1]])";
 
+def percent: if . > 0 and . < 1 then "<1%" else "\(round)%" end;
+
 def seconds: (.[:19] + "Z" | fromdate) + ("0" + .[19:23] | tonumber);
 
-def pad($width): . + ((" " * ($width - length)) // "");
-
-def lpad($width): ((" " * ($width - length)) // "") + .;
+def pad($width): . + " " * ($width - length);
 
 def unstyled: gsub("\u001b\\[[0-9;]*m"; "");
 
-def stripped: sub("^\\s+"; "") | sub("\\s+$"; "");
+def workflow_command: test("^\\s*(::|##\\[)");
 
-# Names past the limit become a count, so a line reads the same with 3 tasks or 300
 def either: if length < 3 then join(" or ") else "\(.[:-1] | join(", ")), or \(.[-1])" end;
 
 def names($most): (.[:$most] | join(", ")) + ((length - $most | select(. > 0) | " and \(.) more") // "");
 
-# --- [LINKS] ----------------------------------------------------------------------------
+# --- [LINKS]
 
 def repository_url: "\($ENV.GITHUB_SERVER_URL)/\($ENV.GITHUB_REPOSITORY)";
 
 def job_url: "\(repository_url)/actions/runs/\($ENV.GITHUB_RUN_ID)/job/\($ENV.JOB_ID)";
 
-def commit_link: "[`\(.[:7])`](\(repository_url)/commit/\(.))";
-
-def comparison_link: "[`\($ENV.NX_BASE[:7])...\($ENV.NX_HEAD[:7])`](\(repository_url)/compare/\($ENV.NX_BASE)...\($ENV.NX_HEAD))";
-
 def place: "\(.file | split("/") | last):\(.line)";
 
-def source_link: "[`\(place)`](\(repository_url)/blob/\($ENV.SOURCE_SHA // $ENV.GITHUB_SHA)/\(.file | split("/") | map(@uri) | join("/"))#L\(.line))";
+def source_link: "[`\(place)`](\(repository_url)/blob/\($ENV.SOURCE_SHA)/\(.file | split("/") | map(@uri) | join("/"))#L\(.line))";
 
 def release_link: "[`\(.)`](\(repository_url)/releases/tag/\(@uri))";
 
-# --- [MARKS] ----------------------------------------------------------------------------
+# --- [MARKS]
 
-# Each task state keeps one color from GitHub's palette, as math color in summaries and ANSI in logs
-def parts: [
-    {state: "failed", hex: "#f85149", ansi: 31},
-    {state: "skipped", hex: "#9198a1", ansi: 37},
-    {state: "passed", hex: "#3fb950", ansi: 32},
-    {state: "cached", hex: "#59636e", ansi: 90}
-];
+def sgr($on; $off): "\u001b[\($on)m\(.)\u001b[\($off)m";
 
-def math($state): (parts[] | select(.state == $state).hex) as $hex | "$\\color{\($hex)}{\\textsf{\(.)}}$";
+def math($state): "$\\color{\(states[] | select(.state == $state).hex)}{\\textsf{\(.)}}$";
 
-def ansi($state): (parts[] | select(.state == $state).ansi) as $code | "\u001b[\($code)m\(.)\u001b[39m";
+def ansi($state): sgr(states[] | select(.state == $state).ansi; 39);
 
-def dim_ansi: "\u001b[2m\(.)\u001b[22m";
-
-# Splits a fixed width among the states present by share, each keeping one cell so a single failure in hundreds stays visible
 def segments($cells):
     map(select(.count > 0)) | select(. != [])
     | (map(.count) | add) as $total
     | map(.cells = ([1, (.count * $cells / $total | round)] | max))
-    | (map(.cells) | add) as $drawn
-    | .[map(.cells) | indices(max)[0]].cells -= $drawn - $cells;
+    | .[map(.cells) | index(max)].cells -= (map(.cells) | add) - $cells;
 
-# MathJax draws the bar as one run of rules 20em wide, and the counts beside it read alone where math does not render
 def math_bar: segments(80) | "$\(map("\\color{\(.hex)}{\\rule{\(.cells / 4)em}{0.5em}}") | join(""))$";
 
 def ansi_bar: segments(40) | map(. as {$state} | "━" * .cells | ansi($state)) | join("");
@@ -76,103 +71,67 @@ def counts: map(select(.count > 0) | "\(.count) \(.state)") | join(" · ");
 
 def ansi_counts: map(select(.count > 0) | . as {$state} | "\(.count) \(.state)" | ansi($state)) | join(" · ");
 
-def percent: if . > 0 and . < 1 then "<1%" else "\(round)%" end;
+# --- [TASKS]
 
-# --- [TASKS] ----------------------------------------------------------------------------
-
-def disable_for($nx_plugins):
-    [$nx::nx[0].plugins[] | (strings // .plugin) | select(startswith("@rasm/nx-")) | ltrimstr("@rasm/nx-")] | unique - ["workspace"] - $nx_plugins | join(",");
+def disable_for($nx_plugins): [$nx::nx[0].plugins[] | (strings // .plugin) | scan("^@rasm/nx-(.+)")[]] | unique - ["workspace"] - $nx_plugins | join(",");
 
 def qualified($selection):
     ($ENV.JOB_PLATFORM // error("Missing job platform")) as $platform
     | (.metadata + {name: [.name], host: [.metadata.host], hosted: [.metadata.host != null]}) as $facts
     | def matches: IN($facts[.key][]?; .value[]);
-    (($selection.require // {}) + (($ENV.ENGINE | values | {engines: [.]}) // {})) as $require
-    | IN($platform; (.metadata.platforms // [$platform])[])
+    IN($platform; (.metadata.platforms // [$platform])[])
     and all($selection.reject // {} | to_entries[]; matches | not)
-    and all($require | to_entries[]; matches);
+    and all($selection.require + (($ENV.ENGINE | values | {engines: [.]}) // {}) | to_entries[]; matches);
 
-# Newest commit where a push run passed the named check, a matrix job's rows named after it included
+def affected($selection):
+    $selection | ["affected", "--targets=\(.targets | join(","))", (.configuration | strings | "--configuration=\(.)"), "--explain=\($ENV.RUNNER_TEMP)/affected.json"] | @sh;
+
+def affected_outputs($selection; $affected):
+    $selection as {$targets, $configuration}
+    | INDEX($affected[]; split(":")[:2] | join(":")) as $changed
+    | [.nodes[].data | select(.root != "." and qualified($selection)) | .name as $name | $targets[] as $target | .targets[$target] | values
+        | select(($configuration == null or .configurations[$configuration]) and $changed["\($name):\($target)"])
+        | {$name, $target, alone: (.parallelism == false)}]
+    | "runs<<RUNS",
+      (group_by(.name) | map({project: .[0].name, targets: map(.target) | unique, alone: all(.alone)}) | group_by(.targets) | to_entries[]
+        | .key as $n | .value
+        | [
+            "\(.[0].targets | join(", "))\(($configuration | strings | " (\(.))") // "") · \(length | count("project"))", ($ENV.NX_TRACE | select(length > 0) | "NX_PROFILE=\(.)-\($n).json"),
+            "NX_FORCE_REUSE_CACHED_GRAPH=true", "nx", "run-many", "--targets=\(.[0].targets | join(","))", "--projects=\(map(.project) | join(","))", ($configuration | strings | "--configuration=\(.)"),
+            (select(all(.alone)) | "--output-style=stream-without-prefixes")
+          ]
+        | @sh),
+      "RUNS",
+      "title=\({"0": "No affected tasks"}[length | tostring] // "Run \(length | count("affected task"))")";
+
+def engines_from_files: [.[] | (.EngineAssociation, .EngineVersion) | strings | scan("^(?:UE_)?([0-9]+\\.[0-9]+)")[]] | unique | select(. != []) | "engines=\(tojson)";
+
+def rhino_installer:
+    . as $build | split(".")[2]
+    | ("20\(.[:2])-01-01T00:00:00Z" | fromdate) + (.[2:] | tonumber - 1) * 86400
+    | "https://files.mcneel.com/dujour/exe/\(strftime("%Y%m%d"))/rhino_\($build).exe";
+
+def stacks($infra; $operation): "projects=\(join(","))", "infra=\(any(. == $infra))", "apps=\(. - [$infra] | join(","))", "title=\($operation) \(length | count("stack"))";
+
 def last_pass($job):
     first(.data.repository.object.history.nodes[]
         | select(any(.checkSuites.nodes[]; .workflowRun.event == "push" and any(.checkRuns.nodes[].name; . == $job or startswith($job + " "))))
-        | .oid) // empty;
+        | .oid);
 
-def affected($selection):
-    $selection as {$targets, $configuration}
-    | ["affected", "--targets=\($targets | join(","))", ($configuration | strings | "--configuration=\(.)"), "--explain=\($ENV.RUNNER_TEMP)/affected.json"]
-    | @sh;
+# --- [RECORDS]
 
-def tasks($selection; $affected):
-    $selection as {$targets, $configuration}
-    | INDEX($affected[]; split(":")[:2] | join(":")) as $changed
-    | [.nodes[].data | select(.root != "." and qualified($selection))]
-    | .[] | .name as $name
-    | $targets[] as $target
-    | .targets[$target] | values
-    | select($configuration == null or .configurations[$configuration] != null)
-    | select($changed["\($name):\($target)"])
-    | {$name, $target, $configuration, alone: (.parallelism == false)};
-
-def batches:
-    group_by(.name, .configuration)
-    | map({project: .[0].name, configuration: .[0].configuration, targets: map(.target) | unique, alone: all(.[]; .alone)})
-    | group_by(.targets, .configuration)[]
-    | .[0] as {$targets, $configuration}
-    | {
-        title: "\($targets | join(", "))\(($configuration | strings | " (\(.))") // "") · \(length | count("project"))",
-        argv: [
-            "--targets=\($targets | join(","))", "--projects=\(map(.project) | join(","))", ($configuration | strings | "--configuration=\(.)"),
-            (select(all(.[]; .alone)) | "--output-style=stream-without-prefixes")
-        ]
-    };
-
-# Each line opens with the title its log section prints
-def runs($selection; $affected):
-    [[tasks($selection; $affected)] | batches]
-    | to_entries[] as {key: $n, value: {$title, $argv}}
-    | [$title, ($ENV.NX_TRACE | select(length > 0) | "NX_PROFILE=\(.)-\($n).json"), "NX_FORCE_REUSE_CACHED_GRAPH=true", "nx", "run-many", $argv[]]
-    | @sh;
-
-def run_title($selection; $affected):
-    [tasks($selection; $affected)] | length
-    | "title=\({"0": "No affected tasks"}[tostring] // "Run \(count("affected task"))")";
-
-# Lines for GITHUB_OUTPUT, the commands under their titles and the step title that counts their tasks
-def affected_outputs($selection; $affected): "runs<<RUNS", runs($selection; $affected), "RUNS", run_title($selection; $affected);
-
-def engines($affected):
-    [.nodes[$affected[]].data.metadata.engines[]?] | unique | select(. != []) | "engines=\(tojson)";
-
-def engines_from_files:
-    [.[] | (.EngineAssociation, .EngineVersion) | strings | capture("^(?:UE_)?(?<release>[0-9]+\\.[0-9]+)").release]
-    | unique | select(. != []) | "engines=\(tojson)";
-
-# McNeel stores each Windows build under the day its third field stamps as yyddd
-def rhino_installer:
-    . as $build
-    | split(".")[2] as $stamp
-    | ("20\($stamp[:2])-01-01T00:00:00Z" | fromdate) + (($stamp[2:] | tonumber) - 1) * 86400
-    | "https://files.mcneel.com/dujour/exe/\(strftime("%Y%m%d"))/rhino_\($build).exe";
-
-# --- [RECORDS] --------------------------------------------------------------------------
-
-# Output lines of every task that ran, keyed by task hash, from the files jq reads as raw inputs
-def outputs: [inputs as $line | {hash: (input_filename | split("/") | last), $line}] | group_by(.hash) | map({key: .[0].hash, value: map(.line)}) | from_entries;
+def outputs: reduce inputs as $line ({}; (.[input_filename | split("/") | last] | .[length]) = $line);
 
 def output_files: [.tasks[] | select(.cacheStatus == "cache-miss") | ".nx/cache/terminalOutputs/\(.hash)"] | unique[];
 
-def task_id: split(":") | {id: join(":"), project: .[0], target: (.[1:] | join(":"))};
+def task_id: {id: .} + capture("^(?<project>[^:]+):(?<target>.+)$");
 
-def normalized: split("/") | reduce .[] as $part ([]; if $part == ".." then .[:-1] elif $part == "." or $part == "" then . else . + [$part] end) | join("/");
-
-# Tracked symlinks as path and target lines, so a path a runner resolved through one links to the file GitHub shows
 def tracked($links):
-    $links | split("\n") | map(select(. != "") | split("\t") | {link: .[0], target: ((.[0] | split("/")[:-1] | join("/")) + "/" + .[1] | normalized)});
+    $links | split("\n") - [""]
+    | map(split("\t") as [$link, $target] | {$link, target: (reduce (($link | split("/")[:-1]) + ($target | split("/")) - [".", ""])[] as $part ([]; if $part == ".." then .[:-1] else . + [$part] end) | join("/"))});
 
 def resolved($links): . as $file | first(($links[] | .link as $link | select($file | startswith($link + "/")) | .target + ($file | ltrimstr($link))), $file);
 
-# First workspace file a task's output names, from Python frames or path:line pairs outside installed packages
 def location($links):
     ($ENV.GITHUB_WORKSPACE + "/") as $root
     | [.[] | unstyled | gsub("file://"; "")
@@ -180,13 +139,11 @@ def location($links):
         | {file: ((.python // .path) | ltrimstr($root) | resolved($links)), line: ((.at // .line) | tonumber)}
         | select(.file | test("^/|(^|/)(node_modules|\\.pnpm|\\.cache|site-packages)/") | not)][0];
 
-# First error clause of a task's output, without workflow commands a reporter printed
 def message:
-    [.[] | unstyled | select(test("^\\s*(::|##\\[)") | not)
-        | capture("(?<clause>(?:\\b[A-Z][a-z]+ )*[A-Za-z]*(?:Error|error|ERROR)\\b.*)").clause | stripped | sub("^(?:Error|error|ERROR): "; "")][0]
-    | if . != null and length > 120 then "\(.[:119])…" else . end;
+    [.[] | unstyled | select(workflow_command | not)
+        | capture("(?<clause>(?:\\b[A-Z][a-z]+ )*[A-Za-z]*(?:Error|error|ERROR)\\b.*?)\\s*$").clause | sub("^(?:Error|error|ERROR): "; "")][0]
+    | select(length > 120) |= "\(.[:119])…";
 
-# Stack programs prefix each Pulumi line with the stack name, and Pulumi closes each operation with resource counts
 def stack_facts:
     map(unstyled | capture("^(?<stack>[^ |]+) \\| (?<text>.*)$")) | group_by(.stack)[]
     | select(any(.[]; .text | test("^(Previewing|Updating|Resources:)")))
@@ -197,66 +154,49 @@ def stack_facts:
         counts: [.[].text | capture("^\\s+[-+~]?\\s*(?:\\d+ changes?\\. )?(?<n>\\d+) (?<what>to create|to update|to delete|to replace|created|updated|deleted|replaced|unchanged|errored)$") | .n |= tonumber]
     };
 
-# Keeps one command's tasks with the facts its output holds, and the tasks Nx names as never started in its closing report
 def record($run; $title; $report; $links):
     outputs as $outputs
     | tracked($links) as $links
-    | ($report | split("\n") | map(unstyled)) as $lines
-    | ([$lines | to_entries[] | select(.value | startswith("Tasks not run because")) | .key][0]) as $from
+    | $run.run
     | {
-        title: $title,
-        startTime: $run.run.startTime,
-        endTime: $run.run.endTime,
-        tasks: [$run.tasks[] | ($outputs[.hash] // []) as $output | . + {
-            failure: (select(.status != 0) | {message: ($output | message), location: ($output | location($links))}),
-            stacks: [$output | stack_facts]
-        } // . + {stacks: [$output | stack_facts]}],
-        skipped: [$from | values | $lines[. + 1:] | .[:(map(test(":$")) | indices(true)[0])][] | capture("^- (?<id>\\S+)$").id]
-    };
+        $title,
+        startTime,
+        endTime,
+        tasks: [$run.tasks[] | ($outputs[.hash] // []) as $output
+            | select(.status != 0) |= . + {failure: {message: ($output | message), location: ($output | location($links))}}
+            | .stacks = [$output | stack_facts]],
+        skipped: [$report | split("\n") | map(unstyled) | .[(map(startswith("Tasks not run because")) | index(true) // empty) + 1:] | .[:(map(test(":$")) | index(true))][]
+            | capture("^- (?<id>\\S+)$").id]
+      };
 
-# A task two commands share counts once by its most severe run, and a task Nx never started counts as skipped
+def elapsed: (.endTime | seconds) - (.startTime | seconds);
+
 def task_rows($outputs):
     ([.[].tasks[]] | group_by(.taskId) | map(max_by([.status != 0, .cacheStatus == "cache-miss", .endTime]))) as $finished
-    | ($finished | map(.taskId)) as $ids
     | ($finished | map((.taskId | task_id) + {
         start: .startTime,
         state: (if .status != 0 then "failed" elif .cacheStatus == "cache-miss" then "passed" else "cached" end),
-        elapsed: ((.endTime | seconds) - (.startTime | seconds)),
-        failure: (.failure // {}),
-        stacks: (.stacks // []),
+        elapsed: elapsed,
+        failure,
+        stacks,
         output: ($outputs[.hash] // [])
     }))
-    + ([.[].skipped[]?] | unique - $ids | map(task_id + {start: null, state: "skipped", elapsed: 0, failure: {}, stacks: [], output: []}));
+    + ([.[].skipped[]] | unique - ($finished | map(.taskId)) | map(task_id + {state: "skipped", stacks: []}));
 
-def tally: . as $rows | parts | map(. as {$state} | . + {count: ($rows | map(select(.state == $state)) | length)});
+def tally: . as $rows | states | map(. as {$state} | .count = ($rows | map(select(.state == $state)) | length));
 
-def ran: map(select(.state == "passed" or .state == "failed"));
+def ran: map(select(.state | IN("passed", "failed")));
 
-def broken: map(select(.state == "failed" or .state == "skipped")) | sort_by(.state != "failed", .start);
+def broken: map(select(.state | IN("failed", "skipped"))) | sort_by(.state != "failed", .start);
 
-def elapsed: map((.endTime | seconds) - (.startTime | seconds)) | add // 0;
+def stack_rows: map(.stacks[] + {project, state});
 
-def stack_rows: map(. as $task | .stacks[] | . + {project: $task.project, state: $task.state});
-
-def changed: map(select(.what | IN("unchanged", "errored") | not) | .n) | add // 0;
-
-def stacks($infra; $operation): "projects=\(join(","))", "infra=\(any(. == $infra))", "apps=\(. - [$infra] | join(","))", "title=\($operation) \(length | count("stack"))";
-
-# --- [ANNOTATIONS] ----------------------------------------------------------------------
-
-def property: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A") | gsub(":"; "%3A") | gsub(","; "%2C");
-
-def annotation:
-    .failure as {$message, $location}
-    | "::error \([($location | values | "file=\(.file | property),line=\(.line)"), "title=\("\(.id) failed" | property)"] | join(","))::\($message // "Task failed with no error line" | gsub("%"; "%25"))";
-
-# --- [BLOCKS] ---------------------------------------------------------------------------
+# --- [BLOCKS]
 
 def html_code: "<code>\(@html)</code>";
 
 def outcome: "### \(.)", "";
 
-# Column names come from the first row, and columns named in $right hold numbers
 def table($right; rows):
     [rows] | select(. != [])
     | (.[0] | keys_unsorted) as $columns
@@ -265,14 +205,12 @@ def table($right; rows):
       (.[] | "| \([.[$columns[]] | tostring | gsub("\\|"; "\\|") | gsub("\n"; " ")] | join(" | ")) |"),
       "";
 
-# Each section is one line whose answer stands alone, with its detail one fold away
 def fold($label; $answer; $open; body): "<details\({"true": " open"}[$open | tostring] // "")>", "<summary><b>\($label)</b> &nbsp; \($answer)</summary>", "", body, "</details>", "";
 
 def meter: tally | select(map(.count) | add > 0) | "\(math_bar) &nbsp; \(counts)", "";
 
-# --- [SECTIONS] -------------------------------------------------------------------------
+# --- [SECTIONS]
 
-# Opens the first failures, and folds the rest so a run with hundreds stays one screen
 def failed_section($reports):
     broken | select(. != [])
     | def rows:
@@ -307,7 +245,7 @@ def project_section:
     (map(.project) | unique | length) as $all
     | ran | select(. != [])
     | group_by(.project)
-    | map({project: .[0].project, targets: (map(.target) | unique), tally: tally, broken: (broken | length), elapsed: (ran | map(.elapsed) | add // 0)})
+    | map({project: .[0].project, targets: (map(.target) | unique), tally: tally, broken: (broken | length), elapsed: (map(.elapsed) | add)})
     | max_by(.elapsed) as $longest
     | sort_by(-.broken, -.elapsed)
     | fold("Projects";
@@ -322,7 +260,7 @@ def project_section:
 
 def time_section($run; $reports):
     ran | sort_by(-.elapsed)
-    | (map(.elapsed) | add // 0) as $busy
+    | (map(.elapsed) | add) as $busy
     | select($busy > 0)
     | fold("Time";
         "longest \(.[0].id | html_code) \(.[0].elapsed | duration), \(.[0].elapsed * 100 / $busy | percent) of task time";
@@ -330,29 +268,25 @@ def time_section($run; $reports):
         table(["Time"]; .[:10][] | {Task: "`\(.id)`", Time: (.elapsed | duration), Share: (.elapsed * 100 / $busy | percent)}),
         "\($busy | duration) of task time ran in parallel within \($run | duration)\((length - 10 | select(. > 0) | " · \(count("shorter task")) not shown") // "")\(($reports | values | select($ENV.NX_TRACE // "" | . != "") | " · [Timing traces](\(.))") // "")", "");
 
-def remote_cache:
-    ($ENV | select(.NX_DISABLE_REMOTE_CACHE == "true" or .NX_SKIP_NX_CACHE == "true" or (.NX_SELF_HOSTED_REMOTE_CACHE_SERVER // "") == "") | "off")
-    // {"true": "read-only"}[$ENV.NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY // ""] // "read and write";
-
-# Sizes are what each store holds on disk when the job ends, after installs and saves
-def cache_rows($sizes):
-    ($sizes | split("\n") | map(select(. != "") | split("\t") | {key: (.[1] | split("/") | last), value: (.[0] | tonumber * 1024)}) | from_entries) as $bytes
-    | $ENV.STEPS | values | fromjson | to_entries[] | select((.value.outputs."cache-primary-key" // "") != "")
+def cache_rows($steps; $sizes):
+    ($sizes | split("\n") - [""] | map(split("\t") | {key: (.[1] | split("/") | last), value: (.[0] | tonumber * 1024)}) | from_entries) as $bytes
+    | $steps | to_entries[] | select(.value.outputs."cache-primary-key" | length > 0)
     | {
         Cache: "`\(.key)`",
-        State: (.value.outputs | if ."cache-hit" == "true" then "Restored" elif (."cache-matched-key" // "") != "" then "Restored an older key" else "Missed" end),
+        State: (.value.outputs | if ."cache-hit" == "true" then "Restored" elif (."cache-matched-key" | length > 0) then "Restored an older key" else "Missed" end),
         "On disk": (($bytes[.key] | values | size) // "Unmeasured")
     };
 
-def cache_section($sizes):
-    [cache_rows($sizes)] as $stores
+def cache_section($steps; $sizes):
+    [cache_rows($steps; $sizes)] as $stores
     | map(select(.state == "cached")) as $cached
     | select($stores != [] or $cached != [])
     | fold("Caches";
         [
             ($stores | map(select(.State != "Missed")) | length | select(. > 0) | "\(count("store")) restored"),
-            ($stores | map(select(.State == "Missed") | .Cache | ltrimstr("`") | rtrimstr("`") | html_code) | select(. != []) | "\(join(", ")) missed"),
-            "remote cache \(remote_cache)"
+            ($stores | map(select(.State == "Missed") | .Cache[1:-1] | html_code) | select(. != []) | "\(join(", ")) missed"),
+            ($ENV | first((select(IN("true"; .NX_DISABLE_REMOTE_CACHE, .NX_SKIP_NX_CACHE) or IN(.NX_SELF_HOSTED_REMOTE_CACHE_SERVER; null, "")) | "off"),
+                (select(.NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY == "true") | "read-only"), "read and write") | "remote cache \(.)")
         ] | join(" · ");
         false;
         table(["On disk"]; $stores[]),
@@ -361,10 +295,9 @@ def cache_section($sizes):
 def plan:
     $ENV.NX_PLAN | values | fromjson
     | "Targets \(.targets | map("`\(.)`") | join(", "))\((.configuration | strings | " in configuration `\(.)`") // "")"
-      + ((.require // {}) | to_entries | map(" of projects whose `\(.key)` include \(.value | map("`\(.)`") | either)") | join(","))
-      + ((.reject // {}) | to_entries | map(", except projects whose `\(.key)` include \(.value | map("`\(.)`") | either)") | join(""));
+      + (.require // {} | to_entries | map(" of projects whose `\(.key)` include \(.value | map("`\(.)`") | either)") | join(","))
+      + (.reject // {} | to_entries | map(", except projects whose `\(.key)` include \(.value | map("`\(.)`") | either)") | join(""));
 
-# Nx names each selected task's reasons: a changed input file, a producer it reads, or a moved package
 def reason:
     {
         "input-file": "`\(.file)`",
@@ -379,31 +312,30 @@ def reason:
     }[.kind] // .kind;
 
 def change_section($commits; $explanation):
-    $ENV.NX_BASE | values | select(. != "")
-    | ($commits | split("\n") | map(select(. != "") | split("\t") | {sha: .[0], subject: (.[1:] | join("\t"))})) as $list
+    ($ENV.NX_BASE | select(length > 0)) as $base
+    | ($commits | split("\n") - [""] | map(capture("^(?<sha>[^\t]*)\t(?<subject>.*)$"))) as $list
     | ($explanation.affected // {} | to_entries | map({Task: "`\(.key)`", Reason: (.value | map(reason) | unique | names(3))})) as $why
     | fold("Changes";
-        "\($list | length | count("commit")) since \($ENV.NX_BASE[:7] | html_code)\(($why | select(. != []) | " · \(length | count("task")) selected") // "")";
+        "\($list | length | count("commit")) since \($base[:7] | html_code)\(($why | select(. != []) | " · \(length | count("task")) selected") // "")";
         false;
-        ($list[:10][] | "- \(.sha | commit_link) \(.subject)"),
+        ($list[:10][] | "- [`\(.sha[:7])`](\(repository_url)/commit/\(.sha)) \(.subject)"),
         ($list | length - 10 | select(. > 0) | "- \(.) older commits"),
         "",
         table([]; $why[]),
-        "Compared \(comparison_link)\((plan | ". \(.)") // "")", "");
-
-def tool_rows($tools):
-    {Tool: "Runner", Version: "\((($ENV.ImageOS | values | "\(.) \($ENV.ImageVersion // "")") // $ENV.RUNNER_ENVIRONMENT)), \($ENV.RUNNER_OS) \($ENV.RUNNER_ARCH)"},
-    ($ENV.NIX_GCROOT | values | {Tool: "Nix shell", Version: "`\(split("/") | last | sub("^[a-z0-9]{32}-"; "") | sub("-env$"; ""))`"}),
-    ($ENV.XCODE_SDK_BUILD | values | {Tool: "Xcode and SDK", Version: .}),
-    ($ENV.ENGINE | values | {Tool: "Unreal Engine", Version: .}),
-    ($ENV.RHINO_BUILD | values | {Tool: "Rhino", Version: .}),
-    ($tools | to_entries[] | select(.value != "") | {Tool: .key, Version: .value});
+        "Compared [`\($base[:7])...\($ENV.NX_HEAD[:7])`](\(repository_url)/compare/\($base)...\($ENV.NX_HEAD))\((plan | ". \(.)") // "")", "");
 
 def tool_section($tools):
-    [tool_rows($tools)]
+    [
+        {Tool: "Runner", Version: "\((($ENV.ImageOS | values | "\(.) \($ENV.ImageVersion // "")") // $ENV.RUNNER_ENVIRONMENT)), \($ENV.RUNNER_OS) \($ENV.RUNNER_ARCH)"},
+        ($ENV.NIX_GCROOT | values | {Tool: "Nix shell", Version: "`\(split("/") | last | sub("^[a-z0-9]{32}-"; "") | sub("-env$"; ""))`"}),
+        ($ENV.XCODE_SDK_BUILD | values | {Tool: "Xcode and SDK", Version: .}),
+        ($ENV.ENGINE | values | {Tool: "Unreal Engine", Version: .}),
+        ($ENV.RHINO_BUILD | values | {Tool: "Rhino", Version: .}),
+        ($tools | to_entries[] | select(.value != "") | {Tool: .key, Version: .value})
+    ]
     | fold("Tools"; .[:3] | map("\(.Tool) \(.Version | gsub("`"; "") | html_code)") | join(" · "); false; table([]; .[]));
 
-# --- [SUMMARIES] ------------------------------------------------------------------------
+# --- [SUMMARIES]
 
 def stack_outcome($run):
     (map(select(.state == "failed")) | length) as $failed
@@ -411,7 +343,7 @@ def stack_outcome($run):
     | [
         ($failed | select(. > 0) | "\(.) failed" | math("failed")),
         "\((select($failed > 0) | "\(length - $failed) of ") // "")\(length | count("stack")) \($done)",
-        "\(map(.counts | changed) | add // 0 | count("resource change")) \($changes)",
+        ([.[].counts[] | select(.what | IN("unchanged", "errored") | not).n] | add // 0 | "\(count("resource change")) \($changes)"),
         ($run | duration)
       ] | join(" · ");
 
@@ -426,12 +358,12 @@ def task_outcome($run):
         ($run | duration)
       ] | join(" · ");
 
-# Job status decides a failure or cancellation no Nx record holds, so a broken setup or a timeout never reads as idle
 def job_summary($records; $sizes; $tools; $commits; $explanation; $idle; $subjects):
     ($records | task_rows({})) as $rows
-    | ($records | elapsed) as $run
+    | ($records | map(elapsed) | add) as $run
     | ($rows | stack_rows) as $stacks
-    | ($ENV.STEPS | values | fromjson | [.[].outputs."artifact-url" | values][0]) as $reports
+    | ($ENV.STEPS | fromjson) as $steps
+    | ([$steps[].outputs."artifact-url" | values][0]) as $reports
     | (if ($ENV.JOB_STATUS | IN("failure", "cancelled")) and ($rows | broken) == [] then "\("Job \({"failure": "failed"}[$ENV.JOB_STATUS] // $ENV.JOB_STATUS)" | math("failed")) before any task failed · [Job log](\(job_url))"
        elif $rows == [] then $idle
        elif $stacks != [] then $stacks | stack_outcome($run)
@@ -441,13 +373,12 @@ def job_summary($records; $sizes; $tools; $commits; $explanation; $idle; $subjec
       ($rows | stack_section($subjects)),
       ($rows | project_section),
       ($rows | time_section($run; $reports)),
-      ($rows | cache_section($sizes)),
+      ($rows | cache_section($steps; $sizes)),
       change_section($commits; $explanation),
       tool_section($tools);
 
-# --- [RELEASES] -------------------------------------------------------------------------
+# --- [RELEASES]
 
-# Rows are next versions on a dry run, else the tags of the release commit
 def version_summary($commit):
     if $commit == "" then
         (if . == [] then "No version changes" else "Dry run · \(length | count("new version"))" end | outcome),
@@ -465,12 +396,11 @@ def version_summary($commit):
                 })))
     end;
 
-# Rows are GitHub releases with their assets, as gh release view prints them
 def release_summary($attestation):
     [.[].assets[]] as $assets
     | ([(length | count("release")) + " published", ($assets | length | count("asset")), ($assets | select(. != []) | map(.size) | add | size)] | join(" · ") | outcome),
       fold("Assets"; [($assets | map(.name | html_code) | names(3) | select(. != "") // "No assets"), ($attestation | select(. != "") | "<a href=\"\(.)\">digests attested</a>")] | join(" · "); length <= 3;
-          table(["Size"]; .[] | .tagName as $tag | (.assets | if . == [] then [{name: null}] else . end)[] | {
+          table(["Size"]; .[] | .tagName as $tag | (.assets[] // {}) | {
               Release: ($tag | release_link),
               Asset: ((.name | values | "`\(.)`") // "None"),
               Size: ((.size | values | size) // ""),
@@ -486,33 +416,36 @@ def retained_packages($name):
       // (select(length == 1 and .[0].expired == false and .[0].name == $name) | "status=found")
       // error("Expected one unexpired archive of retained packages");
 
-def credentials: [$ENV.CREDENTIALS | fromjson | .[] | select(($ENV[.] // "") == "")] | select(length > 0) | error("Publishing requires \(join(", "))");
+def credentials: [$ENV.CREDENTIALS | fromjson | .[] | select($ENV[.] | length == 0)] | select(. != []) | error("Publishing requires \(join(", "))");
 
-# --- [LOGS] -----------------------------------------------------------------------------
+# --- [LOGS]
 
-# Logs read in three depths too: a rule over the section title, one line per task, and its output folded
-def heading($title): ("─" * 80 | dim_ansi), "\u001b[1m\($title)\u001b[22m";
+def property: gsub("(?<c>[%\r\n:,])"; {"%": "%25", "\r": "%0D", "\n": "%0A", ":": "%3A", ",": "%2C"}[.c]);
 
-# Frames inside installed packages say nothing about the workspace, so a failure prints the lines that do
+def annotation:
+    .failure as {$message, $location}
+    | "::error \([($location | values | "file=\(.file | property),line=\(.line)"), "title=\("\(.id) failed" | property)"] | join(","))::\($message // "Task failed with no error line" | gsub("%"; "%25"))";
+
+def heading($title): ("─" * 80 | sgr(2; 22)), ($title | sgr(1; 22));
+
 def relevant:
-    (map(select(unstyled | test("^\\s*(::|##\\[)|^\\s+at .*(node_modules|\\.pnpm)/|File \".*(site-packages|\\.cache)/") | not))) as $kept
-    | $kept[], (length - ($kept | length) | select(. > 0) | "\(count("line")) from installed packages and workflow commands hidden" | dim_ansi);
+    map(select(unstyled | workflow_command or test("^\\s+at .*(node_modules|\\.pnpm)/|File \".*(site-packages|\\.cache)/") | not)) as $kept
+    | $kept[], (length - ($kept | length) | select(. > 0) | "\(count("line")) from installed packages and workflow commands hidden" | sgr(2; 22));
 
 def command_log:
     outputs as $outputs
-    | ([.] | elapsed) as $run
+    | elapsed as $run
     | [.] | task_rows($outputs)
-    | (map(.project | length) | max // 0) as $width
-    | (map(.target | length) | max // 0) as $span
-    | def line($label; $detail): "\($label | pad(9))\(.project | pad($width))  \(.target | pad($span))  \(((.elapsed | select(. > 0) | duration) // "") | lpad(7))  \($detail)";
-    (broken[] | line(.state as $state | $state | pad(9) | ansi($state); (.failure.location | values | place) // ""), (select(.state == "failed") | annotation, (.output | relevant))),
-    (ran | map(select(.state == "passed")) | sort_by(-.elapsed)[]
-        | line("passed" | pad(9) | ansi("passed"); .stacks | map("\(.stack): \(.counts | map("\(.n) \(.what)") | join(", "))") | join(" · ")) as $title
-        | (.output | map(select(test("^\\s*(::|##\\[)") | not))) as $output
+    | (map(.project | length) | max) as $width
+    | (map(.target | length) | max) as $span
+    | def line($detail): .state as $state | "\($state | pad(9) | ansi($state))\(.project | pad($width))  \(.target | pad($span))  \((.elapsed | select(. > 0) | duration) // "" | " " * (7 - length) + .)  \($detail)";
+    (broken[] | line((.failure.location | values | place) // ""), (select(.state == "failed") | annotation, (.output | relevant))),
+    (map(select(.state == "passed")) | sort_by(-.elapsed)[]
+        | line(.stacks | map("\(.stack): \(.counts | map("\(.n) \(.what)") | join(", "))") | join(" · ")) as $title
+        | (.output | map(select(workflow_command | not))) as $output
         | if $output | any(test("\\S")) then "::group::\($title)", $output[], "::endgroup::" else $title end),
     (map(select(.state == "cached")) | select(. != [])
         | "::group::\("cached" | pad(9))\(length | count("task")) · \(map(.target) | unique | names(4))", (.[] | "\("" | pad(9))\(.project | pad($width))  \(.target)"), "::endgroup::"),
     (tally | "\("total" | pad(9))\((ansi_bar | "\(.)  ") // "")\((ansi_counts | select(. != "") | "\(.) · ") // "")\($run | duration)");
 
-# A command that left no Nx record, such as a credential check, still closes its section with its exit code
 def command_failure($title; $status): select($status != 0) | "\("failed" | pad(9) | ansi("failed"))\($title) exited with code \($status)";
