@@ -40,13 +40,16 @@ internal sealed record ChainScene {
 
     // --- [HOSTS]
 
-    public static IO<ChainScene> Sourced(RhinoDoc doc, PixelExtent extent, Option<NodaTime.Duration> time)
+    public static IO<ChainScene> Sourced(RhinoDoc doc, PixelExtent extent, Option<NodaTime.Duration> time, Seq<Guid> targets)
         => (from source in use(() => new Rhino.Render.RenderSourceView(doc))
             from view in use(Products.Of(source.GetViewInfo))
             from meters in IO.lift(() => Quantities.From(1d, doc.ModelUnits).Meters.ToDouble())
             from viewport in use(() => new ViewportInfo(view.Viewport) { FrustumAspect = (double)extent.Width / extent.Height })
             from sun in use(() => doc.Lights.Sun)
-            from scene in IO.lift((Viewed(view, viewport, meters, extent), Lit(doc, sun.Enabled ? Some(-sun.Vector) : None, meters)).Apply((camera, lights) => new ChainScene {
+            let lamps = targets.Choose(id => doc.Lights.Find(id, ignoreDeleted: true) is >= 0 and var index ? Some(doc.Lights[index]) : None)
+                .Filter(static light => light.LightGeometry.IsEnabled).Strict()
+            let marks = targets.Choose(id => Marked(doc.Objects.FindId(id)).Map(location => (id, location)))
+            from scene in IO.lift((Viewed(view, viewport, meters, extent), Lit(lamps, marks, sun.Enabled ? Some(-sun.Vector) : None, meters)).Apply((camera, lights) => new ChainScene {
                 Camera = Some(camera), Lights = Some(lights), Meters = Some((float)meters), Time = time,
                 FocalLength = viewport.IsParallelProjection ? None : Some(UnitsNet.Length.FromMillimeters(viewport.Camera35mmLensLength)),
             }).As())
@@ -73,21 +76,24 @@ internal sealed record ChainScene {
             var entries => Fault.Unless(xform.IsValid && entries.All(float.IsFinite), DarkroomReason.Precision, xform).Map(_ => MemoryMarshal.Cast<float, Matrix4x4>(entries.AsSpan())[0]),
         };
 
-    private static Fin<SceneLights> Lit(RhinoDoc doc, Option<Vector3d> sun, double meters)
-        => Conversions.Rows(doc.Lights).Filter(static light => !light.IsDeleted && light.LightGeometry.IsEnabled) switch {
-            var lights => (
-                    sun.Traverse(Numeric).As(),
-                    (lights.Filter(static light => !light.LightGeometry.IsDirectionalLight).Map(static light => (light.Id, light.LightGeometry.Location))
-                        + Conversions.Rows(doc.Objects.GetObjectsByType<PointObject>()).Map(static point => (point.Id, point.PointGeometry.Location))
-                        + Conversions.Rows(doc.Objects.GetObjectsByType<InstanceObject>()).Map(static block => (block.Id, Location: block.InsertionPoint)))
-                    .Traverse(row => Numeric((Vector3d)(row.Location * meters)).Map(position => (row.Id, position))).As(),
-                    lights.Filter(static light => light.LightGeometry.IsDirectionalLight)
-                        .Traverse(static light => Numeric(-light.LightGeometry.Direction).Map(direction => (light.Id, direction))).As())
-                .Apply(static (sun, points, directions) => new SceneLights(sun, toHashMap(points), toHashMap(directions)))
-                .As(),
+    private static Fin<SceneLights> Lit(Seq<LightObject> lamps, Seq<(Guid Id, Point3d Location)> marks, Option<Vector3d> sun, double meters)
+        => (
+                sun.Traverse(Numeric).As(),
+                (lamps.Filter(static light => !light.LightGeometry.IsDirectionalLight).Map(static light => (light.Id, light.LightGeometry.Location)) + marks)
+                .Traverse(row => Numeric((Vector3d)(row.Location * meters)).Map(position => (row.Id, position))).As(),
+                lamps.Filter(static light => light.LightGeometry.IsDirectionalLight)
+                    .Traverse(static light => Numeric(-light.LightGeometry.Direction).Map(direction => (light.Id, direction))).As())
+            .Apply(static (sun, points, directions) => new SceneLights(sun, toHashMap(points), toHashMap(directions)))
+            .As();
+
+    private static Option<Point3d> Marked(RhinoObject? found)
+        => found switch {
+            PointObject { Visible: true } point => point.PointGeometry.Location,
+            InstanceObject { Visible: true } block => block.InsertionPoint,
+            _ => None,
         };
 
     private static Fin<Vector3> Numeric(Vector3d vector)
-        => Fault.Unless(vector.IsValid && Seq(vector.X, vector.Y, vector.Z).ForAll(static value => double.Abs(value) <= float.MaxValue), DarkroomReason.Precision, vector)
+        => Fault.Unless(vector.IsValid && vector.MaximumCoordinate <= float.MaxValue, DarkroomReason.Precision, vector)
             .Map(_ => new Vector3((float)vector.X, (float)vector.Y, (float)vector.Z));
 }

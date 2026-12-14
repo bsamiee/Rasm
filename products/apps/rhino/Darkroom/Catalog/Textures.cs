@@ -58,21 +58,20 @@ internal sealed record NoiseTexture(
         },
     };
 
-    public static NoiseTexture LightLeak { get; } = (Fade: (Low: 0.1f, High: 0.6f), Bias: (Low: 0.225f, High: 0.775f)) switch {
-        var (fade, bias) => Default with {
-            Noise = NoiseSource.Default with { Basis = NoiseBasis.Perlin.Plain, ScaleX = ShortSideLength.Create(1f / 0.7f), ScaleY = ShortSideLength.Create(1f / 0.7f), Evolution = 0.5f },
-            Colors = Presets.Sampled(n => new Vector4(Vector3.Lerp(new(1f, 0.7529f, 0.6584f), new(0.0437f, 0.0116f, 1f), Presets.Map(n, bias)), 1f - Presets.Map(n, fade)), 0.1f, 0.225f, 0.6f),
-            Layer = GeneratedLayer.Added,
-        },
+    public static NoiseTexture LightLeak { get; } = Default with {
+        Noise = NoiseSource.Default with { Basis = NoiseBasis.Perlin.Plain, ScaleX = ShortSideLength.Create(1f / 0.7f), ScaleY = ShortSideLength.Create(1f / 0.7f), Evolution = 0.5f },
+        Colors = Presets.Sampled(
+            static n => new Vector4(Vector3.Lerp(new(1f, 0.7529f, 0.6584f), new(0.0437f, 0.0116f, 1f), Presets.Map(n, (0.225f, 0.775f))), 1f - Presets.Map(n, (0.1f, 0.6f))), 0.1f, 0.225f, 0.6f),
+        Layer = GeneratedLayer.Added,
     };
 
-    public static NoiseTexture Flow { get; } = (Cover: (Low: 0.37f, High: 0.87f), Tint: (Low: 0.62f, High: 1.1f)) switch {
-        var (cover, tint) => Default with {
-            Noise = NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(2.48f, 0f, 12.4f), 7.25f, Fractal.Fbm, 0f, 1f)), Evolution = 0.15f },
-            Warp = 0.0566f,
-            Colors = Presets.Sampled(n => new Vector4(Vector3.Lerp(new(0.305f, 0.129f, 1f), new(1f, 0.059f, 0.298f), (float)s_smoother.Evaluate(Presets.Map(n, tint))), Presets.Map(n, cover)), 0.37f, 0.62f, 0.87f, 1f),
-            Layer = GeneratedLayer.Added,
-        },
+    public static NoiseTexture Flow { get; } = Default with {
+        Noise = NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(2.48f, 0f, 12.4f), 7.25f, Fractal.Fbm, 0f, 1f)), Evolution = 0.15f },
+        Warp = 0.0566f,
+        Colors = Presets.Sampled(
+            static n => new Vector4(Vector3.Lerp(new(0.305f, 0.129f, 1f), new(1f, 0.059f, 0.298f), (float)s_smoother.Evaluate(Presets.Map(n, (0.62f, 1.1f)))), Presets.Map(n, (0.37f, 0.87f))),
+            0.37f, 0.62f, 0.87f, 1f),
+        Layer = GeneratedLayer.Added,
     };
 
     public static NoiseTexture Vortex { get; } = Default with {

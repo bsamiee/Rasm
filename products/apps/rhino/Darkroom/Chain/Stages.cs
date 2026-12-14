@@ -17,6 +17,8 @@ internal interface IPixelStage<TSelf> where TSelf : IPixelStage<TSelf> {
 
     public static virtual Seq<GuideRole> Guides(TSelf state) => [];
 
+    public static virtual Seq<Guid> Lights(TSelf state) => [];
+
     public static virtual StageFiles Files(TSelf state) => new();
 
     public static virtual PassContext Continued(TSelf state, float mix, PassContext context) => context;

@@ -17,7 +17,7 @@ internal sealed partial class FlareAnchor {
         context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, Sun)).Map(lights => lights.Sun.Bind(direction => Projected(context, new Vector4(direction, 0f)))));
     public static readonly FlareAnchor Light = new("light", [GuideRole.Depth], static (_, light, context) =>
         light.Traverse(target => context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, (Light, target))).Map(lights =>
-            lights.Points.Find(target).Map(static point => new Vector4(point, 1f)) | lights.Directions.Find(target).Map(static direction => new Vector4(direction, 0f)))).As()
+            lights.Points.Find(target).Map(static point => new Vector4(point, 1f)) || lights.Directions.Find(target).Map(static direction => new Vector4(direction, 0f)))).As()
         .Map(located => located.Flatten().Bind(target => Projected(context, target))));
 
     public Seq<GuideRole> Occluders { get; }
@@ -34,6 +34,8 @@ internal sealed record FlareSource(FlareAnchor Anchor, Vector2 Position, bool Oc
     public static FlareSource Default { get; } = new(FlareAnchor.Frame, new Vector2(0.5f), Occlusion: true);
 
     public Seq<GuideRole> Guides => Occlusion ? Anchor.Occluders : [];
+
+    public Seq<Guid> Lights => Light.Filter(_ => Anchor == FlareAnchor.Light).ToSeq();
 
     public Fin<Option<(LightAnchor Anchor, Option<PixelPass> Depth)>> Located(PassContext context)
         => Anchor.Locate(Position, Light, context).Map(located =>
@@ -79,8 +81,10 @@ internal sealed record LensFlare(
 
     public static Seq<GuideRole> Guides(LensFlare state) => state.Source.Guides;
 
+    public static Seq<Guid> Lights(LensFlare state) => state.Source.Lights;
+
     public static Fin<Option<PixelPass>> Pass(LensFlare state, PixelPass input, PassContext context)
-        => Seq(state.Hotspot, state.Starburst, state.Bar, state.Ring, state.Ghosts).Exists(static gain => gain.IsSome)
+        => state.Hotspot.IsSome || state.Starburst.IsSome || state.Bar.IsSome || state.Ring.IsSome || state.Ghosts.IsSome
             ? state.Source.Located(context).Bind(located => located.Traverse(source => state.Layered(input, source.Anchor, source.Depth, context)).As())
             : Option<PixelPass>.None;
 
@@ -108,13 +112,17 @@ internal sealed record LightRays(
 
     public static Seq<GuideRole> Guides(LightRays state) => state.Source.Guides;
 
+    public static Seq<Guid> Lights(LightRays state) => state.Source.Lights;
+
     public static Fin<Option<PixelPass>> Pass(LightRays state, PixelPass input, PassContext context)
-        => state.Source.Located(context).Bind(located => located.Traverse(source =>
-            new PixelPass.Generated(context.Extent, new ProceduralField.Rays(
-                source.Anchor, new PixelPass.Positional(input, new PositionalOperation.BrightPass(state.Threshold, state.Softness)), source.Depth, state.Tint, context.Encoding,
-                float.Truncate(state.Size * context.Extent.ShortSide), state.Jitter, float.Exp2(state.Layer.Exposure),
-                NoiseStream.LightRays.Seed(state.Seed, BitConverter.SingleToUInt32Bits((float)state.Timing.At(context).TotalSeconds)))) switch {
-                    var rays => Glare.Spread(input, state.Threshold, state.Softness, _ => rays, state.Layer.Mode, 1f,
-                        source.Anchor is LightAnchor.Screen ? [] : [new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(rays), Inverted: false)]),
-                }).As()).Map(static staged => staged.Flatten());
+        => from located in state.Source.Located(context)
+           let shafts = located.Map(source => (source.Anchor, Rays: new PixelPass.Generated(context.Extent, new ProceduralField.Rays(
+               source.Anchor, new PixelPass.Positional(input, new PositionalOperation.BrightPass(state.Threshold, state.Softness)), source.Depth, state.Tint, context.Encoding,
+               float.Truncate(state.Size * context.Extent.ShortSide), state.Jitter, float.Exp2(state.Layer.Exposure),
+               NoiseStream.LightRays.Seed(state.Seed, BitConverter.SingleToUInt32Bits((float)state.Timing.At(context).TotalSeconds))))))
+           from staged in shafts.Traverse(shaft => Glare.Spread(input, state.Threshold, state.Softness, _ => shaft.Rays, state.Layer.Mode, 1f, shaft.Anchor.Switch(
+               shaft.Rays,
+               screen: static (_, _) => Seq<Mask>(),
+               projected: static (rays, _) => Seq(new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(rays), Inverted: false))))).As()
+           select staged.Flatten();
 }

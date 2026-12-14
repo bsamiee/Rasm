@@ -85,6 +85,10 @@ internal sealed record ContourStroke(ShortSideLength Width, Unicolour Color) {
     public static ContourStroke Default { get; } = new(ShortSideLength.Create(3f / ReferenceFrame.Height), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d));
 
     public Option<UnitsNet.Length> World { get; init; }
+
+    public Fin<ContourLine> Line(Seq<(ContourMarks Marks, PixelPass Guide)> sources, float alignment, PassContext context, Option<(double Near, PixelPass Taper)> taper)
+        => ContourWidth.Of(Width.Pixels(context.Extent), World.Map(static world => world.Meters.ToDouble()), context.Camera, taper)
+            .Map(width => new ContourLine(sources, alignment, width, RampTables.Light(Color, context)));
 }
 
 internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStroke Outer, float Alignment, ContourStroke Inner, Seq<RampStop> TaperRamp, BlendingMode Mode)
@@ -122,10 +126,9 @@ internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStr
                 from ramp in RampTables.Of(state.TaperRamp, context.Working)
                 from table in KernelTables.Data(toSeq(ramp.Samples))
                 select (near.Meters.ToDouble(), table)).As()
-            from lines in toSeq(LineClass.Items).Traverse(line => line.Stroke(state) switch {
-                var stroke => ContourWidth.Of(stroke.Width.Pixels(context.Extent), stroke.World.Map(static world => world.Meters.ToDouble()), context.Camera, taper)
-                    .Map(width => new ContourLine(
-                        drawn.Sources.Filter(source => source.Line == line).Map(static source => source.Mark), line.Alignment(state), width, RampTables.Light(stroke.Color, context))),
-            }).As()
-            select (PixelPass)new PixelPass.Filtered(input, new ImageFilter.Outlines(drawn.Depth, lines.Filter(static line => !line.Sources.IsEmpty), state.Paper.Map(paper => RampTables.Light(paper, context)), state.Mode))).As();
+            from lines in toSeq(LineClass.Items)
+                .Map(line => (Class: line, Sources: drawn.Sources.Filter(source => source.Line == line).Map(static source => source.Mark)))
+                .Filter(static line => !line.Sources.IsEmpty)
+                .Traverse(line => line.Class.Stroke(state).Line(line.Sources, line.Class.Alignment(state), context, taper)).As()
+            select (PixelPass)new PixelPass.Filtered(input, new ImageFilter.Outlines(drawn.Depth, lines, state.Paper.Map(paper => RampTables.Light(paper, context)), state.Mode))).As();
 }

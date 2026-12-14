@@ -94,32 +94,29 @@ public sealed class CatalogStageTests {
             new(new Unicolour(ColourSpace.RgbLinear, 0.6d, 0.8d, 0.2d), 0.75f) { Eased = eased },
         ];
 
-        Unicolour color = RampStop.At(ramp, 0.375f).IfNone(static () => throw new InvalidOperationException("A nonempty ramp must have a color"));
+        Vector4 light = RampTables.Of(ramp, Gamut.StandardRgb).ThrowIfFail().Samples[96];
 
-        Assert.Equal(red, color.RgbLinear.R, 6);
-        Assert.Equal(green, color.RgbLinear.G, 6);
-        Assert.Equal(blue, color.RgbLinear.B, 6);
+        Assert.Equal(red, light.X, 5);
+        Assert.Equal(green, light.Y, 5);
+        Assert.Equal(blue, light.Z, 5);
     }
 
     [Theory]
-    [InlineData(-0.1f, 0.2d)]
-    [InlineData(0.25f, 0.2d)]
-    [InlineData(0.75f, 0.6d)]
-    [InlineData(1.4f, 0.6d)]
-    public void RampSamplesClampOutsideTheFirstAndLastStop(float position, double expected) {
+    [InlineData(0, 0.2d)]
+    [InlineData(64, 0.2d)]
+    [InlineData(192, 0.6d)]
+    [InlineData(256, 0.6d)]
+    public void RampSamplesClampOutsideTheFirstAndLastStop(int sample, double expected) {
         Seq<RampStop> ramp = [
             new(new Unicolour(ColourSpace.RgbLinear, 0.2d, 0.4d, 0.8d), 0.25f),
             new(new Unicolour(ColourSpace.RgbLinear, 0.6d, 0.8d, 0.2d), 0.75f),
         ];
 
-        Assert.Equal(expected, RampStop.At(ramp, position).IfNone(static () => throw new InvalidOperationException("A nonempty ramp must have a color")).RgbLinear.R, 6);
+        Assert.Equal(expected, RampTables.Of(ramp, Gamut.StandardRgb).ThrowIfFail().Samples[sample].X, 5);
     }
 
     [Fact]
-    public void EmptyRampHasNoColorAndCannotBuildATable() {
-        Assert.True(RampStop.At([], 0.4f).IsNone);
-        ImagingFault(RampTables.Of([], Gamut.StandardRgb), ImagingReason.NoSamples);
-    }
+    public void EmptyRampCannotBuildATable() => ImagingFault(RampTables.Of([], Gamut.StandardRgb), ImagingReason.NoSamples);
 
     [Fact]
     public void BlackbodyRampHasPhysicalWarmToCoolChromaticityAndMidpointTemperature() {

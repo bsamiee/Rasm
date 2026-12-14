@@ -120,12 +120,14 @@ internal sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int See
 
     public static Seq<(string Name, Func<Letterbox, Letterbox> Look)> Looks { get; } = [(nameof(FilmGate), static _ => FilmGate)];
 
-    public static Fin<Option<PixelPass>> Pass(Letterbox state, PixelPass input, PassContext context) {
-        Vector2 frame = new Vector2(context.Extent.Width, context.Extent.Height) / context.Extent.ShortSide;
-        Vector2 half = (state.Aspect.Map(aspect => aspect >= frame.X / frame.Y ? new Vector2(frame.X, frame.X / aspect) : new Vector2(frame.Y * aspect, frame.Y)).IfNone(frame) / 2f)
-            - new Vector2(state.Inset.Share);
-        float small = float.Min(half.X, half.Y);
-        DistanceField window = small <= 0f ? new DistanceField.Empty() : new DistanceField.Box(half, float.Min(state.Radius.Share, small) / small);
-        return Some(state.Layer.Over(input, state.Style.Layer(window, context, state.Seed)));
-    }
+    public static Fin<Option<PixelPass>> Pass(Letterbox state, PixelPass input, PassContext context)
+        => Some(state.Layer.Over(input, state.Style.Layer(state.Window(new Vector2(context.Extent.Width, context.Extent.Height) / context.Extent.ShortSide), context, state.Seed)));
+
+    private DistanceField Window(Vector2 frame) => Window((Aspect.Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect))).IfNone(frame) / 2f) - new Vector2(Inset.Share), Radius.Share);
+
+    private static DistanceField Window(Vector2 half, float radius)
+        => float.Min(half.X, half.Y) switch {
+            <= 0f => new DistanceField.Empty(),
+            var small => new DistanceField.Box(half, float.Min(radius, small) / small),
+        };
 }

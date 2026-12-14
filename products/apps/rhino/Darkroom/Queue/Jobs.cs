@@ -30,15 +30,13 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
     // --- [OUTBOUND]
 
     internal static QueueJob Of(RenderBatch batch, string copy)
-        => new(RhinoApp.ExeVersion, copy, [.. batch.Entries.Map(static entry => Entried(entry, entry.Outputs.Map(static output => new Output(
-            output.Name.Number.IfNone(SequenceNumber.MinValue), output.Target, output.Name.Scope,
-            output.Name.Version is OutputVersioning.Pinned pinned ? Some(pinned.Version) : None, output.Name.Parts))))]);
+        => new(RhinoApp.ExeVersion, copy, [.. batch.Entries.Map(static entry => new Entry(
+            entry.Queued, entry.Folder, entry.Stem, entry.Overwrite,
+            [.. entry.Outputs.Map(static output => new Output(
+                output.Name.Number.IfNone(SequenceNumber.MinValue), output.Target, output.Name.Scope, output.Version, output.Name.Parts))]))]);
 
-    internal static Entry Identity<TPath>(QueueEntry<TPath> entry)
-        => Entried(entry, entry.Outputs.Map(static output => (output.Target, output.Name.Scope, output.Name.Parts)).Distinct()
-            .Map(static output => new Output(SequenceNumber.MinValue, output.Target, output.Scope, None, output.Parts)));
-
-    private static Entry Entried<TPath>(QueueEntry<TPath> entry, Seq<Output> outputs) => new(entry.Queued, entry.Folder, entry.Stem, entry.Overwrite, [.. outputs]);
+    internal static Entry Identity(QueuedEntry queued, string folder, NamePart stem, bool overwrite, Seq<QueueOutput<Unit>> outputs)
+        => new(queued, folder, stem, overwrite, [.. outputs.Map(static output => new Output(SequenceNumber.MinValue, output.Target, output.Name.Scope, None, output.Name.Parts)).Distinct()]);
 
     // --- [INBOUND]
 
@@ -60,7 +58,7 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
                            held.Output.Version.Match<OutputVersioning>(Some: static pinned => new OutputVersioning.Pinned(pinned), None: static () => new OutputVersioning.Unversioned()),
                            held.Output.Parts, frames.Named(held.Output.Frame), held.Output.Target.FileFormat.Extension), unit)))
                .As()
-           select new QueueEntry<Unit>(entry.Queued, settings, entry.Folder, entry.Stem, entry.Overwrite, frames, outputs);
+           select QueueEntry.Of(entry.Queued, settings, entry.Folder, entry.Stem, entry.Overwrite, frames, outputs);
 
     internal static IO<QueueJob> Read(string path)
         => FilePublication.Read(path, s_stored, static stored => ArchivableDictionaries.Decoded(nameof(QueueJob), () => {

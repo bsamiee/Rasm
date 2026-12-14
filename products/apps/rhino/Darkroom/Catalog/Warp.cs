@@ -218,15 +218,14 @@ internal sealed record ShutterMotion(Shake Shake, NodaTime.Duration Shutter, flo
     public static ShutterMotion Default { get; } = new(Shake.Default, NodaTime.Duration.Zero, 0.5f);
 
     public Fin<Func<double, WarpSample>> Path(Pose motion, Matrix3x2 placed, Resampling resampling, PassContext context)
-        => PoseShake.Validated(Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, NoiseStream.CameraShake.Seed(Shake.Seed)).Map(Func<double, WarpSample> (shake) =>
-            time => new WarpSample(
-                ((float)time - Position, Shake.Still) switch {
-                    (var share, true) => new CoordinateMap.Planar(motion.Partial(share).Inverse * placed, resampling.Sampling, resampling.Edges),
-                    (var share, false) => new CoordinateMap.Shaken(
-                        shake, (float)Shake.Hold.Held(Shake.Timing.At(context)).TotalSeconds + ((float)Shutter.TotalSeconds * share), motion.Partial(share).Inverse, placed,
-                        resampling.Sampling, resampling.Edges),
-                },
-                Vector4.One));
+        => Shake.Still
+            ? Swept(share => new CoordinateMap.Planar(motion.Partial(share).Inverse * placed, resampling.Sampling, resampling.Edges))
+            : from shake in PoseShake.Validated(Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, NoiseStream.CameraShake.Seed(Shake.Seed))
+              let start = (float)Shake.Hold.Held(Shake.Timing.At(context)).TotalSeconds
+              let shutter = (float)Shutter.TotalSeconds
+              select Swept(share => new CoordinateMap.Shaken(shake, start + (shutter * share), motion.Partial(share).Inverse, placed, resampling.Sampling, resampling.Edges));
+
+    private Func<double, WarpSample> Swept(Func<float, CoordinateMap> map) => time => new WarpSample(map((float)time - Position), Vector4.One);
 }
 
 internal sealed record AffineTransform(

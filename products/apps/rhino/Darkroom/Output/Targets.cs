@@ -128,7 +128,6 @@ internal sealed record OutputTarget(TargetFile FileFormat, bool Alpha, OutputDep
     public static OutputTarget Default { get; } = new(TargetFile.Png, Alpha: false, OutputDepth.UInt8, ExrCompression.Zip, Reader: None, Position: false, Quality: 95);
 
     public OutputTarget Retyped(TargetFile file) => this with { FileFormat = file, ColorDepth = file.Depths.Exists(depth => depth == ColorDepth) ? ColorDepth : file.Depths[0] };
-
 }
 
 internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {
@@ -142,14 +141,12 @@ internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Fol
     // --- [NAMES]
 
     public Seq<QueueOutput<Unit>> Names(Seq<NamePart> scope)
-        => toHashMap(Targets.Index().DistinctBy(static held => held.Item.FileFormat.Extension).Select(static held => (held.Item.FileFormat.Extension, held.Index))) switch {
-            var first => toSeq(Targets).Map((target, index) => new QueueOutput<Unit>(target, new OutputName(
-                scope,
-                new OutputVersioning.Next(),
-                first[target.FileFormat.Extension] < index ? [NamePart.Ordinal(index + 1)] : [],
-                None,
-                target.FileFormat.Extension), unit)),
-        };
+        => toSeq(Targets).Map((target, index) => new QueueOutput<Unit>(target, new OutputName(
+            scope,
+            new OutputVersioning.Next(),
+            toSeq(Targets).Take(index).Exists(earlier => earlier.FileFormat.Extension == target.FileFormat.Extension) ? [NamePart.Ordinal(index + 1)] : [],
+            None,
+            target.FileFormat.Extension), unit));
 
     // --- [ARCHIVES]
 

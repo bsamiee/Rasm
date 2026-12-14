@@ -33,8 +33,9 @@ internal sealed partial class PackageUse {
 internal abstract partial record QueueTarget {
     private static readonly NamePart s_jobsPart = NamePart.Create("jobs");
 
-    public bool RendersHere => this is Local || Quits;
-    public bool Quits => this is Packaged { Use.Quits: true };
+    public Option<Packaged> Package => Switch(local: static _ => Option<Packaged>.None, packaged: Some);
+    public bool RendersHere => Package.ForAll(static packaged => packaged.Use.Quits);
+    public bool Quits => Package.Exists(static packaged => packaged.Use.Quits);
 
     public static OutputFolder Jobs(OutputFolder folder)
         => folder.Switch<OutputFolder>(
@@ -90,32 +91,32 @@ internal static partial class Dispatch {
                    Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<QueueRequest, IO<Unit>>>(None, transitions.Done(IO.pure(unit)))) },
                    Options = [
                        Added("ActiveView", IO.pure(Seq(QueuePlacement.Active)), doc, request, transitions),
-                    Added(
-                        "NamedViews",
-                        NamedViews.Table.Entries(doc).Map(static entries => entries.Map(static entry => QueuePlacement.Active with { Source = RenderSettings.RenderingSources.NamedView, View = entry.Name })),
-                        doc, request, transitions),
-                    Added(
-                        "Snapshots",
-                        Snapshots.Table.Entries(doc).Map(static entries => entries.Map(static entry => QueuePlacement.Active with { Source = RenderSettings.RenderingSources.SnapShot, View = entry.Name })),
-                        doc, request, transitions),
-                    Added(
-                        "SunStudy",
-                        (from copy in use(() => doc.AnimationProperties)
-                         from window in IO.lift(SunWindow.Read(copy).Bind(found => found.ToFin(Fault.Of(DarkroomReason.SunStudy, doc.Name))))
-                         select Seq(QueuePlacement.Active with { Sun = window })).Bracket(),
-                        doc, request, transitions),
-                    OptionSpec.Of(nameof(request.Clay), OptionType.Toggle(LabelPair.OffOn), request.Clay.IsSome, clay => transitions.Advance(request with { Clay = clay ? Some(Albedo) : None })),
-                    OptionSpec.Of(nameof(request.Overscan), OptionType.Number(0d, 1d), request.Overscan, overscan => transitions.Advance(request with { Overscan = overscan })),
-                    OptionSpec.Of(nameof(request.Region), OptionType.List(toSeq(RegionFrame.Items), static frame => frame.Key), request.Region, region => transitions.Advance(request with { Region = region })),
-                    OptionSpec.Of(nameof(request.Resume), OptionType.Toggle(LabelPair.NoYes), request.Resume, resume => transitions.Advance(request with { Resume = resume })),
-                    OptionSpec.Of(nameof(QueueEdit.Remove), OptionType.Integer(1, None), 1, index => new QueueEdit.Remove(HashSet(index - 1)).Committed(doc).Bind(Shown) >> transitions.Advance(request)),
-                    OptionSpec.Of(nameof(QueueEdit.Toggle), OptionType.Integer(1, None), 1, index =>
-                        QueueState.Read(doc).Bind(state => state.Entries.At(index - 1).ToFin(Fault.Of(DarkroomReason.Unqueued, index)).Match(
-                            Succ: entry => new QueueEdit.Toggle(index - 1, !entry.Renders).Committed(doc).Bind(Shown) >> transitions.Advance(request),
-                            Fail: transitions.Retry))),
-                    OptionSpec.Of(
-                        nameof(Send), OptionType.List(targets, static target => target.Switch(local: static _ => nameof(QueueTarget.Local), packaged: static held => held.Use.Key)),
-                        targets[0], target => transitions.Done(Send(doc, target, request.Resume))),
+                       Added(
+                           "NamedViews",
+                           NamedViews.Table.Entries(doc).Map(static entries => entries.Map(static entry => QueuePlacement.Active with { Source = RenderSettings.RenderingSources.NamedView, View = entry.Name })),
+                           doc, request, transitions),
+                       Added(
+                           "Snapshots",
+                           Snapshots.Table.Entries(doc).Map(static entries => entries.Map(static entry => QueuePlacement.Active with { Source = RenderSettings.RenderingSources.SnapShot, View = entry.Name })),
+                           doc, request, transitions),
+                       Added(
+                           "SunStudy",
+                           (from copy in use(() => doc.AnimationProperties)
+                            from window in IO.lift(SunWindow.Read(copy).Bind(found => found.ToFin(Fault.Of(DarkroomReason.SunStudy, doc.Name))))
+                            select Seq(QueuePlacement.Active with { Sun = window })).Bracket(),
+                           doc, request, transitions),
+                       OptionSpec.Of(nameof(request.Clay), OptionType.Toggle(LabelPair.OffOn), request.Clay.IsSome, clay => transitions.Advance(request with { Clay = clay ? Some(Albedo) : None })),
+                       OptionSpec.Of(nameof(request.Overscan), OptionType.Number(0d, 1d), request.Overscan, overscan => transitions.Advance(request with { Overscan = overscan })),
+                       OptionSpec.Of(nameof(request.Region), OptionType.List(toSeq(RegionFrame.Items), static frame => frame.Key), request.Region, region => transitions.Advance(request with { Region = region })),
+                       OptionSpec.Of(nameof(request.Resume), OptionType.Toggle(LabelPair.NoYes), request.Resume, resume => transitions.Advance(request with { Resume = resume })),
+                       OptionSpec.Of(nameof(QueueEdit.Remove), OptionType.Integer(1, None), 1, index => new QueueEdit.Remove(HashSet(index - 1)).Committed(doc).Bind(Shown) >> transitions.Advance(request)),
+                       OptionSpec.Of(nameof(QueueEdit.Toggle), OptionType.Integer(1, None), 1, index =>
+                           QueueState.Read(doc).Bind(state => state.Entries.At(index - 1).ToFin(Fault.Of(DarkroomReason.Unqueued, index)).Match(
+                               Succ: entry => new QueueEdit.Toggle(index - 1, !entry.Renders).Committed(doc).Bind(Shown) >> transitions.Advance(request),
+                               Fail: transitions.Retry))),
+                       OptionSpec.Of(
+                           nameof(Send), OptionType.List(targets, static target => target.Switch(local: static _ => nameof(QueueTarget.Local), packaged: static held => held.Use.Key)),
+                           targets[0], target => transitions.Done(Send(doc, target, request.Resume))),
                    ],
                }))
            from sent in send
@@ -143,8 +144,8 @@ internal static partial class Dispatch {
 
     // --- [SENDING]
 
-    public static IO<Unit> Send(RhinoDoc doc, QueueTarget target, bool resume) {
-        return IO.env.Bind(environment => Products.Transfer(
+    public static IO<Unit> Send(RhinoDoc doc, QueueTarget target, bool resume)
+        => IO.env.Bind(environment => Products.Transfer(
             () => EnvIO.New(token: environment.Token, syncContext: environment.SyncContext),
             scope => (from context in QueueContext.Open
                       from queue in QueueState.Read(doc)
@@ -162,23 +163,22 @@ internal static partial class Dispatch {
                           local: static (state, _) => IO.lift(Unit () => ignore(Session.StartOperationAsync($"{nameof(QueueRuns)}.{nameof(QueueRuns.Run)}",
                               QueueRuns.Run(state.Context, IO.pure(new QueueRun(new DocumentSource.Live(state.Doc), None, state.Resume, state.Plan.Resolved)))
                                   .Scoped(state.Scope.Resources), owned: state.Scope))),
-                          packaged: static (state, packaged) => Completed(packaged.Use.Quits
+                          packaged: static (state, packaged) => (packaged.Use.Quits
                               ? Handed(state.Context, state.Doc, state.Plan, state.Stamp, state.Resume, packaged.Folder, packaged.Stem)
                               : (from resumed in Resume(state.Context, state.Doc, state.Resume)
                                  from paths in Packed(state.Doc, state.Plan, resumed, packaged.Folder, packaged.Stem, state.Stamp).OnUiThread()
-                                 select unit), state.Scope))).Scoped(scope).Flatten()).Uninterruptible());
-
-        static IO<Unit> Completed(IO<Unit> send, EnvIO scope) => send.Scoped(scope).Finally(IO.lift(scope.Dispose));
-    }
+                                 select unit)).Scoped(state.Scope).Finally(IO.lift(state.Scope.Dispose)))).Scoped(scope).Flatten()).Uninterruptible());
 
     // --- [PACKAGES]
+
+    private static readonly Seq<PackageFile> s_files = toSeq(PackageFile.Items);
 
     private static IO<HashMap<PackageFile, OutputPath>> Packed(RhinoDoc doc, QueuePlan plan, Option<QueueProgress> resumed, OutputFolder folder, Stem stem, LocalDateTime stamp)
         => from batch in plan.Resolved(doc, resumed)
            from date in IO.lift(NamePart.Validated(LocalDateTimePattern.ExtendedIso.Format(stamp.With(TimeAdjusters.TruncateToSecond))))
-           from placed in Destinations.Resolve(doc, folder, stem, overwrite: false, OutputConvention.Default, toSeq(PackageFile.Items).Map(file => file.Name(date)))
-           let paths = toHashMap(toSeq(PackageFile.Items).Zip(placed, static (file, row) => (file, row.Path)))
-           from written in toSeq(PackageFile.Items).TraverseM(file => file.Write(doc, batch, paths[file], paths[PackageFile.Copy])).As()
+           from placed in Destinations.Resolve(doc, folder, stem, overwrite: false, OutputConvention.Default, s_files.Map(file => file.Name(date)))
+           let paths = toHashMap(s_files.Zip(placed, static (file, row) => (file, row.Path)))
+           from written in s_files.TraverseM(file => file.Write(doc, batch, paths[file], paths[PackageFile.Copy])).As()
            select paths;
 
     // --- [HANDOFF]
@@ -192,9 +192,9 @@ internal static partial class Dispatch {
                 context.Record, record with {
                     Job = Some((string)paths[PackageFile.Job]),
                     Document = record.Document.Map(source => source with { Path = Some(Path.GetFullPath(paths[PackageFile.Copy])) }),
-                    Ended = record.Ended | Some(RunEnd.Stopped),
+                    Ended = record.Ended || Some(RunEnd.Stopped),
                 })).As()
-            from start in IO.lift(() => Launch(paths[PackageFile.Job]))
+            from start in Launch(paths[PackageFile.Job])
             from relayed in use(Products.Of(() => Process.Start(start)))
             from quit in Quit.OnUiThread()
             select unit).Bracket();
@@ -205,14 +205,17 @@ internal static partial class Dispatch {
            from resumed in QueueProgress.Resumed(prior, None, document, resume)
            select resumed;
 
-    private static ProcessStartInfo Launch(string job) {
-        Dictionary<string, string?> variables = new(StringComparer.Ordinal) { [JobVariable] = job, [ParentVariable] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture) };
-        ProcessEnvironment.Inject(variables, Some(Session.Activities.Name));
-        return new ProcessStartInfo("open", [
-            "-n", "-g", "-a", RhinoApp.GetInstallDirectory().FullName,
-            .. variables.SelectMany(static variable => Seq("--env", $"{variable.Key}={variable.Value}")), "--args", "-nosplash", $"-runscript=_{s_renderJob.EnglishName}",
-        ]) { UseShellExecute = false };
-    }
+    private static IO<ProcessStartInfo> Launch(string job)
+        => from variables in IO.lift(() => new Dictionary<string, string?>(StringComparer.Ordinal) {
+            [JobVariable] = job,
+            [ParentVariable] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture),
+        })
+           from traced in IO.lift(() => ProcessEnvironment.Inject(variables, Some(Session.Activities.Name)))
+           from installed in IO.lift(RhinoApp.GetInstallDirectory)
+           select new ProcessStartInfo("open", [
+               "-n", "-g", "-a", installed.FullName,
+               .. variables.SelectMany(static variable => Seq("--env", $"{variable.Key}={variable.Value}")), "--args", "-nosplash", $"-runscript=_{s_renderJob.EnglishName}",
+           ]) { UseShellExecute = false };
 
     private static IO<Unit> Quit
         => from flushed in IO.lift(PlugIn.FlushSettingsSavedQueue)

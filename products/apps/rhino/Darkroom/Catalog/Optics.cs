@@ -65,7 +65,7 @@ internal sealed record Halation(float Threshold, float Knee, ShortSideLength Rad
     public static Fin<Option<PixelPass>> Pass(Halation state, PixelPass input, PassContext context)
         => Glare.Spread(input, state.Threshold, state.Knee,
             light => new PixelPass.Filtered(
-                new PixelPass.Point(light, new ColorTransform.Affine(Matrix4x4.CreateScale(RampTables.Lights([state.Color], context.Working)[0].AsVector3()))),
+                new PixelPass.Point(light, new ColorTransform.Affine(Matrix4x4.CreateScale(context.Working.Linear(state.Color).AsVector3()))),
                 new ImageFilter.Gaussian(state.Radius.Pixels(context.Extent) / 3d, WrapMode.Clamp)),
             BlendingMode.Add, 1f, []);
 }

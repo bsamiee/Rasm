@@ -32,24 +32,29 @@ internal sealed record FilmDamage(
     public Option<ShortSideLength> WeaveX { get; init; }
     public Option<ShortSideLength> WeaveY { get; init; }
 
-    public static Fin<Option<PixelPass>> Pass(FilmDamage state, PixelPass input, PassContext context) {
-        NodaTime.Duration time = state.Timing.At(context);
-        Option<PixelPass> marked = Seq(state.Specks.Mark, state.Dirt.Mark, state.Blotches.Mark, state.Scratches, state.Hairs).Exists(static mark => mark.Likelihood > 0f)
-            ? Some<PixelPass>(state.Marked(input, time, context.Extent))
-            : None;
-        return state.WeaveX.IsNone && state.WeaveY.IsNone ? marked : state.Weave((float)time.TotalSeconds).Map(weave => Some(marked.IfNone(input).Through(weave)));
-    }
+    private bool Marks => Specks.Mark.Likelihood > 0f || Dirt.Mark.Likelihood > 0f || Blotches.Mark.Likelihood > 0f || Scratches.Likelihood > 0f || Hairs.Likelihood > 0f;
 
-    private PixelPass.Generated Marked(PixelPass input, NodaTime.Duration time, PixelExtent extent)
-        => ((float)time.TotalSeconds, (float)HairLength.Pixels(extent)) switch {
-            var (clock, length) => new(extent, new ProceduralField.FilmDamage(
-                input, Specks.Marked(time, Seed), Dirt.Marked(time, Seed), Blotches.Marked(time, Seed), Scratches.Marked(time, Seed), ScratchCount, (float)ScratchWidth.Pixels(extent),
-                clock * ScratchRate, Hairs.Marked(time, Seed), HairCount, (float)HairWidth.Pixels(extent), length, HairCurl, clock * HairRate)),
+    private bool Weaves => WeaveX.IsSome || WeaveY.IsSome;
+
+    public static Fin<Option<PixelPass>> Pass(FilmDamage state, PixelPass input, PassContext context)
+        => state.Damaged(input, context.Extent, state.Timing.At(context));
+
+    private Fin<Option<PixelPass>> Damaged(PixelPass input, PixelExtent extent, NodaTime.Duration time)
+        => (Marks, Weaves) switch {
+            (true, true) => Woven(Marked(input, extent, time, (float)time.TotalSeconds), (float)time.TotalSeconds),
+            (true, false) => Some<PixelPass>(Marked(input, extent, time, (float)time.TotalSeconds)),
+            (false, true) => Woven(input, (float)time.TotalSeconds),
+            (false, false) => Option<PixelPass>.None,
         };
 
-    private Fin<CoordinateMap> Weave(float clock)
-        => PoseShake.Validated(WeaveRate, new Vector2(WeaveX.Share, WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, NoiseStream.FilmWeave.Seed(Seed)).Map(CoordinateMap (shake) =>
-            new CoordinateMap.Shaken(shake, clock, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)));
+    private PixelPass.Generated Marked(PixelPass input, PixelExtent extent, NodaTime.Duration time, float clock)
+        => new(extent, new ProceduralField.FilmDamage(
+            input, Specks.Marked(time, Seed), Dirt.Marked(time, Seed), Blotches.Marked(time, Seed), Scratches.Marked(time, Seed), ScratchCount, (float)ScratchWidth.Pixels(extent),
+            clock * ScratchRate, Hairs.Marked(time, Seed), HairCount, (float)HairWidth.Pixels(extent), (float)HairLength.Pixels(extent), HairCurl, clock * HairRate));
+
+    private Fin<Option<PixelPass>> Woven(PixelPass input, float clock)
+        => PoseShake.Validated(WeaveRate, new Vector2(WeaveX.Share, WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, NoiseStream.FilmWeave.Seed(Seed)).Map(shake =>
+            Some(input.Through(new CoordinateMap.Shaken(shake, clock, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)))));
 }
 
 internal sealed record FilmFlicker(float Depth, float Rate, int Seed, Timing Timing) : IPixelStage<FilmFlicker> {

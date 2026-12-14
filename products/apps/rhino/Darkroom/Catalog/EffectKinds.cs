@@ -64,7 +64,7 @@ internal static class EffectKinds {
         };
 
     private static EffectRow<Seq<RampStop>> GradientMapping { get; } = new(
-        [new(new Unicolour(ColourSpace.RgbLinear, 0d, 0d, 0d), 0f), new(new Unicolour(ColourSpace.RgbLinear, 1d, 1d, 1d), 1f)],
+        Presets.Sampled(static level => new Vector4(new Vector3(level), 1f), 0f, 1f),
         static (state, input, context) => RampTables.Of(state, context.Working)
             .Map(ramp => Some<PixelPass>(new PixelPass.Point(input, new ColorTransform.Ramp(ramp, context.Working, context.Signal.Encode))))) {
         Name = nameof(GradientMapping), StatePath = ["Ramp"],

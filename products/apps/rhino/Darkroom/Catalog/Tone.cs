@@ -94,7 +94,7 @@ internal sealed record CurveControls(float PreserveHue, float Purity, Option<Gam
     public Fin<ViewTransform> Applied(Gamut working, ToneCurveShape shape) => ViewTransform.Curve(Basis.IfNone(working), shape, PreserveHue, Purity, Inset, Rotation);
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 [JsonDerivedType(typeof(AgXView), nameof(AgXView))]
 [JsonDerivedType(typeof(AgXFalseColor), nameof(AgXFalseColor))]
 [JsonDerivedType(typeof(AcesOutput), nameof(AcesOutput))]

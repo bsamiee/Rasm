@@ -108,12 +108,12 @@ internal static class Exports {
                Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<LutChoice, LutChoice>>(None, transitions.Done(choice))) },
                Options = [
                    OptionSpec.Of(nameof(choice.Size), OptionType.Integer(2, 256), choice.Size, size => transitions.Advance(choice with { Size = size })),
-                OptionSpec.Of(nameof(choice.Low), OptionType.Number(-24d, 16d), choice.Low, low => transitions.Advance(choice with { Low = (float)low })),
-                OptionSpec.Of(nameof(choice.Span), OptionType.Number(1d, 40d), choice.Span, span => transitions.Advance(choice with { Span = (float)span })),
-                OptionSpec.Of(nameof(choice.Gamut), OptionType.List(Gamut.Known, static gamut => gamut.Configuration.Rgb.Name), choice.Gamut, gamut => transitions.Advance(choice with { Gamut = gamut })),
-                Literal(doc, nameof(Transfer), choice.Transfer.ToValue(), text => Transfer.Read(text).Map(transfer => choice with { Transfer = transfer }), transitions),
-                OptionSpec.Of(nameof(choice.Format), OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => transitions.Advance(choice with { Format = format })),
-            ],
+                   OptionSpec.Of(nameof(choice.Low), OptionType.Number(-24d, 16d), choice.Low, low => transitions.Advance(choice with { Low = (float)low })),
+                   OptionSpec.Of(nameof(choice.Span), OptionType.Number(1d, 40d), choice.Span, span => transitions.Advance(choice with { Span = (float)span })),
+                   OptionSpec.Of(nameof(choice.Gamut), OptionType.List(Gamut.Known, static gamut => gamut.Configuration.Rgb.Name), choice.Gamut, gamut => transitions.Advance(choice with { Gamut = gamut })),
+                   Literal(doc, nameof(Transfer), choice.Transfer.ToValue(), text => Transfer.Read(text).Map(transfer => choice with { Transfer = transfer }), transitions),
+                   OptionSpec.Of(nameof(choice.Format), OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => transitions.Advance(choice with { Format = format })),
+               ],
            }))
            from table in Getters.Await(doc, "Baking LUT", None, _ => chosen.Bake(colors, context.Working))
            from encode in IO.lift(chosen.Format.Encode(table, Session.PlugIn.Name, metadata))
@@ -123,7 +123,7 @@ internal static class Exports {
     private static IO<ExportFile> StMap(RhinoDoc doc, PixelExtent extent, FileMetadata metadata)
         => from state in ChainState.Read(doc)
            from lens in IO.lift(state.Values.State(EntryKey.TypeOwner(EffectKinds.s_lens.Id), LensProfile.Default))
-           from scene in ChainScene.Sourced(doc, extent, None)
+           from scene in ChainScene.Sourced(doc, extent, None, [])
            from rendering in IO.lift(scene.Camera.Bind(static camera => camera.Rectilinear).ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear))))
            from coordinates in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.STMap(lens.Map(rendering), extent)), extent)
            let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, coordinates, ExrChannels.Coordinates)], OutputDepth.Float32, OutputTarget.Default.Codec, None, Multipart: false)
@@ -153,7 +153,7 @@ internal static class Exports {
            from formation in IO.lift(state.Values.State(EntryKey.TypeOwner(EffectKinds.s_imageFormation.Id), ImageFormation.Default))
            let context = ChainScene.Default.Context(extent, [], None, integration)
            let stops = (Low: -16f, High: 8f)
-           from view in IO.lift((formation.View as ToneMapping.AgXFalseColor ?? ToneMapping.AgXFalseColor.Default).Transform(context, formation.Device))
+           from view in IO.lift(formation.View.SwitchPartially(@default: static _ => ToneMapping.AgXFalseColor.Default, agXFalseColor: static held => held).Transform(context, formation.Device))
            from samples in IO.lift(PixelExtent.Validated(4096, 1))
            from rendered in PassEncoder.Rendered(view.Legend(new ColorEncoding(context.Working, new Transfer.Linear()), stops.Low, stops.High, samples), samples)
            from printed in IO.lift(() => ViewTransform.Bands(MemoryMarshal.Cast<float, Vector4>(rendered.Block), stops.Low, stops.High).Iter(static band =>

@@ -37,17 +37,17 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
                     .Map(custom => RenderWindow.StandardChannels.RGBA.Cons(custom + chain.Needs.Map(static role => role.Channel)).Bind(Channels.Components).Distinct().Strict())).Bracket())
            from run in target.RendersHere ? QueueProgress.Observed(context).Map(static observed => Some(observed.State)) : IO.pure(Option<RunState>.None)
            from rhinoRender in Cycles.PlugInId
-           from host in IO.lift(() => Utilities.DefaultRenderPlugInId switch {
-               var renderer => (
-                   Renderer: renderer,
-                   RhinoRender: rhinoRender,
-                   Installed: PlugIn.PlugInExists(renderer, out _, out _),
-                   SafeMode: RhinoApp.IsSafeModeEnabled,
-                   AutoSaved: SupportOptions.AutoSaveRenderings(),
-                   Untitled: Conversions.Rows(RhinoDoc.OpenDocuments()).Filter(static open => open.Modified && Conversions.Present(open.Path).IsNone).Map(static open => open.RuntimeSerialNumber).Strict()),
-           })
+           let renderer = Utilities.DefaultRenderPlugInId
+           from host in IO.lift(() => (
+               Renderer: renderer,
+               RhinoRender: rhinoRender,
+               Installed: PlugIn.PlugInExists(renderer, out _, out _),
+               SafeMode: RhinoApp.IsSafeModeEnabled,
+               AutoSaved: SupportOptions.AutoSaveRenderings(),
+               Untitled: Conversions.Rows(RhinoDoc.OpenDocuments()).Filter(static open => open.Modified && Conversions.Present(open.Path).IsNone).Map(static open => open.RuntimeSerialNumber).Strict()))
            from disk in Measured(doc, plan, target)
-           from textures in IO.lift(() => Textured(doc))
+           from materials in IO.lift(() => Conversions.Rows(doc.Materials).Filter(static material => !material.IsDeleted).Strict())
+           from textures in IO.lift(() => Textured(doc, materials))
            from fonts in Annotations.MissingFonts(doc)
            select Judged(target, plan, doc, named, statistics, links, prompts, channels, run, host, disk, textures, fonts);
 
@@ -73,17 +73,13 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
            from output in plan.Capture.Folder.Of(saved)
                .Traverse(folder => target.RendersHere ? Volume.Of(folder).Map(static volume => Some(volume)) : IO.pure(Option<Volume>.None))
                .As()
-           from package in target is QueueTarget.Packaged held
-               ? held.Folder.Of(saved).Traverse(Volume.Of).As().Map(Some)
-               : IO.pure(Option<Fin<Volume>>.None)
+           from package in target.Package.Traverse(packaged => packaged.Folder.Of(saved).Traverse(Volume.Of).As()).As()
            select new Disk(output, package);
 
-    private static Textures Textured(RhinoDoc doc)
-        => Conversions.Rows(doc.Materials).Filter(static material => !material.IsDeleted).Strict() switch {
-            var materials => new Textures(
-                Paths(materials).Filter(path => Conversions.Present(Utilities.FindFile(doc, path)).IsNone),
-                Paths(materials.Filter(static material => Conversions.Present(material.RenderMaterialInstanceId).IsNone))),
-        };
+    private static Textures Textured(RhinoDoc doc, Seq<Material> materials)
+        => new(
+            Paths(materials).Filter(path => Conversions.Present(Utilities.FindFile(doc, path)).IsNone).Strict(),
+            Paths(materials.Filter(static material => Conversions.Present(material.RenderMaterialInstanceId).IsNone)));
 
     private static Seq<string> Paths(Seq<Material> materials)
         => materials.Bind(static material => Conversions.Rows(material.GetTextures())).Choose(static texture => Conversions.Present(texture.FileName)).Distinct().Strict();
@@ -105,7 +101,7 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
                 : [])
             + run.Bind(static state => state.Free.Match(Succ: static _ => Option<Error>.None, Fail: Some)).ToSeq()
             + (target.Quits ? host.Untitled.Map<Error>(static serial => Fault.Of(DarkroomReason.Edited, serial)) : [])
-            + (target is QueueTarget.Packaged && prompts ? Seq<Error>(Fault.Of(DarkroomReason.Unattended, LinkedInstanceDefinitionUpdateStyle.Prompt)) : [])
+            + (target.Package.IsSome && prompts ? Seq<Error>(Fault.Of(DarkroomReason.Unattended, LinkedInstanceDefinitionUpdateStyle.Prompt)) : [])
             + disk.Package.ToSeq().Bind(volume => volume.Match(Succ: held => held.Refusals(statistics.FileLength), Fail: static error => Seq(error))),
             links.Stale.Choose(static link => Stored(link.Target).Map<Error>(file => Fault.Of(DarkroomReason.Stale, (link.Name, file))))
             + links.Graph.Condensed.Cycles.Map<Error>(static files => Fault.Of(DarkroomReason.Cyclic, files.Choose(Stored)))

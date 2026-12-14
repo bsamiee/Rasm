@@ -445,11 +445,11 @@ public static partial class Scene {
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_NiceName")]
     private static extern string NiceName([UnsafeAccessorType(CyclesDevice)] object device);
 
-    [MethodImpl(MethodImplOptions.NoInlining)] // Binds the RhinoCycles accessors only after the scratch profile has loaded RhinoCycles
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void PrepareMetalWhenReady(Action render, Action<string> failed) {
         object core = Core(owner: null);
         object settings = AllSettings(core);
-        MethodInfo deviceReady = core.GetType().GetMethod("IsDeviceReady") ?? throw new MissingMethodException(CyclesCore, "IsDeviceReady"); // Returns a value tuple over ccl.Device, which UnsafeAccessorType cannot name
+        MethodInfo deviceReady = core.GetType().GetMethod("IsDeviceReady") ?? throw new MissingMethodException(CyclesCore, "IsDeviceReady");
         SetSkipPreview(settings, value: true);
         int pending = 1;
         AddInitialisationCompleted(core, Changed);

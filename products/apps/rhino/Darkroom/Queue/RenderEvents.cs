@@ -51,16 +51,12 @@ internal sealed record FrameEvents(uint Document, Guid Command, Guid Frame) {
     public bool Completed => Resolved || (Ended.IsSome && !Finished.IsEmpty);
 
     public Fin<FrameReceipt> Receipt(string label, int frame)
-        => Fault.Of(DarkroomReason.Unsaved, (label, frame)) switch {
-            var lost =>
-                from began in Began.Filter(_ => !DuplicateCommand).ToFin(lost)
-                from ended in Ended.ToFin(lost).Bind(static result => Results.Ended(result))
-                from saved in UniqueSave.ToFin(Saved.IsEmpty
-                    ? Unreadable.AsIterable().Find(row => Finished.ContainsKey(row.Key))
-                        .Map(row => Fault.Of(DarkroomReason.Unsaved, (label, frame), inner: row.Value)).IfNone(lost)
-                    : lost)
-                from completed in Finished.Find(saved.Session).ToFin(lost)
-                from succeeded in Fault.Unless(completed, DarkroomReason.Unrendered, (label, frame))
-                select new FrameReceipt(saved.Session, began, saved.At),
-        };
+        => from began in Began.Filter(_ => !DuplicateCommand).ToFin(Unsaved(label, frame, None))
+           from ended in Ended.ToFin(Unsaved(label, frame, None)).Bind(static result => Results.Ended(result))
+           from saved in UniqueSave.ToFin(Unsaved(label, frame, Saved.IsEmpty ? Unreadable.AsIterable().Find(row => Finished.ContainsKey(row.Key)).Map(static row => row.Value) : None))
+           from completed in Finished.Find(saved.Session).ToFin(Unsaved(label, frame, None))
+           from succeeded in Fault.Unless(completed, DarkroomReason.Unrendered, (label, frame))
+           select new FrameReceipt(saved.Session, began, saved.At);
+
+    private static Fault<DarkroomReason> Unsaved(string label, int frame, Option<Error> cause) => Fault.Of(DarkroomReason.Unsaved, (label, frame), inner: cause);
 }

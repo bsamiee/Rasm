@@ -17,12 +17,14 @@ namespace Darkroom;
 internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
     private const uint ChainSnapshot = 0x5244_5353u;
 
+    private static readonly Func<int, GaussLegendreRule> s_rule = memoUnsafe(static (int count) => new GaussLegendreRule(0d, 1d, count));
+
     internal static TimeProvider Clock { get; } = TimeProvider.System;
 
     internal static IO<GaussLegendreRule> Integration { get; } =
         IO.lift(static () => SettingsNode.Current)
             .Bind(static node => Preference.Setting(node, "Samples", 32, Some<Func<int, bool>>(static count => count > 0)).Read)
-            .Map(static count => new GaussLegendreRule(0d, 1d, count));
+            .Map(s_rule);
 
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,

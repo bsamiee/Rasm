@@ -21,7 +21,7 @@ internal sealed record ChainFrame(ChainState State, ChainScene Scene, Seq<GuideR
     // --- [CAPTURE]
 
     public static IO<ChainFrame> Captured(RhinoDoc doc, ChainState state, PixelExtent extent, Option<NodaTime.Duration> time)
-        => from scene in ChainScene.Sourced(doc, extent, time)
+        => from scene in ChainScene.Sourced(doc, extent, time, state.Lights)
            from guides in GuideRoles.Filled(doc, state.Needs)
            from gamma in Lights.PostProcessGamma(doc).Bind(static exponent => IO.lift(exponent.Traverse(static held => Transfer.Gamma.Of(held)).As()))
            select new ChainFrame(state, scene, guides, gamma);
@@ -68,7 +68,7 @@ internal sealed class DarkroomEffect : DefinedEffect<DarkroomEffect, ChainState>
     public static EffectDefinition<ChainState> Definition { get; } = new(ChainState.Default, Encoded) {
         Channels = static state => state.Needs.Map<RenderChannel>(static role => new RenderChannel.Standard(role.Channel)),
         CanSynchronize = static state => state.Frame.IsNone,
-        Runs = static state => state.Entries.Exists(static entry => entry.On),
+        Runs = static state => state.Entries.Exists(static entry => entry.Runs),
     };
 
     private static IO<IMTLCommandBuffer> Encoded(ChainState state, EffectFrame frame)
@@ -82,6 +82,10 @@ internal sealed class DarkroomEffect : DefinedEffect<DarkroomEffect, ChainState>
            from buffer in encoder.Encode(
                gamma.Map(PixelPass (compensated) => new PixelPass.Point(graph.Root, compensated.Decode)).IfNone(graph.Root),
                new FrameTextures(frame.Read, frame.Write, guides.ToFrozenDictionary(static role => role, role => frame.Guides[RenderWindow.ChannelId(role.Channel)])),
-               Some<IProgress<double>>(new Progress<double>(fraction => frame.Progress.Report((int)(fraction * frame.Extent.Height)))))
+               Some<IProgress<double>>(new RowProgress(frame.Progress, frame.Extent.Height)))
            select (IMTLCommandBuffer)buffer;
+}
+
+file sealed class RowProgress(IProgress<int> rows, int height) : IProgress<double> {
+    public void Report(double value) => rows.Report((int)(value * height));
 }

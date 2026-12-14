@@ -78,28 +78,33 @@ internal sealed record Glitch(
         };
 
     private Option<PixelPass> Displaced(PixelPass input, PassContext context)
-        => (Split is not 0f, Moves, Plane: Offsets(context)) switch {
-            (true, _, var plane) => Some<PixelPass>(new PixelPass.Warped(
-                input,
-                (CoordinateMap.Integrated(context.Integration, tau => Sample(plane, 1d - Slide + (Slide * tau), Vector4.UnitX))
-                    + CoordinateMap.Integrated(context.Integration, tau => Sample(plane, (Slide * (1d - tau)) - 1d, Vector4.UnitZ)))
-                .Add(Sample(plane, 0d, new Vector4(0f, 1f, 0f, 1f))))),
-            (false, true, var plane) => Some<PixelPass>(new PixelPass.Warped(input, [new WarpSample(Moved(plane), Vector4.One)])),
-            (false, false, _) => None,
+        => (Split is not 0f, Moves) switch {
+            (true, _) => Some<PixelPass>(new PixelPass.Warped(input, Separated(Sampled(Offsets(context)), context))),
+            (false, true) => Some<PixelPass>(new PixelPass.Warped(input, [new WarpSample(Moved(Offsets(context)), Vector4.One)])),
+            (false, false) => None,
         };
+
+    private Seq<WarpSample> Separated(Func<double, Vector4, WarpSample> sample, PassContext context)
+        => (CoordinateMap.Integrated(context.Integration, tau => sample(1d - Slide + (Slide * tau), Vector4.UnitX))
+            + CoordinateMap.Integrated(context.Integration, tau => sample((Slide * (1d - tau)) - 1d, Vector4.UnitZ)))
+        .Add(sample(0d, new Vector4(0f, 1f, 0f, 1f)));
 
     private PixelPass.Generated Offsets(PassContext context)
         => new(context.Extent, new ProceduralField.GlitchOffsets(
             Block(context.Extent), new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)), SplitJitter, BlockDensity,
             (float)Tear.Pixels(context.Extent), (float)TearPeriod.Pixels(context.Extent), Field(context)));
 
-    private WarpSample Sample(PixelPass.Generated plane, double share, Vector4 gains)
-        => (Reach: (float)(share * Split * plane.Extent.ShortSide), Along: float.SinCos((float)SplitDirection.Radians.ToDouble())) switch {
-            var (reach, along) => new CoordinateMap.Offsets(
-                plane, new Matrix4x4(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, -reach * along.Cos, reach * along.Sin, 0f, 0f, 0f, 0f, 0f, 1f), Sampling.Linear, (Wrap, Wrap)) switch {
-                    var split => new WarpSample(Moves ? new CoordinateMap.Composed(Moved(plane), split) : split, gains),
-                },
-        };
+    private Func<double, Vector4, WarpSample> Sampled(PixelPass.Generated plane)
+        => Sampled(
+            plane, Vector2.TransformNormal(new Vector2(-Split * plane.Extent.ShortSide, 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians.ToDouble())),
+            Moves ? Some(Moved(plane)) : None);
+
+    private Func<double, Vector4, WarpSample> Sampled(PixelPass.Generated plane, Vector2 reach, Option<CoordinateMap.Offsets> moved)
+        => (share, gains) => new WarpSample(Joined(moved, new CoordinateMap.Offsets(
+            plane, new Matrix4x4(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, (float)(share * reach.X), (float)(share * reach.Y), 0f, 0f, 0f, 0f, 0f, 1f), Sampling.Linear, (Wrap, Wrap))), gains);
+
+    private static CoordinateMap Joined(Option<CoordinateMap.Offsets> moved, CoordinateMap.Offsets split)
+        => moved.Match(Some: CoordinateMap (first) => new CoordinateMap.Composed(first, split), None: () => split);
 
     private CoordinateMap.Offsets Moved(PixelPass.Generated plane) => new(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap));
 
