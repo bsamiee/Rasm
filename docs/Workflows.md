@@ -11,11 +11,13 @@ GitHub Actions workflows, runner setup, and cache boundaries.
 
 CI runs host suites on pull requests, pushes to `main`, and dispatches. Dispatch input `uncached` skips Nx task caches and `profile` uploads a trace.
 
-- Each job compares a push with the newest earlier commit where a non-pull-request run of its workflow passed that exact job, and a pull request with its merge base, falling back to the first commit
+- Each job compares a push with the newest earlier commit where a push run of its workflow passed that exact job
+- Pull requests compare with their merge base, and a job with no earlier pass compares with the first commit
 - Every job starts on every run, and Nx selects its affected tasks from the targets and project metadata in key `tasks` of its matrix row
 - Batches whose targets all set `parallelism: false` stream their output unprefixed, so host suite output reaches the log as it prints
-- Action `nx-run` registers the problem matchers of `.github/matchers/` around each live Nx command, and a failed task whose output no matcher or tool annotated adds one annotation at the first workspace file it names
-- Unreal CI runs on `main` on a self-hosted container runner, with one job per engine version any project declares, and Nx selects each engine's affected tasks
+- Action `nx-run` registers the problem matchers of `.github/matchers/` around each live Nx command
+- Failed tasks whose output no matcher or tool annotated add one annotation at the first workspace file they name
+- Unreal CI runs on `main` on a self-hosted container runner, one job per engine version a project declares, Nx selecting its tasks
 
 ## [02]-[TOOLS]
 
@@ -26,7 +28,8 @@ Runner setup follows the toolchain each job uses.
 - Native release jobs require the complete project graph, and a missing analyzer or unreadable report stops the job
 - HarfBuzz uses Binaryen 132 with Emscripten 6.0.9. Drop the `wasm` slice override when nixpkgs pairs matching releases
 - Windows toolchain setup installs Node, pnpm, and .NET, the frozen pnpm workspace, and `node_modules/.bin` on PATH before task selection
-- Windows build tools (LLVM, ClangSharp, icon tools) and Rhino install after selection when tasks run, as Nx hashes tool versions on cache hits, and one cache keyed by the pinned releases holds the build tools
+- Windows build tools (LLVM, ClangSharp, icon tools) and Rhino install after selection when tasks run, as Nx hashes tool versions on cache hits
+- One cache keyed by the pinned releases holds the Windows build tools
 - Rhino installs the exact build `RhinoSdkBuild` names, and crash dump analysis installs `dotnet-dump` only when a dump exists
 - Top-level `permissions: {}` leaves grants to jobs. Cache authentication and cloud identity use job-scoped OIDC where configured
 
@@ -95,7 +98,7 @@ Every job that runs Nx tasks ends with action `job-summary`, and its page reads 
 - Failed or cancelled job without a failed task -> outcome line naming the job state, so a broken setup or a timeout never reads as idle
 - Sections -> one line each whose title answers its question, with the detail folded, the first five failures open, and the rest in a nested fold
 
-`ci.jq` defines the bar once: failed, skipped, passed, and cached tasks split a fixed width by share, each state present keeping at least one cell, in GitHub's colors:
+`ci.jq` draws the bar in GitHub's colors: failed, skipped, passed, and cached tasks split a fixed width by share, each present state 1+ cells:
 - Summaries draw it as MathJax rules, with the counts as plain text beside it, so the summary reads where math does not render
 - Logs draw it as a `━` line in ANSI colors of the same states, closing each Nx command's section with the colored counts and command time
 
