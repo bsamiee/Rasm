@@ -2,6 +2,7 @@
 
 extern crate rustc_abi;
 extern crate rustc_ast;
+extern crate rustc_ast_pretty;
 extern crate rustc_attr_ir;
 extern crate rustc_attr_parsing;
 extern crate rustc_crate_store;
@@ -38,18 +39,32 @@ use crate::types::{awaited_output, bounds_of, collects_vec, is_error, is_text, i
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 macro_rules! lint {
-    ($($visibility:vis $lint:ident: $description:literal),+ $(,)?) => {
-        lint!(Pass; $($visibility $lint: $description),+);
-        pub(crate) struct Pass;
-        impl Pass { pub(crate) const fn new(_: ::rustc_middle::ty::TyCtxt<'_>, _: &$crate::Shared) -> Self { Self } }
+    (|$tcx:pat_param, $shared:pat_param| $({ $($prelude:tt)+ })? Pass<$life:lifetime> { $($field:ident: $held:ty = $value:expr),+ $(,)? }; $($lints:tt)+) => {
+        lint!(Pass<'_>; $($lints)+);
+        pub(crate) struct Pass<$life> { $($field: $held),+ }
+        impl<$life> Pass<$life> {
+            pub(crate) fn new($tcx: ::rustc_middle::ty::TyCtxt<$life>, $shared: &$crate::Shared) -> Self { $($($prelude)+)? Self { $($field: $value),+ } }
+        }
     };
-    (default $pass:ty; $($visibility:vis $lint:ident: $description:literal),+ $(,)?) => {
-        lint!($pass; $($visibility $lint: $description),+);
+    (|$tcx:pat_param, $shared:pat_param| $({ $($prelude:tt)+ })? Pass { $($field:ident: $held:ty = $value:expr),+ $(,)? }; $($lints:tt)+) => {
+        lint!(Pass; $($lints)+);
+        pub(crate) struct Pass { $($field: $held),+ }
+        impl Pass {
+            pub(crate) fn new($tcx: ::rustc_middle::ty::TyCtxt<'_>, $shared: &$crate::Shared) -> Self { $($($prelude)+)? Self { $($field: $value),+ } }
+        }
+    };
+    (default $pass:ty; $($lints:tt)+) => {
+        lint!($pass; $($lints)+);
         impl $pass { pub(crate) fn new(_: ::rustc_middle::ty::TyCtxt<'_>, _: &$crate::Shared) -> Self { Self::default() } }
     };
     ($pass:ty; $($visibility:vis $lint:ident: $description:literal),+ $(,)?) => {
         $(::rustc_lint::declare_lint! { $visibility $lint, Deny, $description })+
         ::rustc_lint::impl_lint_pass!($pass => [$($lint),+]);
+    };
+    ($($lints:tt)+) => {
+        lint!(Pass; $($lints)+);
+        pub(crate) struct Pass;
+        impl Pass { pub(crate) const fn new(_: ::rustc_middle::ty::TyCtxt<'_>, _: &$crate::Shared) -> Self { Self } }
     };
 }
 

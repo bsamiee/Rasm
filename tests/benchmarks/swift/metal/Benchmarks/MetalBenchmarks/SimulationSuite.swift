@@ -146,7 +146,7 @@ internal enum SimulationSuite {
                 let sky = ClearSky(sun: sun)
                 let workspace = try ocean.makeWorkspace(on: surfaces.device)
                 return WorkloadDescriptor(
-                    label: "Sim.ocean", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 12, resourceBytes: surfaces.resourceBytes, inspectedFunction: "inverse_ocean_transform_16",
+                    label: "Sim.ocean", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 12, resourceBytes: surfaces.resourceBytes, inspectedFunction: "transform_ocean_columns_\(gridRes)",
                     outputTexture: surfaces.output, trackedAllocations: surfaces.allocations
                 ) { frame, graph throws(RenderingError) in
                     let spectrum = try ocean.prepare(into: &graph)

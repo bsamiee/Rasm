@@ -89,7 +89,7 @@ internal sealed class PaintCache : IDisposable {
             return Optional(builder.Build());
         });
         _sceneSlots = [Recordings, Leaves, TextOutlines, TextBlobs, Interiors, Contours, Sprites, Meshes, Labels, Mattes, Arts, Decoded];
-        _frameSlots = [Filters, Brushes, Backdrops, Images, Valued, Dots, Atlases, Fields, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids, Blends];
+        _frameSlots = [Filters, Brushes, Backdrops, Valued, Dots, Atlases, Fields, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids, Blends];
         Precision = target.BytesPerPixel < 8 ? SKCanvasSaveLayerRecFlags.F16ColorType : SKCanvasSaveLayerRecFlags.None;
     }
 
@@ -116,10 +116,9 @@ internal sealed class PaintCache : IDisposable {
     internal Slot<FillKey, Option<SKImageFilter>> Filters { get; } = new(static value => value.Iter(static filter => filter.Dispose()));
     internal Slot<FillKey, Option<SKPaint>> Brushes { get; } = new(static value => value.Iter(static paint => paint.Dispose()));
     internal Slot<FillKey, Option<SKImageFilter>> Backdrops { get; } = new(static value => value.Iter(static filter => filter.Dispose()));
-    internal Slot<(LayoutNode Layout, SKColorF Color), SKPaint> Images { get; } = new(static value => value.Dispose());
     internal Slot<(LayoutNode Layout, SKImage Source, SKRect Target, SKSamplingOptions Sampling), Option<SKPaint>> Valued { get; } = new(static value => value.Iter(static paint => paint.Dispose()));
     internal Slot<(MarkKey Mark, Seq<SKPaint> Paints), SKPicture> Dots { get; } = new(static value => value.Dispose());
-    internal Slot<(LayoutNode Layout, MarkKey Mark, Option<Marker> Marker, SKColorF Color), SKPicture> Atlases { get; } = new(static value => value.Dispose());
+    internal Slot<(LayoutNode Layout, MarkKey Mark, Option<Marker> Marker, SKColorF Color), Option<SKPicture>> Atlases { get; } = new(static value => value.Iter(static picture => picture.Dispose()));
     internal Slot<(LayoutNode Layout, MarkKey Mark, Option<SKColorF> Lead), Option<SKPaint>> Fields { get; } = new(static value => value.Iter(static paint => paint.Dispose()));
     private Slot<ArtKey, LoadedMedia> Arts { get; } = new(static value => value.Dispose());
     private Slot<(ImageSource.Encoded Source, SKSizeI Pixels), Decoded> Decoded { get; } = new(static value => value.Dispose());
@@ -129,22 +128,23 @@ internal sealed class PaintCache : IDisposable {
     private Slot<(SKPoint From, SKPoint To, bool Before, bool After, float Edge), SKPaint> Fades { get; } = new(static value => value.Dispose());
     private Slot<(float Alpha, Option<SKImageFilter> Filter), SKPaint> Opacities { get; } = new(static value => value.Dispose());
     private Slot<(Option<SKPicture> Still, SKColorF Tint), SKPaint> Tints { get; } = new(static value => value.Dispose());
-    private Slot<SKColorF, SKPaint> Solids { get; } = new(static value => value.Dispose());
+    private Slot<(SKColorF Color, Option<SKBlender> Blend), SKPaint> Solids { get; } = new(static value => value.Dispose());
     private Slot<StatePalette, SKColorF> Blends { get; } = new(static _ => { });
 
     // --- [LAYERS]
 
-    internal SKPaint Opacity(float alpha, Option<SKImageFilter> filter)
-        => Opacities.GetOrAdd((alpha, filter), () => new SKPaint { ColorF = new SKColorF(0f, 0f, 0f, alpha), ImageFilter = filter.ValueUnsafe() });
+    internal Option<SKPaint> Opacity(float alpha, Option<SKImageFilter> filter)
+        => Some((Alpha: alpha, Filter: filter)).Filter(static held => held.Alpha < 1f || held.Filter.IsSome)
+            .Map(held => Opacities.GetOrAdd(held, () => new SKPaint { ColorF = new SKColorF(0f, 0f, 0f, alpha), ImageFilter = filter.ValueUnsafe() }));
 
-    internal SKPaint Cast(Seq<(Shadow Shadow, SKColorF Color)> stack)
-        => Casts.GetOrAdd(stack, () => {
+    internal Option<SKPaint> Cast(Seq<(Shadow Shadow, SKColorF Color)> stack)
+        => Some(stack).Filter(static held => !held.IsEmpty).Map(_ => Casts.GetOrAdd(stack, () => {
             Seq<SKImageFilter> graph = stack.Filter(static held => !held.Shadow.Inside).Map(held => held.Shadow.Filtered(held.Color, Space)).Strict().Add(s_source)
                 + stack.Filter(static held => held.Shadow.Inside).Map(held => held.Shadow.Filtered(held.Color, Space)).Strict();
             using SKImageFilter merged = SKImageFilter.CreateMerge([.. graph]);
             graph.Filter(static filter => !ReferenceEquals(filter, s_source)).Iter(static filter => filter.Dispose());
             return new SKPaint { ImageFilter = merged };
-        });
+        }));
 
     internal SKPaint Shadowed((Shadow Shadow, SKColorF Color) held)
         => Shadows.GetOrAdd(held, () => {
@@ -187,7 +187,7 @@ internal sealed class PaintCache : IDisposable {
             }))
             : None;
 
-    internal SKPaint Solid(SKColorF color) => Solids.GetOrAdd(color, () => new SKPaint { IsAntialias = true, ColorF = color });
+    internal SKPaint Solid(SKColorF color, Option<SKBlender> blend) => Solids.GetOrAdd((color, blend), () => new SKPaint { IsAntialias = true, ColorF = color, Blender = blend.ValueUnsafe() });
 
     // --- [OFFSCREENS]
 

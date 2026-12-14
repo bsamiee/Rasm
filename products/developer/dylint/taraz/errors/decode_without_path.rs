@@ -19,46 +19,26 @@ use crate::{Shared, emit, expanded_externally, is_text, paths, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    deserialize: FxHashSet<DefId>,
-    value: FxHashSet<DefId>,
-    tracked: FxHashSet<DefId>,
-    tracked_read: FxHashSet<DefId>,
-    track: FxHashSet<DefId>,
-    json: FxHashSet<DefId>,
-    str_deserializers: FxHashSet<DefId>,
-    unit_deserializers: FxHashSet<DefId>,
-    containers: FxHashSet<DefId>,
-    empty: FxHashSet<DefId>,
-    deserialize_derive: FxHashSet<DefId>,
-}
-
-lint!(Pass;
-    DECODE_WITHOUT_PATH: "`Deserialize::deserialize` calls on concrete untracked deserializers that may supply nested data",
-    TRAILING_JSON: "One-shot JSON deserialization that drops its deserializer without consuming the input",
+lint!(|tcx, _| Pass {
+    deserialize: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["serde::de::Deserialize::deserialize", "serde_core::de::Deserialize::deserialize"]),
+    value: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["serde_json::value::Value"]),
+    tracked: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["serde_path_to_error::Deserializer"]),
+    tracked_read: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["serde_path_to_error::deserialize"]),
+    track: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["serde_path_to_error::Deserializer::new"]),
+    json: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["serde_json::Deserializer::from_str", "serde_json::Deserializer::from_slice"]),
+    str_deserializers: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["serde::de::value::StrDeserializer"]),
+    unit_deserializers: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["serde::de::value::UnitDeserializer", "serde_core::de::value::UnitDeserializer"]),
+    containers: FxHashSet<DefId> = paths(
+        tcx,
+        PathNS::Type,
+        &["serde::de::value::MapDeserializer", "serde_core::de::value::MapDeserializer", "serde::de::value::SeqDeserializer", "serde_core::de::value::SeqDeserializer"],
+    ),
+    empty: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["core::iter::Empty"]),
+    deserialize_derive: FxHashSet<DefId> = paths(tcx, PathNS::Macro, &["serde::Deserialize"]),
+};
+    DECODE_WITHOUT_PATH: "`Deserialize::deserialize` calls on concrete untracked deserializers, except primitives, text, `serde_json::Value`, or derived unit enums decoded by `StrDeserializer`",
+    TRAILING_JSON: "one-shot JSON reads that drop a deserializer built from a string or byte slice without consuming its input",
 );
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        Self {
-            deserialize: paths(tcx, PathNS::Value, &["serde::de::Deserialize::deserialize", "serde_core::de::Deserialize::deserialize"]),
-            value: paths(tcx, PathNS::Type, &["serde_json::value::Value"]),
-            tracked: paths(tcx, PathNS::Type, &["serde_path_to_error::Deserializer"]),
-            tracked_read: paths(tcx, PathNS::Value, &["serde_path_to_error::deserialize"]),
-            track: paths(tcx, PathNS::Value, &["serde_path_to_error::Deserializer::new"]),
-            json: paths(tcx, PathNS::Value, &["serde_json::Deserializer::from_str", "serde_json::Deserializer::from_slice"]),
-            str_deserializers: paths(tcx, PathNS::Type, &["serde::de::value::StrDeserializer"]),
-            unit_deserializers: paths(tcx, PathNS::Type, &["serde::de::value::UnitDeserializer", "serde_core::de::value::UnitDeserializer"]),
-            containers: paths(
-                tcx,
-                PathNS::Type,
-                &["serde::de::value::MapDeserializer", "serde_core::de::value::MapDeserializer", "serde::de::value::SeqDeserializer", "serde_core::de::value::SeqDeserializer"],
-            ),
-            empty: paths(tcx, PathNS::Type, &["core::iter::Empty"]),
-            deserialize_derive: paths(tcx, PathNS::Macro, &["serde::Deserialize"]),
-        }
-    }
-}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

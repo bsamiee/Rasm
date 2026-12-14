@@ -21,7 +21,7 @@ pub(crate) struct Pass {
     objects: FxIndexMap<LocalDefId, Vec<Span>>,
 }
 
-lint!(default Pass; SINGLE_IMPL_TRAIT: "crate-private traits with one implementor");
+lint!(default Pass; SINGLE_IMPL_TRAIT: "crate-private safe traits with one implementor");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

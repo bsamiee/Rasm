@@ -53,6 +53,7 @@ harness.createTestRule({ ruleName: 'taraz/no-duplicate-rule-bodies' })({
         },
         {
             code: '.card { padding-inline: var(--gap); }\n.banner { PADDING-INLINE: var(--gap); }',
+            fixed: '.card, .banner { padding-inline: var(--gap); }',
             message: 'These declarations repeat ".card". Share the block while preserving each selector\'s specificity (taraz/no-duplicate-rule-bodies)',
             line: 2,
             column: 1,
@@ -61,6 +62,7 @@ harness.createTestRule({ ruleName: 'taraz/no-duplicate-rule-bodies' })({
         },
         {
             code: '@layer cards {\n.card { display: block; display: grid; padding: var(--gap); }\n.banner { display: block; display: grid; padding: var(--gap); padding-inline: 0; }\n}',
+            fixed: '@layer cards {\n.card, .banner { display: block; display: grid; padding: var(--gap); }\n.banner { padding-inline: 0; }\n}',
             message: 'This block starts with the declarations of ".card". Share that prefix and keep the overrides after it (taraz/no-duplicate-rule-bodies)',
             line: 3,
             column: 1,
@@ -69,6 +71,7 @@ harness.createTestRule({ ruleName: 'taraz/no-duplicate-rule-bodies' })({
         },
         {
             code: '.parent {\n&:hover { color: currentcolor; }\n&:focus { color: currentcolor; }\n}',
+            fixed: '.parent {\n&:hover, &:focus { color: currentcolor; }\n}',
             message: 'These declarations repeat "&:hover". Share the block while preserving each selector\'s specificity (taraz/no-duplicate-rule-bodies)',
             line: 3,
             column: 1,

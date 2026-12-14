@@ -5,6 +5,7 @@
 #include <concepts>
 #include <expected>
 #include <flat_map>
+#include <functional>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -37,9 +38,7 @@ struct Profile_name {
     std::wstring_view name;
 };
 
-struct Profile_order {
-    using is_transparent = void;
-
+struct Profile_order : std::less<> {
     static auto operator()(const auto& left, const auto& right) noexcept -> bool {
         const auto order = std::wstring_view{left.section} <=> std::wstring_view{right.section};
         return order == 0 ? std::wstring_view{left.name} < std::wstring_view{right.name} : order < 0;
@@ -67,9 +66,8 @@ public:
 
     auto SaveProfileString(const wchar_t* section, const wchar_t* key, const wchar_t* value) const -> bool override {
         const auto name = name_of(section, key);
-        std::ranges::for_each(name, [&](const Profile_name& held) {
-            rows_.insert_or_assign(rows_.lower_bound(held), Profile_key{.section = std::wstring{held.section}, .name = std::wstring{held.name}}, ON_wString{value});
-        });
+        std::ranges::for_each(name,
+            [&](const Profile_name& held) { rows_.insert_or_assign(rows_.lower_bound(held), Profile_key{.section = std::wstring{held.section}, .name = std::wstring{held.name}}, ON_wString{value}); });
         return name.has_value();
     }
 

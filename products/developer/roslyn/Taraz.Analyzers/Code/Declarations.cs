@@ -37,7 +37,7 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
 
     internal override bool ReadsGeneratedCode => true;
 
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> cells = [.. s_cells.Select(types.Resolved).OfType<INamedTypeSymbol>(), .. types.Present(s_channels), .. LanguageExtTypes.For(compilation).Atoms];
         ImmutableArray<INamedTypeSymbol> sets = [.. s_sets.Select(types.Resolved).OfType<INamedTypeSymbol>()];
@@ -146,7 +146,7 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
             };
         static bool Free(SyntaxNode moved, ImmutableHashSet<string> bound, ImmutableHashSet<string> local)
             => !Referenced(moved).Any(used => !bound.Contains(used.Identifier.ValueText) && local.Contains(used.Identifier.ValueText));
-        bool closed = Marked(compilation.Assembly, types.Resolved(typeof(InternalsVisibleToAttribute))) is null;
+        bool closed = !Befriended(compilation, options);
         bool Hidden(ISymbol symbol)
             => Containers(symbol).TakeWhile(static held => held is not INamespaceSymbol).Any(held => held.DeclaredAccessibility is Accessibility.Private
                 || (closed && held.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal));
@@ -484,7 +484,7 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
 }
 
 public sealed class ValueFactoryOverloadRule() : RuleSource(Descriptors.s_valueFactoryOverload) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation)
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
         => [new SymbolRule([SymbolKind.NamedType], static (symbol, _) =>
             symbol is INamedTypeSymbol owner
                 ? from named in owner.GetMembers().OfType<IMethodSymbol>()
@@ -519,7 +519,7 @@ public sealed class ValueFactoryOverloadRule() : RuleSource(Descriptors.s_valueF
 }
 
 public sealed class DefaultComparisonRule() : RuleSource(Descriptors.s_defaultComparison) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> numbers = compilation.GetTypesByMetadataName("System.Numerics.INumberBase`1");
         ControlFlow flow = ControlFlow.For(compilation);
@@ -556,7 +556,7 @@ public sealed class DefaultComparisonRule() : RuleSource(Descriptors.s_defaultCo
 }
 
 public sealed class FuncEquivalentDelegateRule() : RuleSource(Descriptors.s_funcEquivalentDelegate) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         INamedTypeSymbol? arguments = WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(EventArgs));
         INamedTypeSymbol root = compilation.GetSpecialType(SpecialType.System_Object);
         ImmutableDictionary<int, INamedTypeSymbol> actions = root.ContainingNamespace.GetTypeMembers(nameof(Action)).ToImmutableDictionary(static type => type.Arity);
@@ -583,7 +583,7 @@ public sealed class FuncEquivalentDelegateRule() : RuleSource(Descriptors.s_func
 }
 
 public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNameEnumMapping) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         INamedTypeSymbol enumeration = compilation.GetSpecialType(SpecialType.System_Enum);
         INamedTypeSymbol text = compilation.GetSpecialType(SpecialType.System_String);
         INamedTypeSymbol root = compilation.GetSpecialType(SpecialType.System_Object);

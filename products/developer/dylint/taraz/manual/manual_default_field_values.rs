@@ -21,18 +21,10 @@ use crate::{Gate, Shared, associated_trait, emit, expanded_externally, impl_owne
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    fields: Gate,
-    derive: Gate,
-}
-
-lint!(Pass; MANUAL_DEFAULT_FIELD_VALUES: "hand-written `Default` impls building each field of a local struct from a constant, directly or through a constructor");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
-        Self { fields: Gate::language(tcx, shared.msrv, sym::default_field_values), derive: Gate::item(tcx, shared.msrv, path(tcx, PathNS::Macro, "core::prelude::v1::derive_const")) }
-    }
-}
+lint!(|tcx, shared| Pass {
+    fields: Gate = Gate::language(tcx, shared.msrv, sym::default_field_values),
+    derive: Gate = Gate::item(tcx, shared.msrv, path(tcx, PathNS::Macro, "core::prelude::v1::derive_const")),
+}; MANUAL_DEFAULT_FIELD_VALUES: "hand-written `Default` impls building each field of a local struct from a constant, directly or through a constructor");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

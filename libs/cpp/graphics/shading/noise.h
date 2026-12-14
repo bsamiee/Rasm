@@ -238,7 +238,8 @@ static inline auto cell_smoothed(const int rank, const float4 point, const float
         const float distance = reach(cell_level(cell_order(site - lattice.local, rank, exponent), rank, exponent));
         const float blend = metal::smoothstep(0.0F, 1.0F, 0.5F + 0.5F * (held.value - distance) / widths.x);
         const float2 correction = widths * (blend * (1.0F - blend));
-        return metal::isnan(held.value) ? Noise_sample{distance, site} : Noise_sample{metal::mix(held.value, distance, blend) - correction.x, metal::mix(held.site, site, blend) - ranked(float4(correction.y), rank)};
+        return metal::isnan(held.value) ? Noise_sample{distance, site}
+                                        : Noise_sample{metal::mix(held.value, distance, blend) - correction.x, metal::mix(held.site, site, blend) - ranked(float4(correction.y), rank)};
     };
     return lattice_fold<5>(Noise_sample{NAN, float4(0.0F)}, rank, blended, [&](const Noise_sample held) { return Noise_sample{held.value, lattice.origin + held.site}; });
 }
@@ -374,9 +375,7 @@ static inline auto ridged_folded(const int rank, const float4 point, const rasm_
 static inline auto fractal_folded(const rasm_metal_noise_source_parameters source, const float4 point, const uint field) -> float {
     const float4 shift = gradient_shift(field);
     const auto signal = [&](const float4 scaled, const float amplitude) { return (gradient_noise(source.dimensions, scaled, field, shift) + source.first) * amplitude; };
-    const auto multiplied = [&](const float2 held, const float4 scaled, const float amplitude, const float weight) {
-        return float2(held.x * (held.y + weight * signal(scaled, amplitude)), 1.0F);
-    };
+    const auto multiplied = [&](const float2 held, const float4 scaled, const float amplitude, const float weight) { return float2(held.x * (held.y + weight * signal(scaled, amplitude)), 1.0F); };
     const auto raised = [&](const float2 held, const float4 scaled, const float amplitude, const float weight) {
         const float level = held.y > 0.001F ? metal::min(held.y, 1.0F) * signal(scaled, amplitude) : 0.0F;
         return held.y > 0.001F ? float2(held.x + weight * level, source.second * level) : held;
@@ -407,9 +406,7 @@ static inline auto cell_folded(const int rank, const float4 point, const rasm_me
 
 static inline auto edge_folded(const int rank, const float4 point, const rasm_metal_octaves_parameters octaves, const float randomness, const uint field) -> Noise_sample {
     const float limit = 0.5F + 0.5F * randomness;
-    const auto merged = [&](const float2 held, const float edge, const float scale, const float share) {
-        return metal::mix(held, float2(metal::min(held.x, edge / scale), limit / scale), share);
-    };
+    const auto merged = [&](const float2 held, const float edge, const float scale, const float share) { return metal::mix(held, float2(metal::min(held.x, edge / scale), limit / scale), share); };
     return cell_folded(
         rank, point, octaves, float2(8.0F, limit), [&](const float4 at) { return edge_distance(rank, at, randomness, field); }, merged, [](const float2 held) { return held.x / held.y; });
 }
@@ -430,9 +427,7 @@ static inline auto cell_averaged(
     const auto sampled = [&](const float4 at) {
         return width == 0.0F ? cell_ranked(rank, at, exponent, randomness, field, nearest) : cell_smoothed(rank, at, exponent, randomness, float2(width, site_width), field, reach);
     };
-    const auto merged = [](const float2 held, const float distance, const float, const float share) {
-        return float2(metal::mix(held.x, distance, share / (held.y + share)), held.y + share);
-    };
+    const auto merged = [](const float2 held, const float distance, const float, const float share) { return float2(metal::mix(held.x, distance, share / (held.y + share)), held.y + share); };
     return cell_folded(rank, point, octaves, float2(0.0F), sampled, merged, [&](const float2 held) { return held.x / limit; });
 }
 

@@ -11,7 +11,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class TensorPredicateRule() : RuleSource(Descriptors.s_tensorPredicate) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? tensor = types.GetOrCreateTypeByMetadataName("System.Numerics.Tensors.TensorPrimitives");
         INamedTypeSymbol? number = types.GetOrCreateTypeByMetadataName("System.Numerics.INumberBase`1");

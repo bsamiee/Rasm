@@ -1,19 +1,18 @@
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Testing;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.CodeFixes;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Verifiers;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class CSharpCodeFixTest<TRule, TCodeFix> : CSharpCodeFixTest<EmptyDiagnosticAnalyzer, TCodeFix, DefaultVerifier>
-    where TRule : AnalyzerReference, new()
-    where TCodeFix : CodeFixProvider, new() {
+public sealed class CSharpCodeFixTest<TRule> : CSharpCodeFixTest<EmptyDiagnosticAnalyzer, TarazCodeFix, DefaultVerifier>
+    where TRule : AnalyzerReference, new() {
     private static readonly bool s_compilationEnd = new TRule().GetAnalyzersForAllLanguages().SelectMany(static analyzer => analyzer.SupportedDiagnostics)
         .Any(static rule => rule.CustomTags.Contains(WellKnownDiagnosticTags.CompilationEnd, StringComparer.Ordinal));
 
@@ -56,9 +55,8 @@ public sealed class CSharpCodeFixTest<TRule, TCodeFix> : CSharpCodeFixTest<Empty
     protected override IEnumerable<Type> GetSourceGenerators() => Thinktecture ? AdditionalMetadataReferences.Generators : [];
 }
 
-public abstract class CSharpCodeFixVerifier<TRule, TCodeFix>
-    where TRule : AnalyzerReference, new()
-    where TCodeFix : CodeFixProvider, new() {
+public abstract class CSharpCodeFixVerifier<TRule>
+    where TRule : AnalyzerReference, new() {
     protected static DiagnosticResult Diagnostic()
         => new(new TRule().GetAnalyzersForAllLanguages().Single().SupportedDiagnostics.Single());
 
@@ -77,7 +75,7 @@ public abstract class CSharpCodeFixVerifier<TRule, TCodeFix>
     protected static Task VerifyCodeFixAsync(string source, DiagnosticResult[] expected, string fixedSource)
         => VerifyAsync(new() { TestCode = source, FixedCode = fixedSource }, expected);
 
-    protected static Task VerifyAsync(CSharpCodeFixTest<TRule, TCodeFix> test, params DiagnosticResult[] expected) {
+    protected static Task VerifyAsync(CSharpCodeFixTest<TRule> test, params DiagnosticResult[] expected) {
         test.ExpectedDiagnostics.AddRange(expected);
         return test.RunAsync(TestContext.Current.CancellationToken);
     }

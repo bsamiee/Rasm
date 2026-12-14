@@ -7,6 +7,7 @@ using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
@@ -16,7 +17,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralParity) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? expression = types.Resolved(typeof(Expression<>));
         INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));
@@ -52,8 +53,7 @@ public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralPari
                 SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, SyntaxFactory.ParseExpression(type), SyntaxFactory.IdentifierName(target.Name)),
                 SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(operand.WithoutTrivia())))) is var replacement
             && Same(analysis.SemanticModel.GetSpeculativeSymbolInfo(syntax.SpanStart, replacement, SpeculativeBindingOption.BindAsExpression).Symbol, target)
-                ? [Diagnostic.Create(Descriptors.s_integralParity, syntax.GetLocation(), [operand.GetLocation()],
-                    ImmutableDictionary<string, string?>.Empty.Add(nameof(IMethodSymbol.ContainingType), type).Add(nameof(IMethodSymbol.Name), target.Name), syntax, type, target.Name, operand)]
+                ? [Edit.Report(Descriptors.s_integralParity, syntax.GetLocation(), syntax.GetLocation(), $"{type}.{target.Name}({operand})", syntax, type, target.Name, operand)]
                 : [])];
     }
 
@@ -107,7 +107,7 @@ public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralPari
 }
 
 public sealed class TypeParameterTestRule() : RuleSource(Descriptors.s_typeParameterTest) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         INamedTypeSymbol? type = WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName("System.Type");
         ControlFlow flow = ControlFlow.For(compilation);
         ImmutableArray<IMethodSymbol> runtime = Members(compilation.GetSpecialType(SpecialType.System_Object), nameof(GetType));
@@ -159,7 +159,7 @@ public sealed class TypeParameterTestRule() : RuleSource(Descriptors.s_typeParam
 public sealed class EscapeCharacterRule() : RuleSource(Descriptors.s_escapeCharacter) {
     private static readonly Regex s_escape = new(@"\\(?:u(?<code>[0-9A-Fa-f]{4})|U(?<code>[0-9A-Fa-f]{8})|x(?<code>[0-9A-Fa-f]{1,4})|.)", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
 
-    internal override IEnumerable<Rule> Rules(Compilation compilation)
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
         => compilation is CSharpCompilation { LanguageVersion: >= LanguageVersion.CSharp13 }
         && Declared(compilation, "M:System.Convert.ToChar(System.Int32)", "M:System.Char.ConvertFromUtf32(System.Int32)") is var spellings
             ? [
@@ -172,7 +172,8 @@ public sealed class EscapeCharacterRule() : RuleSource(Descriptors.s_escapeChara
                     } is var token
                         ? s_escape.Matches(token.Text).Cast<Match>()
                             .Where(static escape => escape.Groups["code"] is { Success: true, Value: var code } && int.Parse(code, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is 0x1B)
-                            .Select(escape => Diagnostic.Create(Descriptors.s_escapeCharacter, Location.Create(node.SyntaxTree, new TextSpan(token.SpanStart + escape.Index, escape.Length)), escape.Value))
+                            .Select(escape => (escape.Value, Site: Location.Create(node.SyntaxTree, new TextSpan(token.SpanStart + escape.Index, escape.Length))))
+                            .Select(static escape => Edit.Report(Descriptors.s_escapeCharacter, escape.Site, escape.Site, $@"\e", escape.Value))
                         : []),
                 new Rule.Operations<IOperation>([OperationKind.Conversion, OperationKind.Invocation], (operation, _) =>
                     operation switch {
@@ -182,14 +183,15 @@ public sealed class EscapeCharacterRule() : RuleSource(Descriptors.s_escapeChara
                             Stripped(argument.Value) is ILiteralOperation { ConstantValue: { HasValue: true, Value: 0x1B } },
                         _ => false,
                     }
-                        ? [Diagnostic.Create(Descriptors.s_escapeCharacter, operation.Syntax.GetLocation(), operation.Syntax)]
+                        ? [Edit.Report(Descriptors.s_escapeCharacter, operation.Syntax.GetLocation(), operation.Syntax.GetLocation(),
+                            FormattableStringFactory.Create(operation.Type?.SpecialType is SpecialType.System_String ? "\"\\e\"" : @"'\e'"), operation.Syntax)]
                         : []),
                 ]
             : [];
 }
 
 public sealed class TrailingCommaRule() : RuleSource(Descriptors.s_trailingComma) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation)
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
         => [new SyntaxRule(
             [
                 SyntaxKind.ObjectInitializerExpression, SyntaxKind.CollectionInitializerExpression, SyntaxKind.ArrayInitializerExpression, SyntaxKind.WithInitializerExpression,
@@ -208,17 +210,17 @@ public sealed class TrailingCommaRule() : RuleSource(Descriptors.s_trailingComma
                 && items.LastOrDefault() is { RawKind: not 0 } last && closing.SyntaxTree is { } tree && tree.GetText(analysis.CancellationToken).Lines is var lines
                 && (lines.GetLinePosition(opening.SpanStart).Line, lines.GetLinePosition(last.Span.End).Line, lines.GetLinePosition(closing.SpanStart).Line) is var (open, end, close)
                     ? (last.IsToken, open == close, end < close) switch {
-                        (true, true, _) => [Diagnostic.Create(Descriptors.s_trailingComma, last.GetLocation(), closing, "single-line", "drop")],
+                        (true, true, _) => [Edit.Report(Descriptors.s_trailingComma, last.GetLocation()!, last.GetLocation()!, $"", closing, "single-line", "drop")],
                         (false, false, true) when !node.DescendantTrivia(TextSpan.FromBounds(last.Span.End, closing.SpanStart)).Any(static trivia =>
                             trivia.Kind() is SyntaxKind.IfDirectiveTrivia or SyntaxKind.ElifDirectiveTrivia or SyntaxKind.ElseDirectiveTrivia or SyntaxKind.EndIfDirectiveTrivia) =>
-                            [Diagnostic.Create(Descriptors.s_trailingComma, Location.Create(tree, new TextSpan(last.Span.End, 0)), closing, "multi-line", "add")],
+                            Location.Create(tree, new TextSpan(last.Span.End, 0)) is var after ? [Edit.Report(Descriptors.s_trailingComma, after, after, $",", closing, "multi-line", "add")] : [],
                         _ => [],
                     }
                     : [])];
 }
 
 public sealed class QueryBindRule() : RuleSource(Descriptors.s_queryBind) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         IAssemblySymbol? effects = LanguageExtTypes.For(compilation).Prelude?.ContainingAssembly;
         INamedTypeSymbol? sequence = compilation.GetTypeByMetadataName(typeof(Enumerable).FullName);
         return [new SyntaxRule([SyntaxKind.QueryExpression], (node, analysis) =>
@@ -238,14 +240,17 @@ public sealed class QueryBindRule() : RuleSource(Descriptors.s_queryBind) {
                     SyntaxFactory.SimpleLambdaExpression(SyntaxFactory.Parameter(first.Identifier.WithoutTrivia()), second.Expression.WithoutTrivia()))))) is var bound
             && model.GetSpeculativeSymbolInfo(node.SpanStart, bound, SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol target
             && Same(query.ContainingAssembly, target.ContainingAssembly) && SymbolEqualityComparer.Default.Equals(target.ReturnType, result)
-                ? [Diagnostic.Create(Descriptors.s_queryBind, node.GetLocation(), ImmutableDictionary<string, string?>.Empty.Add(nameof(Descriptors.s_queryBind), name),
-                    second, selected, first.Expression, name, first.Identifier.ValueText, second.Expression)]
+                ? [Edit.Report(Descriptors.s_queryBind, node.GetLocation(), (node.Parent as ParenthesizedExpressionSyntax ?? node).GetLocation(),
+                    $"{first.Expression}.{name}({(Closed(model, second.Expression, model.GetDeclaredSymbol(first, analysis.CancellationToken)) ? "static " : "")}{first.Identifier.Text} => {second.Expression})", second, selected, first.Expression, name, first.Identifier.ValueText, second.Expression)]
                 : [])];
     }
+
+    private static bool Closed(SemanticModel model, ExpressionSyntax body, ISymbol? range)
+        => model.AnalyzeDataFlow(body) is { Succeeded: true } flow && flow.DataFlowsIn.All(symbol => SymbolEqualityComparer.Default.Equals(symbol, range)) && flow.UsedLocalFunctions.All(static method => method.IsStatic);
 }
 
 public sealed class FoldedSumRule() : RuleSource(Descriptors.s_foldedSum) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? enumerable = types.Resolved(typeof(Enumerable));
         INamedTypeSymbol? quoted = types.Resolved(typeof(Expression<>));
@@ -297,7 +302,8 @@ public sealed class FoldedSumRule() : RuleSource(Descriptors.s_foldedSum) {
             && model.GetSpeculativeSymbolInfo(call.Syntax.SpanStart, invocation, SpeculativeBindingOption.BindAsExpression).Symbol is
                 IMethodSymbol { Parameters: [{ Type: INamedTypeSymbol { DelegateInvokeMethod.Parameters: [{ Type: var element }] } }], ReturnType: var result } target
             && Same(target.ContainingType, enumerable) && Same(result, total) && SymbolEqualityComparer.Default.Equals(element, item.Type)
-                ? [Diagnostic.Create(Descriptors.s_foldedSum, Named(call), [expression.GetLocation(), item.Locations[0]], access, access.Expression, item.Name, expression)]
+                ? [Edit.Report(Descriptors.s_foldedSum, Named(call), call.Syntax.GetLocation(),
+                    $"{access.Expression}.{nameof(Enumerable.Sum)}({(lambda.Modifiers.Any(SyntaxKind.StaticKeyword) ? "static " : "")}{item.Name} => {expression})", access, access.Expression, item.Name, expression)]
                 : [])];
     }
 }

@@ -3,7 +3,7 @@ use core::iter;
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::ty::{get_iterator_item_ty, implements_trait};
 use clippy_utils::usage::local_used_after_expr;
-use clippy_utils::{fn_def_id, sym};
+use clippy_utils::{fn_def_id, peel_blocks, sym};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::{Expr, ExprKind, HirId, PatKind};
@@ -13,13 +13,13 @@ use rustc_middle::mir::FakeReadCause;
 use rustc_middle::ty::{self, TyCtxt};
 
 use crate::template::{Rewrite, Templates};
-use crate::{Shared, collects_vec, uses_global_allocator};
+use crate::{collects_vec, signature, uses_global_allocator};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 macro_rules! rewrites {
     ($($lint:ident: $description:literal { $($message:literal ($($hole:ident $(: $($held:path)|+)?),+) [$($before:expr),+ $(,)?] $(if $when:path)? => $after:expr;)+ })+) => {
-        lint!(Pass; $($lint: $description),+);
+        lint!(|tcx, shared| Pass { templates: Templates = Templates::new(tcx, shared, REWRITES) }; $($lint: $description),+);
 
         static REWRITES: &[Rewrite] = &[$($(Rewrite {
             lint: $lint,
@@ -44,6 +44,13 @@ rewrites! {
             alloc::string::String::from_utf8_lossy(&bytes).into(),
         ] if last_read => ::std::string::String::from_utf8_lossy_owned(bytes);
     }
+    MANUAL_MAP_OR_DEFAULT: "`Option::map_or_else` calls building an empty `Vec` or `String`, or calling `Default::default`, for `None`" {
+        "`map_or_else` names the constructor of a default value" (value: core::option::Option, map) [
+            value.map_or_else(alloc::vec::Vec::new, map),
+            value.map_or_else(alloc::string::String::new, map),
+            value.map_or_else(core::default::Default::default, map),
+        ] if typed => value.map_or_default(map);
+    }
     MANUAL_PATH_IS_EMPTY: "`as_os_str().is_empty()` on a `Path` or `PathBuf`" {
         "path emptiness is tested through `OsStr`" (path: std::path::Path) [path.as_os_str().is_empty()] => ::std::path::Path::is_empty(&path);
     }
@@ -57,7 +64,7 @@ rewrites! {
             deque.drain(..deque.len().saturating_sub(kept)),
         ] => ::std::collections::VecDeque::retain_back(&mut deque, kept);
     }
-    MANUAL_SERIALIZATION: "JSON serializers producing a string only to extract its bytes" {
+    MANUAL_SERIALIZATION: "compact and pretty JSON serialized to a `String` only to take its bytes" {
         "JSON serialization builds a string only to take its bytes" (value) [alloc::string::String::into_bytes(serde_json::to_string(value)?)] => serde_json::to_vec(value)?;
         "JSON serialization builds a string only to take its bytes" (value) [core::result::Result::map(serde_json::to_string(value), alloc::string::String::into_bytes)] => serde_json::to_vec(value);
         "JSON serialization builds a string only to take its bytes" (value) [alloc::string::String::into_bytes(serde_json::to_string_pretty(value)?)] => serde_json::to_vec_pretty(value)?;
@@ -99,14 +106,6 @@ impl<'tcx> Delegate<'tcx> for Borrows {
     fn fake_read(&mut self, _: &PlaceWithHirId<'tcx>, _: FakeReadCause, _: HirId) {}
 }
 
-pub(crate) struct Pass {
-    templates: Templates,
-}
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self { Self { templates: Templates::new(tcx, shared, REWRITES) } }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn receiver<'tcx>(call: &'tcx Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {
@@ -136,6 +135,12 @@ fn last_read<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tc
     } else {
         false
     }
+}
+
+fn typed<'tcx>(cx: &LateContext<'tcx>, _: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
+    !matches!(holes, [_, Expr { kind: ExprKind::Closure(closure), .. }] if let body = cx.tcx.hir_body(closure.body)
+        && let last = peel_blocks(body.value)
+        && cx.tcx.typeck_body(body.id()).type_dependent_def_id(last.hir_id).is_some_and(|called| matches!(signature(cx.tcx, called).output().kind(), ty::Param(_))))
 }
 
 fn same_set<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {

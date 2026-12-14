@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Text;
 using Analyzer.Utilities;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -11,7 +12,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class TrySiblingRule() : RuleSource(Descriptors.s_trySibling) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ControlFlow flow = ControlFlow.For(compilation);
         INamedTypeSymbol? binary = types.GetOrCreateTypeByMetadataName("System.Buffers.Binary.BinaryPrimitives");
@@ -159,7 +160,7 @@ public sealed class EncodedHandoffRule() : RuleSource(Descriptors.s_encodedHando
         ("System.Drawing.Bitmap", WellKnownMemberNames.InstanceConstructorName),
     ];
 
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? stream = types.Resolved(typeof(Stream));
         INamedTypeSymbol? pngOptions = types.GetOrCreateTypeByMetadataName("SkiaSharp.SKPngEncoderOptions");
@@ -224,7 +225,7 @@ public sealed class EncodedHandoffRule() : RuleSource(Descriptors.s_encodedHando
 }
 
 public sealed class CoalescedStreamRule() : RuleSource(Descriptors.s_coalescedStream) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? pooled = types.GetOrCreateTypeByMetadataName("Microsoft.IO.RecyclableMemoryStream");
         INamedTypeSymbol? index = types.GetOrCreateTypeByMetadataName("System.Index");

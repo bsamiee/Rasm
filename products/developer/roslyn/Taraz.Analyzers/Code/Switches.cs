@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Analyzer.Utilities;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -8,7 +9,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll, Descriptors.s_fallbackCatchAll) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) => [
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) => [
         new Rule.Operations<IConditionalOperation>([OperationKind.Conditional], (top, _) =>
             Opened(top.Condition) is ( { } opened, _) && Exhaustible(opened.Type, compilation) is { } subject
             && !(top.Parent is IConditionalOperation outer && outer.WhenFalse == top && Retests(outer.Condition, opened))

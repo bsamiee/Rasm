@@ -18,6 +18,10 @@
         <PackageReference Include="QuikGraph" AdditionalReference="true" />
     </ItemGroup>
 
+    <ItemGroup Label="Templates"> <!-- Rows compile here against the packages they name, as the analyzers embed them as text -->
+        <Compile Include="$(RepositoryRoot)products/developer/roslyn/*/Templates/**/*.cs" LinkBase="Templates" />
+    </ItemGroup>
+
     <ItemGroup Label="Testing">
         <PackageReference Include="Microsoft.CodeAnalysis.Analyzer.Testing" />
         <PackageReference Include="Microsoft.CodeAnalysis.CodeFix.Testing" />

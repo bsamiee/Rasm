@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Reflection;
 using Analyzer.Utilities;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -13,7 +14,7 @@ public sealed class DuplicateBodyRule() : RuleSource(Descriptors.s_duplicateBody
 
     // --- [MATCHING]
 
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         IMethodSymbol? entry = compilation.GetEntryPoint(default);
         IMethodSymbol? currentMethod = Members(WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(MethodBase)), nameof(MethodBase.GetCurrentMethod)).SingleOrDefault();
         return [new ScopeRule(SymbolKind.NamedType, type => {

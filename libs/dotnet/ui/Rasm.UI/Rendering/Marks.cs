@@ -26,6 +26,7 @@ internal static class Marks {
     private const int CellsPerMesh = ushort.MaxValue / 4;
 
     private static readonly int[] s_quad = [0, 1, 2, 0, 2, 3];
+    private static readonly Vector2[] s_corners = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
     private static readonly float[] s_coverage = [0f, 0f, 0f, 1f];
     private static readonly float[] s_luma = [FilterFunction.s_luma.X, FilterFunction.s_luma.Y, FilterFunction.s_luma.Z, 0f];
 
@@ -102,9 +103,13 @@ internal static class Marks {
             Opacity: points.Opacity.Bind(opacity => opacity.At(index)).IfNone(1f)));
 
     private static Option<SKPicture> Sprites(Painter.Pass pass, LayoutNode layout, MarkKey key, SKColorF color, Option<Marker> marker,
+        Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> placed)
+        => pass.Cache.Atlases.GetOrAdd((layout, key, marker, color), () => Atlas(pass, layout, key.Pen.Density, color, marker, placed.Strict()));
+
+    private static Option<SKPicture> Atlas(Painter.Pass pass, LayoutNode layout, float scale, SKColorF color, Option<Marker> marker,
         Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> placed) {
-        float scale = key.Pen.Density;
         float diameter = placed.Map(static sprite => sprite.Diameter).Max(0f);
+        Option<Seq<Option<SKColorF>>> ramp = layout.Style.Cascaded.Scale.Map(held => Stops(Resolved(layout, held)));
         Option<SKImage> sheet = pass.Cache.Sprites.GetOrAdd((layout, marker, diameter, scale), () => pass.Cache.Rasterized(new SKSize(diameter, diameter), scale, SKColorType.RgbaF16, canvas => _ = marker.Match(
             Some: shown => pass.Cache.Art(layout, shown.Art).Iter(media => media.Draw(canvas, media.Fitted(SKRect.Create(diameter, diameter)), pass.Cache.Tint(media, shown.Art, static () => Some((SKColorF)SKColors.White)))),
             None: () => {
@@ -112,19 +117,19 @@ internal static class Marks {
                 canvas.DrawCircle(diameter / 2f, diameter / 2f, diameter / 2f, disc);
                 return unit;
             })));
-        return sheet.Map(image => pass.Cache.Atlases.GetOrAdd((layout, key, marker, color), () => {
+        return sheet.Map(image => {
             using SKPictureRecorder recorder = new();
             recorder.BeginRecording(Reach(placed.Map(static sprite => sprite.At), diameter)).DrawAtlas(image,
                 [.. placed.Map(_ => SKRect.Create(image.Width, image.Height))],
                 [.. placed.Map(sprite => SKRotationScaleMatrix.CreateDegrees(sprite.Diameter / (diameter * scale), sprite.Degrees, sprite.At.X, sprite.At.Y, image.Width / 2f, image.Height / 2f))],
                 [.. placed.Map(sprite => (SKColor)(from at in sprite.Value
-                                                   from fraction in Fraction.Validated(at).ToOption()
-                                                   from ramp in layout.Style.Cascaded.Scale
-                                                   from mapped in Resolved(layout, ramp)(fraction)
+                                                   where at is >= 0f and <= 1f
+                                                   from stops in ramp
+                                                   from mapped in stops[(int)MathF.Round(at * (Steps - 1))]
                                                    select mapped).IfNone(color).WithAlpha(color.Alpha * sprite.Opacity))],
                 SKBlendMode.Modulate, new SKSamplingOptions(SKFilterMode.Linear), paint: null);
             return recorder.EndRecording();
-        }));
+        });
     }
 
     private static SKRect Reach(IEnumerable<SKPoint> points, float radius) {
@@ -187,23 +192,19 @@ internal static class Marks {
 
     private static Seq<SKVertices> Meshes(Figure.Field field, PlotFrame frame) {
         float[] fractions = Fractions(field);
+        Vector2 grid = new(field.Columns, field.Rows);
         Seq<int> shown = toSeq(Range(0, fractions.Length)).Filter(index => float.IsFinite(fractions[index])).Strict();
         return toSeq(shown.Chunk(CellsPerMesh)).Map(cells => SKVertices.CreateCopy(SKVertexMode.Triangles,
-            frame.Projected([.. cells.SelectMany(cell => Vertices(field, cell))]),
+            frame.Projected([.. from cell in cells from corner in s_corners select (new Vector2(cell % field.Columns, cell / field.Columns) + corner) / grid]),
             [.. cells.SelectMany(cell => Enumerable.Repeat(new SKPoint((fractions[cell] * (Steps - 1)) + 0.5f, 0.5f), 4))],
             colors: null,
             [.. from cell in Enumerable.Range(0, cells.Length) from corner in s_quad select (ushort)((cell * 4) + corner)])).Strict();
     }
 
-    private static Seq<Vector2> Vertices(Figure.Field field, int cell) {
-        (int row, int column) = int.DivRem(cell, field.Columns);
-        (float left, float right) = ((float)column / field.Columns, (float)(column + 1) / field.Columns);
-        (float top, float bottom) = ((float)row / field.Rows, (float)(row + 1) / field.Rows);
-        return [new(left, top), new(right, top), new(right, bottom), new(left, bottom)];
-    }
+    private static Seq<Option<SKColorF>> Stops(Func<Fraction, Option<SKColorF>> at) => Fraction.Partition(Steps).Map(at).Strict();
 
     private static Option<SKImage> Ramp(Func<Fraction, Option<SKColorF>> at) {
-        Seq<Option<SKColorF>> stops = Fraction.Partition(Steps).Map(at).Strict();
+        Seq<Option<SKColorF>> stops = Stops(at);
         SKColorF[] colors = [.. stops.Map(static stop => stop.IfNone(SKColors.Transparent))];
         return stops.Exists(static stop => stop.IsSome) ? SKImage.FromPixelCopy(new SKImageInfo(Steps, 1, SKColorType.RgbaF32, SKAlphaType.Unpremul, SKColorSpace.CreateSrgb()), MemoryMarshal.AsBytes(colors.AsSpan())) : None;
     }
@@ -216,6 +217,6 @@ internal static class Marks {
             MarkKey key = new(label.Along, frame, pen);
             Outline.Traced along = pass.Cache.Contours.GetOrAdd(key, () => Outline.Of(path => label.Along.Edges(path, frame, pen)));
             pass.Cache.Labels.GetOrAdd((layout.Typeset, key, label.Offset), () => Typesetting.Along(layout.Typeset, along.Path, label.Offset))
-                .Iter(blob => canvas.DrawText(blob, 0f, 0f, pass.Cache.Solid(color)));
+                .Iter(blob => canvas.DrawText(blob, 0f, 0f, pass.Cache.Solid(color, None)));
         });
 }

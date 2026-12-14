@@ -24,11 +24,10 @@ constexpr Correspondence fits{
         .encoded = rasm_rhino_fit_kind_straighten,
         .decoded = +[](const ON_Geometry& geometry, double tolerance) static -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
             const auto* const brep = ON_Brep::Cast(&geometry);
-            return brep != nullptr
-                       ? modify(std::unique_ptr<ON_Brep>{ON_Brep::New(*brep)}, [tolerance](ON_Brep& staged) { return RhinoStraightenBrep(staged, tolerance) > 0; })
-                       : cast<ON_Surface>(geometry).and_then([tolerance](const ON_Surface& surface) {
-                             return modify(std::unique_ptr<ON_Surface>{surface.DuplicateSurface()}, [tolerance](ON_Surface& staged) { return RhinoMakeG1Surface(staged, tolerance); });
-                         });
+            return brep != nullptr ? modify(std::unique_ptr<ON_Brep>{ON_Brep::New(*brep)}, [tolerance](ON_Brep& staged) { return RhinoStraightenBrep(staged, tolerance) > 0; })
+                                   : cast<ON_Surface>(geometry).and_then([tolerance](const ON_Surface& surface) {
+                                         return modify(std::unique_ptr<ON_Surface>{surface.DuplicateSurface()}, [tolerance](ON_Surface& staged) { return RhinoMakeG1Surface(staged, tolerance); });
+                                     });
         },
     },
     Row{
@@ -42,9 +41,8 @@ constexpr Correspondence fits{
     Row{
         .encoded = rasm_rhino_fit_kind_polyline,
         .decoded = +[](const ON_Geometry& geometry, double tolerance) static -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
-            return cast<ON_NurbsCurve>(geometry).and_then([&](const ON_NurbsCurve& curve) {
-                return modify(std::make_unique<ON_NurbsCurve>(), [&](ON_NurbsCurve& fit) { return RhinoMakePiecewiseLinearCurve(curve, tolerance, fit); });
-            });
+            return cast<ON_NurbsCurve>(geometry).and_then(
+                [&](const ON_NurbsCurve& curve) { return modify(std::make_unique<ON_NurbsCurve>(), [&](ON_NurbsCurve& fit) { return RhinoMakePiecewiseLinearCurve(curve, tolerance, fit); }); });
         },
     },
 };
@@ -68,7 +66,8 @@ constexpr Correspondence blends{
         .encoded = rasm_rhino_multiblend_center_kind_center_and_normal,
         .decoded = +[](const ON_SimpleArray<const ON_Curve*>& boundaries, const rasm_rhino_multiblend& options, ON_SimpleArray<ON_NurbsSurface*>& patches) static -> std::expected<bool, Refusal> {
             const auto normal = std::bit_cast<ON_3dVector>(options.normal).UnitVector();
-            return build_from([&](ON_3dPoint center, ON_3dVector direction) { return RhinoMakeMultiBlend(boundaries, center, direction, options.tolerance, options.spans, options.continuity, patches); },
+            return build_from(
+                [&](ON_3dPoint center, ON_3dVector direction) { return RhinoMakeMultiBlend(boundaries, center, direction, options.tolerance, options.spans, options.continuity, patches); },
                 point_of(options.center),
                 require(normal.IsUnitVector(), Refusal::invalid).transform([&] { return normal; }));
         },

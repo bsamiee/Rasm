@@ -38,7 +38,6 @@ public sealed record CurveChannel(string Name, string Caption, Seq<Vector2> Poin
         ? Some(toSeq(Points.Where((_, at) => at != index)).Strict())
         : None;
 
-    // Keeps points ordered, with no place left between neighbors one step of precision apart.
     private Option<float> Between(int at, float x)
         => (Low: at is 0 ? (float)Across.Low : float.BitIncrement(Points[at - 1].X), High: at == Points.Count - 1 ? (float)Across.High : float.BitDecrement(Points[at + 1].X)) switch {
             var room => room.Low <= room.High ? Some(float.Clamp(x, room.Low, room.High)) : None,
@@ -52,7 +51,6 @@ internal sealed record CurvePlot(CurveChannel Channel) {
     public Seq<Func<float, float>> References { get; init; }
     public Option<int> Picked { get; init; }
 
-    // Holds each bin as its share of the tallest.
     public Option<Seq<float>> Underlay {
         get;
         init => field = value.Map(static bins => bins.Fold(float.Epsilon, float.Max) switch { var peak => bins.Map(bin => bin / peak).Strict() });

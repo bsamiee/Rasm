@@ -231,7 +231,7 @@ static inline auto interface_spotlight_overlay(const float2 point, const float4 
     const int count) {
     const auto [u, encoded] = interface_palette(ptr, bytes, colors, color_count);
     return swiftui_contains(at, bounds) ? half4(pair_encode_srgb(interface_spotlight_overlay(at - bounds.xy, pair_linearize(float4(layer.sample(at)), encoded), u, fields, count), encoded))
-                                                 : half4(0.0H);
+                                        : half4(0.0H);
 }
 
 [[stitchable]] half4 interface_selection_ants(const float2 at,

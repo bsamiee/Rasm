@@ -23,16 +23,10 @@ symbolType: method
 utils:
     exposed: { any: [{ has: { kind: modifiers, has: { any: [{ pattern: public }, { pattern: protected }] } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] }
     open:
-        {
-            not:
-                {
-                    inside:
-                        {
-                            stopBy: end,
-                            any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }],
-                        },
-                },
-        }
+        not:
+            inside:
+                stopBy: end
+                any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }]
     public: { all: [{ matches: exposed }, { matches: open }] }
     form:
         all:
@@ -75,16 +69,10 @@ symbolType: constant
 utils:
     exposed: { any: [{ has: { kind: modifiers, has: { any: [{ pattern: public }, { pattern: protected }] } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] }
     open:
-        {
-            not:
-                {
-                    inside:
-                        {
-                            stopBy: end,
-                            any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }],
-                        },
-                },
-        }
+        not:
+            inside:
+                stopBy: end
+                any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }]
     public: { all: [{ matches: exposed }, { matches: open }] }
     constant: { any: [{ kind: constant_declaration }, { has: { kind: modifiers, all: [{ has: { pattern: static } }, { has: { pattern: final } }] } }] }
 rule:
@@ -127,16 +115,10 @@ symbolType: field
 utils:
     exposed: { any: [{ has: { kind: modifiers, has: { any: [{ pattern: public }, { pattern: protected }] } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] }
     open:
-        {
-            not:
-                {
-                    inside:
-                        {
-                            stopBy: end,
-                            any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }],
-                        },
-                },
-        }
+        not:
+            inside:
+                stopBy: end
+                any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }]
     public: { all: [{ matches: exposed }, { matches: open }] }
     variable: { not: { has: { kind: modifiers, all: [{ has: { pattern: static } }, { has: { pattern: final } }] } } }
 rule:
@@ -178,10 +160,8 @@ role: item
 symbolType: 'null'
 rule:
     any:
-        - {
-              kind: ERROR,
-              not: { has: { stopBy: end, kind: 'package_declaration, import_declaration, module_declaration, class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, method_declaration, annotation_type_element_declaration, field_declaration, constant_declaration' } },
-          }
+        - kind: ERROR
+          not: { has: { stopBy: end, kind: 'package_declaration, import_declaration, module_declaration, class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, method_declaration, annotation_type_element_declaration, field_declaration, constant_declaration' } }
         - { kind: 'identifier, line_comment, block_comment', all: [{ inside: { kind: ERROR } }, { not: { follows: { kind: 'identifier, line_comment, block_comment', stopBy: end } } }, { nthChild: { position: 1, ofRule: { kind: 'identifier, line_comment, block_comment' } } }] }
         - { regex: '^$', any: [{ kind: 'identifier, type_identifier' }, { pattern: ';' }, { pattern: ')' }, { pattern: '}' }, { pattern: ']' }, { pattern: '>' }] }
 name: ERROR
@@ -214,24 +194,16 @@ parentRuleIds: [java-module, java-class, java-interface, java-enum, java-record,
 symbolType: 'null'
 utils:
     row:
-        {
-            any:
-                [
-                    {
-                        kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, method_declaration, annotation_type_element_declaration, constructor_declaration, compact_constructor_declaration, static_initializer, class_body > block, enum_body_declarations > block, field_declaration, constant_declaration, requires_module_directive, exports_module_directive, opens_module_directive, uses_module_directive, provides_module_directive',
-                    },
-                    { kind: 'formal_parameter, spread_parameter', inside: { kind: formal_parameters, inside: { kind: record_declaration, field: parameters } } },
-                ],
-        }
+        any:
+            - kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, method_declaration, annotation_type_element_declaration, constructor_declaration, compact_constructor_declaration, static_initializer, class_body > block, enum_body_declarations > block, field_declaration, constant_declaration, requires_module_directive, exports_module_directive, opens_module_directive, uses_module_directive, provides_module_directive'
+            - { kind: 'formal_parameter, spread_parameter', inside: { kind: formal_parameters, inside: { kind: record_declaration, field: parameters } } }
 rule:
     any:
         - { kind: ERROR, not: { has: { stopBy: end, matches: row } } }
         - { kind: 'identifier, line_comment, block_comment', all: [{ inside: { kind: ERROR } }, { not: { follows: { kind: 'identifier, line_comment, block_comment', stopBy: end } } }, { nthChild: { position: 1, ofRule: { kind: 'identifier, line_comment, block_comment' } } }] }
         - { regex: '^$', any: [{ kind: 'identifier, type_identifier' }, { pattern: ';' }, { pattern: ')' }, { pattern: '}' }, { pattern: ']' }, { pattern: '>' }] }
-        - {
-              kind: 'annotated_type, annotation, annotation_argument_list, argument_list, array_access, array_creation_expression, array_initializer, array_type, assert_statement, assignment_expression, binary_expression, boolean_type, break_statement, cast_expression, catch_clause, catch_formal_parameter, catch_type, class_literal, continue_statement, dimensions, dimensions_expr, do_statement, element_value_array_initializer, element_value_pair, enhanced_for_statement, explicit_constructor_invocation, expression_statement, extends_interfaces, field_access, finally_clause, floating_point_type, for_statement, formal_parameters, generic_type, guard, if_statement, inferred_parameters, instanceof_expression, integral_type, labeled_statement, lambda_expression, local_variable_declaration, marker_annotation, method_invocation, method_reference, modifiers, object_creation_expression, parenthesized_expression, pattern, permits, receiver_parameter, record_pattern, record_pattern_body, record_pattern_component, requires_modifier, resource, resource_specification, return_statement, scoped_identifier, scoped_type_identifier, string_interpolation, string_literal, super_interfaces, superclass, switch_block_statement_group, switch_expression, switch_label, switch_rule, synchronized_statement, template_expression, ternary_expression, throw_statement, throws, try_statement, try_with_resources_statement, type_arguments, type_bound, type_list, type_parameter, type_parameters, type_pattern, unary_expression, update_expression, variable_declarator, void_type, while_statement, wildcard, yield_statement',
-              all: [{ has: { regex: '^$' } }, { not: { has: { stopBy: end, matches: row } } }],
-          }
+        - kind: 'annotated_type, annotation, annotation_argument_list, argument_list, array_access, array_creation_expression, array_initializer, array_type, assert_statement, assignment_expression, binary_expression, boolean_type, break_statement, cast_expression, catch_clause, catch_formal_parameter, catch_type, class_literal, continue_statement, dimensions, dimensions_expr, do_statement, element_value_array_initializer, element_value_pair, enhanced_for_statement, explicit_constructor_invocation, expression_statement, extends_interfaces, field_access, finally_clause, floating_point_type, for_statement, formal_parameters, generic_type, guard, if_statement, inferred_parameters, instanceof_expression, integral_type, labeled_statement, lambda_expression, local_variable_declaration, marker_annotation, method_invocation, method_reference, modifiers, object_creation_expression, parenthesized_expression, pattern, permits, receiver_parameter, record_pattern, record_pattern_body, record_pattern_component, requires_modifier, resource, resource_specification, return_statement, scoped_identifier, scoped_type_identifier, string_interpolation, string_literal, super_interfaces, superclass, switch_block_statement_group, switch_expression, switch_label, switch_rule, synchronized_statement, template_expression, ternary_expression, throw_statement, throws, try_statement, try_with_resources_statement, type_arguments, type_bound, type_list, type_parameter, type_parameters, type_pattern, unary_expression, update_expression, variable_declarator, void_type, while_statement, wildcard, yield_statement'
+          all: [{ has: { regex: '^$' } }, { not: { has: { stopBy: end, matches: row } } }]
 name: ERROR
 signature: ''
 isPublic: false
@@ -244,16 +216,10 @@ symbolType: class
 utils:
     exposed: { any: [{ has: { kind: modifiers, has: { any: [{ pattern: public }, { pattern: protected }] } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] }
     open:
-        {
-            not:
-                {
-                    inside:
-                        {
-                            stopBy: end,
-                            any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }],
-                        },
-                },
-        }
+        not:
+            inside:
+                stopBy: end
+                any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }]
     public: { all: [{ matches: exposed }, { matches: open }] }
     form:
         all:
@@ -265,20 +231,14 @@ utils:
             - any: [{ has: { field: interfaces, pattern: $INTERFACES } }, { kind: 'class_declaration, record_declaration' }]
             - any: [{ has: { field: permits, pattern: $PERMITS } }, { kind: 'class_declaration, record_declaration' }]
     owner:
-        {
-            inside:
-                {
-                    kind: 'class_body, interface_body, annotation_type_body, enum_body_declarations',
-                    not: { inside: { kind: object_creation_expression } },
-                    inside: { kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant', stopBy: end, any: [{ inside: { kind: 'program, ERROR' } }, { has: { field: name, pattern: { context: 'class $OWNER {}', selector: identifier } } }] },
-                },
-        }
+        inside:
+            kind: 'class_body, interface_body, annotation_type_body, enum_body_declarations'
+            not: { inside: { kind: object_creation_expression } }
+            inside: { kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant', stopBy: end, any: [{ inside: { kind: 'program, ERROR' } }, { has: { field: name, pattern: { context: 'class $OWNER {}', selector: identifier } } }] }
     local:
         inside:
             stopBy:
-                {
-                    kind: 'method_declaration, constructor_declaration, compact_constructor_declaration, static_initializer, class_body > block, enum_body_declarations > block, field_declaration > variable_declarator, constant_declaration > variable_declarator, enum_constant, class_body, interface_body, annotation_type_body, enum_body_declarations',
-                }
+                kind: 'method_declaration, constructor_declaration, compact_constructor_declaration, static_initializer, class_body > block, enum_body_declarations > block, field_declaration > variable_declarator, constant_declaration > variable_declarator, enum_constant, class_body, interface_body, annotation_type_body, enum_body_declarations'
             kind: method_declaration, constructor_declaration, compact_constructor_declaration, static_initializer, class_body > block, enum_body_declarations > block, field_declaration > variable_declarator, constant_declaration > variable_declarator, enum_constant
             not: { any: [{ inside: { kind: class_body, inside: { kind: object_creation_expression } } }, { inside: { kind: field_declaration, inside: { kind: class_body, inside: { kind: object_creation_expression } } } }] }
             any:
@@ -336,16 +296,10 @@ symbolType: interface
 utils:
     exposed: { any: [{ has: { kind: modifiers, has: { any: [{ pattern: public }, { pattern: protected }] } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] }
     open:
-        {
-            not:
-                {
-                    inside:
-                        {
-                            stopBy: end,
-                            any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }],
-                        },
-                },
-        }
+        not:
+            inside:
+                stopBy: end
+                any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }]
     public: { all: [{ matches: exposed }, { matches: open }] }
     form:
         all:
@@ -355,20 +309,14 @@ utils:
             - any: [{ has: { kind: extends_interfaces, pattern: $EXTENDS } }, { kind: 'interface_declaration, annotation_type_declaration' }]
             - any: [{ has: { field: permits, pattern: $PERMITS } }, { kind: 'interface_declaration, annotation_type_declaration' }]
     owner:
-        {
-            inside:
-                {
-                    kind: 'class_body, interface_body, annotation_type_body, enum_body_declarations',
-                    not: { inside: { kind: object_creation_expression } },
-                    inside: { kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant', stopBy: end, any: [{ inside: { kind: 'program, ERROR' } }, { has: { field: name, pattern: { context: 'class $OWNER {}', selector: identifier } } }] },
-                },
-        }
+        inside:
+            kind: 'class_body, interface_body, annotation_type_body, enum_body_declarations'
+            not: { inside: { kind: object_creation_expression } }
+            inside: { kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant', stopBy: end, any: [{ inside: { kind: 'program, ERROR' } }, { has: { field: name, pattern: { context: 'class $OWNER {}', selector: identifier } } }] }
     local:
         inside:
             stopBy:
-                {
-                    kind: 'method_declaration, constructor_declaration, compact_constructor_declaration, static_initializer, class_body > block, enum_body_declarations > block, field_declaration > variable_declarator, constant_declaration > variable_declarator, enum_constant, class_body, interface_body, annotation_type_body, enum_body_declarations',
-                }
+                kind: 'method_declaration, constructor_declaration, compact_constructor_declaration, static_initializer, class_body > block, enum_body_declarations > block, field_declaration > variable_declarator, constant_declaration > variable_declarator, enum_constant, class_body, interface_body, annotation_type_body, enum_body_declarations'
             kind: method_declaration, constructor_declaration, compact_constructor_declaration, static_initializer, class_body > block, enum_body_declarations > block, field_declaration > variable_declarator, constant_declaration > variable_declarator, enum_constant
             not: { any: [{ inside: { kind: class_body, inside: { kind: object_creation_expression } } }, { inside: { kind: field_declaration, inside: { kind: class_body, inside: { kind: object_creation_expression } } } }] }
             any:
@@ -424,36 +372,24 @@ symbolType: enum
 utils:
     exposed: { any: [{ has: { kind: modifiers, has: { any: [{ pattern: public }, { pattern: protected }] } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] }
     open:
-        {
-            not:
-                {
-                    inside:
-                        {
-                            stopBy: end,
-                            any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }],
-                        },
-                },
-        }
+        not:
+            inside:
+                stopBy: end
+                any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }]
     public: { all: [{ matches: exposed }, { matches: open }] }
     form:
         all:
             - any: [{ has: { kind: modifiers, pattern: $MODIFIERS } }, { kind: enum_declaration }]
             - any: [{ has: { field: interfaces, pattern: $INTERFACES } }, { kind: enum_declaration }]
     owner:
-        {
-            inside:
-                {
-                    kind: 'class_body, interface_body, annotation_type_body, enum_body_declarations',
-                    not: { inside: { kind: object_creation_expression } },
-                    inside: { kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant', stopBy: end, any: [{ inside: { kind: 'program, ERROR' } }, { has: { field: name, pattern: { context: 'class $OWNER {}', selector: identifier } } }] },
-                },
-        }
+        inside:
+            kind: 'class_body, interface_body, annotation_type_body, enum_body_declarations'
+            not: { inside: { kind: object_creation_expression } }
+            inside: { kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant', stopBy: end, any: [{ inside: { kind: 'program, ERROR' } }, { has: { field: name, pattern: { context: 'class $OWNER {}', selector: identifier } } }] }
     local:
         inside:
             stopBy:
-                {
-                    kind: 'method_declaration, constructor_declaration, compact_constructor_declaration, static_initializer, class_body > block, enum_body_declarations > block, field_declaration > variable_declarator, constant_declaration > variable_declarator, enum_constant, class_body, interface_body, annotation_type_body, enum_body_declarations',
-                }
+                kind: 'method_declaration, constructor_declaration, compact_constructor_declaration, static_initializer, class_body > block, enum_body_declarations > block, field_declaration > variable_declarator, constant_declaration > variable_declarator, enum_constant, class_body, interface_body, annotation_type_body, enum_body_declarations'
             kind: method_declaration, constructor_declaration, compact_constructor_declaration, static_initializer, class_body > block, enum_body_declarations > block, field_declaration > variable_declarator, constant_declaration > variable_declarator, enum_constant
             not: { any: [{ inside: { kind: class_body, inside: { kind: object_creation_expression } } }, { inside: { kind: field_declaration, inside: { kind: class_body, inside: { kind: object_creation_expression } } } }] }
             any:
@@ -507,16 +443,10 @@ symbolType: field
 utils:
     exposed: { any: [{ has: { kind: modifiers, has: { any: [{ pattern: public }, { pattern: protected }] } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] }
     open:
-        {
-            not:
-                {
-                    inside:
-                        {
-                            stopBy: end,
-                            any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }],
-                        },
-                },
-        }
+        not:
+            inside:
+                stopBy: end
+                any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }]
     placed:
         inside:
             stopBy: end
@@ -560,16 +490,10 @@ symbolType: enumMember
 utils:
     exposed: { any: [{ has: { kind: modifiers, has: { any: [{ pattern: public }, { pattern: protected }] } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] }
     open:
-        {
-            not:
-                {
-                    inside:
-                        {
-                            stopBy: end,
-                            any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }],
-                        },
-                },
-        }
+        not:
+            inside:
+                stopBy: end
+                any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }]
     placed:
         inside:
             stopBy: end
@@ -580,13 +504,9 @@ utils:
                 - has: { field: name, pattern: { context: 'class $UP {}', selector: identifier } }
                 - has: { pattern: $$UP, not: { kind: block } }
     plain:
-        {
-            all:
-                [
-                    { any: [{ not: { regex: 'class|interface|enum|record' } }, { not: { has: { stopBy: { kind: class_body }, kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration' } } }] },
-                    { not: { has: { stopBy: end, any: [{ kind: ERROR }, { regex: '^$' }] } } },
-                ],
-        }
+        all:
+            - { any: [{ not: { regex: 'class|interface|enum|record' } }, { not: { has: { stopBy: { kind: class_body }, kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration' } } }] }
+            - { not: { has: { stopBy: end, any: [{ kind: ERROR }, { regex: '^$' }] } } }
 rule:
     any:
         - kind: enum_constant
@@ -630,16 +550,10 @@ symbolType: method
 utils:
     exposed: { any: [{ has: { kind: modifiers, has: { any: [{ pattern: public }, { pattern: protected }] } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] }
     open:
-        {
-            not:
-                {
-                    inside:
-                        {
-                            stopBy: end,
-                            any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }],
-                        },
-                },
-        }
+        not:
+            inside:
+                stopBy: end
+                any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }]
     public: { all: [{ matches: exposed }, { matches: open }] }
     form:
         all:
@@ -647,14 +561,10 @@ utils:
             - has: { field: type, pattern: $TYPE }
             - any: [{ has: { field: dimensions, pattern: $DIMENSIONS } }, { kind: annotation_type_element_declaration }]
     owner:
-        {
-            inside:
-                {
-                    kind: 'class_body, interface_body, annotation_type_body, enum_body_declarations',
-                    not: { inside: { kind: object_creation_expression } },
-                    inside: { kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant', stopBy: end, any: [{ inside: { kind: 'program, ERROR' } }, { has: { field: name, pattern: { context: 'class $OWNER {}', selector: identifier } } }] },
-                },
-        }
+        inside:
+            kind: 'class_body, interface_body, annotation_type_body, enum_body_declarations'
+            not: { inside: { kind: object_creation_expression } }
+            inside: { kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant', stopBy: end, any: [{ inside: { kind: 'program, ERROR' } }, { has: { field: name, pattern: { context: 'class $OWNER {}', selector: identifier } } }] }
     placed:
         inside:
             stopBy: end
@@ -703,14 +613,10 @@ parentRuleIds: [java-class, java-interface, java-enum, java-record, java-annotat
 symbolType: constructor
 utils:
     owner:
-        {
-            inside:
-                {
-                    kind: 'class_body, interface_body, annotation_type_body, enum_body_declarations',
-                    not: { inside: { kind: object_creation_expression } },
-                    inside: { kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant', stopBy: end, any: [{ inside: { kind: 'program, ERROR' } }, { has: { field: name, pattern: { context: 'class $OWNER {}', selector: identifier } } }] },
-                },
-        }
+        inside:
+            kind: 'class_body, interface_body, annotation_type_body, enum_body_declarations'
+            not: { inside: { kind: object_creation_expression } }
+            inside: { kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant', stopBy: end, any: [{ inside: { kind: 'program, ERROR' } }, { has: { field: name, pattern: { context: 'class $OWNER {}', selector: identifier } } }] }
     placed:
         inside:
             stopBy: end
@@ -721,13 +627,9 @@ utils:
                 - has: { field: name, pattern: { context: 'class $UP {}', selector: identifier } }
                 - has: { pattern: $$UP, not: { kind: block } }
     plain:
-        {
-            all:
-                [
-                    { any: [{ not: { regex: 'class|interface|enum|record' } }, { not: { has: { stopBy: { kind: class_body }, kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration' } } }] },
-                    { not: { has: { stopBy: end, any: [{ kind: ERROR }, { regex: '^$' }] } } },
-                ],
-        }
+        all:
+            - { any: [{ not: { regex: 'class|interface|enum|record' } }, { not: { has: { stopBy: { kind: class_body }, kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration' } } }] }
+            - { not: { has: { stopBy: end, any: [{ kind: ERROR }, { regex: '^$' }] } } }
 rule:
     any:
         - kind: static_initializer, block
@@ -760,27 +662,17 @@ symbolType: constant
 utils:
     exposed: { any: [{ has: { kind: modifiers, has: { any: [{ pattern: public }, { pattern: protected }] } } }, { inside: { kind: 'interface_body, annotation_type_body' }, not: { has: { kind: modifiers, has: { pattern: private } } } }] }
     open:
-        {
-            not:
-                {
-                    inside:
-                        {
-                            stopBy: end,
-                            any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }],
-                        },
-                },
-        }
+        not:
+            inside:
+                stopBy: end
+                any: [{ kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant, object_creation_expression', not: { matches: exposed } }, { kind: 'program, ERROR', has: { kind: 'method_declaration, field_declaration' } }]
     public: { all: [{ matches: exposed }, { matches: open }] }
     constant: { any: [{ kind: constant_declaration }, { has: { kind: modifiers, all: [{ has: { pattern: static } }, { has: { pattern: final } }] } }] }
     owner:
-        {
-            inside:
-                {
-                    kind: 'class_body, interface_body, annotation_type_body, enum_body_declarations',
-                    not: { inside: { kind: object_creation_expression } },
-                    inside: { kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant', stopBy: end, any: [{ inside: { kind: 'program, ERROR' } }, { has: { field: name, pattern: { context: 'class $OWNER {}', selector: identifier } } }] },
-                },
-        }
+        inside:
+            kind: 'class_body, interface_body, annotation_type_body, enum_body_declarations'
+            not: { inside: { kind: object_creation_expression } }
+            inside: { kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration, enum_constant', stopBy: end, any: [{ inside: { kind: 'program, ERROR' } }, { has: { field: name, pattern: { context: 'class $OWNER {}', selector: identifier } } }] }
     placed:
         inside:
             stopBy: end
@@ -791,13 +683,9 @@ utils:
                 - has: { field: name, pattern: { context: 'class $UP {}', selector: identifier } }
                 - has: { pattern: $$UP, not: { kind: block } }
     plain:
-        {
-            all:
-                [
-                    { any: [{ not: { regex: 'class|interface|enum|record' } }, { not: { has: { stopBy: { kind: class_body }, kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration' } } }] },
-                    { not: { has: { stopBy: end, any: [{ kind: ERROR }, { regex: '^$' }] } } },
-                ],
-        }
+        all:
+            - { any: [{ not: { regex: 'class|interface|enum|record' } }, { not: { has: { stopBy: { kind: class_body }, kind: 'class_declaration, record_declaration, interface_declaration, annotation_type_declaration, enum_declaration' } } }] }
+            - { not: { has: { stopBy: end, any: [{ kind: ERROR }, { regex: '^$' }] } } }
 rule:
     any:
         - kind: field_declaration, constant_declaration

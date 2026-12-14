@@ -49,81 +49,69 @@ enum Gate {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    exit_code: Option<DefId>,
-    methods: FxHashMap<DefId, Option<(Discard, Gate)>>,
-    query_results: FxHashSet<DefId>,
-    inspect_err: Option<DefId>,
-    reply: Option<DefId>,
-}
-
-lint! {
-    Pass;
+lint!(|tcx, _| {
+    let methods: [(&[&str], _); _] = [
+        (
+            &[
+                "core::result::Result::unwrap_or",
+                "core::option::Option::unwrap_or",
+                "core::result::Result::unwrap_or_default",
+                "core::option::Option::unwrap_or_default",
+                "core::result::Result::map_or",
+                "core::option::Option::map_or",
+                "core::result::Result::map_or_default",
+                "core::option::Option::map_or_default",
+            ],
+            Some((Discard::Fallback, Gate::Always)),
+        ),
+        (
+            &["core::result::Result::unwrap_or_else", "core::option::Option::unwrap_or_else", "core::result::Result::map_or_else", "core::option::Option::map_or_else"],
+            Some((Discard::Fallback, Gate::Unread)),
+        ),
+        (
+            &[
+                "core::result::Result::or",
+                "core::option::Option::or",
+                "core::option::Option::xor",
+                "core::option::Option::reduce",
+                "core::result::Result::or_else",
+                "core::option::Option::or_else",
+                "core::option::Option::get_or_try_insert_with",
+            ],
+            Some((Discard::Success, Gate::Succeeds)),
+        ),
+        (&["core::result::Result::ok"], Some((Discard::Absence, Gate::Relayed))),
+        (
+            &[
+                "core::result::Result::is_ok",
+                "core::option::Option::is_some",
+                "core::result::Result::is_err",
+                "core::option::Option::is_none",
+                "core::result::Result::is_ok_and",
+                "core::option::Option::is_some_and",
+                "core::option::Option::is_none_or",
+            ],
+            Some((Discard::View, Gate::Always)),
+        ),
+        (&["core::result::Result::is_err_and"], Some((Discard::View, Gate::Unread))),
+        (
+            &["core::result::Result::iter", "core::option::Option::iter", "core::result::Result::iter_mut", "core::option::Option::iter_mut", "core::iter::IntoIterator::into_iter"],
+            Some((Discard::Iterated, Gate::Always)),
+        ),
+        (&["tokio::sync::broadcast::Sender::send", "tokio::sync::oneshot::Sender::send"], None),
+    ];
+} Pass {
+    exit_code: Option<DefId> = path(tcx, PathNS::Type, "std::process::ExitCode"),
+    methods: FxHashMap<DefId, Option<(Discard, Gate)>> = methods.into_iter().flat_map(|(listed, classification)| paths(tcx, PathNS::Value, listed).into_iter().map(move |method| (method, classification))).collect(),
+    query_results: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["itertools::structs::ExactlyOneError", "itertools::structs::AllEqualValueError"]),
+    inspect_err: Option<DefId> = path(tcx, PathNS::Value, "core::result::Result::inspect_err"),
+    reply: Option<DefId> = path(tcx, PathNS::Type, "tokio::sync::oneshot::Sender"),
+};
     DISCARDED_ERROR:
         "`Result` errors replaced by a non-saturating fallback, success, or `None`, skipped by a pattern or loop, tested into a `bool` outside a `bool` body, or dropped by a statement or `Err(_)`",
-}
+);
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        let methods: [(&[&str], _); _] = [
-            (
-                &[
-                    "core::result::Result::unwrap_or",
-                    "core::option::Option::unwrap_or",
-                    "core::result::Result::unwrap_or_default",
-                    "core::option::Option::unwrap_or_default",
-                    "core::result::Result::map_or",
-                    "core::option::Option::map_or",
-                    "core::result::Result::map_or_default",
-                    "core::option::Option::map_or_default",
-                ],
-                Some((Discard::Fallback, Gate::Always)),
-            ),
-            (
-                &["core::result::Result::unwrap_or_else", "core::option::Option::unwrap_or_else", "core::result::Result::map_or_else", "core::option::Option::map_or_else"],
-                Some((Discard::Fallback, Gate::Unread)),
-            ),
-            (
-                &[
-                    "core::result::Result::or",
-                    "core::option::Option::or",
-                    "core::option::Option::xor",
-                    "core::option::Option::reduce",
-                    "core::result::Result::or_else",
-                    "core::option::Option::or_else",
-                    "core::option::Option::get_or_try_insert_with",
-                ],
-                Some((Discard::Success, Gate::Succeeds)),
-            ),
-            (&["core::result::Result::ok"], Some((Discard::Absence, Gate::Relayed))),
-            (
-                &[
-                    "core::result::Result::is_ok",
-                    "core::option::Option::is_some",
-                    "core::result::Result::is_err",
-                    "core::option::Option::is_none",
-                    "core::result::Result::is_ok_and",
-                    "core::option::Option::is_some_and",
-                    "core::option::Option::is_none_or",
-                ],
-                Some((Discard::View, Gate::Always)),
-            ),
-            (&["core::result::Result::is_err_and"], Some((Discard::View, Gate::Unread))),
-            (
-                &["core::result::Result::iter", "core::option::Option::iter", "core::result::Result::iter_mut", "core::option::Option::iter_mut", "core::iter::IntoIterator::into_iter"],
-                Some((Discard::Iterated, Gate::Always)),
-            ),
-            (&["tokio::sync::broadcast::Sender::send", "tokio::sync::oneshot::Sender::send"], None),
-        ];
-        Self {
-            exit_code: path(tcx, PathNS::Type, "std::process::ExitCode"),
-            methods: methods.into_iter().flat_map(|(listed, classification)| paths(tcx, PathNS::Value, listed).into_iter().map(move |method| (method, classification))).collect(),
-            query_results: paths(tcx, PathNS::Type, &["itertools::structs::ExactlyOneError", "itertools::structs::AllEqualValueError"]),
-            inspect_err: path(tcx, PathNS::Value, "core::result::Result::inspect_err"),
-            reply: path(tcx, PathNS::Type, "tokio::sync::oneshot::Sender"),
-        }
-    }
-
     fn query_result<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { pointee(cx, error).opt_def_id().is_some_and(|result| self.query_results.contains(&result)) }
 
     fn failing<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { !self.query_result(cx, error) && super::failing(cx, error) }

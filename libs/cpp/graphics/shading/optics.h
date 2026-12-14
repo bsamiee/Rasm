@@ -34,6 +34,7 @@ struct Rounded_lens {
     bool continuous;
 
     auto distance(const float2 point) const -> float { return sdf_shape_distance(point, half_size, float4(corner_radius), continuous); }
+
     auto heading(const float2 point) const -> float2 { return sdf_shape_heading(point, half_size, corner_radius, continuous); }
 };
 

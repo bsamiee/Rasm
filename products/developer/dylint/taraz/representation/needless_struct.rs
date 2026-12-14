@@ -19,7 +19,7 @@ pub(crate) struct Pass {
     structs: FxIndexMap<LocalDefId, bool>,
 }
 
-lint!(default Pass; NEEDLESS_STRUCT: "crate-private one-field structs with no impl beyond `Debug` that every use builds or destructures whole");
+lint!(default Pass; NEEDLESS_STRUCT: "crate-private one-field records that every use builds or destructures whole");
 
 impl Pass {
     fn disqualify(&mut self, held: Ty<'_>, generated: impl FnOnce() -> bool) {

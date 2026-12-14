@@ -13,52 +13,39 @@ use crate::{Gate, Shared, emit, expanded_externally, item_path, path, paths, res
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    format_args: FormatArgsStorage,
-    methods: FxHashMap<DefId, (&'static Lint, (&'static str, &'static str))>,
-    pins: FxHashSet<DefId>,
-    pin_sites: FxHashMap<LocalDefId, FxHashSet<ExpnId>>,
-}
-
-lint! {
-    Pass;
-    UNWRAP_USED_IN_MACRO: "runtime `unwrap` and `unwrap_err` on `Option` and `Result` inside a local declarative macro",
-    EXPECT_USED_IN_MACRO: "runtime `expect` and `expect_err` on `Option` and `Result` inside a local declarative macro",
+lint!(|tcx, shared| {
+    const ON_NONE: (&str, &str) = ("`None`", "convert `None` into an error with `ok_or_else` and return it with `?`");
+    const ON_ERR: (&str, &str) = ("`Err`", "return the error with `?`");
+    const ON_OK: (&str, &str) = ("`Ok`", "match the `Result` and handle `Ok`");
+} Pass {
+    format_args: FormatArgsStorage = shared.format_args.clone(),
+    methods: FxHashMap<DefId, (&'static Lint, (&'static str, &'static str))> = [(sym::option_unwrap, (UNWRAP_USED_IN_MACRO, ON_NONE)), (sym::option_expect, (EXPECT_USED_IN_MACRO, ON_NONE))]
+        .into_iter()
+        .filter_map(|(method, reported)| Some((tcx.get_diagnostic_item(method)?, reported)))
+        .chain(resolve(
+            tcx,
+            PathNS::Value,
+            &[
+                ("core::result::Result::unwrap", (UNWRAP_USED_IN_MACRO, ON_ERR)),
+                ("core::result::Result::unwrap_err", (UNWRAP_USED_IN_MACRO, ON_OK)),
+                ("core::result::Result::expect", (EXPECT_USED_IN_MACRO, ON_ERR)),
+                ("core::result::Result::expect_err", (EXPECT_USED_IN_MACRO, ON_OK)),
+            ],
+        ))
+        .collect(),
+    pins: FxHashSet<DefId> = match Gate::item(tcx, shared.msrv, path(tcx, PathNS::Macro, "core::pin::pin")) {
+        Gate::Closed => FxHashSet::default(),
+        Gate::Open | Gate::Feature(_) => paths(tcx, PathNS::Macro, &["tokio::pin"]),
+    },
+    pin_sites: FxHashMap<LocalDefId, FxHashSet<ExpnId>> = FxHashMap::default(),
+};
+    UNWRAP_USED_IN_MACRO: "runtime `unwrap` and `unwrap_err` on `Option` and `Result` inside local declarative macros",
+    EXPECT_USED_IN_MACRO: "runtime `expect` and `expect_err` on `Option` and `Result` inside local declarative macros",
     PANIC_IN_MACRO: "`panic!`, `todo!`, `unimplemented!`, and `unreachable!` inside a local `macro_rules!` expansion",
     PRINT_IN_MACRO: "`print!`, `println!`, `eprint!`, and `eprintln!` inside a local `macro_rules!` expansion",
     USE_DEBUG_IN_MACRO: "`{:?}` in `print!`, `println!`, `eprint!`, `eprintln!`, `write!`, and `writeln!` inside a local `macro_rules!` expansion",
     TOKIO_PIN: "Tokio pinning macros with the standard `core::pin::pin!` replacement outside external macro output",
-}
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
-        const ON_NONE: (&str, &str) = ("`None`", "convert `None` into an error with `ok_or_else` and return it with `?`");
-        const ON_ERR: (&str, &str) = ("`Err`", "return the error with `?`");
-        const ON_OK: (&str, &str) = ("`Ok`", "match the `Result` and handle `Ok`");
-        Self {
-            format_args: shared.format_args.clone(),
-            methods: [(sym::option_unwrap, (UNWRAP_USED_IN_MACRO, ON_NONE)), (sym::option_expect, (EXPECT_USED_IN_MACRO, ON_NONE))]
-                .into_iter()
-                .filter_map(|(method, reported)| Some((tcx.get_diagnostic_item(method)?, reported)))
-                .chain(resolve(
-                    tcx,
-                    PathNS::Value,
-                    &[
-                        ("core::result::Result::unwrap", (UNWRAP_USED_IN_MACRO, ON_ERR)),
-                        ("core::result::Result::unwrap_err", (UNWRAP_USED_IN_MACRO, ON_OK)),
-                        ("core::result::Result::expect", (EXPECT_USED_IN_MACRO, ON_ERR)),
-                        ("core::result::Result::expect_err", (EXPECT_USED_IN_MACRO, ON_OK)),
-                    ],
-                ))
-                .collect(),
-            pins: match Gate::item(tcx, shared.msrv, path(tcx, PathNS::Macro, "core::pin::pin")) {
-                Gate::Closed => FxHashSet::default(),
-                Gate::Open | Gate::Feature(_) => paths(tcx, PathNS::Macro, &["tokio::pin"]),
-            },
-            pin_sites: FxHashMap::default(),
-        }
-    }
-}
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

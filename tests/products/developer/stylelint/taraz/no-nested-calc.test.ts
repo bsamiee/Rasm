@@ -25,9 +25,9 @@ harness.createTestRule({ ruleName: 'taraz/no-nested-calc', computeEditInfo: true
             code: '.a{width: min(calc(1px)/*keep*/, calc(2px + calc(3px)));}',
             fixed: '.a{width: min(1px/*keep*/, 2px + (3px));}',
             warnings: [
-                { message: message('min'), line: 1, column: 15, endLine: 1, endColumn: 24, fix: { range: [14, 23], text: '1px' } },
+                { message: message('calc'), line: 1, column: 45, endLine: 1, endColumn: 54, fix: { range: [44, 48], text: '' } },
+                { message: message('min'), line: 1, column: 15, endLine: 1, endColumn: 24 },
                 { message: message('min'), line: 1, column: 34, endLine: 1, endColumn: 55 },
-                { message: message('calc'), line: 1, column: 45, endLine: 1, endColumn: 54 },
             ],
         },
         {

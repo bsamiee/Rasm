@@ -186,6 +186,17 @@ const Scopes = {
         const value = keyed === undefined || named !== undefined ? undefined : Scopes.value(sourceCode, keyed.type === 'MemberExpression' ? keyed.property : keyed.key);
         return named ?? (value === undefined ? undefined : String(value.value));
     },
+    same: (sourceCode: SourceCode, left: ESTree.Node, right: ESTree.Node): boolean => {
+        const value = Scopes.value(sourceCode, left);
+        const other = value === undefined ? undefined : Scopes.value(sourceCode, right);
+        return Nodes.equal(sourceCode, left, right) || (value !== undefined && other !== undefined && Object.is(value.value, other.value));
+    },
+    isFixed: (variable: Variable | undefined): variable is Variable => variable?.references.every((reference) => reference.init || !reference.isWrite()) === true,
+    bound: (sourceCode: SourceCode, init: ESTree.Node | null | undefined): Variable | undefined => {
+        const declarator = init?.parent;
+        return declarator?.type === 'VariableDeclarator' && declarator.init === init && declarator.id.type === 'Identifier' && declarator.parent.type === 'VariableDeclaration' && declarator.parent.kind === 'const' ? sourceCode.getDeclaredVariables(declarator)[0] : undefined;
+    },
+    annotation: (sourceCode: SourceCode, node: ESTree.Node | undefined): ESTree.TSType | undefined => (node === undefined ? undefined : Nodes.annotation(Scopes.definition(Scopes.resolve(sourceCode, node))?.name)),
     isModuleLevel: ({ scope }: Variable): boolean => scope.type === 'module' || scope.type === 'global',
     isClosed: (sourceCode: SourceCode, node: ESTree.Node): boolean => !Nodes.isSuspended(sourceCode, node) && Scopes.references(sourceCode, node).every(({ resolved }) => resolved === null || Scopes.isModuleLevel(resolved) || resolved.identifiers.every((identifier) => Nodes.contains(node, identifier))),
     isUnread: (sourceCode: SourceCode, callable: ESTree.Function | ESTree.ArrowFunctionExpression): boolean =>

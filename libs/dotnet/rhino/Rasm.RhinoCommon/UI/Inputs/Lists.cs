@@ -139,7 +139,6 @@ internal sealed class RowItem<TItem> : TreeGridItem where TItem : notnull {
 internal sealed record ListState<TItem>(Seq<RowItem<TItem>> Nodes, TreeGridItemCollection Store, Seq<(RowItem<TItem> Node, TItem Row)> Reloads, HashMap<IconResource, Icon> Icons, Option<(int Column, bool Descending)> Sorted)
     where TItem : notnull {
 
-    // What the nodes were built from, absent once an edit in the grid changed a node ahead of its item.
     public Option<(Seq<TItem> Items, Func<TItem, bool> Keep, Option<(int Column, bool Descending)> Sorted)> Filled { get; init; }
 
     public Option<Func<TItem, bool>> Available { get; init; }
@@ -180,7 +179,7 @@ internal static class Lists {
            select unit;
 
     private static ListState<TItem> Filled<TItem, TKey>(ListRow<TItem, TKey> row, ListState<TItem> state, Func<TItem, bool> keep) where TItem : notnull where TKey : notnull
-        => (row.Items, keep, state.Sorted) switch {
+        => (row.Items, Keep: keep, state.Sorted) switch {
             var source when state.Filled == Some(source) => state with { Reloads = [] },
             var source => Built(row, Order(row, state.Sorted), row.Branches.Map(static branches => branches.Expanded).IfNone([]), keep, row.Items) switch {
                 var nodes => (Before: state.Nodes.Bind(static node => node.Preorder).Strict(), After: nodes.Bind(static node => node.Preorder).Strict()) switch {
@@ -311,7 +310,7 @@ internal static class Lists {
                Subscriptions.Inline<DragEventArgs>(h => grid.DragDrop += h, h => grid.DragDrop -= h).Attach(args =>
                    from current in latest
                    from moved in dragging.ValueIO
-                   from emptied in dragging.SwapIO(static _ => [])
+                   from emptied in writeIO(dragging, HashSet<TKey>())
                    from info in IO.lift(() => Optional(grid.GetDragInfo(args)))
                    from sent in (from drop in info
                                  from node in RowItem<TItem>.Of(drop.Item)
@@ -319,7 +318,7 @@ internal static class Lists {
                                  select (Target: current.Key(node.Row), After: drop.Position is GridDragPosition.After))
                        .Traverse(drop => current.Edited(new Edit<Seq<TItem>>.Changed(Applies: true, Reordered(current, current.Items, moved, drop.Target, drop.After)))).As()
                    select unit),
-               Subscriptions.Inline<EventArgs>(h => grid.DragEnd += h, h => grid.DragEnd -= h).Attach(_ => writeIO(dragging, [])),
+               Subscriptions.Inline<EventArgs>(h => grid.DragEnd += h, h => grid.DragEnd -= h).Attach(_ => writeIO(dragging, HashSet<TKey>()).Map(unit)),
                Products.Changed(() => grid.AllowDrop, value => grid.AllowDrop = value, value: true),
                HostTheme.Applied(grid, list.SwapIO(static state => state with { Icons = [] }).Bind(_ => shown).Bind(_ => IO.lift(grid.ReloadData))))).Map(unit)
            select unit;

@@ -40,8 +40,8 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
         => new PixelPass.Point(
             new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, samples, samples, static block => {
                 Span<Vector4> ramp = MemoryMarshal.Cast<float, Vector4>(block);
-                for (int x = 0; x < ramp.Length; x++)
-                    ramp[x] = new Vector4(new Vector3(ramp.Length > 1 ? (float)x / (ramp.Length - 1) : 0f), 1f);
+                float last = int.Max(ramp.Length - 1, 1);
+                Enumerable.Range(0, ramp.Length).Select(x => new Vector4(new Vector3(x / last), 1f)).ToArray().CopyTo(ramp);
             }))),
             ColorTransform.Of([
                 new ColorTransform.Log(LogCurve.Allocation(float.Log2(Metering.MiddleGray) + low, float.Log2(Metering.MiddleGray) + high, 0f), Inverted: true),

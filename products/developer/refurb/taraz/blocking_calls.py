@@ -23,6 +23,8 @@ _BLOCKING = frozenset(map(fullname, (socket.getnameinfo, tempfile.gettempdir, te
 class ErrorBlockingCall(Rule):
     """Blocking call inside a coroutine, which stops every other task of the event loop until it returns.
 
+    Nested function, lambda, and synchronous generator bodies run outside the coroutine's frame, and an asynchronous generator evaluates in the event loop as its own frame.
+
     Bad:
 
     ```
@@ -44,10 +46,7 @@ class ErrorBlockingCall(Rule):
     @override
     @classmethod
     def found(cls, file: File, /) -> Iterable[Self]:
-        """Reports calls in a coroutine's body, the class bodies, decorators, and defaults it evaluates, and the first iterable of each generator inside it.
-
-        Nested function, lambda, and synchronous generator bodies run outside the frame, and an asynchronous generator evaluates in the event loop as its own frame.
-        """
+        """Reports calls in a coroutine's body, the class bodies, decorators, and defaults it evaluates, and the first iterable of each generator inside it."""
 
         def parts(generator: GeneratorExpr) -> tuple[Node, ...]:
             return (generator.left_expr, *generator.sequences[1:], *chain.from_iterable(generator.condlists))

@@ -74,6 +74,10 @@ public abstract partial record View {
 
     internal bool Hovers => SwitchPartially(@default: static _ => false, plot: static plot => plot.Hovered.IsSome);
 
+    internal bool Points => SwitchPartially(@default: static _ => false, plot: static plot => plot.Pointed.IsSome || plot.Crosshair.IsSome);
+
+    internal bool Watches => Part.IsSome || SwitchPartially(@default: static _ => false, plot: static plot => plot.Hovered.IsSome || plot.Pointed.IsSome);
+
     internal Option<Text> Written
         => SwitchPartially(@default: static _ => None, mark: static mark => mark.Figure.SwitchPartially(@default: static _ => Option<Text>.None, label: static label => Some(new Text(label.Spans))), text: static text => Some(text));
 

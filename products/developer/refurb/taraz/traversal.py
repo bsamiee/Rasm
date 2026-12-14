@@ -11,6 +11,7 @@ from mypy.nodes import (
     AssignmentExpr,
     AwaitExpr,
     CallExpr,
+    ConditionalExpr,
     Expression,
     FuncItem,
     GeneratorExpr,
@@ -26,6 +27,13 @@ from mypy.nodes import (
 from refurb.visitor import TraverserVisitor
 from refurb.visitor.mapping import METHOD_NODE_MAPPINGS
 from refurb.visitor.traverser import accept
+
+from .symbols import fullname, resolved
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_IMMUTABLE = frozenset(map(fullname, (str, bytes, int, float, tuple, frozenset, range)))
+_EFFECTLESS = frozenset(map(fullname, (abs, bool, callable, isinstance, issubclass, len, ord, type)))
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
@@ -108,6 +116,21 @@ def descended[T](roots: Iterable[T], children: Callable[[T], Iterable[T]], /) ->
     return chain.from_iterable(Seq.unfold(lambda pending: Some((pending[0], (*children(pending[0]), *pending[1:]))) if pending else NOTHING, (root,)) for root in roots)
 
 
+def bound(values: Iterable[Expression], /) -> Iterator[Expression]:
+    """Values an assignment can bind: each value, a walrus's own, both branches of a conditional, the result side of `and`, and both sides of `or`."""
+
+    def branches(value: Expression) -> tuple[Expression, ...]:
+        match value:
+            case AssignmentExpr(value=held) | OpExpr(op="and", right=held):
+                return (held,)
+            case ConditionalExpr(if_expr=first, else_expr=second) | OpExpr(op="or", left=first, right=second):
+                return (first, second)
+            case _:
+                return ()
+
+    return descended(values, branches)
+
+
 def fields(node: Node, /) -> tuple[object, ...]:
     """Values a node states, in the order its class patterns bind them, with the asynchronous flags mypy leaves out."""
     return (*(getattr(node, name) for name in getattr(node, "__match_args__", ())), *getattr(node, "is_async", ()))
@@ -118,15 +141,17 @@ def same(left: object, right: object, /) -> bool:
     match left, right:
         case Expression(), Expression():
             return type(left) is type(right) and same(fields(left), fields(right))
-        case (tuple() | list()), (tuple() | list()):
+        case ((tuple() | list()), (tuple() | list())):
             return len(left) == len(right) and all(map(same, left, right))
         case _:
             return left == right
 
 
 def inert(expression: Expression, /) -> bool:
-    """Whether an expression neither calls, awaits, yields, nor binds, so it can run once, never, or later with one result."""
-    return not walked(expression, CallExpr, AwaitExpr, YieldExpr, YieldFromExpr, AssignmentExpr)
+    """Whether an expression awaits, yields, and binds nothing and calls builtins without effects alone, so it can run once, never, or later with one result."""
+    return not walked(expression, AwaitExpr, YieldExpr, YieldFromExpr, AssignmentExpr) and all(
+        (name := resolved(call.callee)) in _EFFECTLESS or name.rpartition(".")[0] in _IMMUTABLE for call in walked(expression, CallExpr)
+    )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -147,4 +172,4 @@ def _childless(_node: TypeFormExpr | None, _visitor: TraverserVisitor) -> None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("descended", "evaluated", "fields", "inert", "same", "walked")
+__all__ = ("bound", "descended", "evaluated", "fields", "inert", "same", "walked")

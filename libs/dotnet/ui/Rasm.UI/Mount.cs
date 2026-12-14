@@ -60,13 +60,14 @@ public sealed record Mount {
     public bool Covered => Routing.Pointer.Exists(Scene.Covers);
 
     public Option<string> Help
-        => Hover.Head.Bind(path => path.Inits.Rev().Choose(Elements.Find) switch {
-            var above => AutomationElement.Joined(Seq(
-                    above.Choose(static element => element.Accessible.Help).Head
-                    | Scene.Index.Find(path).Bind(static layout => layout.Preorder.Choose(static held => held.TextNode.Filter(static text => text.Typeset.Truncated).Map(static text => text.Typeset.Text.Content)).Head),
-                    above.Choose(static element => element.Accessible.Shortcut).Head.Map(static shortcut => shortcut.Spelled))
-                .Somes()),
-        });
+        => from path in Hover.Head
+           let above = path.Inits.Rev().Choose(Elements.Find)
+           from help in AutomationElement.Joined(Seq(
+                   above.Choose(static element => element.Accessible.Help).Head
+                   || Scene.Index.Find(path).Bind(static layout => layout.Preorder.Choose(static held => held.TextNode.Filter(static text => text.Typeset.Truncated).Map(static text => text.Typeset.Text.Content)).Head),
+                   above.Choose(static element => element.Accessible.Shortcut).Head.Map(static shortcut => shortcut.Spelled))
+               .Somes())
+           select help;
 
     internal bool Animating(Seq<Seq<Key>> animated)
         => Host.Visibility.Drawn && (!Animations.Fades.IsEmpty || !Animations.Morphing.IsEmpty || !Animations.Leaving.IsEmpty || !Clocks(animated).IsEmpty);
@@ -80,8 +81,9 @@ public sealed record Mount {
     // --- [TRANSITIONS]
 
     public static Fin<Mount> Create(Host host, StyleSheet sheet, View view, Shaping shaping)
-        => Scene.Of(Cascade.Root(host.Theme, sheet, host.Root), view, host, shaping).Map(static scene => scene.Revealed(None).Scene).Map(scene => new Mount(host, scene) switch {
-            var mount => mount with { Output = mount.WithEffects(mount.Watched(None)).Output with { Damage = [SKRect.Create(host.Size)] } },
+        => Scene.Of(Cascade.Root(host.Theme, sheet, host.Root), view, host, shaping).Map(scene => {
+            Mount mount = new(host, scene.Revealed(None).Scene);
+            return mount with { Output = mount.WithEffects(mount.Watched(None)).Output with { Damage = [SKRect.Create(host.Size)] } };
         });
 
     public Fin<Mount> Show(View view, NodaTime.Duration now)
@@ -97,10 +99,9 @@ public sealed record Mount {
         HashMap<Seq<Key>, Countdown> expired = Timers.Expiries.Filter(countdown => countdown.Elapsed(now));
         HashMap<Seq<Key>, Countdown> opened = Timers.Hovers.Filter(countdown => countdown.Elapsed(now));
         Timers timers = Timers with { Expiries = Timers.Expiries.AddOrUpdateRange(expired.Map(static _ => Countdown.Expired).AsIterable()), Hovers = Timers.Hovers.RemoveRange(opened.Keys) };
-        Mount moved = (this with { Animations = ticked.Animations, Timers = timers, LastTick = now })
-            .WithEffects(expired.Keys.ToSeq().Choose(path => Scene.Index.Find(path).Bind(static layout => layout.View.Expires)).Map(static expiry => expiry.Elapsed)) switch {
-                var held => held with { Output = held.Output with { Damage = ticked.Damage + Clocks(animated).Choose(Scene.Bounds) } },
-            };
+        Mount elapsed = (this with { Animations = ticked.Animations, Timers = timers, LastTick = now })
+            .WithEffects(expired.Keys.ToSeq().Choose(path => Scene.Index.Find(path).Bind(static layout => layout.View.Expires)).Map(static expiry => expiry.Elapsed));
+        Mount moved = elapsed with { Output = elapsed.Output with { Damage = ticked.Damage + Clocks(animated).Choose(Scene.Bounds) } };
         return opened.IsEmpty
             ? moved with { Timers = timers.Rearmed(Scene, Routing.Pointer, Pending, now), Output = moved.Output with { Damage = Scene.Sampled(moved.Output.Damage) } }
             : Completed(moved.Then(next => next.Reopened(opened.Keys.Fold(next.Opened, static (held, path) => held.TryAdd(path, None)))), now);
@@ -120,30 +121,26 @@ public sealed record Mount {
     // --- [COMPLETION]
 
     private Mount Completed(Mount routed, NodaTime.Duration now) {
-        Mount done = routed.Then(static next => next.Opening()).Then(next => next.Revealing(this)).Then(next => next.Pruning(this)).Then(next => next.Layering(this)).Then(static next => next.Hovering())
+        Mount done = routed.Then(static next => next.Opening()).Then(next => next.Revealing(this)).Then(next => next.Pruning(this)).Then(next => next.Layering(this)).Then(next => next.Hovering(this))
             .Then(next => next.Nearing(this)).Then(next => next.Fragmenting(this)).Then(next => next.Watching(this)).Then(next => next.Tweening(this, now));
         Option<Vector2> detent = done.Routing.ActiveTrack.Bind(static track => track.Detent);
-        Seq<Change<AutomationElement>> changes = done.Projected(this)
-            ? toSeq(toTrackingHashMap(Elements.AsIterable()).Snapshot().RemoveRange(Elements.Keys).AddOrUpdateRange(done.Elements.AsIterable()).Changes.Values)
-            : [];
-        Seq<EntryMapped<AutomationElement, AutomationElement>> kept = changes.Choose(static change => change is EntryMapped<AutomationElement, AutomationElement> mapped ? Some(mapped) : None);
+        bool projected = done.Projected(this);
+        Seq<(Option<AutomationElement> From, AutomationElement To)> shown = projected ? toSeq(done.Elements.Values).Map(element => (From: Elements.Find(element.Id), To: element)).Strict() : [];
+        bool arranged = projected && (Elements.Count != done.Elements.Count || shown.Exists(static held => held.From.ForAll(from => from.Frame != held.To.Frame)));
         return done with {
             Output = done.Output with {
                 Damage = done.Scene.Sampled(done.Output.Damage + (done.Routing.Focus != Routing.Focus ? Seq(Focused, done.Focused).Somes().Choose(done.Scene.Bounds) : [])),
-                Notices = (from held in kept
+                Notices = (from held in shown
+                           from was in held.From.ToSeq()
                            from change in toSeq(ElementChange.Items)
-                           where change.Differs(held.From, held.To)
+                           where change.Differs(was, held.To)
                            select (AccessibilityNotice)new AccessibilityNotice.Changed(held.To.Id, change))
-                    .Concat(changes.Exists(static change => change.HasAdded || change.HasRemoved) || kept.Exists(static held => held.From.Frame != held.To.Frame) ? Seq<AccessibilityNotice>(new AccessibilityNotice.LayoutChanged()) : [])
-                    .Concat(changes.Choose(static change => change switch {
-                        EntryAdded<AutomationElement> added => Some(added.Value),
-                        EntryMapped<AutomationElement, AutomationElement> mapped when mapped.From.Accessible.Label != mapped.To.Accessible.Label || mapped.From.Accessible.Value != mapped.To.Accessible.Value => Some(mapped.To),
-                        _ => Option<AutomationElement>.None,
-                    })
-                        .Choose(element =>
-                            from interrupts in element.Accessible.Interrupts
-                            from text in element.Accessible.Spoken(done.Host.Culture)
-                            select (AccessibilityNotice)new AccessibilityNotice.Announced(text, interrupts)))
+                    + (arranged ? Seq<AccessibilityNotice>(new AccessibilityNotice.LayoutChanged()) : [])
+                    + shown.Choose(held =>
+                        from interrupts in held.To.Accessible.Interrupts
+                        where held.From.ForAll(was => was.Accessible.Label != held.To.Accessible.Label || was.Accessible.Value != held.To.Accessible.Value)
+                        from text in held.To.Accessible.Spoken(done.Host.Culture)
+                        select (AccessibilityNotice)new AccessibilityNotice.Announced(text, interrupts))
                     + (done.Focused != Focused ? done.Focused.Map(static path => (AccessibilityNotice)new AccessibilityNotice.FocusChanged(path)).ToSeq() : [])
                     + (detent.IsSome && detent != Routing.ActiveTrack.Bind(static track => track.Detent) ? Seq<AccessibilityNotice>(new AccessibilityNotice.Detent()) : [])
                     + done.Output.Notices,
@@ -153,18 +150,16 @@ public sealed record Mount {
 
     private bool Projected(Mount prior) => !ReferenceEquals(prior.Scene, Scene) || !prior.Host.Culture.Equals(Host.Culture);
 
-    private Mount Opening()
-        => Opened.Filter((path, _) => Scene.Triggered.Exists(held => held.Layout.Path == path && (held.Delay.IsNone || Over(held) || (!held.Acts.IsEmpty && Focused.Exists(focus => held.Holds(focus) || held.Anchor.Exists(anchor => focus.StartsWith(anchor))))))) switch {
-            var opened when opened == Opened => Unhandled,
-            var opened => Reopened(opened),
-        };
+    private Mount Opening() {
+        HashMap<Seq<Key>, Option<SKPoint>> opened = Opened.Filter((path, _) => Scene.Triggered.Exists(held => held.Layout.Path == path && (held.Delay.IsNone || Over(held) || (!held.Acts.IsEmpty && Focused.Exists(focus => held.Holds(focus) || held.Anchor.Exists(anchor => focus.StartsWith(anchor)))))));
+        return opened == Opened ? Unhandled : Reopened(opened);
+    }
 
     private Mount Reopened(HashMap<Seq<Key>, Option<SKPoint>> opened) => (this with { Opened = opened }).Applied(Scene.Opened(opened));
 
-    private Mount Revealing(Mount prior)
-        => Projected(prior)
-            ? Scene.Revealed(Some(prior.Scene)) switch { var revealed => (this with { Tree = AutomationElement.Projected(revealed.Scene) }).Applied(revealed) }
-            : Unhandled;
+    private Mount Revealing(Mount prior) => Projected(prior) ? Revealed(Scene.Revealed(Some(prior.Scene))) : Unhandled;
+
+    private Mount Revealed(SceneChange revealed) => (this with { Tree = AutomationElement.Projected(revealed.Scene) }).Applied(revealed);
 
     private Mount Pruning(Mount prior) {
         (Seq<PointerCapture> captured, Seq<PointerCapture> uncaptured) = Routing.Capture.ToSeq().Partition(held =>
@@ -186,7 +181,9 @@ public sealed record Mount {
             where lead != focus.Element && Elements.ContainsKey(lead) && (prior.Scene.Index.Find(owner.Path).Bind(static layout => layout.Lead) != Some(lead) || !prior.Elements.ContainsKey(lead))
             select focus with { Element = lead }).IfNone(focus);
 
-    private Mount Layering(Mount prior) {
+    private Mount Layering(Mount prior) => Scene.Layers.IsEmpty && prior.Scene.Layers.IsEmpty ? Unhandled : Layered(prior);
+
+    private Mount Layered(Mount prior) {
         Seq<PlacedLayer> layers = Layers;
         HashSet<Seq<Key>> was = toHashSet(prior.Layers.Map(static held => held.Layout.Path));
         HashSet<Seq<Key>> now = toHashSet(layers.Map(static held => held.Layout.Path));
@@ -199,20 +196,20 @@ public sealed record Mount {
             .Refocused(entered | returned | Routing.Focus).Then(next => next.Closed(left));
     }
 
-    private Mount Hovering()
-        => (this with {
+    private Mount Hovering(Mount prior)
+        => ReferenceEquals(prior.Scene, Scene) && prior.Routing.Pointer == Routing.Pointer && prior.Routing.Capture == Routing.Capture ? Unhandled : (this with {
             Hover = Routing.Pointer.Map(Scene.Hit).Map(hits => Routing.Pressed.Match(
                 Some: pressing => hits.Filter(hit => hit == pressing || (Routing.ActiveTrack.Exists(static track => track.Lifted.IsSome) && hit.Inits.Exists(prefix => Scene.Index.Find(prefix).Exists(static layout => layout.View.Drop.IsSome)))),
                 None: () => hits.Filter(hit => Thumb(hit).IsSome || hit.Inits.Exists(prefix =>
-                    Scene.PartAt(prefix).IsSome || !Scene.Anchoring(prefix).IsEmpty || Scene.Index.Find(prefix).Exists(static layout => layout.View is View.Plot { Hovered.IsSome: true }))))).IfNone([]),
+                    Scene.PartAt(prefix).IsSome || !Scene.Anchoring(prefix).IsEmpty || Scene.Index.Find(prefix).Exists(static layout => layout.View.Hovers))))).IfNone([]),
         }).Unhandled;
 
     private Mount Nearing(Mount prior)
         => (this with {
             Nearest = ReferenceEquals(prior.Scene, Scene) && prior.Routing.Pointer == Routing.Pointer
-                ? Nearest.Filter(near => Scene.Index.Find(near.Plot).Exists(static layout => layout.View is View.Plot))
+                ? Nearest.Filter(near => Scene.Index.Find(near.Plot).Exists(static layout => layout.View.Plotted.IsSome))
                 : from at in Routing.Pointer
-                  from layout in Scene.Order.Rev().Find(layout => layout.View is View.Plot plot && (plot.Pointed.IsSome || plot.Crosshair.IsSome) && !layout.Path.Inits.Exists(Scene.Inert.Contains) && Scene.Visible(layout.Path).Exists(shown => shown.Contains(at)))
+                  from layout in Scene.Pointing.Find(layout => !layout.Path.Inits.Exists(Scene.Inert.Contains) && Scene.Visible(layout.Path).Exists(shown => shown.Contains(at)))
                   from near in Scene.Nearest(layout.Path, at)
                   select near,
         }).Unhandled;
@@ -220,10 +217,11 @@ public sealed record Mount {
     private Mount Fragmenting(Mount prior)
         => ReferenceEquals(prior.Scene, Scene) && prior.Nearest == Nearest && prior.Routing.Capture.IsNone && Routing.Capture.IsNone
             ? Unhandled
-            : Overlays switch {
-                var wanted => toSeq(wanted.Keys).Concat(Scene.Fragments.Keys).Distinct().Fold(Unhandled, (routed, path) =>
-                    wanted.Find(path) == routed.Scene.Fragments.Find(path).Map(static layout => layout.View) ? routed : routed.Then(next => next.Applied(next.Scene.Fragment(path, wanted.Find(path))))),
-            };
+            : Overlaid(Overlays);
+
+    private Mount Overlaid(HashMap<Seq<Key>, View> wanted)
+        => toSeq(wanted.Keys).Concat(Scene.Fragments.Keys).Distinct().Fold(Unhandled, (routed, path) =>
+            wanted.Find(path) == routed.Scene.Fragments.Find(path).Map(static layout => layout.View) ? routed : routed.Then(next => next.Applied(next.Scene.Fragment(path, wanted.Find(path)))));
 
     private Mount Watching(Mount prior)
         => ReferenceEquals(prior.Scene, Scene) && prior.Hover == Hover && prior.Routing.Pointer == Routing.Pointer && prior.Nearest == Nearest ? Unhandled : WithEffects(Watched(Some(prior)));
@@ -234,7 +232,7 @@ public sealed record Mount {
     }
 
     private Seq<IO<Unit>> Watched(Option<Mount> prior)
-        => Scene.Order.Bind(layout => Watched(
+        => Scene.Watching.Bind(layout => Watched(
                 from held in prior
                 from was in held.Scene.Index.Find(layout.Path)
                 select new HoverState(held.Scene, was, held.Hover, held.Routing.Pointer, held.Nearest),
@@ -242,9 +240,12 @@ public sealed record Mount {
 
     private static Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after)
         => after.Layout.View.Part.Map(part => part.Watched(before.Filter(static held => held.Layout.View.Part.IsSome), after)).IfNone([])
-        + Optional(after.Layout.View as View.Plot).ToSeq().Bind(plot =>
-            (from hovered in plot.Hovered where before.Bind(static held => held.Plotted) != after.Plotted select hovered(after.Plotted)).ToSeq()
-            + (from pointed in plot.Pointed where before.Bind(static held => held.Near) != after.Near select pointed(after.Near)).ToSeq());
+        + after.Layout.View.SwitchPartially(
+            (Before: before, After: after),
+            @default: static (_, _) => Seq<IO<Unit>>(),
+            plot: static (held, plot) =>
+                (from hovered in plot.Hovered let at = held.After.Plotted where held.Before.Bind(static was => was.Plotted) != at select hovered(at)).ToSeq()
+                + (from pointed in plot.Pointed let near = held.After.Near where held.Before.Bind(static was => was.Near) != near select pointed(near)).ToSeq());
 
     // --- [ROUTES]
 
@@ -256,20 +257,24 @@ public sealed record Mount {
 
     internal Mount Applied(SceneChange change) => this with { Scene = change.Scene, Output = new Output(change.Damage, [], None) };
 
-    internal Mount Then(Func<Mount, Mount> next) => next(Unhandled) switch { var after => after with { Output = Output.Combine(after.Output) } };
+    internal Mount Then(Func<Mount, Mount> next) {
+        Mount after = next(Unhandled);
+        return after with { Output = Output.Combine(after.Output) };
+    }
 
     internal Mount Otherwise(Func<Mount, Mount> next) => Output.Effects.IsSome ? this : Then(next);
 
     // --- [LAYERS]
 
-    internal Mount Toggled(PlacedLayer held, Option<SKPoint> at)
-        => at.Filter(_ => held.Layer.Trigger.Exists(static trigger => trigger.AtPointer)) switch {
-            var pointed when Opened.ContainsKey(held.Layout.Path) && pointed.IsNone => Closed([held]).Handled,
-            var pointed => Refocused(held.Anchor.Bind(anchor => Focusing(Element(anchor, anchor), traversed: false)) | Routing.Focus)
+    internal Mount Toggled(PlacedLayer held, Option<SKPoint> at) {
+        Option<SKPoint> pointed = at.Filter(_ => held.Layer.Trigger.Exists(static trigger => trigger.AtPointer));
+        return (Opened.ContainsKey(held.Layout.Path) && pointed.IsNone
+            ? Closed([held])
+            : Refocused(held.Anchor.Bind(anchor => Focusing(Element(anchor, anchor), traversed: false)) | Routing.Focus)
                 .Then(next => next.Closed(next.Dismissible.Filter(open => !open.Holds(held.Layout.Path))))
-                .Then(next => next.Reopened(next.Opened.AddOrUpdate(held.Layout.Path, pointed)))
-                .Handled,
-        };
+                .Then(next => next.Reopened(next.Opened.AddOrUpdate(held.Layout.Path, pointed))))
+            .Handled;
+    }
 
     internal Mount Closed(Seq<PlacedLayer> closing)
         => Reopened(Opened.RemoveRange(closing.Map(static held => held.Layout.Path))).Then(next => next.WithEffects(closing.Choose(static held => held.Layer.Dismissed)));
@@ -308,18 +313,17 @@ public sealed record Mount {
     private HashMap<Seq<Key>, View> Overlays
         => toHashMap((from near in Nearest
                       from layout in Scene.Index.Find(near.Plot)
-                      from plot in Optional(layout.View as View.Plot)
-                      from crosshair in plot.Crosshair
+                      from crosshair in layout.View.SwitchPartially(@default: static _ => None, plot: static plot => plot.Crosshair)
                       select (near.Plot, crosshair(near))).ToSeq())
             .AddOrUpdateRange((from part in Routing.Part
                                from overlay in Previewed(part) | part.Track.Preview.Map(figure => Selected(part.Owner, figure))
                                select (part.Owner, overlay)).ToSeq());
 
-    private View Selected(Seq<Key> owner, Figure figure)
-        => new View.Mark(figure) { Role = StyleRole.Selection } switch {
-            var mark when (from layout in Scene.Index.Find(owner) from place in Scene.Places.Find(owner) from plot in place.Plotted(layout) select plot).IsSome => mark,
-            var mark => new View.Plot(PlotPlane.Cartesian.Unit, [mark]).Grown,
-        };
+    private View Selected(Seq<Key> owner, Figure figure) {
+        View.Mark mark = new(figure) { Role = StyleRole.Selection };
+        return (from layout in Scene.Index.Find(owner) from place in Scene.Places.Find(owner) from plot in place.Plotted(layout) select plot)
+            .Map<View>(_ => mark).IfNone(() => new View.Plot(PlotPlane.Cartesian.Unit, [mark]).Grown);
+    }
 
     private Option<View> Previewed(PointerCapture.Part part)
         => from lifting in part.Track.Lifted

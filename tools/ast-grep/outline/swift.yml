@@ -310,14 +310,10 @@ role: item
 symbolType: 'null'
 rule:
     any:
-        - {
-              kind: ERROR,
-              any:
-                  [
-                      { not: { has: { kind: 'simple_identifier, comment, multiline_comment' } } },
-                      { not: { has: { stopBy: end, kind: 'import_declaration, class_declaration, protocol_declaration, typealias_declaration, function_declaration, macro_declaration, property_declaration, operator_declaration, precedence_group_declaration, macro_invocation, diagnostic' } } },
-                  ],
-          }
+        - kind: ERROR
+          any:
+              - { not: { has: { kind: 'simple_identifier, comment, multiline_comment' } } }
+              - { not: { has: { stopBy: end, kind: 'import_declaration, class_declaration, protocol_declaration, typealias_declaration, function_declaration, macro_declaration, property_declaration, operator_declaration, precedence_group_declaration, macro_invocation, diagnostic' } } }
         - { kind: 'simple_identifier, comment, multiline_comment', all: [{ inside: { kind: ERROR } }, { not: { follows: { kind: 'simple_identifier, comment, multiline_comment', stopBy: end } } }, { nthChild: { position: 1, ofRule: { kind: 'simple_identifier, comment, multiline_comment' } } }] }
 name: ERROR
 signature: ''

@@ -10,15 +10,9 @@ use crate::{Gate, Shared, emit, is_error, path, result_parts, signature};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    report: Gate,
-}
-
-lint!(Pass; DEBUG_MAIN_ERROR: "`main` functions returning a `Result` error that `Termination` prints through a derived `Debug`");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self { Self { report: Gate::item(tcx, shared.msrv, path(tcx, PathNS::Type, "std::error::Report")) } }
-}
+lint!(|tcx, shared| Pass {
+    report: Gate = Gate::item(tcx, shared.msrv, path(tcx, PathNS::Type, "std::error::Report")),
+}; DEBUG_MAIN_ERROR: "`main` functions returning a `Result` error that `Termination` prints through a derived `Debug`");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -6,6 +6,7 @@ using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -16,7 +17,7 @@ namespace Taraz.Analyzers.Code;
 public sealed class ResultLiftRule() : RuleSource(Descriptors.s_resultLift) {
     private readonly record struct Lift(IOperation Operation, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope);
 
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));
@@ -68,7 +69,8 @@ public sealed class ResultLiftRule() : RuleSource(Descriptors.s_resultLift) {
                 let calls = Calls(lifts[0].Operation.SemanticModel?.GetOperation(scope.Key, block.CancellationToken))
                 from lift in Removable(scope.Key, calls, lifts, block.CancellationToken) ?? (lifts is [_] ? [] : lifts.Aggregate(ImmutableArray<Lift>.Empty,
                     (held, next) => Removable(scope.Key, calls, held.Add(next), block.CancellationToken) ?? held))
-                select Diagnostic.Create(Descriptors.s_resultLift, lift.Operation.Syntax.GetLocation(), lift.Operation.Syntax, lift.Value, lift.Target.ToDisplayString(s_shown)))];
+                let site = lift.Operation.Syntax.GetLocation()
+                select Edit.Report(Descriptors.s_resultLift, site, site, $"{lift.Value}", lift.Operation.Syntax, lift.Value, lift.Target.ToDisplayString(s_shown)))];
     }
 
     // --- [LIFTS]
@@ -134,7 +136,7 @@ public sealed class ResultLiftRule() : RuleSource(Descriptors.s_resultLift) {
 }
 
 public sealed class ErrorTypeTestRule() : RuleSource(Descriptors.s_errorTypeTest) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ImmutableArray<ISymbol> leaves = [
             .. package.Error?.GetMembers("Head").OfType<IPropertySymbol>() ?? [],
@@ -195,7 +197,7 @@ public sealed class ErrorTypeTestRule() : RuleSource(Descriptors.s_errorTypeTest
 }
 
 public sealed class ValidationRoundTripRule() : RuleSource(Descriptors.s_validationRoundTrip) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ImmutableArray<IMethodSymbol> applies = Members(package.ApplicativeExtensions, "Apply");
         ImmutableArray<IMethodSymbol> traversals = package.Methods("Traverse", "TraverseM");
@@ -218,10 +220,10 @@ public sealed class ValidationRoundTripRule() : RuleSource(Descriptors.s_validat
         return package is { Fin: null } or { Validation: null } or { Kind: null } ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (exit, _) =>
             Source(exit, package.Validation, package.Fin) is { } inner && Hops(inner, ImmutableArray<IInvocationOperation>.Empty) is { IsEmpty: false } hops
             && (Source(inner, package.Kind, package.Validation) ?? inner) is IInvocationOperation named
-                ? [Diagnostic.Create(
+                ? [Edit.Report(
                     Descriptors.s_validationRoundTrip,
                     Named(exit),
-                    [.. hops.Select(static hop => hop.Syntax.GetLocation()), exit.Syntax.GetLocation()],
+                    [.. hops.Add(exit).Select(static hop => (hop.Syntax.GetLocation(), (FormattableString)$"{Receiver(hop)}"))],
                     named.TargetMethod.Name,
                     hops[0].TargetMethod.Name,
                     exit.TargetMethod.Name)]
@@ -230,7 +232,7 @@ public sealed class ValidationRoundTripRule() : RuleSource(Descriptors.s_validat
 }
 
 public sealed class SeqSpreadRule() : RuleSource(Descriptors.s_seqSpread) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         static bool Stepped(IOperation operation, ISymbol held)
             => Ancestor<IOperation>(operation, static step => step is IAnonymousFunctionOperation { Symbol.Parameters.Length: > 1 } or ILoopOperation) switch {
                 IAnonymousFunctionOperation { Symbol: { Parameters: var parameters } folder } => Same(parameters[0], held) && SymbolEqualityComparer.Default.Equals(parameters[0].Type, folder.ReturnType),
@@ -241,24 +243,24 @@ public sealed class SeqSpreadRule() : RuleSource(Descriptors.s_seqSpread) {
             Same(collection.Type, seq) && collection.Elements is { Length: 2 } elements && elements[0] is ISpreadOperation { Operand: var spread } && elements[1] is not ISpreadOperation
             && SymbolEqualityComparer.Default.Equals(spread.Type, collection.Type) && Variable(Stripped(spread)) is { } held && Stepped(collection, held)
             && (held is IParameterSymbol || (Consumer(collection) is ISimpleAssignmentOperation { Target: ILocalReferenceOperation target } && Same(target.Local, held)))
-                ? [Diagnostic.Create(Descriptors.s_seqSpread, collection.Syntax.GetLocation(), collection.Syntax, held.Name, elements[1].Syntax)]
+                ? [Edit.Report(Descriptors.s_seqSpread, collection.Syntax.GetLocation(), collection.Syntax.GetLocation(), $"{spread}.Add({elements[1]})", collection.Syntax, held.Name, elements[1].Syntax)]
                 : [])];
     }
 }
 
 public sealed class RedundantNarrowingRule() : RuleSource(Descriptors.s_redundantNarrowing) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation)
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
         => LanguageExtTypes.For(compilation) is { Kind: { } kind } package
             ? [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.Unary, OperationKind.Binary], (operation, _) =>
                 package.Narrowed(operation) is IConversionOperation { IsImplicit: true, Type: var trait, Operand: { Type: { } held } narrowed }
                 && Same(trait, kind) && SymbolEqualityComparer.Default.Equals(held, operation.Type)
-                    ? [Diagnostic.Create(Descriptors.s_redundantNarrowing, Named(operation), operation.Syntax, held.ToDisplayString(s_shown), narrowed.Syntax)]
+                    ? [Edit.Report(Descriptors.s_redundantNarrowing, Named(operation), operation.Syntax.GetLocation(), $"{narrowed}", operation.Syntax, held.ToDisplayString(s_shown), narrowed.Syntax)]
                     : [])]
             : [];
 }
 
 public sealed class OptionHandlerRule() : RuleSource(Descriptors.s_optionHandlerPassed, Descriptors.s_optionHandlerNullable) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ImmutableArray<IMethodSymbol> identities = Members(package.Prelude, "identity");
         IPropertySymbol? Exposing(string name) => package.Option?.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault();
@@ -350,7 +352,7 @@ public sealed class OptionHandlerRule() : RuleSource(Descriptors.s_optionHandler
 }
 
 public sealed class LiftedContinuationRule() : RuleSource(Descriptors.s_liftedContinuation) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         (ImmutableArray<IMethodSymbol> lifts, ImmutableArray<IMethodSymbol> binds, ImmutableArray<IMethodSymbol> maps) = (Members(package.IOModule, "lift"), Members(package.IO, "Bind"), Members(package.IO, "Map"));
         ImmutableArray<IMethodSymbol> pures = [.. Members(package.IOModule, "pure"), .. Members(package.Prelude, "Pure")];
@@ -376,7 +378,7 @@ public sealed class LiftedContinuationRule() : RuleSource(Descriptors.s_liftedCo
             && Consumer(outer) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation bind } && Among(bind.TargetMethod, continuations)
                 ? (outer, bind)
                 : null;
-        (string Text, ImmutableDictionary<string, string?> Properties, Location Location)? Written(
+        (string Text, Location Location, ImmutableArray<(Location Target, FormattableString Replacement)> Edits)? Written(
             IInvocationOperation step, IOperation body, ExpressionSyntax syntax, IAnonymousFunctionOperation outer, IInvocationOperation bind)
             => (Produced: Produced(step), Shown: syntax.ToString(), Projected: !body.DescendantsAndSelf().Any(static operation => operation is IInvocationOperation or IDynamicInvocationOperation
                 or IAssignmentOperation or IIncrementOrDecrementOperation or IEventAssignmentOperation or IRaiseEventOperation or IDynamicObjectCreationOperation
@@ -384,38 +386,38 @@ public sealed class LiftedContinuationRule() : RuleSource(Descriptors.s_liftedCo
             && (held.Produced is ITypeParameterSymbol && held.Projected
                 && outer.Syntax is LambdaExpressionSyntax { AsyncKeyword.RawKind: 0, ExpressionBody: { } lifted } continuation and not ParenthesizedLambdaExpressionSyntax { ReturnType: not null }
                 && Among(bind.TargetMethod, binds) && bind.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } && bind.TargetMethod.TypeArguments is [var bound]
-                    ? (Continuation: continuation, Lifted: lifted, Receiver: access.Expression, Bound: bound, Inferred: SymbolEqualityComparer.Default.Equals(body.Type, bound))
-                    : default((LambdaExpressionSyntax Continuation, ExpressionSyntax Lifted, ExpressionSyntax Receiver, ITypeSymbol Bound, bool Inferred)?)) is var mapped
+                    ? (Continuation: continuation, Lifted: lifted, Receiver: access.Expression, Name: access.Name.GetLocation(), Bound: bound, Inferred: SymbolEqualityComparer.Default.Equals(body.Type, bound))
+                    : default((LambdaExpressionSyntax Continuation, ExpressionSyntax Lifted, ExpressionSyntax Receiver, Location Name, ITypeSymbol Bound, bool Inferred)?)) is var mapped
                 ? (held.Produced, step.Syntax.Parent, mapped, body) switch {
                     (ITypeParameterSymbol, FromClauseSyntax { Type: null, Parent: QueryBodySyntax } clause, _, _)
                         when held.Projected && !Among(bind.TargetMethod, binds) && SymbolEqualityComparer.Default.Equals(body.Type, step.TargetMethod.TypeArguments[0]) =>
-                        ($"let {clause.Identifier.Text} = {held.Shown}", ImmutableDictionary<string, string?>.Empty.Add(nameof(LetClauseSyntax), value: null), step.Syntax.GetLocation()),
+                        ($"let {clause.Identifier.Text} = {held.Shown}", step.Syntax.GetLocation(), [(clause.GetLocation(), $"let {clause.Identifier.Text} = {syntax}")]),
                     (_, _, { Inferred: true } map, IParameterReferenceOperation reference) when Same(reference.Parameter, outer.Symbol.Parameters.FirstOrDefault()) =>
-                        (map.Receiver.ToString(), ImmutableDictionary<string, string?>.Empty.Add(nameof(IParameterReferenceOperation), value: null), Named(bind)),
+                        (map.Receiver.ToString(), Named(bind), [(bind.Syntax.GetLocation(), $"{map.Receiver}")]),
                     (_, _, { Inferred: true } map, _) =>
                         ($"{maps[0].Name}({map.Continuation.ToString()[..(map.Lifted.SpanStart - map.Continuation.SpanStart)]}{held.Shown})",
-                            ImmutableDictionary<string, string?>.Empty.Add(nameof(IMethodSymbol), maps[0].Name), Named(bind)),
+                            Named(bind), [(map.Name, $"{maps[0].Name}"), (step.Syntax.GetLocation(), $"{syntax}")]),
                     (_, _, { } map, _) when step.SemanticModel is { } model && map.Bound.ToMinimalDisplayString(model, step.Syntax.SpanStart) is var type =>
                         ($"{maps[0].Name}<{type}>({map.Continuation.ToString()[..(map.Lifted.SpanStart - map.Continuation.SpanStart)]}{held.Shown})",
-                            ImmutableDictionary<string, string?>.Empty.Add(nameof(IMethodSymbol), maps[0].Name).Add(nameof(ITypeSymbol), type), Named(bind)),
+                            Named(bind), [(map.Name, $"{maps[0].Name}<{map.Bound}>"), (step.Syntax.GetLocation(), $"{syntax}")]),
                     (INamedTypeSymbol, _, _, _) when Valued(held.Produced) && Variable(body) is { } value
-                        && step.Syntax is InvocationExpressionSyntax { Expression: var callee, ArgumentList.Arguments: [{ NameColon: null }] }
+                        && step.Syntax is InvocationExpressionSyntax { Expression: var callee, ArgumentList.Arguments: [{ NameColon: null, Expression: var supplied }] }
                         && !Root(step).Descendants().Any(reference => Same(Variable(reference), value)
                             && (Semantics.Written(reference) || reference.Parent is IAddressOfOperation || reference.Syntax.Parent is RefExpressionSyntax)) =>
-                        (FormattableString.Invariant($"{callee}({syntax})"), ImmutableDictionary<string, string?>.Empty, step.Syntax.GetLocation()),
+                        ($"{callee}({syntax})", step.Syntax.GetLocation(), [(supplied.GetLocation(), $"{syntax}")]),
                     _ => null,
                 }
                 : null;
         return lifts.IsEmpty || maps.IsEmpty ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (step, _) =>
             Lifted(step) is { } lifted && Continued(step) is { } continued
             && Written(step, lifted.Body, lifted.Syntax, continued.Outer, continued.Bind) is { } written
-                ? [Diagnostic.Create(Descriptors.s_liftedContinuation, written.Location, written.Properties, continued.Bind.TargetMethod.Name, step.Syntax, written.Text)]
+                ? [Edit.Report(Descriptors.s_liftedContinuation, written.Location, written.Edits, continued.Bind.TargetMethod.Name, step.Syntax, written.Text)]
                 : [])];
     }
 }
 
 public sealed class MapFlattenRule() : RuleSource(Descriptors.s_mapFlatten) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         (ImmutableArray<IMethodSymbol> maps, ImmutableArray<IMethodSymbol> flattens) = (package.Methods("Map"), package.Methods("Flatten"));
         return maps.IsEmpty || flattens.IsEmpty ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (flatten, _) =>
@@ -428,9 +430,11 @@ public sealed class MapFlattenRule() : RuleSource(Descriptors.s_mapFlatten) {
 }
 
 public sealed class CatchPredicateRule() : RuleSource(Descriptors.s_catchPredicate) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ControlFlow flow = ControlFlow.For(compilation);
+        IMethodSymbol? recovery = Members(package.Prelude, "catch").FirstOrDefault(method => method is { Arity: 2, Parameters: [{ Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType.SpecialType: SpecialType.System_Boolean } }, { Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: var caught } }] }
+            && Same(caught, package.Kind));
         ImmutableArray<IParameterSymbol> predicates = [.. Members(package.IO, "Catch").SelectMany(static method => method.Parameters)
             .Where(static parameter => parameter.Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType.SpecialType: SpecialType.System_Boolean })];
         ImmutableArray<IMethodSymbol> suspended = [
@@ -443,7 +447,7 @@ public sealed class CatchPredicateRule() : RuleSource(Descriptors.s_catchPredica
             => ControlFlow.Trace<ControlFlow.Value, IOperation>([ControlFlow.At(source)], current => current.Operation switch {
                 IConversionOperation { OperatorMethod.ContainingType: { } owner } when Same(owner, package.IO) => ([], []),
                 IDelegateCreationOperation { Target: IAnonymousFunctionOperation handler } creation
-                    when Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation recovery } && Among(recovery.TargetMethod, recoveries) && Sole(handler.Body) is { } returned =>
+                    when Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation caught } && Among(caught.TargetMethod, recoveries) && Sole(handler.Body) is { } returned =>
                     ([ControlFlow.At(returned)], []),
                 IInvocationOperation call when Among(call.TargetMethod, suspended) => ([], []),
                 IInvocationOperation call when Among(call.TargetMethod, recoveries) => (call.Arguments
@@ -456,18 +460,21 @@ public sealed class CatchPredicateRule() : RuleSource(Descriptors.s_catchPredica
                 _ when flow.Sources(current, token) is var sources && sources.All(static source => source.HasValue) => (sources.Select(static source => source.Value), []),
                 _ => ([], [current.Operation]),
             }, depthFirst: true, token).Any();
-        return predicates.IsEmpty ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
+        return predicates.IsEmpty || recovery is null ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
             call is { Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax }, Instance: { } source }
             && call.Arguments.FirstOrDefault(argument => Among(argument.Parameter, predicates)) is { } predicate
             && !(Lambda(predicate.Value) is { } function && Sole(function.Body)?.ConstantValue is { HasValue: true, Value: true })
             && Evaluated(source, analysis.CancellationToken)
-                ? [Diagnostic.Create(Descriptors.s_catchPredicate, call.Syntax.GetLocation())]
+            && call.TargetMethod.Parameters[1].Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType: INamedTypeSymbol { TypeArguments: [var held, var result] } }
+            && call.Arguments.OrderBy(static argument => argument.Syntax.SpanStart).ToImmutableArray() is [var first, var second]
+                ? [Edit.Report(Descriptors.s_catchPredicate, call.Syntax.GetLocation(), call.Syntax.GetLocation(),
+                    $"{source} | {recovery.ContainingType}.@{recovery.Name}<{held}, {result}>({recovery.Parameters[first.Parameter!.Ordinal].Name}: {first.Value}, {recovery.Parameters[second.Parameter!.Ordinal].Name}: {second.Value})")]
                 : [])];
     }
 }
 
 public sealed class SkippedFinalizerRule() : RuleSource(Descriptors.s_skippedFinalizer) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ImmutableArray<IMethodSymbol> finalizers = Members(package.IO, "Finally");
         ImmutableArray<IMethodSymbol> failed = Members(package.IOModule, "fail");
@@ -501,7 +508,7 @@ public sealed class SkippedFinalizerRule() : RuleSource(Descriptors.s_skippedFin
 }
 
 public sealed class AtomUnderLockRule() : RuleSource(Descriptors.s_atomUnderLock) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         Mutations mutations = Mutations.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? gate = types.GetOrCreateTypeByMetadataName("System.Threading.Lock");
@@ -545,7 +552,7 @@ public sealed class AtomUnderLockRule() : RuleSource(Descriptors.s_atomUnderLock
 }
 
 public sealed class ErrorMessageMatchRule() : RuleSource(Descriptors.s_errorMessageMatch) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> failures = [.. new[] { types.Resolved(typeof(Exception)), LanguageExtTypes.For(compilation).Error }.OfType<INamedTypeSymbol>()];
         INamedTypeSymbol text = compilation.GetSpecialType(SpecialType.System_String);
@@ -596,7 +603,7 @@ public sealed class ErrorMessageMatchRule() : RuleSource(Descriptors.s_errorMess
 public sealed class ErrorMessageTemplateRule() : RuleSource(Descriptors.s_errorMessageTemplate) {
     private static readonly Regex s_placeholder = new(@"\{[_\p{L}\p{Nl}][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}\p{Cf}]*\}", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    internal override IEnumerable<Rule> Rules(Compilation compilation)
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
         => LanguageExtTypes.For(compilation).Error is { } error
             ? [new Rule.Operations<IArgumentOperation>([OperationKind.Argument], (argument, _) =>
                 argument is { Value: ILiteralOperation { ConstantValue: { HasValue: true, Value: string message } } literal, Parameter.Type.SpecialType: SpecialType.System_String, Parent: { } owner }
@@ -607,7 +614,7 @@ public sealed class ErrorMessageTemplateRule() : RuleSource(Descriptors.s_errorM
 }
 
 public sealed class FinInEffectRule() : RuleSource(Descriptors.s_finInEffect) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ImmutableArray<INamedTypeSymbol> results = [.. new[] { package.Fin, package.Validation, package.Try }.OfType<INamedTypeSymbol>()];
         bool Result(ITypeSymbol type) => type is INamedTypeSymbol named && (Among(named, results) || (Same(named, package.Either) && Same(named.TypeArguments[0], package.Error)));
@@ -633,7 +640,7 @@ public sealed class FinInEffectRule() : RuleSource(Descriptors.s_finInEffect) {
 }
 
 public sealed class OptionalFailureFieldRule() : RuleSource(Descriptors.s_optionalFailureField) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> failures = [.. new[] { types.Resolved(typeof(Exception)), package.Error }.OfType<INamedTypeSymbol>()];
@@ -702,7 +709,7 @@ public sealed class OptionalFailureFieldRule() : RuleSource(Descriptors.s_option
 }
 
 public sealed class PreludeShadowRule() : RuleSource(Descriptors.s_preludeShadow) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         INamedTypeSymbol? prelude = LanguageExtTypes.For(compilation).Prelude;
         ImmutableHashSet<string> values = [
             with(StringComparer.Ordinal),
@@ -742,7 +749,7 @@ public sealed class PreludeShadowRule() : RuleSource(Descriptors.s_preludeShadow
 }
 
 public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         Mutations mutations = Mutations.For(compilation);
         ControlFlow flow = ControlFlow.For(compilation);
@@ -808,7 +815,7 @@ public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) 
 }
 
 public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownFailureInLift) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         INamedTypeSymbol? fallible = WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName("LanguageExt.Traits.Fallible`2");
         bool Fallible(INamedTypeSymbol carrier)
@@ -838,7 +845,7 @@ public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownF
 }
 
 public sealed class TriedDisposeRule() : RuleSource(Descriptors.s_triedDispose) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<IMethodSymbol> lifts = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.Try"), "lift");
         ImmutableArray<IMethodSymbol> runs = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.TryExtensions"), "Run");

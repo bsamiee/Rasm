@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -44,14 +43,13 @@ public sealed partial class TelevisionSystem {
 
 public static class Video {
     public static Fin<ImmutableArray<double>> Echo(double sigma, double delay, float share)
-        => Fault.Unless(sigma >= 0d, ImagingReason.Range, sigma).Bind(_ => Gaussian.Taps(double.Abs(delay) + (3d * sigma))).Map(count => {
-            double nearest = double.Abs(delay - double.Round(delay, MidpointRounding.ToEven));
-            double[] shape = [.. Enumerable.Range(0, count).Select(tap => double.Abs(tap - (count / 2) + delay))
-                .Select(distance => sigma > 0d ? double.Exp(((nearest * nearest) - (distance * distance)) / (2d * sigma * sigma)) : double.Max(1d - distance, 0d))];
-            TensorPrimitives.Multiply(shape, share / TensorPrimitives.Sum(shape), shape);
-            shape[count / 2] += 1d - share;
-            return ImmutableCollectionsMarshal.AsImmutableArray(shape);
-        });
+        => from valid in Fault.Unless(sigma >= 0d, ImagingReason.Range, sigma)
+           from count in Gaussian.Taps(double.Abs(delay) + (3d * sigma))
+           let nearest = double.Abs(delay - double.Round(delay, MidpointRounding.ToEven))
+           let shape = Enumerable.Range(0, count).Select(tap => double.Abs(tap - (count / 2) + delay))
+               .Select(distance => sigma > 0d ? double.Exp(((nearest * nearest) - (distance * distance)) / (2d * sigma * sigma)) : double.Max(1d - distance, 0d)).ToArray()
+           let scale = share / TensorPrimitives.Sum(shape)
+           select shape.Select((weight, tap) => (weight * scale) + (tap == count / 2 ? 1d - share : 0d)).ToImmutableArray();
 
     public static Fin<PixelPass> Decomposed(PixelPass input, YbrConfiguration ybr, Transfer encoding, Func<PixelPass, Fin<PixelPass>> planes) {
         Configuration signal = new(ybrConfig: ybr);

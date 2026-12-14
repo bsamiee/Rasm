@@ -48,22 +48,16 @@ constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcep
     return found == nullptr ? std::nullopt : std::optional<Value&>{*found};
 }
 
-inline auto described_failure(rasm_metal_status status, std::string_view text) noexcept -> Failure try {
-    return Failure{.status = status, .message = std::string{text}};
-} catch (...) {
+inline auto described_failure(rasm_metal_status status, std::string_view text) noexcept -> Failure try { return Failure{.status = status, .message = std::string{text}}; } catch (...) {
     return Failure{.status = rasm_metal_status_out_of_memory};
 }
 
-inline auto owned_error(std::string& message) noexcept -> const rasm_metal_error& try {
-    return *std::make_unique<const rasm_metal_error>(std::move(message)).release();
-} catch (...) {
+inline auto owned_error(std::string& message) noexcept -> const rasm_metal_error& try { return *std::make_unique<const rasm_metal_error>(std::move(message)).release(); } catch (...) {
     return out_of_memory_error;
 }
 
 inline auto report(std::optional<const rasm_metal_error* _Nullable&> error_out, Failure& failure) noexcept -> rasm_metal_status {
-    const rasm_metal_error* const error = error_out && !failure.message.empty()                 ? &owned_error(failure.message)
-                                          : failure.status == rasm_metal_status_out_of_memory ? &out_of_memory_error
-                                                                                              : nullptr;
+    const rasm_metal_error* const error = error_out && !failure.message.empty() ? &owned_error(failure.message) : failure.status == rasm_metal_status_out_of_memory ? &out_of_memory_error : nullptr;
     std::ranges::fill(error_out, error);
     return error == &out_of_memory_error ? rasm_metal_status_out_of_memory : failure.status;
 }

@@ -13,15 +13,9 @@ use crate::{Gate, Shared, emit, expanded_externally, exported, impl_owner, param
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    gate: Gate,
-}
-
-lint!(Pass; MANUAL_DROP_GUARD: "private one-field guards whose destructor only calls the closure they own");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self { Self { gate: Gate::item(tcx, shared.msrv, tcx.get_diagnostic_item(sym::DropGuard)) } }
-}
+lint!(|tcx, shared| Pass {
+    gate: Gate = Gate::item(tcx, shared.msrv, tcx.get_diagnostic_item(sym::DropGuard)),
+}; MANUAL_DROP_GUARD: "private one-field guards whose destructor only calls the closure they own");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

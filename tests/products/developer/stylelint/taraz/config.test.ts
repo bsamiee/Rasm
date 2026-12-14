@@ -52,6 +52,12 @@ describe('stylelint-taraz config', () => {
         expect(result.results[0]?.warnings.map(({ rule }) => rule).toSorted()).toStrictEqual(['color-named', 'color-no-hex', 'taraz/no-raw-token-literals']);
     });
 
+    it('leaves registration syntax grammar to syntax-string-no-invalid', async () => {
+        const result = await stylelint.lint({ code: '@property --gap { syntax: "<length> <percentage>"; inherits: false; initial-value: 0px; }', config: { extends: [taraz] } });
+
+        expect(result.results[0]?.warnings.map(({ rule }) => rule)).toStrictEqual(['syntax-string-no-invalid']);
+    });
+
     it('reports literal colors in curly function arguments that native rules skip', async () => {
         const result = await stylelint.lint({
             code: '@function --pass(--arg) { result: var(--arg); }\n@layer components {\n  .card { --fg: --pass({red}); --bg: --pass({#abc}); }\n}',

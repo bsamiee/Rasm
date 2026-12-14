@@ -14,18 +14,16 @@ public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible 
 
     // --- [PROJECTION]
 
-    internal static Seq<AutomationElement> Projected(Scene scene) => Projected(scene, scene.Layout.Cons(scene.Layers), None, Accessible.Empty, Trampoline.Pure).Run();
+    internal static Seq<AutomationElement> Projected(Scene scene) => Projected(scene, scene.Layout.Cons(scene.Layers), None, Accessible.Empty);
 
     internal static Seq<AutomationElement> Flattened(Seq<AutomationElement> tree) => tree.Bind(static root => toSeq(SuperEnumerable.TraverseDepthFirst(root, static element => element.Children)));
 
     internal static Option<string> Joined(Seq<string> parts) => parts.IsEmpty ? None : Some(string.Join(' ', parts));
 
-    private static Trampoline<Seq<AutomationElement>> Projected(Scene scene, Seq<LayoutNode> layouts, Option<PartOwner> owner, Accessible inherited, Func<Seq<AutomationElement>, Trampoline<Seq<AutomationElement>>> next)
-        => layouts.AsEnumerable().AggregateRight(next, (layout, remaining) => elements => scene.Inert.Contains(layout.Path)
-            ? Trampoline.More(() => remaining(elements))
-            : Trampoline.More(() => Described(scene, layout, scene.PartAt(layout.Path) || owner, inherited, described => remaining(elements + described))))([]);
+    private static Seq<AutomationElement> Projected(Scene scene, Seq<LayoutNode> layouts, Option<PartOwner> owner, Accessible inherited)
+        => layouts.Filter(layout => !scene.Inert.Contains(layout.Path)).Bind(layout => Described(scene, layout, scene.PartAt(layout.Path) || owner, inherited)).Strict();
 
-    private static Trampoline<Seq<AutomationElement>> Described(Scene scene, LayoutNode layout, Option<PartOwner> owning, Accessible inherited, Func<Seq<AutomationElement>, Trampoline<Seq<AutomationElement>>> complete) {
+    private static Seq<AutomationElement> Described(Scene scene, LayoutNode layout, Option<PartOwner> owning, Accessible inherited) {
         Seq<PlacedLayer> anchoring = scene.Anchoring(layout.Path);
         Accessible anchored = anchoring.Choose(held => held.Layer.Trigger.Bind(static trigger => trigger.AnchorRole).Map(role => new Accessible { Role = role, Expanded = scene.Open.Contains(held.Layout.Path) })).Fold(Accessible.Empty, static (held, next) => held.Combine(next));
         Accessible described = layout.View.Accessible.Combine(anchored).Combine(owning.IsSome ? Accessible.Empty : layout.View.Link.IsSome ? new Accessible { Role = AccessRole.Link } : layout.View.SwitchPartially(
@@ -53,14 +51,13 @@ public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible 
                                      },
                                  }).IfNone(described);
         Accessible passed = accessible.Role.IsSome ? Accessible.Empty : new Accessible { Label = accessible.Label, Help = accessible.Help, Shortcut = accessible.Shortcut }.Combine(inherited);
-        return Projected(scene, layout.Children, owning, passed, nested => Trampoline.More(() => complete((nested + Spanned(scene, layout)) switch {
-            var children => (from role in accessible.Role
-                             from frame in scene.Frame(layout.Path)
-                             select new AutomationElement(layout.Path, role, accessible.Combine(new Accessible { Label = role.NamedByContents ? Joined(Texts(layout)) : None }).Combine(inherited),
-                                 toSeq((owning.Filter(held => held.Part.Offers(held.Layout, layout.Path)).Map(held => Offered(scene, held, layout.Path)).IfNone([]) + anchoring.Bind(static held => held.Acts)).Distinct()),
-                                 layout.Style.States, frame, children))
-                .Match(Some: static element => [element], None: () => children),
-        })));
+        Seq<AutomationElement> children = Projected(scene, layout.Children, owning, passed) + Spanned(scene, layout);
+        return (from role in accessible.Role
+                from frame in scene.Frame(layout.Path)
+                select Seq(new AutomationElement(layout.Path, role, accessible.Combine(new Accessible { Label = role.NamedByContents ? Joined(Texts(layout)) : None }).Combine(inherited),
+                    toSeq((owning.Filter(held => held.Part.Offers(held.Layout, layout.Path)).Map(held => Offered(scene, held, layout.Path)).IfNone([]) + anchoring.Bind(static held => held.Acts)).Distinct()),
+                    layout.Style.States, frame, children)))
+            .IfNone(children);
     }
 
     private static Seq<AutomationElement> Spanned(Scene scene, LayoutNode layout)

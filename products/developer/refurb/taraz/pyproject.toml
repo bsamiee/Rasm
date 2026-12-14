@@ -10,8 +10,8 @@ requires-python = ">=3.13"
 import-names    = ["refurb_taraz"]
 
 dependencies = [
-    "expression>=7", # `Seq.unfold` and `NOTHING` drive the typed tree walks
-    "msgspec",       # Struct constructor defaults and immutable graph facts
+    "expression>=7", # `Seq.unfold` descends expressions without recursion, `catch` returns parse and read failures
+    "msgspec",       # Engine records, and `Struct` members rules resolve
     "mypy>=2.4.1",   # Typed nodes include Python 3.15 unpacking and template strings
     "refurb>=2.3.1", # Discovery and the typed visitor contract
     "structlog",     # Bound logger signatures and structured event ownership
@@ -19,6 +19,9 @@ dependencies = [
 
 [project.entry-points."refurb.plugins"]
 taraz = "refurb_taraz"
+
+[project.scripts]
+refurb-taraz = "refurb_taraz.fixes:main"
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

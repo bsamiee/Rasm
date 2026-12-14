@@ -2,6 +2,7 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/optics.h"
 #include "materials/finish_lighting.h"
+#include "simulation/packs.h"
 
 #pragma METAL fp math_mode(relaxed)
 
@@ -20,17 +21,9 @@ constexpr constant float2 sixteenth_roots[sixteenth_turns] = {float2(1.0F, 0.0F)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static constexpr auto ocean_lines(const uint size) -> uint { return size >= 512U ? 1U : size < 512U / size ? size : 512U / size; }
+
 static inline auto turned(const float2 phase, const float4 waves) -> float4 { return phase.x * waves + phase.y * float4(-waves.y, waves.x, -waves.w, waves.z); }
-
-template <typename Value, uint... At>
-static inline auto collected(const Value value, metal::integer_sequence<uint, At...>) -> metal::array<float4, sizeof...(At)> {
-    return {{value(At)...}};
-}
-
-template <typename Store, uint... At>
-static inline auto each(const Store store, metal::integer_sequence<uint, At...>) -> void {
-    (store(At), ...);
-}
 
 template <typename Wave>
 static inline auto synthesized(const Wave wave, metal::integral_constant<uint, 1U>) -> metal::array<float4, 1U> {
@@ -48,6 +41,35 @@ static inline auto synthesized(const Wave wave, metal::integral_constant<uint, C
         return at < middle ? even[pair] + phased : even[pair] - phased;
     };
     return collected(joined, metal::make_integer_sequence<uint, Count>{});
+}
+
+template <uint Size, uint Span, uint Radix, typename Load, typename Keep>
+static inline auto transform_stage(const uint lane, const Load load, const Keep keep) -> void {
+    const auto butterfly = [&](const uint turn) {
+        const uint at = lane + turn * (Size / 16U);
+        const float angle = 2.0F * float(at % Span) / float(Span * Radix);
+        const auto wave = [&](const uint tap) { return turned(float2(metal::fast::cospi(angle * float(tap)), metal::fast::sinpi(angle * float(tap))), load(at + tap * (Size / Radix))); };
+        return synthesized(wave, metal::integral_constant<uint, Radix>{});
+    };
+    const auto waves = collected(butterfly, metal::make_integer_sequence<uint, 16U / Radix>{});
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const auto spread = [&](const uint index) {
+        const uint at = lane + (index / Radix) * (Size / 16U);
+        keep((at - at % Span) * Radix + at % Span + (index % Radix) * Span, waves[index / Radix][index % Radix]);
+    };
+    each(spread, metal::make_integer_sequence<uint, 16U>{});
+}
+
+template <uint Size, uint Span, typename Load, typename Store>
+static inline auto inverse_transform(const uint lane, threadgroup float4* const, const Load load, const Store store, metal::true_type) -> void {
+    transform_stage<Size, Span, Size / Span>(lane, load, store);
+}
+
+template <uint Size, uint Span, typename Load, typename Store>
+static inline auto inverse_transform(const uint lane, threadgroup float4* const line, const Load load, const Store store, metal::false_type) -> void {
+    transform_stage<Size, Span, 16U>(lane, load, [&](const uint along, const float4 value) { line[along] = value; });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    inverse_transform<Size, Span * 16U>(lane, line, [&](const uint along) { return line[along]; }, store, metal::bool_constant<(Size / Span <= 256U)>{});
 }
 
 static inline auto ocean_wave(const uint2 index, const uint resolution, const float size) -> float2 {
@@ -103,48 +125,58 @@ static inline auto ocean_spectral_density(const float2 wave, const float wavelen
     output.write(float4(k > 0.0F ? gaussian() : float2(0.0F), 0.0F, 0.0F), pixel.xy, pixel.z);
 }
 
-[[kernel]] void evolve_ocean_spectrum(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
+template <uint Size>
+[[kernel]] void evolve_rows(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
     metal::texture2d_array<float, metal::access::read> initial [[texture(1)]],
     const device float* const values [[buffer(0)]],
-    const uint3 pixel [[thread_position_in_grid]]) {
+    const uint3 element [[thread_position_in_grid]],
+    const uint3 local [[thread_position_in_threadgroup]]) {
+    threadgroup float4 lines[Size * ocean_lines(Size)];
     const Surface_words words{values};
     const float4 motion = words[1];
-    const uint width = initial.get_width();
-    const float2 wave = ocean_wave(pixel.xy, width, words[0][pixel.z]);
-    const float k = metal::fast::length(wave);
-    const float4 pair(initial.read(pixel.xy, pixel.z).xy, initial.read((width - pixel.xy) % width, pixel.z).xy * float2(1.0F, -1.0F));
-    const float2 phase = bearing(ocean_dispersion(k, motion.x) * motion.y);
-    const float2 h = turned(phase, pair).xy + turned(phase * float2(1.0F, -1.0F), pair).zw;
-    const float2 h_i = float2(-h.y, h.x);
-    const float2 chop = wave * (motion.z / metal::max(k, 1e-6F));
-    output.write(float4(h * (1.0F - chop.x), chop.y * h_i - wave.x * h), pixel.xy, 2U * pixel.z);
-    output.write(float4(h_i * (wave.y - motion.z * k), 0.0F, 0.0F), pixel.xy, 2U * pixel.z + 1U);
-}
-
-template <uint Radix>
-[[kernel]] void inverse_transform(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d_array<float, metal::access::read> input [[texture(1)]],
-    constant uint2& axis_span [[buffer(0)]],
-    const uint3 butterfly [[thread_position_in_grid]]) {
-    const uint axis = axis_span.x;
-    const uint span = axis_span.y;
-    const uint reach = input.get_width() / Radix;
-    const uint within = butterfly.x % span;
-    const uint first = (butterfly.x - within) * Radix + within;
-    const float turn = 2.0F * float(within) / float(span * Radix);
-    const auto at = [&](const uint along) { return axis == 0U ? uint2(along, butterfly.y) : uint2(butterfly.y, along); };
-    const auto wave = [&](const uint tap) {
-        const float angle = turn * float(tap);
-        return turned(float2(metal::fast::cospi(angle), metal::fast::sinpi(angle)), input.read(at(butterfly.x + tap * reach), butterfly.z));
+    const uint cascade = element.z / 2U;
+    const float size = words[0][cascade];
+    const auto evolved = [&](const uint column) {
+        const uint2 pixel(column, element.y);
+        const float2 wave = ocean_wave(pixel, Size, size);
+        const float k = metal::fast::length(wave);
+        const float4 pair(initial.read(pixel, cascade).xy, initial.read((Size - pixel) % Size, cascade).xy * float2(1.0F, -1.0F));
+        const float2 phase = bearing(ocean_dispersion(k, motion.x) * motion.y);
+        const float2 h = turned(phase, pair).xy + turned(phase * float2(1.0F, -1.0F), pair).zw;
+        const float2 h_i = float2(-h.y, h.x);
+        const float2 chop = wave * (motion.z / metal::max(k, 1e-6F));
+        return element.z % 2U == 0U ? float4(h * (1.0F - chop.x), chop.y * h_i - wave.x * h) : float4(h_i * (wave.y - motion.z * k), 0.0F, 0.0F);
     };
-    const auto waves = synthesized(wave, metal::integral_constant<uint, Radix>{});
-    each([&](const uint tap) { output.write(waves[tap], at(first + tap * span), butterfly.z); }, metal::make_integer_sequence<uint, Radix>{});
+    const auto store = [&](const uint column, const float4 value) { output.write(value, uint2(column, element.y), element.z); };
+    inverse_transform<Size, 1U>(local.x, lines + local.y * Size, evolved, store, metal::bool_constant<(Size <= 16U)>{});
 }
 
-template [[host_name("inverse_ocean_transform_2")]] [[kernel]] decltype(inverse_transform<2U>) inverse_transform<2U>;
-template [[host_name("inverse_ocean_transform_4")]] [[kernel]] decltype(inverse_transform<4U>) inverse_transform<4U>;
-template [[host_name("inverse_ocean_transform_8")]] [[kernel]] decltype(inverse_transform<8U>) inverse_transform<8U>;
-template [[host_name("inverse_ocean_transform_16")]] [[kernel]] decltype(inverse_transform<16U>) inverse_transform<16U>;
+template [[host_name("evolve_ocean_rows_16")]] [[kernel]] decltype(evolve_rows<16U>) evolve_rows<16U>;
+template [[host_name("evolve_ocean_rows_32")]] [[kernel]] decltype(evolve_rows<32U>) evolve_rows<32U>;
+template [[host_name("evolve_ocean_rows_64")]] [[kernel]] decltype(evolve_rows<64U>) evolve_rows<64U>;
+template [[host_name("evolve_ocean_rows_128")]] [[kernel]] decltype(evolve_rows<128U>) evolve_rows<128U>;
+template [[host_name("evolve_ocean_rows_256")]] [[kernel]] decltype(evolve_rows<256U>) evolve_rows<256U>;
+template [[host_name("evolve_ocean_rows_512")]] [[kernel]] decltype(evolve_rows<512U>) evolve_rows<512U>;
+template [[host_name("evolve_ocean_rows_1024")]] [[kernel]] decltype(evolve_rows<1024U>) evolve_rows<1024U>;
+
+template <uint Size>
+[[kernel]] void transform_columns(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d_array<float, metal::access::read> input [[texture(1)]],
+    const uint3 element [[thread_position_in_grid]],
+    const uint3 local [[thread_position_in_threadgroup]]) {
+    threadgroup float4 lines[Size * ocean_lines(Size)];
+    const auto read = [&](const uint row) { return input.read(uint2(element.y, row), element.z); };
+    const auto store = [&](const uint row, const float4 value) { output.write(value, uint2(element.y, row), element.z); };
+    inverse_transform<Size, 1U>(local.x, lines + local.y * Size, read, store, metal::bool_constant<(Size <= 16U)>{});
+}
+
+template [[host_name("transform_ocean_columns_16")]] [[kernel]] decltype(transform_columns<16U>) transform_columns<16U>;
+template [[host_name("transform_ocean_columns_32")]] [[kernel]] decltype(transform_columns<32U>) transform_columns<32U>;
+template [[host_name("transform_ocean_columns_64")]] [[kernel]] decltype(transform_columns<64U>) transform_columns<64U>;
+template [[host_name("transform_ocean_columns_128")]] [[kernel]] decltype(transform_columns<128U>) transform_columns<128U>;
+template [[host_name("transform_ocean_columns_256")]] [[kernel]] decltype(transform_columns<256U>) transform_columns<256U>;
+template [[host_name("transform_ocean_columns_512")]] [[kernel]] decltype(transform_columns<512U>) transform_columns<512U>;
+template [[host_name("transform_ocean_columns_1024")]] [[kernel]] decltype(transform_columns<1024U>) transform_columns<1024U>;
 
 template <bool Sky>
 [[kernel]] void shade_ocean(metal::texture2d<float, metal::access::write> output [[texture(0)]],

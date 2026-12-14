@@ -4,13 +4,14 @@ use core::ops::ControlFlow;
 use clippy_utils::macros::{FormatArgsStorage, PanicCall, find_assert_args, matching_root_macro_call, root_macro_call_first_node};
 use clippy_utils::paths::PathNS;
 use clippy_utils::res::MaybeDef as _;
-use clippy_utils::source::snippet;
+use clippy_utils::source::{snippet, snippet_opt, snippet_with_context, walk_span_to_context};
 use clippy_utils::ty::{has_debug_impl, is_copy};
 use clippy_utils::visitors::for_each_expr_without_closures;
 use clippy_utils::{eq_expr_value, fn_def_id, get_parent_expr, sym};
 use itertools::{Either, Itertools as _};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::FxHashMap;
+use rustc_errors::Applicability;
 use rustc_hir::def::Res;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Arm, BinOp, BinOpKind, ByRef, Expr, ExprKind, PatKind, Path, QPath, UnOp};
@@ -19,37 +20,25 @@ use rustc_middle::ty::TyCtxt;
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
 
 use crate::macros::has_temporary_drop;
-use crate::{Gate, Shared, emit, expanded_externally, in_test, path};
+use crate::{Gate, Shared, emit, expanded_externally, in_test, path, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    format_args: FormatArgsStorage,
-    assertions: FxHashMap<DefId, (DefId, Gate)>,
-}
-
-lint! {
-    Pass;
+lint!(|tcx, shared| Pass {
+    format_args: FormatArgsStorage = shared.format_args.clone(),
+    assertions: FxHashMap<DefId, (DefId, Gate)> = [(sym::assert_macro, "core::assert_matches"), (sym::debug_assert_macro, "core::debug_assert_matches")]
+        .into_iter()
+        .filter_map(|(original, replacement)| {
+            let original = tcx.get_diagnostic_item(original)?;
+            let replacement = path(tcx, PathNS::Macro, replacement)?;
+            let gate = Gate::item(tcx, shared.msrv, Some(replacement));
+            gate.open().then_some((original, (replacement, gate)))
+        })
+        .collect(),
+};
     ASSERT_MATCHES: "asserting a pattern through a boolean when the subject supports native pattern assertion",
     CHAINED_MATCHES: "repeated native pattern tests over the same stable subject",
-}
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
-        Self {
-            format_args: shared.format_args.clone(),
-            assertions: [(sym::assert_macro, "core::assert_matches"), (sym::debug_assert_macro, "core::debug_assert_matches")]
-                .into_iter()
-                .filter_map(|(original, replacement)| {
-                    let original = tcx.get_diagnostic_item(original)?;
-                    let replacement = path(tcx, PathNS::Macro, replacement)?;
-                    let gate = Gate::item(tcx, shared.msrv, Some(replacement));
-                    gate.open().then_some((original, (replacement, gate)))
-                })
-                .collect(),
-        }
-    }
-}
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -97,16 +86,24 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 })
                 .is_none()
                 && !has_temporary_drop(cx, condition))
-            .then_some((call, replacement, gate, pattern))
+            .then_some((call, condition, value, replacement, gate, pattern))
         };
-        assertion().into_iter().for_each(|(call, replacement, gate, pattern)| {
+        assertion().into_iter().for_each(|(call, condition, value, replacement, gate, pattern)| {
             emit(cx, ASSERT_MATCHES, expr.hir_id, call.span, "assertion tests a pattern through a boolean", |diag| {
                 let pattern = match pattern {
                     Either::Left(Arm { pat, guard: None, .. }) => snippet(cx, pat.span, "pattern"),
                     Either::Left(Arm { pat, guard: Some(guard), .. }) => format!("{} if {}", snippet(cx, pat.span, "pattern"), snippet(cx, guard.span, "condition")).into(),
                     Either::Right(variant) => variant.into(),
                 };
-                diag.help(format!("assert `{pattern}` through `core::{}!`{gate}, retaining custom messages", cx.tcx.item_name(replacement)));
+                let name = cx.tcx.item_name(replacement);
+                let help = format!("assert `{pattern}` through `core::{name}!`{gate}, retaining custom messages");
+                let mut applicability = if matches!(gate, Gate::Open) { Applicability::MachineApplicable } else { Applicability::MaybeIncorrect };
+                let (value, _) = snippet_with_context(cx, value.span, call.span.ctxt(), "..", &mut applicability);
+                let tested = walk_span_to_context(condition.span, call.span.ctxt()).filter(|tested| call.span.contains(*tested));
+                match tested.and_then(|tested| Some((tested, snippet_opt(cx, call.span.with_hi(tested.lo()))?.split_once('!')?.1.to_owned(), snippet_opt(cx, call.span.with_lo(tested.hi()))?))) {
+                    Some((_, opening, closing)) => suggest(cx, expr.hir_id, diag, call.span, help, format!("::core::{name}!{opening}{value}, {pattern}{closing}"), applicability),
+                    None => _ = diag.help(help),
+                }
             });
         });
 
@@ -150,12 +147,15 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let same = |operand| tested(operand).and_then(|(subject, pat, bindings)| (bindings == expected && eq_expr_value(cx, expr.span.ctxt(), value, subject)).then_some(pat));
             get_parent_expr(cx, expr).and_then(|parent| same(split(parent).1)).is_none().then_some(())?;
             let patterns = iter::successors(rest.map(split), |&(rest, _)| rest.map(split)).map(|(_, operand)| same(operand)).collect::<Option<Vec<_>>>()?;
-            Some((polarity, pattern, patterns))
+            Some((polarity, value, pattern, patterns))
         };
-        chained().into_iter().for_each(|(polarity, pattern, patterns)| {
+        chained().into_iter().for_each(|(polarity, value, pattern, patterns)| {
             emit(cx, CHAINED_MATCHES, expr.hir_id, expr.span, "native pattern tests repeat the same stable subject", |diag| {
                 let patterns = patterns.into_iter().rev().chain([pattern]).map(|pattern| snippet(cx, pattern.span, "pattern")).format(" | ");
-                diag.help(format!("test `{patterns}` in one {polarity}`matches!` invocation"));
+                let mut applicability = Applicability::MachineApplicable;
+                let (value, _) = snippet_with_context(cx, value.span, expr.span.ctxt(), "..", &mut applicability);
+                let negation = if polarity.is_empty() { "" } else { "!" };
+                suggest(cx, expr.hir_id, diag, expr.span, format!("test every pattern in one {polarity}`matches!` invocation"), format!("{negation}matches!({value}, {patterns})"), applicability);
             });
         });
     }

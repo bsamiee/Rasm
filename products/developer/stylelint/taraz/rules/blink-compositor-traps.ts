@@ -1,15 +1,11 @@
 import { isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenNumber, isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Effect, Filter, Option, pipe, type Predicate, Record, Schema, Struct } from 'effect';
-import type { Declaration, Node, Root } from 'postcss';
+import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
+import type { Declaration } from 'postcss';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Scope = { readonly root: Root; readonly sheet: ReturnType<typeof Sheet.index>; readonly resolved: ReturnType<typeof Sheet.resolve>; readonly sharedSheet: Predicate.Predicate<string> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -25,117 +21,83 @@ const WORKAROUND_PSEUDOS = new Set(['::before', '::after', ':before', ':after'])
 const SIZE_PROPS = new Set(['inline-size', 'block-size', 'width', 'height', 'max-inline-size', 'max-block-size', 'max-width', 'max-height']);
 const DISCRETE_PROPS = new Set(['display', 'overlay', 'content-visibility']);
 const CONNECTIVES = new Set(['not', 'and', 'or']);
-const ANIMATION_PROPS = new Set(['animation', 'animation-name']);
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Toggle = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)));
+const BACKDROP_ROOTS = new Set(['backdrop-filter', 'filter', 'mask', 'mask-image', 'mask-border', 'clip-path', 'mix-blend-mode']);
+const OPACITY = new Set(['opacity']);
+const HINTS: Record.ReadonlyRecord<string, ReadonlySet<string>> = { transition: OPACITY, 'transition-property': OPACITY, 'will-change': new Set([...BACKDROP_ROOTS, ...OPACITY]) };
+const ANIMATIONS = new Set(['animation', 'animation-name']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isDefinite = (decl: Declaration): boolean => Value.significant(Value.of(decl).nodes).some((node) => !Option.exists(Value.ident(node), (name) => INERT.has(name)));
 
-const fades = (decl: Declaration): boolean => Value.of(decl).idents.has('opacity');
+const isTranslucent = (decl: Declaration): boolean => Value.of(decl).nodes.some((node) => isTokenNode(node) && ((isTokenNumber(node.value) && node.value[4].value < 1) || (isTokenPercentage(node.value) && node.value[4].value < 100)));
 
-const keyframed = (decl: Declaration, sheet: Scope['sheet']): boolean =>
-    pipe(Value.of(decl).idents, (names) =>
-        sheet.atRules
-            .filter((atRule) => Sheet.isKeyframes(atRule) && names.has(atRule.params.trim().toLowerCase()))
-            .flatMap((atRule) => (atRule.nodes ?? []).flatMap((stop) => (stop.type === 'rule' ? Sheet.declarations(stop) : [])))
-            .some((frame) => !ANIMATION_PROPS.has(frame.prop.toLowerCase()) && isolates(frame, sheet)),
-    );
-
-const isolates = (decl: Declaration, sheet: Scope['sheet']): boolean => ISOLATING[decl.prop.toLowerCase()]?.(decl, sheet) === true;
-
-const BACKDROP_ROOT = {
-    'backdrop-filter': isDefinite,
-    filter: isDefinite,
-    mask: isDefinite,
-    'mask-image': isDefinite,
-    'mask-border': isDefinite,
-    'clip-path': isDefinite,
-    'mix-blend-mode': isDefinite,
-    opacity: (decl) => Value.of(decl).nodes.some((node) => isTokenNode(node) && ((isTokenNumber(node.value) && node.value[4].value < 1) || (isTokenPercentage(node.value) && node.value[4].value < 100))),
-} satisfies Record.ReadonlyRecord<string, (decl: Declaration) => boolean>;
-
-const BACKDROP_HINTS = new Set<string>(Struct.keys(BACKDROP_ROOT));
-const ISOLATING: Record.ReadonlyRecord<string, (decl: Declaration, sheet: Scope['sheet']) => boolean> = {
-    ...BACKDROP_ROOT,
-    transition: fades,
-    'transition-property': fades,
-    animation: keyframed,
-    'animation-name': keyframed,
-    'will-change': (decl) => !Value.of(decl).idents.isDisjointFrom(BACKDROP_HINTS),
+const isIsolating = (decl: Declaration): boolean => {
+    const property = Sheet.property(decl);
+    const hints = HINTS[property];
+    return (BACKDROP_ROOTS.has(property) && isDefinite(decl)) || (OPACITY.has(property) && isTranslucent(decl)) || (hints !== undefined && !Value.of(decl).idents.isDisjointFrom(hints));
 };
 
-const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => readonly { readonly [K in keyof typeof MESSAGES]: { readonly node: Node; readonly message: K; readonly args: Readonly<Parameters<(typeof MESSAGES)[K]>> } }[keyof typeof MESSAGES][]> = {
-    nestedBackdropFilter: ({ sheet }) =>
-        sheet.declarations
-            .filter((decl) => decl.prop.toLowerCase() === 'backdrop-filter' && isDefinite(decl))
-            .flatMap((decl) =>
-                Selector.owner(decl).pipe(
-                    Option.flatMap((owner) =>
-                        Array.findFirst(
-                            Sheet.related(owner)
-                                .enclosing.filter((outer) => Selector.descendsFrom(owner, outer) && !Selector.of(outer).pseudos.some((pseudo) => WORKAROUND_PSEUDOS.has(pseudo.value.toLowerCase())))
-                                .flatMap(Sheet.declarations),
-                            (outer) => isolates(outer, sheet),
-                        ),
-                    ),
-                    Option.map((outer) => ({ node: decl, message: 'nestedBackdropFilter' as const, args: [outer.prop] as const })),
-                    Option.toArray,
-                ),
-            ),
-    shadowRootAtProperty: ({ root, sheet, sharedSheet }) =>
-        sheet.shadow && !Option.exists(Option.fromNullishOr(root.source?.input.file), sharedSheet) ? sheet.atRules.filter(Sheet.at('property')).map((atRule) => ({ node: atRule, message: 'shadowRootAtProperty' as const, args: [Option.getOrElse(Sheet.propertyName(atRule), () => atRule.params.trim())] as const })) : [],
-    unboundedFieldSizing: ({ sheet }) =>
-        sheet.declarations
-            .filter((decl) => decl.prop.toLowerCase() === 'field-sizing' && Value.of(decl).idents.has('content'))
-            .flatMap((decl) =>
-                Selector.owner(decl).pipe(
-                    Option.filter(
-                        (owner) =>
-                            !Sheet.related(owner)
-                                .element.flatMap(Sheet.declarations)
-                                .some((size) => SIZE_PROPS.has(size.prop.toLowerCase()) && isDefinite(size)),
-                    ),
-                    Option.map(() => ({ node: decl, message: 'unboundedFieldSizing' as const, args: [] as const })),
-                    Option.toArray,
-                ),
-            ),
-    startingStyleDiscrete: ({ sheet }) =>
-        sheet.atRules.filter(Sheet.at('starting-style')).flatMap((atRule) =>
-            pipe(
-                Option.match(Selector.owner(atRule), { onSome: Array.of, onNone: () => (atRule.nodes ?? []).filter((child) => child.type === 'rule') }),
-                (targets) => [...new Set(targets.flatMap((rule) => Sheet.related(rule).element))].flatMap(Sheet.declarations),
-                (decls) => Sheet.transitions(decls).flatMap(({ tokens, mayAllowDiscrete }) => (mayAllowDiscrete ? [] : Array.filterMap(tokens, Filter.fromPredicateOption(Value.ident)))),
-                (transitioned) => Array.findFirst(transitioned, (name) => DISCRETE_PROPS.has(name)),
-                Option.map((prop) => ({ node: atRule, message: 'startingStyleDiscrete' as const, args: [prop] as const })),
-                Option.toArray,
-            ),
-        ),
-    scrollStateWithoutContainer: ({ sheet, resolved }) =>
-        resolved.scrollStateContainer
-            ? []
-            : sheet.atRules
-                  .filter(
-                      (atRule) =>
-                          Sheet.at('container')(atRule) &&
-                          Value.collect(Value.of(atRule).nodes, (node) => (Value.isCall('scroll-state')(node) ? { emit: [node], recurse: false } : {})).length > 0 &&
-                          !Array.head(Value.significant(Value.of(atRule).nodes)).pipe(
-                              Option.flatMap(Value.ident),
-                              Option.exists((name) => !CONNECTIVES.has(name)),
-                          ),
-                  )
-                  .map((atRule) => ({ node: atRule, message: 'scrollStateWithoutContainer' as const, args: [] as const })),
-};
+const isolates = (decl: Declaration, sheet: Sheet): boolean =>
+    isIsolating(decl) ||
+    (ANIMATIONS.has(Sheet.property(decl)) &&
+        sheet.keyframes
+            .filter(({ params }) => Value.of(decl).idents.has(params.trim().toLowerCase()))
+            .flatMap(Sheet.descendants)
+            .some((frame) => frame.type === 'decl' && isIsolating(frame)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const blinkCompositorTraps = LintRule.make(import.meta.url, {
     messages: MESSAGES,
-    options: { ...Record.map(ARMS, () => Toggle), allowSharedSheets: LintRule.Patterns },
-    check: ({ root, sheet, resolved, options }) => Struct.keys(ARMS).flatMap((arm) => (options[arm] ? ARMS[arm]({ root, sheet, resolved, sharedSheet: options.allowSharedSheets }) : [])),
+    options: { ...Record.map(MESSAGES, () => Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)))), allowSharedSheets: LintRule.Patterns },
+    check: ({ root, sheet, registry, options, found }) => {
+        const file = root.source?.input.file;
+        const traps = {
+            nestedBackdropFilter: () =>
+                sheet
+                    .declared('backdrop-filter')
+                    .filter(isDefinite)
+                    .flatMap((decl) => {
+                        const owners = Array.fromOption(Selector.owner(decl));
+                        const enclosing = owners.flatMap((owner) => sheet.related(owner).enclosing.filter((outer) => Selector.of(owner).descendsFrom(Selector.of(outer)) && !Selector.of(outer).has(WORKAROUND_PSEUDOS)));
+                        const isolating = enclosing.flatMap(Sheet.declarations).find((outer) => isolates(outer, sheet));
+                        return isolating === undefined ? [] : [found('nestedBackdropFilter', decl, isolating.prop)];
+                    }),
+            shadowRootAtProperty: () => (sheet.shadow && (file === undefined || !options.allowSharedSheets(file)) ? sheet.at('property') : []).map((atRule) => found('shadowRootAtProperty', atRule, Option.getOrElse(Array.findFirst(Value.of(atRule).nodes, Value.dashed), () => ({ name: atRule.params.trim() })).name)),
+            unboundedFieldSizing: () =>
+                sheet
+                    .declared('field-sizing')
+                    .filter(
+                        (decl) =>
+                            Value.of(decl).idents.has('content') &&
+                            Option.exists(
+                                Selector.owner(decl),
+                                (owner) =>
+                                    !sheet
+                                        .related(owner)
+                                        .element.flatMap(Sheet.declarations)
+                                        .some((size) => SIZE_PROPS.has(Sheet.property(size)) && isDefinite(size)),
+                            ),
+                    )
+                    .map((decl) => found('unboundedFieldSizing', decl)),
+            startingStyleDiscrete: () =>
+                sheet.at('starting-style').flatMap((atRule) => {
+                    const targets = Option.match(Selector.owner(atRule), { onSome: Array.of, onNone: () => (atRule.nodes ?? []).filter((child) => child.type === 'rule') });
+                    const declarations = [...new Set(targets.flatMap((rule) => sheet.related(rule).element))].flatMap(Sheet.declarations);
+                    return Sheet.transitions(declarations)
+                        .flatMap(({ tokens }) => tokens.flatMap((token) => Array.fromOption(Value.ident(token))))
+                        .filter((name) => DISCRETE_PROPS.has(name))
+                        .slice(0, 1)
+                        .map((name) => found('startingStyleDiscrete', atRule, name));
+                }),
+            scrollStateWithoutContainer: () =>
+                [...new Set((registry.scrollStateContainer ? [] : sheet.calls('scroll-state')).map(({ value }) => value))]
+                    .filter(({ node, nodes }) => Sheet.isAt('container')(node) && Option.match(Value.ident(Value.significant(nodes)[0]), { onNone: () => true, onSome: (name) => CONNECTIVES.has(name) }))
+                    .map(({ node }) => found('scrollStateWithoutContainer', node)),
+        } satisfies Record.ReadonlyRecord<keyof typeof MESSAGES, () => readonly ReturnType<typeof found>[]>;
+        return Struct.keys(traps).flatMap((trap) => (options[trap] ? traps[trap]() : []));
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

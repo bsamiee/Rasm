@@ -32,7 +32,7 @@ internal sealed record Timers {
 
     internal Timers Rearmed(Scene scene, Option<SKPoint> pointer, HashMap<Seq<Key>, NodaTime.Duration> hovering, NodaTime.Duration now)
         => this with {
-            Expiries = toHashMap(scene.Order.Choose(layout => layout.View.Expires.Map(expiry => (layout.Path,
+            Expiries = toHashMap(scene.Expiring.Choose(layout => layout.View.Expires.Map(expiry => (layout.Path,
                 Expiries.Find(layout.Path).IfNone(() => Countdown.Started(expiry.Lifetime, now))
                     .Held(held: pointer.Exists(at => scene.Visible(layout.Path).Exists(shown => shown.Contains(at))), now))))),
             Hovers = hovering.Map((path, delay) => Hovers.Find(path).IfNone(() => Countdown.Started(delay, now))),

@@ -52,7 +52,7 @@ internal static class Painter {
             Pass pass = new(cache, mount, mount.StateLayers(now), now);
             Option<(LayoutNode Root, SKPoint Origin, Seq<LayoutNode> Layers, Func<Seq<Key>, bool> Shown)> shown = popup.Match(
                 Some: path => from layer in scene.Layers.Find(held => held.Path == path)
-                              from hosted in mount.Hosted.Find(held => held is Hosted.Popup && held.Path == path)
+                              from hosted in mount.Hosted.Find(held => held.Path == path && held.MapPartially(@default: false, popup: true))
                               select (layer, hosted.Frame.Location, Seq<LayoutNode>(), fun((Seq<Key> node) => node.StartsWith(path))),
                 None: () => Some((scene.Layout, SKPoint.Empty, scene.Layers.Filter(held => !scene.Popups.Contains(held.Path)), fun((Seq<Key> node) => !scene.Popups.Exists(root => node.StartsWith(root))))));
             cache.Framed(pass);
@@ -126,8 +126,8 @@ internal static class Painter {
         tween.Iter(held => canvas.Translate(held.Shift(layout)));
         tween.Filter(held => held.Frame.Size != layout.Frame.Size).Iter(held => canvas.ClipRect(SKRect.Create(held.Frame.Size), antialias: true));
         Turn(pass, layout).Iter(turn => canvas.Concat((SKMatrix44)turn));
-        if (!canvas.QuickReject(layout.LocalSubtreeBounds))
-            DrawSelf(canvas, pass, layout, context with { Device = canvas.TotalMatrix, StateLayers = StateLayers(pass, layout, context) }, tween.Map(static held => (float)held.Alpha).IfNone(() => layout.Alpha(pass.Cache.Space)));
+        Some(layout.LocalSubtreeBounds).Filter(bounds => !canvas.QuickReject(bounds)).Iter(_ =>
+            DrawSelf(canvas, pass, layout, context with { Device = canvas.TotalMatrix, StateLayers = StateLayers(pass, layout, context) }, tween.Map(static held => (float)held.Alpha).IfNone(() => layout.Alpha(pass.Cache.Space))));
     }
 
     private static void DrawSelf(SKCanvas canvas, Pass pass, LayoutNode layout, Context context, float alpha) {
@@ -135,21 +135,22 @@ internal static class Painter {
         RoleStyle style = layout.Style;
         Option<SKImageFilter> filter = layout.View.Role.Filter(_ => !style.Filters.IsEmpty).Map(_ => new FillContext(pass, layout, context, local, 0))
             .Bind(fill => pass.Cache.Filters.GetOrAdd(fill.Key(0f, layout.Timed, style.Pointing), () => Filter.Chained(style.Filters, fill.Target)));
-        if (alpha < 1f || filter.IsSome)
-            canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = pass.Cache.Opacity(alpha, filter), Flags = pass.Cache.Layer(style.Cascaded.Blend) });
+        pass.Cache.Opacity(alpha, filter).Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = paint, Flags = pass.Cache.Layer(style.Cascaded.Blend) }));
         layout.View.Link.Iter(link => canvas.DrawUrlAnnotation(local, link.AbsoluteUri).Dispose());
         bool filled = layout.HasBackground && pass.Outlined(layout, local, 0f).Exists(shape => Background(canvas, pass, layout, context, local, shape));
-        if (layout.View.Role.IsSome && !filled && Shadows(layout.Cascade.Theme, style) is { IsEmpty: false } casts) canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = pass.Cache.Cast(casts), Flags = pass.Cache.Precision });
-        Action<SKCanvas, Pass, LayoutNode, Context, SKRect> content = layout.View.NativeSlot.IsSome
-            ? static (surface, _, _, _, bounds) => surface.DrawRect(bounds, s_clearPaint)
-            : static (surface, draw, node, state, _) => node.Switch(
-                (Canvas: surface, Pass: draw, Context: state, Under: node.Inner.Background),
+        layout.View.Role.Filter(_ => !filled).Bind(_ => pass.Cache.Cast(Shadows(layout.Cascade.Theme, style))).Iter(cast => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = cast, Flags = pass.Cache.Precision }));
+        layout.View.NativeSlot.Match(
+            Some: _ => canvas.DrawRect(local, s_clearPaint),
+            None: () => layout.Switch(
+                (Canvas: canvas, Pass: pass, Context: context, Under: layout.Inner.Background),
                 box: static (held, box) => Contained(held.Canvas, held.Pass, box, held.Context, held.Under),
-                text: static (held, text) => DrawText(held.Canvas, held.Pass, text, held.Context, held.Under));
-        content(canvas, pass, layout, context, local);
-        if (layout.Children.IsEmpty) return;
+                text: static (held, text) => DrawText(held.Canvas, held.Pass, text, held.Context, held.Under)));
+        Some(layout.Children).Filter(static children => !children.IsEmpty).Iter(children => Nested(canvas, pass, layout, children, context, local));
+    }
+
+    private static void Nested(SKCanvas canvas, Pass pass, LayoutNode layout, Seq<LayoutNode> children, Context context, SKRect local) {
         Context inner = context with { Plot = pass.Mount.Animations.Planes.Find(layout.Path).Map(plane => plane.At(pass.Now).In(layout.Data)) || layout.Plotted(SKPoint.Empty) || context.Plot };
-        Option<SKPaint> fade = from edge in layout.View.Role.Map(_ => style.Metrics[Metric.EdgeFade])
+        Option<SKPaint> fade = from edge in layout.View.Role.Map(_ => layout.Style.Metrics[Metric.EdgeFade])
                                where edge > 0f
                                from scroll in pass.Mount.Scene.ScrollerAt(layout.Path)
                                let hidden = (Before: scroll.Value > 0f, After: scroll.Value < scroll.Overflow.Max)
@@ -157,19 +158,18 @@ internal static class Painter {
                                where (hidden.Before || hidden.After) && length > 0f
                                select pass.Cache.FadeMask((local.Location, (SKPoint)scroll.Axis.With(local.Location, scroll.Axis.Of(local.Location) + length), hidden.Before, hidden.After, float.Min(edge, length / 2f) / length));
         fade.Iter(_ => canvas.SaveLayer(local, paint: null));
-        toSeq(layout.Children.GroupAdjacent(child => layout.View.Clips(child.View))).Iter(run => {
+        toSeq(children.GroupAdjacent(child => layout.View.Clips(child.View))).Iter(run => {
             using SKAutoCanvasRestore clipped = new(canvas, doSave: run.Key);
-            (run.Key ? pass.Outlined(layout, local, 0f) : None).Iter(shape => shape.Clip(canvas, SKClipOperation.Intersect));
+            Some(run.Key).Filter(identity).Bind(_ => pass.Outlined(layout, local, 0f)).Iter(shape => shape.Clip(canvas, SKClipOperation.Intersect));
             toSeq(run).Iter(child => DrawNode(canvas, pass, child, inner, pass.Mount.Scene.Shift(layout, child)));
         });
         fade.Iter(mask => canvas.DrawRect(local, mask));
     }
 
-    private static HashMap<Interaction, float> StateLayers(Pass pass, LayoutNode layout, Context context)
-        => (toHashMap(toSeq(Interaction.Items).Choose(interaction => pass.StateLayers.Find(new InteractionState(layout.Path, interaction)).Map(weight => (interaction, weight)))), layout.View.Role) switch {
-            ( { IsEmpty: true }, { IsNone: true }) => context.StateLayers,
-            (var own, _) => own,
-        };
+    private static HashMap<Interaction, float> StateLayers(Pass pass, LayoutNode layout, Context context) {
+        HashMap<Interaction, float> own = toHashMap(toSeq(Interaction.Items).Choose(interaction => pass.StateLayers.Find(new InteractionState(layout.Path, interaction)).Map(weight => (interaction, weight))));
+        return own.IsEmpty && layout.View.Role.IsNone ? context.StateLayers : own;
+    }
 
     private static Option<Matrix4x4> Turn(Pass pass, LayoutNode layout) => pass.Mount.Animations.Transforms.Find(layout.Path).Map(transform => layout.Turned(transform.At(pass.Now).Matrix, Vector2.Zero)) || layout.Transform;
 
@@ -198,35 +198,34 @@ internal static class Painter {
 
     private static void Elevated(SKCanvas canvas, Pass pass, LayoutNode layout, SKRect frame, Seq<(Shadow Shadow, SKColorF Color)> stack, Seq<Action<SKCanvas>> fills) {
         (Seq<(Shadow Shadow, SKColorF Color)> inside, Seq<(Shadow Shadow, SKColorF Color)> outside) = stack.Partition(static held => held.Shadow.Inside);
-        Cast(canvas, pass, layout, frame, outside);
+        Cast(outside, SKClipOperation.Difference, static shadow => shadow.Spread, static (surface, shape, _, paint) => shape.Draw(surface, paint));
         using (new SKAutoCanvasRestore(canvas)) fills.Iter(fill => fill(canvas));
-        Cast(canvas, pass, layout, frame, inside);
-    }
+        Cast(inside, SKClipOperation.Intersect, static shadow => -shadow.Spread, static (surface, shape, reach, paint) => shape.Inset(surface, reach, paint));
 
-    private static void Cast(SKCanvas canvas, Pass pass, LayoutNode layout, SKRect frame, Seq<(Shadow Shadow, SKColorF Color)> shadows) {
-        using SKAutoCanvasRestore clipped = new(canvas, doSave: !shadows.IsEmpty);
-        shadows.Head.Iter(lead => pass.Outlined(layout, frame, 0f).Iter(shape => shape.Clip(canvas, lead.Shadow.Inside ? SKClipOperation.Intersect : SKClipOperation.Difference)));
-        shadows.Iter(held => {
-            using SKAutoCanvasRestore moved = new(canvas);
-            Shadow shadow = held.Shadow;
-            canvas.Translate(shadow.X, shadow.Y);
-            pass.Outlined(layout, frame, shadow.Inside ? -shadow.Spread : shadow.Spread).Iter(shape => {
-                SKPaint paint = pass.Cache.Shadowed(held);
-                Action cast = shadow.Inside ? () => shape.Inset(canvas, SKRect.Inflate(frame, shadow.Reach, shadow.Reach), paint) : () => shape.Draw(canvas, paint);
-                cast();
+        void Cast(Seq<(Shadow Shadow, SKColorF Color)> shadows, SKClipOperation side, Func<Shadow, float> offset, Action<SKCanvas, Outline, SKRect, SKPaint> draw)
+            => shadows.Head.Bind(_ => pass.Outlined(layout, frame, 0f)).Iter(clip => {
+                using SKAutoCanvasRestore clipped = new(canvas);
+                clip.Clip(canvas, side);
+                shadows.Iter(held => pass.Outlined(layout, frame, offset(held.Shadow)).Iter(shape => {
+                    using SKAutoCanvasRestore moved = new(canvas);
+                    canvas.Translate(held.Shadow.X, held.Shadow.Y);
+                    draw(canvas, shape, SKRect.Inflate(frame, held.Shadow.Reach, held.Shadow.Reach), pass.Cache.Shadowed(held));
+                }));
             });
-        });
     }
 
     // --- [BACKGROUND]
 
-    private static bool Background(SKCanvas canvas, Pass pass, LayoutNode layout, Context context, SKRect frame, Outline shape) {
-        RoleStyle style = layout.Style;
-        if (pass.Mount.Scene.Backdrops.Contains(layout.Path)) {
-            shape.Draw(canvas, s_clearPaint);
-            return true;
-        }
+    private static bool Background(SKCanvas canvas, Pass pass, LayoutNode layout, Context context, SKRect frame, Outline shape)
+        => pass.Mount.Scene.Backdrops.Contains(layout.Path) ? Punched(canvas, shape) : Filled(canvas, pass, layout, context, frame, shape);
 
+    private static bool Punched(SKCanvas canvas, Outline shape) {
+        shape.Draw(canvas, s_clearPaint);
+        return true;
+    }
+
+    private static bool Filled(SKCanvas canvas, Pass pass, LayoutNode layout, Context context, SKRect frame, Outline shape) {
+        RoleStyle style = layout.Style;
         Seq<Action<SKCanvas>> fills = style.Fills.Map((fill, index) => Fills.Fill(new FillContext(pass, layout, context, frame, index), fill, shape)).Somes().Strict();
         Elevated(canvas, pass, layout, frame, fills.IsEmpty ? [] : Shadows(layout.Cascade.Theme, style), fills);
         style.Strokes.Head.Bind(_ => pass.Outlined(layout, frame, -style.HalfStroke)).Iter(rim => {
@@ -245,8 +244,7 @@ internal static class Painter {
         using SKAutoCanvasRestore restore = new(canvas);
         canvas.Concat(ring.Place.Transform);
         canvas.ClipRect(ring.Place.Clip, antialias: true);
-        if (weight < 1f)
-            canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = pass.Cache.Opacity(weight, None), Flags = pass.Cache.Precision });
+        pass.Cache.Opacity(weight, None).Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = paint, Flags = pass.Cache.Precision }));
         canvas.Translate(ring.Frame.Location);
         Elevated(canvas, pass, ring.Layout, SKRect.Create(ring.Frame.Size), Shadows(ring.Layout.Cascade.Theme, ring.Style), []);
     }
@@ -266,7 +264,7 @@ internal static class Painter {
 
     private static void DrawText(SKCanvas canvas, Pass pass, LayoutNode.Text layout, Context context, SKColorF under)
         => context.Color(layout.Style.Text, layout).Map(resolved => layout.Cascade.Theme.Legible(layout.Style, under, resolved, Tone.Text)).Iter(legible =>
-            layout.View.Traced.Bind(static figure => Optional(figure as Figure.Label)).Match(
+            layout.View.Traced.Bind(static figure => figure.SwitchPartially(@default: static _ => None, label: static label => Some(label))).Match(
                 Some: label => Marks.Label(canvas, pass, layout, context, label, legible),
                 None: () => layout.Typeset.Style.Stroked.Match(
                 Some: width => {
@@ -288,9 +286,8 @@ internal static class Painter {
             canvas.ClipRect(content, antialias: true);
             image.Scale.Match(
                 Some: scale => pass.Cache.Valued.GetOrAdd((layout, source, target, sampling), () => Marks.Valued(layout, scale, source, target, sampling)).Iter(paint => canvas.DrawRect(target, paint)),
-                None: () => canvas.DrawImage(source, target, sampling, (source.IsAlphaOnly ? context.Lead(layout) : None).IfNone(SKColors.Black) switch {
-                    var color => pass.Cache.Images.GetOrAdd((layout, color), () => new SKPaint { IsAntialias = true, Blender = layout.Style.Cascaded.Blend.ValueUnsafe(), ColorF = color }),
-                }));
+                None: () => canvas.DrawImage(source, target, sampling,
+                    pass.Cache.Solid(Some(source).Filter(static held => held.IsAlphaOnly).Bind(_ => context.Lead(layout)).IfNone(SKColors.Black), layout.Style.Cascaded.Blend)));
         });
     }
 }

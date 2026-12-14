@@ -1,6 +1,5 @@
 using Microsoft.CodeAnalysis.CSharp;
 using Taraz.Analyzers.Code;
-using Taraz.Analyzers.CodeFixes.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -8,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class EscapeCharacterTests : CSharpCodeFixVerifier<EscapeCharacterRule, ExpressionsCodeFix> {
+public sealed class EscapeCharacterTests : CSharpCodeFixVerifier<EscapeCharacterRule> {
 
     // --- [FIXES]
 

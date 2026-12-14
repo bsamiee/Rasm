@@ -8,6 +8,7 @@
 #include <concepts>
 #include <cstdint>
 #include <flat_map>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -98,7 +99,9 @@ public:
             const auto overlay = overlay_.lock();
             const auto state = overlay == nullptr ? nullptr : overlay->display.lock();
             const auto list = state == nullptr || slots_.empty() ? nullptr : overlay->list_of(slots_.front().list);
-            std::ranges::for_each(borrowed(list == nullptr ? nullptr : pipeline.GetRhinoVP()), [&](const CRhinoViewport& viewport) { draw_panel(*overlay, *state, *list, viewport, pipeline, now); });
+            std::ranges::for_each(borrowed(list.get()), [&](scene::List& first) {
+                std::ranges::for_each(borrowed(pipeline.GetRhinoVP()), [&](const CRhinoViewport& viewport) { draw_panel(*overlay, *state, first, viewport, pipeline, now); });
+            });
         });
     }
 
@@ -219,30 +222,30 @@ struct Panels final : public CRhinoMouseCallback {
     ~Panels() noexcept override;
 
     auto OnMouseMove(unsigned int view, UINT, const ON_2iPoint& point, bool) -> void override {
-        route(view, no_mouse_button, point, [&](Overlay& shown, const CRhinoMouseEventArgs& mouse) {
+        route(view, no_mouse_button, point, [this](Overlay& shown, CRhinoView& routed, const CRhinoMouseEventArgs& mouse) {
             shown.pointer = Pointer_position{.viewport = mouse.Viewport()->RuntimeSerialNumber(), .at = mouse.MousePositionLP(), .device = mouse.MousePositionDP()};
-            return std::ranges::any_of(grids, [&](const auto& grid) {
+            const auto follows = [&mouse](const std::shared_ptr<Panel>& grid) {
                 return grid->footprint(mouse) && !grid->slots().empty() && magic_enum::enum_flags_test(grid->slots().front().panel.flags, rasm_rhino_panel_flags_at_pointer);
-            });
+            };
+            std::ranges::for_each(grids | std::views::filter(follows) | std::views::take(1), [&routed](const std::shared_ptr<Panel>&) { routed.Redraw(); });
         });
     }
 
     auto OnBeginMouseDown(unsigned int view, mouse_button button, UINT, const ON_2iPoint& point, bool&) -> void override {
         const auto now = scene::Clock::now();
-        route(view, button, point, [now](Overlay& shown, const CRhinoMouseEventArgs& mouse) {
+        route(view, button, point, [now](Overlay& shown, CRhinoView&, const CRhinoMouseEventArgs& mouse) {
             shown.last_at = now;
-            return !claims(shown, mouse) && dismiss(shown, mouse, now);
+            const auto _ = !claims(shown, mouse) && dismiss(shown, mouse, now);
         });
     }
 
-    auto route(unsigned int view, mouse_button button, const ON_2iPoint& point, std::predicate<Overlay&, const CRhinoMouseEventArgs&> auto respond) const -> void {
+    auto route(unsigned int view, mouse_button button, const ON_2iPoint& point, std::invocable<Overlay&, CRhinoView&, const CRhinoMouseEventArgs&> auto respond) const -> void {
         contain([&] {
             const Protected_region region;
             const auto shown = overlay.lock();
-            CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
-            auto* const viewport = found == nullptr ? nullptr : &found->ActiveViewport();
-            const bool redrawn = shown && viewport != nullptr && shown->shows(*viewport) && respond(*shown, CRhinoMouseEventArgs{point.x, point.y, button, viewport});
-            std::ranges::for_each(borrowed(redrawn ? found : nullptr), [](CRhinoView& routed) { routed.Redraw(); });
+            const auto showing = [&shown](CRhinoView& found) { return shown != nullptr && shown->shows(found.ActiveViewport()); };
+            std::ranges::for_each(borrowed(CRhinoView::FromRuntimeSerialNumber(view)) | std::views::filter(showing),
+                [&](CRhinoView& routed) { std::invoke(respond, *shown, routed, CRhinoMouseEventArgs{point.x, point.y, button, &routed.ActiveViewport()}); });
         });
     }
 
@@ -327,22 +330,28 @@ auto claims(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> bool {
     });
 }
 
+namespace {
+
+auto dismissals_of(const Panels& panels, const CRhinoMouseEventArgs& mouse) -> std::optional<Raising> {
+    std::vector<Raised> edits = panels.grids
+                                | std::views::filter([&mouse](const std::shared_ptr<Panel>& grid) { return grid->footprint(mouse).has_value(); })
+                                | std::views::transform(&Panel::slots)
+                                | std::views::join
+                                | std::views::filter([](const Slot& slot) { return slot.panel.dismissed.count != 0U; })
+                                | std::views::transform([](const Slot& slot) { return Raised{.list = slot.list, .defined = slot.defined, .edit = slot.panel.dismissed.first}; })
+                                | std::ranges::to<std::vector>();
+    return edits.empty() ? std::nullopt : std::optional{Raising{.edits = std::move(edits)}};
+}
+
+}
+
 auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> bool {
-    return borrowed(overlay.panels.get())
-        .transform([&](const Panels& panels) {
-            std::vector<Raised> dismissals =
-                panels.grids
-                | std::views::filter([&mouse](const std::shared_ptr<Panel>& grid) { return grid->footprint(mouse).has_value(); })
-                | std::views::transform(&Panel::slots)
-                | std::views::join
-                | std::views::filter([](const Slot& slot) { return slot.panel.dismissed.count != 0U; })
-                | std::views::transform([](const Slot& slot) { return Raised{.list = slot.list, .defined = slot.defined, .edit = slot.panel.dismissed.first}; })
-                | std::ranges::to<std::vector>();
-            const bool dismissed = !dismissals.empty();
-            std::ranges::for_each(dismissed ? std::optional{Raising{.edits = std::move(dismissals)}} : std::nullopt, [&](const Raising& raising) { run(overlay, mouse, raising, now); });
-            return dismissed;
-        })
-        .value_or(false);
+    const auto dismissals = borrowed(overlay.panels.get()).and_then([&mouse](const Panels& panels) { return dismissals_of(panels, mouse); });
+    std::ranges::for_each(dismissals, [&](const Raising& raising) {
+        run(overlay, mouse, raising, now);
+        std::ranges::for_each(borrowed(mouse.Viewport()->ParentView()), [](CRhinoView& shown) { shown.Redraw(); });
+    });
+    return dismissals.has_value();
 }
 
 auto enter_panels(const Overlay& overlay, CRhinoDoc& document, Direction direction, scene::Clock::time_point now) -> bool {

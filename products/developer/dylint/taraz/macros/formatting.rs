@@ -7,7 +7,7 @@ use rustc_attr_ir::lang_items::LangItem;
 use rustc_errors::Applicability;
 use rustc_hir::def_id::LocalDefIdMap;
 use rustc_hir::{Body, Expr, ExprKind, HirId, Node, PatKind, UnOp};
-use rustc_lint::{LateContext, LateLintPass};
+use rustc_lint::{LateContext, LateLintPass, std_or_core};
 use rustc_middle::ty::{AdtDef, TyCtxt};
 use rustc_span::Span;
 
@@ -16,21 +16,14 @@ use crate::{Renderings, Shared, associated_trait, emit, expanded_externally, imp
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    format_args: FormatArgsStorage,
-    renderings: Renderings,
-    pending: LocalDefIdMap<Vec<(HirId, Span)>>,
-}
-
-lint! {
-    Pass;
+lint!(|_, shared| Pass {
+    format_args: FormatArgsStorage = shared.format_args.clone(),
+    renderings: Renderings = shared.renderings.clone(),
+    pending: LocalDefIdMap<Vec<(HirId, Span, Option<(String, Applicability)>)>> = LocalDefIdMap::default(),
+};
     DISPLAY_FORMAT: "`format!` wrapping one non-text `Display` value without formatting options",
     LITERAL_WRITE: "writing a literal through `Formatter::write_fmt` in place of `Formatter::write_str`",
-}
-
-impl Pass {
-    pub(crate) fn new(_: TyCtxt<'_>, shared: &Shared) -> Self { Self { format_args: shared.format_args.clone(), renderings: shared.renderings.clone(), pending: LocalDefIdMap::default() } }
-}
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -70,14 +63,21 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     let held = cx.typeck_results().expr_ty(value).peel_refs();
                     (!held.is_str() && !held.is_lang_item(cx, LangItem::String)).then_some(())?;
                     let borrowed = get_parent_expr(cx, value)?;
-                    (matches!(borrowed.kind, ExprKind::AddrOf(..)) && !has_temporary_drop(cx, borrowed)).then_some(call.span)
+                    (matches!(borrowed.kind, ExprKind::AddrOf(..)) && !has_temporary_drop(cx, borrowed)).then(|| {
+                        let mut applicability = Applicability::MachineApplicable;
+                        let shadowed = held.opt_def_id().is_some_and(|owner| {
+                            cx.tcx.inherent_impls(owner).iter().any(|implementation| cx.tcx.associated_items(*implementation).filter_by_name_unhygienic(sym::to_string).next().is_some())
+                        });
+                        let written = Sugg::hir_with_context(cx, value, call.span.ctxt(), "..", &mut applicability).maybe_paren();
+                        (call.span, (!shadowed && std_or_core(cx) == Some("std")).then(|| (format!("{written}.to_string()"), applicability)))
+                    })
                 }
                 _ => None,
             }
         };
-        display().into_iter().for_each(|span| {
+        display().into_iter().for_each(|(span, rewrite)| {
             let owner = cx.tcx.typeck_root_def_id_local(cx.tcx.hir_enclosing_body_owner(expr.hir_id));
-            self.pending.entry(owner).or_default().push((expr.hir_id, span));
+            self.pending.entry(owner).or_default().push((expr.hir_id, span, rewrite));
         });
 
         if let ExprKind::MethodCall(_, receiver, [_], _) = expr.kind
@@ -111,9 +111,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let owner = cx.tcx.hir_body_owner_def_id(body.id());
         if cx.tcx.typeck_root_def_id_local(owner) == owner {
             let reported = self.renderings.take(owner);
-            self.pending.remove(&owner).into_iter().flatten().filter(|(source, _)| !reported.contains(source)).for_each(|(source, span)| {
+            self.pending.remove(&owner).into_iter().flatten().filter(|(source, ..)| !reported.contains(source)).for_each(|(source, span, rewrite)| {
                 emit(cx, DISPLAY_FORMAT, source, span, "`format!` wraps one `Display` value without formatting options", |diag| {
-                    diag.help("call the `ToString::to_string` trait method on the formatted value");
+                    let help = "call the `ToString::to_string` trait method on the formatted value";
+                    match rewrite {
+                        Some((written, applicability)) => suggest(cx, source, diag, span, help, written, applicability),
+                        None => _ = diag.help(help),
+                    }
                 });
             });
         }

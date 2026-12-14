@@ -16,16 +16,10 @@ use crate::{Shared, emit, expanded_externally, in_test};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    assertions: FxHashSet<DefId>,
-    test_target: Option<bool>,
-}
-
-lint!(Pass; ASSERTIONS_OUTSIDE_TESTS: "assertion macros outside test and benchmark targets, `const` contexts, `const fn` constructors over `'static` data, and libraries other packages read as a development dependency alone");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self { Self { assertions: assertions(tcx), test_target: cargo_test_target(tcx).then_some(true) } }
-}
+lint!(|tcx, _| Pass {
+    assertions: FxHashSet<DefId> = assertions(tcx),
+    test_target: Option<bool> = cargo_test_target(tcx).then_some(true),
+}; ASSERTIONS_OUTSIDE_TESTS: "assertion macros outside test and benchmark targets, `const` contexts, `const fn` constructors over `'static` data, and libraries other packages read as a development dependency alone");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

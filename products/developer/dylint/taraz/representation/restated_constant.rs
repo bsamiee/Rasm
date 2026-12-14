@@ -27,38 +27,22 @@ enum Domain {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    environment: FxHashSet<DefId>,
-    attributes: FxHashSet<DefId>,
-    key_view: Option<DefId>,
-    meter: Option<DefId>,
-    instruments: FxHashSet<DefId>,
-    attribute_names: Option<DefId>,
-    metric_names: Option<DefId>,
-    inferred_length: Gate,
-    variables: OnceCell<FxHashMap<Symbol, Vec<DefId>>>,
-    values: FxHashMap<DefId, Option<Symbol>>,
-}
-
-lint!(Pass; RESTATED_CONSTANT: "literals that repeat a constant or a length the initializer determines");
+lint!(|tcx, shared| {
+    let visible = |module| path(tcx, PathNS::Type, module).filter(|module| tcx.extern_crate(module.krate).is_some_and(ExternCrate::is_direct));
+} Pass {
+    environment: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["std::env::var", "std::env::var_os", "std::env::set_var", "std::env::remove_var"]),
+    attributes: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["opentelemetry::Key::new", "opentelemetry::Key::from_static_str", "opentelemetry::KeyValue::new"]),
+    key_view: Option<DefId> = path(tcx, PathNS::Value, "opentelemetry::Key::as_str"),
+    meter: Option<DefId> = path(tcx, PathNS::Type, "opentelemetry::metrics::Meter"),
+    instruments: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["opentelemetry::metrics::InstrumentBuilder", "opentelemetry::metrics::AsyncInstrumentBuilder", "opentelemetry::metrics::HistogramBuilder"]),
+    attribute_names: Option<DefId> = visible("opentelemetry_semantic_conventions::attribute"),
+    metric_names: Option<DefId> = visible("opentelemetry_semantic_conventions::metric"),
+    inferred_length: Gate = Gate::language(tcx, shared.msrv, sym::generic_arg_infer),
+    variables: OnceCell<FxHashMap<Symbol, Vec<DefId>>> = OnceCell::new(),
+    values: FxHashMap<DefId, Option<Symbol>> = FxHashMap::default(),
+}; RESTATED_CONSTANT: "a literal that repeats a dependency constant or the length of an array initializer");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
-        let visible = |module| path(tcx, PathNS::Type, module).filter(|module| tcx.extern_crate(module.krate).is_some_and(ExternCrate::is_direct));
-        Self {
-            environment: paths(tcx, PathNS::Value, &["std::env::var", "std::env::var_os", "std::env::set_var", "std::env::remove_var"]),
-            attributes: paths(tcx, PathNS::Value, &["opentelemetry::Key::new", "opentelemetry::Key::from_static_str", "opentelemetry::KeyValue::new"]),
-            key_view: path(tcx, PathNS::Value, "opentelemetry::Key::as_str"),
-            meter: path(tcx, PathNS::Type, "opentelemetry::metrics::Meter"),
-            instruments: paths(tcx, PathNS::Type, &["opentelemetry::metrics::InstrumentBuilder", "opentelemetry::metrics::AsyncInstrumentBuilder", "opentelemetry::metrics::HistogramBuilder"]),
-            attribute_names: visible("opentelemetry_semantic_conventions::attribute"),
-            metric_names: visible("opentelemetry_semantic_conventions::metric"),
-            inferred_length: Gate::language(tcx, shared.msrv, sym::generic_arg_infer),
-            variables: OnceCell::new(),
-            values: FxHashMap::default(),
-        }
-    }
-
     fn restated(&mut self, cx: &LateContext<'_>, domain: Domain, node: HirId, span: Span, text: Symbol) {
         let variable = |name: Symbol| name.as_str().contains('_') && name.as_str().bytes().all(|byte| byte == b'_' || byte.is_ascii_uppercase() || byte.is_ascii_digit());
         if !expanded_externally(cx, span) && !generated(cx, node) && (!matches!(domain, Domain::Environment) || variable(text)) {

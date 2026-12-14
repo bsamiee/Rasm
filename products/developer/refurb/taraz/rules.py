@@ -1,5 +1,6 @@
 """Rules stating a defect, its message, and its rewrite once, over one shared analysis of each checked file."""
 
+import ast
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
@@ -33,7 +34,7 @@ from refurb.error import Error
 from refurb.settings import Settings
 import refurb.types
 
-from .edits import Edit, Source
+from .edits import Edit, rendered, Source
 from .patterns import matched, pattern, symbol
 from .project import Project, project
 from .symbols import resolved
@@ -98,14 +99,13 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
         """Nodes of exactly the given kinds."""
         return tuple(found for kind in kinds for found in self._kinds.get(kind, ()) if isinstance(found, kind))
 
+    def named(self, name: str, /) -> tuple[CallExpr, ...]:
+        """Calls whose callee ends in a name."""
+        return self._calls.get(name, ())
+
     def calls(self, owners: Collection[str], /) -> tuple[tuple[str, CallExpr], ...]:
         """Calls reaching one of the named declarations, resolving only calls that end in its name."""
-        return tuple(
-            (owner, call)
-            for name in dict.fromkeys(owner.rpartition(".")[2] for owner in owners)
-            for call in self._calls.get(name, ())
-            if (owner := resolved(call.callee)) in owners
-        )
+        return tuple((owner, call) for name in dict.fromkeys(owner.rpartition(".")[2] for owner in owners) for call in self.named(name) if (owner := resolved(call.callee)) in owners)
 
     def text(self, node: Context, /) -> str:
         """Whole source a node covers."""
@@ -120,13 +120,22 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
         """Name this module binds a declaration to."""
         return next((spelled for spelled, symbol in self.tree.names.items() if symbol.fullname == name), None)
 
-    def inlined(self, declaration: Context, name: str, node: SymbolNode, text: str, /) -> tuple[Edit, ...]:
-        """Edits replacing every read of a private binding with a text and deleting it, none where source the typed tree leaves out or another file reads it."""
-        reads = tuple(found for found in self.nodes(NameExpr) if found.node is node and not found.is_new_def)
-        sealed = name.startswith("_") or node.fullname != f"{self.tree.fullname}.{name}"
+    def inlined(self, declaration: Context, node: SymbolNode, text: str, /) -> tuple[Edit, ...]:
+        """Edits replacing every read of a private module binding with a text and deleting it, none where another file or source the typed tree leaves out reads it, or a read's scope binds a name of the text to another value."""
+        scope, _, name = node.fullname.rpartition(".")
+        reads = tuple(found for found in self.nodes(NameExpr) if found.node is node and not found.is_new_def and self.text(found) == name)
+        spelled = frozenset(part.id for part in ast.walk(ast.parse(text, mode="eval")) if isinstance(part, ast.Name))
         return (
             (*(Edit.of(read, text) for read in reads), Edit.of(declaration))
-            if sealed and (self.tree.fullname, name) not in self.project.imported and self.project.loads.get((self.tree.fullname, name), 0) == len(reads)
+            if reads
+            and name.startswith("_")
+            and (scope, name) not in self.project.imported
+            and self.project.loads.get((scope, name), 0) == len(reads)
+            and all(
+                found.fullname.startswith("builtins.") or ((symbol := self.tree.names.get(found.name)) is not None and symbol.node is found.node)
+                for found in self.nodes(NameExpr)
+                if found.name in spelled
+            )
             else ()
         )
 
@@ -152,13 +161,7 @@ class Form(msgspec.Struct, frozen=True, dict=True):
         """Expressions the first form matches, each with the second form over its captures."""
         root = symbol(self.pattern.callee) if isinstance(self.pattern, CallExpr) else ""
         candidates: Iterable[Expression] = (
-            ()
-            if file.version < self.since
-            else (call for _, call in file.calls((root,)))
-            if root
-            else file.generators
-            if isinstance(self.pattern, GeneratorExpr)
-            else file.nodes(type(self.pattern))
+            () if file.version < self.since else (call for _, call in file.calls((root,))) if root else file.generators if isinstance(self.pattern, GeneratorExpr) else file.nodes(type(self.pattern))
         )
         return (
             (found, rendered(self.after, {name: file.text(part) for name, part in held.items()}))

@@ -132,14 +132,12 @@ private:
 
     auto port_at(const CRhinoMouseEventArgs& mouse) const -> std::optional<ON_4iRect>;
 
-    auto on_pointer(const CRhinoMouseEventArgs& mouse,
-        scene::Clock::time_point now,
-        std::invocable auto built_in,
-        std::invocable<Overlay&, const CRhinoViewport&, std::optional<ON_4iRect>> auto work) -> void;
+    auto on_pointer(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now, std::invocable auto built_in, std::invocable<Overlay&, const CRhinoViewport&, std::optional<ON_4iRect>> auto work)
+        -> void;
 
     auto hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse, std::span<const Target> current, std::optional<ON_4iRect> port) -> std::optional<Part>;
 
-    auto step(const CRhinoMouseEventArgs& mouse, const Scroll& scroll, NSEvent* _Nullable event, scene::Clock::time_point now) -> void;
+    auto step(const CRhinoMouseEventArgs& mouse, const Scroll& scroll, scene::Clock::time_point now) -> void;
 
     auto on_key(Key_delivery delivery, unsigned int key, unsigned int flags, scene::Clock::time_point now) -> bool;
 

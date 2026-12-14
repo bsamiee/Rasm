@@ -77,8 +77,8 @@ internal static class DocFixtures {
             from seeded in IO.lift(() => {
                 head.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList(toSeq(Range(1, Values)).Map(static index => index * 0.5d));
                 head.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(HeadBias));
-                chains.Iter(static (index, chain) => chain[0].Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(Bias(index))));
-                chains[0].Tail.Iter(static (index, stage) => stage.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(Bias(index + 1))));
+                chains.AsIterable().Iter(static (chain, index) => chain[0].Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(Bias(index))));
+                chains[0].Tail.AsIterable().Iter(static (stage, index) => stage.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(Bias(index + 1))));
             })
             from wired in Wired(head, chains, tail)
             select new Ladder(document, head, chains, tail)).OnUiThread();

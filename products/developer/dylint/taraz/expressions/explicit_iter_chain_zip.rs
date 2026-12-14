@@ -12,36 +12,22 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::layout::{LayoutError, LayoutOf as _};
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt};
 
-use crate::manual::uses_global_allocator;
-use crate::{Gate, Shared, associated_trait, emit, expanded_externally, path, paths, suggest};
+use crate::{Gate, Shared, associated_trait, emit, expanded_externally, path, paths, suggest, uses_global_allocator};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    adapters: FxHashSet<DefId>,
-    chains: FxHashSet<DefId>,
-    collect_vec: FxHashSet<DefId>,
-    once: Option<DefId>,
-}
-
-lint!(Pass;
-    CHAINED_VEC_ALLOCATION: "collection of an owned `Vec` chained with more elements into another `Vec`",
+lint!(|tcx, shared| Pass {
+    adapters: FxHashSet<DefId> = [("core::iter::Iterator::chain", "core::iter::chain"), ("core::iter::Iterator::zip", "core::iter::zip")]
+        .into_iter()
+        .filter_map(|(method, adapter)| path(tcx, PathNS::Value, method).filter(|_| Gate::item(tcx, shared.msrv, path(tcx, PathNS::Value, adapter)).open()))
+        .collect(),
+    chains: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["core::iter::chain", "core::iter::Iterator::chain", "itertools::chain"]),
+    collect_vec: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["itertools::Itertools::collect_vec"]),
+    once: Option<DefId> = path(tcx, PathNS::Type, "core::iter::Once"),
+};
+    CHAINED_VEC_ALLOCATION: "direct collection of a chain with an owned `Vec` followed by an array, an `Option`, a single item iterator, or another `Vec` of the same elements",
     EXPLICIT_ITER_CHAIN_ZIP: "`chain` and `zip` calls on a value converted through `into_iter`, `iter`, or `iter_mut` that `iter::chain` and `iter::zip` convert themselves"
 );
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
-        Self {
-            adapters: [("core::iter::Iterator::chain", "core::iter::chain"), ("core::iter::Iterator::zip", "core::iter::zip")]
-                .into_iter()
-                .filter_map(|(method, adapter)| path(tcx, PathNS::Value, method).filter(|_| Gate::item(tcx, shared.msrv, path(tcx, PathNS::Value, adapter)).open()))
-                .collect(),
-            chains: paths(tcx, PathNS::Value, &["core::iter::chain", "core::iter::Iterator::chain", "itertools::chain"]),
-            collect_vec: paths(tcx, PathNS::Value, &["itertools::Itertools::collect_vec"]),
-            once: path(tcx, PathNS::Type, "core::iter::Once"),
-        }
-    }
-}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -127,7 +113,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && make_normalized_projection(tcx, cx.typing_env(), into_iterator, sym::IntoIter, [passed])
                 .is_some_and(|iterator| tcx.erase_and_anonymize_regions(iterator) == tcx.erase_and_anonymize_regions(typeck.expr_ty(converted)))
         {
-            let (ctxt, mut applicability) = (expr.span.ctxt(), Applicability::MaybeIncorrect);
+            let (ctxt, mut applicability) = (expr.span.ctxt(), Applicability::MachineApplicable);
             let shown = Sugg::hir_with_context(cx, source, ctxt, "..", &mut applicability);
             let message = format!("`{}` converts `{shown}` into an iterator only to call `{}`", conversion.ident, adapter.ident);
             let operand = match borrow {
@@ -138,7 +124,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let (other, _) = snippet_with_context(cx, other.span, ctxt, "..", &mut applicability);
             emit(cx, EXPLICIT_ITER_CHAIN_ZIP, expr.hir_id, expr.span, message, |diag| {
                 let name = adapter.ident;
-                suggest(cx, expr.hir_id, diag, expr.span, format!("call `iter::{name}` with `use core::iter;`"), format!("iter::{name}({operand}, {other})"), applicability);
+                suggest(cx, expr.hir_id, diag, expr.span, format!("call `iter::{name}`"), format!("::core::iter::{name}({operand}, {other})"), applicability);
             });
         }
     }

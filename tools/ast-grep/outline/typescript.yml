@@ -6,14 +6,10 @@ utils:
     scope: { any: [{ kind: 'program, ERROR' }, { kind: statement_block, inside: { kind: 'internal_module, module, ambient_declaration', inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration, expression_statement' } } } } }] }
     named: { pattern: $NAME }
     listed:
-        {
-            inside:
-                {
-                    kind: 'program, ERROR, statement_block',
-                    stopBy: { kind: 'program, ERROR, statement_block' },
-                    has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] },
-                },
-        }
+        inside:
+            kind: 'program, ERROR, statement_block'
+            stopBy: { kind: 'program, ERROR, statement_block' }
+            has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] }
 rule:
     not: { has: { stopBy: end, any: [{ kind: ERROR }, { regex: '^$' }] } }
     kind: import_statement, import_alias
@@ -119,32 +115,18 @@ symbolType: namespace
 utils:
     scope: { any: [{ kind: 'program, ERROR' }, { kind: statement_block, inside: { kind: 'internal_module, module, ambient_declaration', inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration, expression_statement' } } } } }] }
     open:
-        {
-            any:
-                [
-                    { has: { field: name, kind: string } },
-                    { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } },
-                    { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } },
-                    {
-                        all:
-                            [
-                                { has: { field: name, pattern: $NS } },
-                                {
-                                    inside:
-                                        {
-                                            kind: 'program, ERROR, statement_block',
-                                            stopBy: { kind: 'program, ERROR, statement_block' },
-                                            has:
-                                                {
-                                                    kind: export_statement,
-                                                    any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }],
-                                                },
-                                        },
-                                },
-                            ],
-                    },
-                ],
-        }
+        any:
+            - { has: { field: name, kind: string } }
+            - { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } }
+            - { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }
+            - all:
+                  - { has: { field: name, pattern: $NS } }
+                  - inside:
+                        kind: 'program, ERROR, statement_block'
+                        stopBy: { kind: 'program, ERROR, statement_block' }
+                        has:
+                            kind: export_statement
+                            any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }]
 rule:
     kind: identifier, nested_identifier, string
     pattern: $NAME
@@ -186,41 +168,23 @@ utils:
     scope: { any: [{ kind: 'program, ERROR' }, { kind: statement_block, inside: { kind: 'internal_module, module, ambient_declaration', inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration, expression_statement' } } } } }] }
     named: { pattern: $NAME }
     listed:
-        {
-            inside:
-                {
-                    kind: 'program, ERROR, statement_block',
-                    stopBy: { kind: 'program, ERROR, statement_block' },
-                    has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] },
-                },
-        }
+        inside:
+            kind: 'program, ERROR, statement_block'
+            stopBy: { kind: 'program, ERROR, statement_block' }
+            has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] }
     open:
-        {
-            any:
-                [
-                    { has: { field: name, kind: string } },
-                    { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } },
-                    { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } },
-                    {
-                        all:
-                            [
-                                { has: { field: name, pattern: $NS } },
-                                {
-                                    inside:
-                                        {
-                                            kind: 'program, ERROR, statement_block',
-                                            stopBy: { kind: 'program, ERROR, statement_block' },
-                                            has:
-                                                {
-                                                    kind: export_statement,
-                                                    any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }],
-                                                },
-                                        },
-                                },
-                            ],
-                    },
-                ],
-        }
+        any:
+            - { has: { field: name, kind: string } }
+            - { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } }
+            - { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }
+            - all:
+                  - { has: { field: name, pattern: $NS } }
+                  - inside:
+                        kind: 'program, ERROR, statement_block'
+                        stopBy: { kind: 'program, ERROR, statement_block' }
+                        has:
+                            kind: export_statement
+                            any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }]
     top: { inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration' } }, any: [{ kind: 'program, ERROR' }, { inside: { has: { field: name, pattern: $OWNER } } }, { inside: { kind: ambient_declaration } }] } }
     declaration: { matches: top, any: [{ kind: lexical_declaration, has: { field: kind, pattern: $$KIND } }, { kind: variable_declaration, has: { regex: '^var$', pattern: $$KIND } }] }
     first: { nthChild: { position: 1, ofRule: { not: { kind: comment } } } }
@@ -232,13 +196,9 @@ utils:
             - any: [{ has: { field: type_parameters, pattern: $GENERICS } }, { regex: '' }]
             - any: [{ has: { kind: class_heritage, pattern: $HERITAGE } }, { regex: '' }]
     exported:
-        {
-            all:
-                [
-                    { any: [{ kind: export_statement }, { inside: { kind: export_statement, stopBy: { not: { kind: 'lexical_declaration, variable_declaration, ambient_declaration' } } } }, { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }, { matches: listed }] },
-                    { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } },
-                ],
-        }
+        all:
+            - { any: [{ kind: export_statement }, { inside: { kind: export_statement, stopBy: { not: { kind: 'lexical_declaration, variable_declaration, ambient_declaration' } } } }, { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }, { matches: listed }] }
+            - { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } }
     value: { any: [{ kind: class }, { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression', has: { matches: value } }] }
 rule:
     any:
@@ -339,41 +299,23 @@ utils:
     scope: { any: [{ kind: 'program, ERROR' }, { kind: statement_block, inside: { kind: 'internal_module, module, ambient_declaration', inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration, expression_statement' } } } } }] }
     named: { pattern: $NAME }
     listed:
-        {
-            inside:
-                {
-                    kind: 'program, ERROR, statement_block',
-                    stopBy: { kind: 'program, ERROR, statement_block' },
-                    has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] },
-                },
-        }
+        inside:
+            kind: 'program, ERROR, statement_block'
+            stopBy: { kind: 'program, ERROR, statement_block' }
+            has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] }
     open:
-        {
-            any:
-                [
-                    { has: { field: name, kind: string } },
-                    { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } },
-                    { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } },
-                    {
-                        all:
-                            [
-                                { has: { field: name, pattern: $NS } },
-                                {
-                                    inside:
-                                        {
-                                            kind: 'program, ERROR, statement_block',
-                                            stopBy: { kind: 'program, ERROR, statement_block' },
-                                            has:
-                                                {
-                                                    kind: export_statement,
-                                                    any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }],
-                                                },
-                                        },
-                                },
-                            ],
-                    },
-                ],
-        }
+        any:
+            - { has: { field: name, kind: string } }
+            - { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } }
+            - { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }
+            - all:
+                  - { has: { field: name, pattern: $NS } }
+                  - inside:
+                        kind: 'program, ERROR, statement_block'
+                        stopBy: { kind: 'program, ERROR, statement_block' }
+                        has:
+                            kind: export_statement
+                            any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }]
     top: { inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration' } }, any: [{ kind: 'program, ERROR' }, { inside: { has: { field: name, pattern: $OWNER } } }, { inside: { kind: ambient_declaration } }] } }
     declaration: { matches: top, any: [{ kind: lexical_declaration, has: { field: kind, pattern: $$KIND } }, { kind: variable_declaration, has: { regex: '^var$', pattern: $$KIND } }] }
     value:
@@ -387,13 +329,9 @@ utils:
     first: { nthChild: { position: 1, ofRule: { not: { kind: comment } } } }
     typed: { any: [{ has: { field: type, pattern: $TYPE } }, { regex: '' }] }
     exported:
-        {
-            all:
-                [
-                    { any: [{ kind: export_statement }, { inside: { kind: export_statement, stopBy: { not: { kind: 'lexical_declaration, variable_declaration, ambient_declaration' } } } }, { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }, { matches: listed }] },
-                    { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } },
-                ],
-        }
+        all:
+            - { any: [{ kind: export_statement }, { inside: { kind: export_statement, stopBy: { not: { kind: 'lexical_declaration, variable_declaration, ambient_declaration' } } } }, { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }, { matches: listed }] }
+            - { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } }
     fn: { regex: '^fn(?:Untraced(?:Eager)?)?$' }
     effect-function: { any: [{ kind: identifier, matches: fn }, { kind: member_expression, has: { field: property, matches: fn } }] }
     parts:
@@ -405,24 +343,16 @@ utils:
             - any: [{ has: { field: return_type, pattern: $RETURN } }, { regex: '' }]
     after: { any: [{ has: { nthChild: { position: 2, ofRule: { not: { kind: comment } } }, pattern: $SECOND } }, { regex: '' }] }
     later:
-        {
-            all:
-                [
-                    { any: [{ has: { nthChild: { position: 3, ofRule: { not: { kind: comment } } }, pattern: $THIRD } }, { regex: '' }] },
-                    { any: [{ has: { nthChild: { position: 4, ofRule: { not: { kind: comment } } }, pattern: $FOURTH } }, { regex: '' }] },
-                    { any: [{ has: { nthChild: { position: 5, ofRule: { not: { kind: comment } } }, pattern: $FIFTH } }, { regex: '' }] },
-                ],
-        }
+        all:
+            - { any: [{ has: { nthChild: { position: 3, ofRule: { not: { kind: comment } } }, pattern: $THIRD } }, { regex: '' }] }
+            - { any: [{ has: { nthChild: { position: 4, ofRule: { not: { kind: comment } } }, pattern: $FOURTH } }, { regex: '' }] }
+            - { any: [{ has: { nthChild: { position: 5, ofRule: { not: { kind: comment } } }, pattern: $FIFTH } }, { regex: '' }] }
     called: { kind: call_expression, all: [{ has: { field: function, pattern: $CALLEE } }, { has: { field: arguments, all: [{ matches: after }, { matches: later }] } }] }
     owned-value:
-        {
-            any:
-                [
-                    { inside: { kind: 'variable_declarator, export_statement, extends_clause, public_field_definition, pair', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } },
-                    { inside: { kind: assignment_expression, field: right, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } },
-                    { inside: { kind: export_statement, has: { regex: '^=$' }, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } },
-                ],
-        }
+        any:
+            - { inside: { kind: 'variable_declarator, export_statement, extends_clause, public_field_definition, pair', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } }
+            - { inside: { kind: assignment_expression, field: right, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } }
+            - { inside: { kind: export_statement, has: { regex: '^=$' }, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } }
     chained: { kind: call_expression, any: [{ matches: owned-value }, { inside: { kind: member_expression, field: object, inside: { kind: call_expression, field: function, matches: chained } } }] }
     chain-root: { kind: call_expression, not: { has: { field: function, kind: member_expression, any: [{ has: { field: object, kind: call_expression } }, { has: { field: property, regex: '^(?:annotate|annotateKey|check|pipe|rebuild)$' } }] } }, matches: chained }
     owned-object: { kind: object, any: [{ matches: owned-value }, { inside: { kind: arguments, inside: { matches: chain-root } } }], not: { inside: { kind: statement_block, stopBy: end, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } } }
@@ -432,15 +362,11 @@ utils:
     owning:
         any:
             - has:
-                  {
-                      stopBy: end,
-                      any:
-                          [
-                              { kind: 'ERROR, function_declaration, generator_function_declaration, function_signature, class_declaration, abstract_class_declaration, class, interface_declaration, type_alias_declaration' },
-                              { regex: '^$' },
-                              { kind: 'arguments > :is(arrow_function, function_expression) > statement_block > expression_statement > call_expression', has: { field: function, matches: case } },
-                          ],
-                  }
+                  stopBy: end
+                  any:
+                      - { kind: 'ERROR, function_declaration, generator_function_declaration, function_signature, class_declaration, abstract_class_declaration, class, interface_declaration, type_alias_declaration' }
+                      - { regex: '^$' }
+                      - { kind: 'arguments > :is(arrow_function, function_expression) > statement_block > expression_statement > call_expression', has: { field: function, matches: case } }
             - has: { stopBy: { kind: statement_block }, matches: owned-object }
     leaf: { not: { matches: owning } }
 rule:
@@ -495,18 +421,14 @@ rewriters:
       fix: export default $SHOWN
     - id: initializer
       rule:
-          {
-              kind: 'required_parameter, optional_parameter',
-              all:
-                  [
-                      { has: { field: value, regex: '' } },
-                      { has: { field: pattern, pattern: $BOUND } },
-                      { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] },
-                      { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] },
-                      { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] },
-                      { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] },
-                  ],
-          }
+          kind: 'required_parameter, optional_parameter'
+          all:
+              - { has: { field: value, regex: '' } }
+              - { has: { field: pattern, pattern: $BOUND } }
+              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
+              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
+              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
+              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
       transform:
           PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
           POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
@@ -606,41 +528,23 @@ utils:
     scope: { any: [{ kind: 'program, ERROR' }, { kind: statement_block, inside: { kind: 'internal_module, module, ambient_declaration', inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration, expression_statement' } } } } }] }
     named: { pattern: $NAME }
     listed:
-        {
-            inside:
-                {
-                    kind: 'program, ERROR, statement_block',
-                    stopBy: { kind: 'program, ERROR, statement_block' },
-                    has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] },
-                },
-        }
+        inside:
+            kind: 'program, ERROR, statement_block'
+            stopBy: { kind: 'program, ERROR, statement_block' }
+            has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] }
     open:
-        {
-            any:
-                [
-                    { has: { field: name, kind: string } },
-                    { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } },
-                    { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } },
-                    {
-                        all:
-                            [
-                                { has: { field: name, pattern: $NS } },
-                                {
-                                    inside:
-                                        {
-                                            kind: 'program, ERROR, statement_block',
-                                            stopBy: { kind: 'program, ERROR, statement_block' },
-                                            has:
-                                                {
-                                                    kind: export_statement,
-                                                    any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }],
-                                                },
-                                        },
-                                },
-                            ],
-                    },
-                ],
-        }
+        any:
+            - { has: { field: name, kind: string } }
+            - { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } }
+            - { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }
+            - all:
+                  - { has: { field: name, pattern: $NS } }
+                  - inside:
+                        kind: 'program, ERROR, statement_block'
+                        stopBy: { kind: 'program, ERROR, statement_block' }
+                        has:
+                            kind: export_statement
+                            any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }]
     top: { inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration' } }, any: [{ kind: 'program, ERROR' }, { inside: { has: { field: name, pattern: $OWNER } } }, { inside: { kind: ambient_declaration } }] } }
     declaration: { matches: top, any: [{ kind: lexical_declaration, has: { field: kind, pattern: $$KIND } }, { kind: variable_declaration, has: { regex: '^var$', pattern: $$KIND } }] }
     value:
@@ -654,13 +558,9 @@ utils:
     first: { nthChild: { position: 1, ofRule: { not: { kind: comment } } } }
     typed: { any: [{ has: { field: type, pattern: $TYPE } }, { regex: '' }] }
     exported:
-        {
-            all:
-                [
-                    { any: [{ kind: export_statement }, { inside: { kind: export_statement, stopBy: { not: { kind: 'lexical_declaration, variable_declaration, ambient_declaration' } } } }, { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }, { matches: listed }] },
-                    { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } },
-                ],
-        }
+        all:
+            - { any: [{ kind: export_statement }, { inside: { kind: export_statement, stopBy: { not: { kind: 'lexical_declaration, variable_declaration, ambient_declaration' } } } }, { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }, { matches: listed }] }
+            - { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } }
     fn: { regex: '^fn(?:Untraced(?:Eager)?)?$' }
     effect-function: { any: [{ kind: identifier, matches: fn }, { kind: member_expression, has: { field: property, matches: fn } }] }
     parts:
@@ -672,14 +572,10 @@ utils:
             - any: [{ has: { field: return_type, pattern: $RETURN } }, { regex: '' }]
     after: { any: [{ has: { nthChild: { position: 2, ofRule: { not: { kind: comment } } }, pattern: $SECOND } }, { regex: '' }] }
     later:
-        {
-            all:
-                [
-                    { any: [{ has: { nthChild: { position: 3, ofRule: { not: { kind: comment } } }, pattern: $THIRD } }, { regex: '' }] },
-                    { any: [{ has: { nthChild: { position: 4, ofRule: { not: { kind: comment } } }, pattern: $FOURTH } }, { regex: '' }] },
-                    { any: [{ has: { nthChild: { position: 5, ofRule: { not: { kind: comment } } }, pattern: $FIFTH } }, { regex: '' }] },
-                ],
-        }
+        all:
+            - { any: [{ has: { nthChild: { position: 3, ofRule: { not: { kind: comment } } }, pattern: $THIRD } }, { regex: '' }] }
+            - { any: [{ has: { nthChild: { position: 4, ofRule: { not: { kind: comment } } }, pattern: $FOURTH } }, { regex: '' }] }
+            - { any: [{ has: { nthChild: { position: 5, ofRule: { not: { kind: comment } } }, pattern: $FIFTH } }, { regex: '' }] }
     called: { kind: call_expression, all: [{ has: { field: function, pattern: $CALLEE } }, { has: { field: arguments, all: [{ matches: after }, { matches: later }] } }] }
 rule:
     any:
@@ -731,18 +627,14 @@ rewriters:
       fix: export default $SHOWN
     - id: initializer
       rule:
-          {
-              kind: 'required_parameter, optional_parameter',
-              all:
-                  [
-                      { has: { field: value, regex: '' } },
-                      { has: { field: pattern, pattern: $BOUND } },
-                      { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] },
-                      { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] },
-                      { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] },
-                      { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] },
-                  ],
-          }
+          kind: 'required_parameter, optional_parameter'
+          all:
+              - { has: { field: value, regex: '' } }
+              - { has: { field: pattern, pattern: $BOUND } }
+              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
+              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
+              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
+              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
       transform:
           PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
           POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
@@ -842,50 +734,28 @@ utils:
     scope: { any: [{ kind: 'program, ERROR' }, { kind: statement_block, inside: { kind: 'internal_module, module, ambient_declaration', inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration, expression_statement' } } } } }] }
     named: { pattern: $NAME }
     listed:
-        {
-            inside:
-                {
-                    kind: 'program, ERROR, statement_block',
-                    stopBy: { kind: 'program, ERROR, statement_block' },
-                    has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] },
-                },
-        }
+        inside:
+            kind: 'program, ERROR, statement_block'
+            stopBy: { kind: 'program, ERROR, statement_block' }
+            has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] }
     open:
-        {
-            any:
-                [
-                    { has: { field: name, kind: string } },
-                    { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } },
-                    { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } },
-                    {
-                        all:
-                            [
-                                { has: { field: name, pattern: $NS } },
-                                {
-                                    inside:
-                                        {
-                                            kind: 'program, ERROR, statement_block',
-                                            stopBy: { kind: 'program, ERROR, statement_block' },
-                                            has:
-                                                {
-                                                    kind: export_statement,
-                                                    any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }],
-                                                },
-                                        },
-                                },
-                            ],
-                    },
-                ],
-        }
+        any:
+            - { has: { field: name, kind: string } }
+            - { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } }
+            - { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }
+            - all:
+                  - { has: { field: name, pattern: $NS } }
+                  - inside:
+                        kind: 'program, ERROR, statement_block'
+                        stopBy: { kind: 'program, ERROR, statement_block' }
+                        has:
+                            kind: export_statement
+                            any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }]
     top: { inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration' } }, any: [{ kind: 'program, ERROR' }, { inside: { has: { field: name, pattern: $OWNER } } }, { inside: { kind: ambient_declaration } }] } }
     exported:
-        {
-            all:
-                [
-                    { any: [{ inside: { kind: export_statement, stopBy: { not: { kind: ambient_declaration } } } }, { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }, { matches: listed }] },
-                    { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } },
-                ],
-        }
+        all:
+            - { any: [{ inside: { kind: export_statement, stopBy: { not: { kind: ambient_declaration } } } }, { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }, { matches: listed }] }
+            - { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } }
 rule:
     kind: interface_declaration
     matches: top
@@ -925,50 +795,28 @@ utils:
     scope: { any: [{ kind: 'program, ERROR' }, { kind: statement_block, inside: { kind: 'internal_module, module, ambient_declaration', inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration, expression_statement' } } } } }] }
     named: { pattern: $NAME }
     listed:
-        {
-            inside:
-                {
-                    kind: 'program, ERROR, statement_block',
-                    stopBy: { kind: 'program, ERROR, statement_block' },
-                    has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] },
-                },
-        }
+        inside:
+            kind: 'program, ERROR, statement_block'
+            stopBy: { kind: 'program, ERROR, statement_block' }
+            has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] }
     open:
-        {
-            any:
-                [
-                    { has: { field: name, kind: string } },
-                    { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } },
-                    { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } },
-                    {
-                        all:
-                            [
-                                { has: { field: name, pattern: $NS } },
-                                {
-                                    inside:
-                                        {
-                                            kind: 'program, ERROR, statement_block',
-                                            stopBy: { kind: 'program, ERROR, statement_block' },
-                                            has:
-                                                {
-                                                    kind: export_statement,
-                                                    any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }],
-                                                },
-                                        },
-                                },
-                            ],
-                    },
-                ],
-        }
+        any:
+            - { has: { field: name, kind: string } }
+            - { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } }
+            - { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }
+            - all:
+                  - { has: { field: name, pattern: $NS } }
+                  - inside:
+                        kind: 'program, ERROR, statement_block'
+                        stopBy: { kind: 'program, ERROR, statement_block' }
+                        has:
+                            kind: export_statement
+                            any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }]
     top: { inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration' } }, any: [{ kind: 'program, ERROR' }, { inside: { has: { field: name, pattern: $OWNER } } }, { inside: { kind: ambient_declaration } }] } }
     exported:
-        {
-            all:
-                [
-                    { any: [{ inside: { kind: export_statement, stopBy: { not: { kind: ambient_declaration } } } }, { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }, { matches: listed }] },
-                    { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } },
-                ],
-        }
+        all:
+            - { any: [{ inside: { kind: export_statement, stopBy: { not: { kind: ambient_declaration } } } }, { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }, { matches: listed }] }
+            - { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } }
 rule:
     kind: type_alias_declaration
     pattern: $DECLARATION
@@ -1006,50 +854,28 @@ utils:
     scope: { any: [{ kind: 'program, ERROR' }, { kind: statement_block, inside: { kind: 'internal_module, module, ambient_declaration', inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration, expression_statement' } } } } }] }
     named: { pattern: $NAME }
     listed:
-        {
-            inside:
-                {
-                    kind: 'program, ERROR, statement_block',
-                    stopBy: { kind: 'program, ERROR, statement_block' },
-                    has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] },
-                },
-        }
+        inside:
+            kind: 'program, ERROR, statement_block'
+            stopBy: { kind: 'program, ERROR, statement_block' }
+            has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] }
     open:
-        {
-            any:
-                [
-                    { has: { field: name, kind: string } },
-                    { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } },
-                    { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } },
-                    {
-                        all:
-                            [
-                                { has: { field: name, pattern: $NS } },
-                                {
-                                    inside:
-                                        {
-                                            kind: 'program, ERROR, statement_block',
-                                            stopBy: { kind: 'program, ERROR, statement_block' },
-                                            has:
-                                                {
-                                                    kind: export_statement,
-                                                    any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }],
-                                                },
-                                        },
-                                },
-                            ],
-                    },
-                ],
-        }
+        any:
+            - { has: { field: name, kind: string } }
+            - { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } }
+            - { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }
+            - all:
+                  - { has: { field: name, pattern: $NS } }
+                  - inside:
+                        kind: 'program, ERROR, statement_block'
+                        stopBy: { kind: 'program, ERROR, statement_block' }
+                        has:
+                            kind: export_statement
+                            any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }]
     top: { inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration' } }, any: [{ kind: 'program, ERROR' }, { inside: { has: { field: name, pattern: $OWNER } } }, { inside: { kind: ambient_declaration } }] } }
     exported:
-        {
-            all:
-                [
-                    { any: [{ inside: { kind: export_statement, stopBy: { not: { kind: ambient_declaration } } } }, { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }, { matches: listed }] },
-                    { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } },
-                ],
-        }
+        all:
+            - { any: [{ inside: { kind: export_statement, stopBy: { not: { kind: ambient_declaration } } } }, { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }, { matches: listed }] }
+            - { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } }
 rule:
     kind: enum_declaration
     matches: top
@@ -1082,81 +908,47 @@ utils:
     scope: { any: [{ kind: 'program, ERROR' }, { kind: statement_block, inside: { kind: 'internal_module, module, ambient_declaration', inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration, expression_statement' } } } } }] }
     named: { pattern: $NAME }
     listed:
-        {
-            inside:
-                {
-                    kind: 'program, ERROR, statement_block',
-                    stopBy: { kind: 'program, ERROR, statement_block' },
-                    has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] },
-                },
-        }
+        inside:
+            kind: 'program, ERROR, statement_block'
+            stopBy: { kind: 'program, ERROR, statement_block' }
+            has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] }
     open:
-        {
-            any:
-                [
-                    { has: { field: name, kind: string } },
-                    { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } },
-                    { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } },
-                    {
-                        all:
-                            [
-                                { has: { field: name, pattern: $NS } },
-                                {
-                                    inside:
-                                        {
-                                            kind: 'program, ERROR, statement_block',
-                                            stopBy: { kind: 'program, ERROR, statement_block' },
-                                            has:
-                                                {
-                                                    kind: export_statement,
-                                                    any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }],
-                                                },
-                                        },
-                                },
-                            ],
-                    },
-                ],
-        }
+        any:
+            - { has: { field: name, kind: string } }
+            - { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } }
+            - { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }
+            - all:
+                  - { has: { field: name, pattern: $NS } }
+                  - inside:
+                        kind: 'program, ERROR, statement_block'
+                        stopBy: { kind: 'program, ERROR, statement_block' }
+                        has:
+                            kind: export_statement
+                            any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }]
     top: { inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration' } }, any: [{ kind: 'program, ERROR' }, { inside: { has: { field: name, pattern: $OWNER } } }, { inside: { kind: ambient_declaration } }] } }
     typed: { any: [{ has: { field: type, pattern: $TYPE } }, { kind: variable_declarator }] }
     built:
-        {
-            any:
-                [
-                    { kind: call_expression, not: { has: { field: function, kind: parenthesized_expression } } },
-                    { kind: 'new_expression, member_expression, object, array' },
-                    { kind: identifier, not: { regex: '^undefined$' } },
-                    { kind: 'as_expression, satisfies_expression, non_null_expression, parenthesized_expression, await_expression', has: { matches: built } },
-                ],
-        }
+        any:
+            - { kind: call_expression, not: { has: { field: function, kind: parenthesized_expression } } }
+            - { kind: 'new_expression, member_expression, object, array' }
+            - { kind: identifier, not: { regex: '^undefined$' } }
+            - { kind: 'as_expression, satisfies_expression, non_null_expression, parenthesized_expression, await_expression', has: { matches: built } }
     declaration: { matches: top, any: [{ kind: lexical_declaration, has: { field: kind, regex: '^const$', pattern: $$KIND } }] }
     valued:
-        {
-            any:
-                [
-                    { kind: variable_declarator, has: { field: value, matches: built, pattern: $VALUE }, all: [{ has: { regex: '^=$', pattern: $$ASSIGN } }] },
-                    { kind: export_statement, has: { field: value, matches: built, pattern: $VALUE } },
-                    { kind: variable_declarator, has: { regex: '^=$', pattern: $$ELIDED } },
-                    { kind: export_statement, has: { regex: '^default$', pattern: $$ELIDED } },
-                    { kind: 'variable_declarator, export_statement' },
-                ],
-        }
+        any:
+            - { kind: variable_declarator, has: { field: value, matches: built, pattern: $VALUE }, all: [{ has: { regex: '^=$', pattern: $$ASSIGN } }] }
+            - { kind: export_statement, has: { field: value, matches: built, pattern: $VALUE } }
+            - { kind: variable_declarator, has: { regex: '^=$', pattern: $$ELIDED } }
+            - { kind: export_statement, has: { regex: '^default$', pattern: $$ELIDED } }
+            - { kind: 'variable_declarator, export_statement' }
     exported:
-        {
-            all:
-                [
-                    {
-                        any:
-                            [
-                                { kind: export_statement },
-                                { inside: { kind: export_statement, stopBy: { not: { kind: 'lexical_declaration, variable_declaration, variable_declarator, object_pattern, array_pattern, pair_pattern, rest_pattern, assignment_pattern, object_assignment_pattern, ambient_declaration' } } } },
-                                { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } },
-                                { matches: listed },
-                            ],
-                    },
-                    { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } },
-                ],
-        }
+        all:
+            - any:
+                  - { kind: export_statement }
+                  - { inside: { kind: export_statement, stopBy: { not: { kind: 'lexical_declaration, variable_declaration, variable_declarator, object_pattern, array_pattern, pair_pattern, rest_pattern, assignment_pattern, object_assignment_pattern, ambient_declaration' } } } }
+                  - { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }
+                  - { matches: listed }
+            - { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } }
 rule:
     any:
         - kind: lexical_declaration
@@ -1213,70 +1005,40 @@ utils:
     scope: { any: [{ kind: 'program, ERROR' }, { kind: statement_block, inside: { kind: 'internal_module, module, ambient_declaration', inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration, expression_statement' } } } } }] }
     named: { pattern: $NAME }
     listed:
-        {
-            inside:
-                {
-                    kind: 'program, ERROR, statement_block',
-                    stopBy: { kind: 'program, ERROR, statement_block' },
-                    has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] },
-                },
-        }
+        inside:
+            kind: 'program, ERROR, statement_block'
+            stopBy: { kind: 'program, ERROR, statement_block' }
+            has: { kind: export_statement, any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, matches: named } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, matches: named } }] }
     open:
-        {
-            any:
-                [
-                    { has: { field: name, kind: string } },
-                    { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } },
-                    { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } },
-                    {
-                        all:
-                            [
-                                { has: { field: name, pattern: $NS } },
-                                {
-                                    inside:
-                                        {
-                                            kind: 'program, ERROR, statement_block',
-                                            stopBy: { kind: 'program, ERROR, statement_block' },
-                                            has:
-                                                {
-                                                    kind: export_statement,
-                                                    any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }],
-                                                },
-                                        },
-                                },
-                            ],
-                    },
-                ],
-        }
+        any:
+            - { has: { field: name, kind: string } }
+            - { inside: { kind: export_statement, stopBy: { not: { kind: 'expression_statement, ambient_declaration' } } } }
+            - { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }
+            - all:
+                  - { has: { field: name, pattern: $NS } }
+                  - inside:
+                        kind: 'program, ERROR, statement_block'
+                        stopBy: { kind: 'program, ERROR, statement_block' }
+                        has:
+                            kind: export_statement
+                            any: [{ has: { kind: export_clause, has: { kind: export_specifier, not: { has: { field: alias, pattern: $_ } }, has: { field: name, pattern: $NS } } }, not: { has: { field: source, pattern: $_ } } }, { has: { kind: identifier, pattern: $NS } }]
     top: { inside: { matches: scope, stopBy: { not: { kind: 'export_statement, ambient_declaration' } }, any: [{ kind: 'program, ERROR' }, { inside: { has: { field: name, pattern: $OWNER } } }, { inside: { kind: ambient_declaration } }] } }
     typed: { any: [{ has: { field: type, pattern: $TYPE } }, { kind: variable_declarator }] }
     built:
-        {
-            any:
-                [
-                    { kind: call_expression, not: { has: { field: function, kind: parenthesized_expression } } },
-                    { kind: 'new_expression, member_expression, object, array' },
-                    { kind: identifier, not: { regex: '^undefined$' } },
-                    { kind: 'as_expression, satisfies_expression, non_null_expression, parenthesized_expression, await_expression', has: { matches: built } },
-                ],
-        }
+        any:
+            - { kind: call_expression, not: { has: { field: function, kind: parenthesized_expression } } }
+            - { kind: 'new_expression, member_expression, object, array' }
+            - { kind: identifier, not: { regex: '^undefined$' } }
+            - { kind: 'as_expression, satisfies_expression, non_null_expression, parenthesized_expression, await_expression', has: { matches: built } }
     declaration: { matches: top, any: [{ kind: lexical_declaration, has: { field: kind, regex: '^let$', pattern: $$KIND } }, { kind: variable_declaration, has: { regex: '^var$', pattern: $$KIND } }] }
     valued: { any: [{ has: { field: value, matches: built, pattern: $VALUE }, all: [{ has: { regex: '^=$', pattern: $$ASSIGN } }] }, { has: { regex: '^=$', pattern: $$ELIDED } }, { kind: variable_declarator }] }
     exported:
-        {
-            all:
-                [
-                    {
-                        any:
-                            [
-                                { inside: { kind: export_statement, stopBy: { not: { kind: 'lexical_declaration, variable_declaration, variable_declarator, object_pattern, array_pattern, pair_pattern, rest_pattern, assignment_pattern, object_assignment_pattern, ambient_declaration' } } } },
-                                { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } },
-                                { matches: listed },
-                            ],
-                    },
-                    { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } },
-                ],
-        }
+        all:
+            - any:
+                  - { inside: { kind: export_statement, stopBy: { not: { kind: 'lexical_declaration, variable_declaration, variable_declarator, object_pattern, array_pattern, pair_pattern, rest_pattern, assignment_pattern, object_assignment_pattern, ambient_declaration' } } } }
+                  - { inside: { kind: statement_block, stopBy: end, inside: { kind: ambient_declaration, stopBy: end } } }
+                  - { matches: listed }
+            - { not: { inside: { kind: 'internal_module, module', stopBy: end, not: { matches: open } } } }
 rule:
     any:
         - kind: lexical_declaration, variable_declaration
@@ -1329,15 +1091,11 @@ utils:
     module: { pattern: module }
     exports: { regex: '^exports$' }
     built:
-        {
-            any:
-                [
-                    { kind: call_expression, not: { has: { field: function, kind: parenthesized_expression } } },
-                    { kind: 'new_expression, member_expression, object, array, arrow_function, function_expression, generator_function, class' },
-                    { kind: identifier, not: { regex: '^undefined$' } },
-                    { kind: 'as_expression, satisfies_expression, non_null_expression, parenthesized_expression, await_expression', has: { matches: built } },
-                ],
-        }
+        any:
+            - { kind: call_expression, not: { has: { field: function, kind: parenthesized_expression } } }
+            - { kind: 'new_expression, member_expression, object, array, arrow_function, function_expression, generator_function, class' }
+            - { kind: identifier, not: { regex: '^undefined$' } }
+            - { kind: 'as_expression, satisfies_expression, non_null_expression, parenthesized_expression, await_expression', has: { matches: built } }
 rule:
     any:
         - kind: assignment_expression, augmented_assignment_expression
@@ -1357,18 +1115,14 @@ rewriters:
     - { id: shape, rule: { kind: object_type, regex: "\n" }, fix: '{…}' }
     - id: initializer
       rule:
-          {
-              kind: 'required_parameter, optional_parameter',
-              all:
-                  [
-                      { has: { field: value, regex: '' } },
-                      { has: { field: pattern, pattern: $BOUND } },
-                      { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] },
-                      { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] },
-                      { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] },
-                      { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] },
-                  ],
-          }
+          kind: 'required_parameter, optional_parameter'
+          all:
+              - { has: { field: value, regex: '' } }
+              - { has: { field: pattern, pattern: $BOUND } }
+              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
+              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
+              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
+              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
       transform:
           PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
           POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
@@ -1483,29 +1237,17 @@ role: item
 symbolType: 'null'
 rule:
     any:
-        - {
-              kind: ERROR,
-              any:
-                  [
-                      { not: { has: { kind: 'identifier, comment' } } },
-                      {
-                          not:
-                              {
-                                  has:
-                                      {
-                                          stopBy: end,
-                                          kind: 'import_statement, import_alias, export_statement, expression_statement, internal_module, module, ambient_declaration, class_declaration, abstract_class_declaration, lexical_declaration, variable_declaration, variable_declarator, function_declaration, generator_function_declaration, function_signature, interface_declaration, type_alias_declaration, enum_declaration',
-                                      },
-                              },
-                      },
-                  ],
-          }
+        - kind: ERROR
+          any:
+              - { not: { has: { kind: 'identifier, comment' } } }
+              - not:
+                    has:
+                        stopBy: end
+                        kind: 'import_statement, import_alias, export_statement, expression_statement, internal_module, module, ambient_declaration, class_declaration, abstract_class_declaration, lexical_declaration, variable_declaration, variable_declarator, function_declaration, generator_function_declaration, function_signature, interface_declaration, type_alias_declaration, enum_declaration'
         - { kind: 'identifier, comment', all: [{ inside: { kind: ERROR } }, { not: { follows: { kind: 'identifier, comment', stopBy: end } } }, { nthChild: { position: 1, ofRule: { kind: 'identifier, comment' } } }] }
-        - {
-              regex: '^$',
-              any: [{ kind: 'identifier, property_identifier, type_identifier' }, { pattern: ')' }, { pattern: '}' }, { pattern: ']' }, { pattern: '>' }, { pattern: '!' }, { pattern: '/' }, { pattern: ';' }, { pattern: ':' }, { pattern: '=>' }, { pattern: '(' }, { pattern: '{' }, { pattern: '=' }],
-              not: { inside: { kind: ERROR, stopBy: end } },
-          }
+        - regex: '^$'
+          any: [{ kind: 'identifier, property_identifier, type_identifier' }, { pattern: ')' }, { pattern: '}' }, { pattern: ']' }, { pattern: '>' }, { pattern: '!' }, { pattern: '/' }, { pattern: ';' }, { pattern: ':' }, { pattern: '=>' }, { pattern: '(' }, { pattern: '{' }, { pattern: '=' }]
+          not: { inside: { kind: ERROR, stopBy: end } }
 name: ERROR
 signature: ''
 isImport: false
@@ -1526,43 +1268,24 @@ utils:
             - any: [{ has: { field: parameters, pattern: $PARAMETERS } }, { has: { field: parameter, pattern: $PARAMETERS } }]
             - any: [{ has: { field: return_type, pattern: $RETURN } }, { regex: '' }]
     suite-owner:
-        {
+        inside:
+            kind: expression_statement
             inside:
-                {
-                    kind: expression_statement,
+                kind: statement_block
+                inside:
+                    kind: 'arrow_function, function_expression'
                     inside:
-                        {
-                            kind: statement_block,
-                            inside:
-                                {
-                                    kind: 'arrow_function, function_expression',
-                                    inside:
-                                        {
-                                            kind: arguments,
-                                            inside: { kind: call_expression, all: [{ inside: { kind: expression_statement, inside: { kind: statement_block } } }, { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { kind: comment } } }, not: { regex: "\n" }, pattern: $SUITE } } }] },
-                                        },
-                                },
-                        },
-                },
-        }
+                        kind: arguments
+                        inside: { kind: call_expression, all: [{ inside: { kind: expression_statement, inside: { kind: statement_block } } }, { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { kind: comment } } }, not: { regex: "\n" }, pattern: $SUITE } } }] }
     suite: { any: [{ kind: identifier, regex: '^(?:describe|describeWrapped|suite|layer)$' }, { kind: member_expression, has: { field: object, matches: suite } }, { kind: call_expression, has: { field: function, matches: suite } }] }
     up:
-        {
+        inside:
+            kind: expression_statement
             inside:
-                {
-                    kind: expression_statement,
-                    inside:
-                        {
-                            kind: statement_block,
-                            inside:
-                                {
-                                    kind: 'arrow_function, function_expression',
-                                    inside:
-                                        { kind: arguments, inside: { kind: call_expression, all: [{ inside: { kind: expression_statement, inside: { kind: statement_block } } }, { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { kind: comment } } }, not: { regex: "\n" }, pattern: $UP } } }] } },
-                                },
-                        },
-                },
-        }
+                kind: statement_block
+                inside:
+                    kind: 'arrow_function, function_expression'
+                    inside: { kind: arguments, inside: { kind: call_expression, all: [{ inside: { kind: expression_statement, inside: { kind: statement_block } } }, { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { kind: comment } } }, not: { regex: "\n" }, pattern: $UP } } }] } }
 rule:
     not: { has: { stopBy: end, any: [{ kind: ERROR }, { regex: '^$' }] } }
     any:
@@ -1592,18 +1315,14 @@ rewriters:
       fix: $MODIFIERfunction$STAR $NAME$GENERICS$ARGUMENTS$RESULT
     - id: initializer
       rule:
-          {
-              kind: 'required_parameter, optional_parameter',
-              all:
-                  [
-                      { has: { field: value, regex: '' } },
-                      { has: { field: pattern, pattern: $BOUND } },
-                      { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] },
-                      { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] },
-                      { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] },
-                      { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] },
-                  ],
-          }
+          kind: 'required_parameter, optional_parameter'
+          all:
+              - { has: { field: value, regex: '' } }
+              - { has: { field: pattern, pattern: $BOUND } }
+              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
+              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
+              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
+              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
       transform:
           PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
           POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
@@ -1697,115 +1416,67 @@ utils:
             - any: [{ has: { field: return_type, pattern: $RETURN } }, { regex: '' }]
     after: { any: [{ has: { nthChild: { position: 2, ofRule: { not: { kind: comment } } }, pattern: $SECOND } }, { regex: '' }] }
     later:
-        {
-            all:
-                [
-                    { any: [{ has: { nthChild: { position: 3, ofRule: { not: { kind: comment } } }, pattern: $THIRD } }, { regex: '' }] },
-                    { any: [{ has: { nthChild: { position: 4, ofRule: { not: { kind: comment } } }, pattern: $FOURTH } }, { regex: '' }] },
-                    { any: [{ has: { nthChild: { position: 5, ofRule: { not: { kind: comment } } }, pattern: $FIFTH } }, { regex: '' }] },
-                ],
-        }
+        all:
+            - { any: [{ has: { nthChild: { position: 3, ofRule: { not: { kind: comment } } }, pattern: $THIRD } }, { regex: '' }] }
+            - { any: [{ has: { nthChild: { position: 4, ofRule: { not: { kind: comment } } }, pattern: $FOURTH } }, { regex: '' }] }
+            - { any: [{ has: { nthChild: { position: 5, ofRule: { not: { kind: comment } } }, pattern: $FIFTH } }, { regex: '' }] }
     called: { kind: call_expression, all: [{ has: { field: function, pattern: $CALLEE } }, { has: { field: arguments, all: [{ matches: after }, { matches: later }] } }] }
     owned-value:
-        {
-            any:
-                [
-                    { inside: { kind: 'variable_declarator, export_statement, extends_clause, public_field_definition, pair', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } },
-                    { inside: { kind: assignment_expression, field: right, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } },
-                    { inside: { kind: export_statement, has: { regex: '^=$' }, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } },
-                ],
-        }
+        any:
+            - { inside: { kind: 'variable_declarator, export_statement, extends_clause, public_field_definition, pair', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } }
+            - { inside: { kind: assignment_expression, field: right, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } }
+            - { inside: { kind: export_statement, has: { regex: '^=$' }, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } }
     chained: { kind: call_expression, any: [{ matches: owned-value }, { inside: { kind: member_expression, field: object, inside: { kind: call_expression, field: function, matches: chained } } }] }
     chain-root: { kind: call_expression, not: { has: { field: function, kind: member_expression, any: [{ has: { field: object, kind: call_expression } }, { has: { field: property, regex: '^(?:annotate|annotateKey|check|pipe|rebuild)$' } }] } }, matches: chained }
     owned-object: { kind: object, any: [{ matches: owned-value }, { inside: { kind: arguments, inside: { matches: chain-root } } }], not: { inside: { kind: statement_block, stopBy: end, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } } }
     suite-owner:
-        {
+        inside:
+            kind: expression_statement
             inside:
-                {
-                    kind: expression_statement,
+                kind: statement_block
+                inside:
+                    kind: 'arrow_function, function_expression'
                     inside:
-                        {
-                            kind: statement_block,
-                            inside:
-                                {
-                                    kind: 'arrow_function, function_expression',
-                                    inside:
-                                        {
-                                            kind: arguments,
-                                            inside: { kind: call_expression, all: [{ inside: { kind: expression_statement, inside: { kind: statement_block } } }, { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { kind: comment } } }, not: { regex: "\n" }, pattern: $SUITE } } }] },
-                                        },
-                                },
-                        },
-                },
-        }
+                        kind: arguments
+                        inside: { kind: call_expression, all: [{ inside: { kind: expression_statement, inside: { kind: statement_block } } }, { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { kind: comment } } }, not: { regex: "\n" }, pattern: $SUITE } } }] }
     up:
-        {
-            any:
-                [
-                    { kind: object_type, inside: { kind: union_type }, has: { kind: property_signature, has: { field: type, has: { kind: literal_type, pattern: $UP } } } },
-                    { kind: object, inside: { kind: arguments, has: { kind: string, matches: first, pattern: $UP }, inside: { kind: call_expression, inside: { kind: arguments } } } },
-                    { inside: { kind: arguments, inside: { kind: call_expression, all: [{ matches: chain-root }, { matches: up-chain }] } } },
-                    { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $UP } }, { has: { field: name, pattern: $UP } }] } },
-                    { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $UP } } } },
-                    { kind: class_body, inside: { any: [{ kind: class, matches: up }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $UP }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } },
-                ],
-        }
+        any:
+            - { kind: object_type, inside: { kind: union_type }, has: { kind: property_signature, has: { field: type, has: { kind: literal_type, pattern: $UP } } } }
+            - { kind: object, inside: { kind: arguments, has: { kind: string, matches: first, pattern: $UP }, inside: { kind: call_expression, inside: { kind: arguments } } } }
+            - { inside: { kind: arguments, inside: { kind: call_expression, all: [{ matches: chain-root }, { matches: up-chain }] } } }
+            - { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $UP } }, { has: { field: name, pattern: $UP } }] } }
+            - { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $UP } } } }
+            - { kind: class_body, inside: { any: [{ kind: class, matches: up }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $UP }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } }
     role: { any: [{ kind: member_expression, has: { field: object, regex: '^(?:Context|Data)$' } }, { kind: call_expression, has: { field: function, matches: role } }] }
     type-body:
-        {
-            any:
-                [
-                    { kind: interface_body },
-                    {
-                        kind: object_type,
+        any:
+            - { kind: interface_body }
+            - kind: object_type
+              any:
+                  - { inside: { kind: type_alias_declaration, field: value, stopBy: { not: { kind: 'union_type, intersection_type, parenthesized_type' } } } }
+                  - { inside: { kind: ambient_declaration } }
+                  - { inside: { kind: type_annotation, inside: { kind: property_signature, inside: { matches: type-body } } } }
+                  - inside:
+                        kind: type_arguments
                         any:
-                            [
-                                { inside: { kind: type_alias_declaration, field: value, stopBy: { not: { kind: 'union_type, intersection_type, parenthesized_type' } } } },
-                                { inside: { kind: ambient_declaration } },
-                                { inside: { kind: type_annotation, inside: { kind: property_signature, inside: { matches: type-body } } } },
-                                {
-                                    inside:
-                                        {
-                                            kind: type_arguments,
-                                            any:
-                                                [
-                                                    { inside: { kind: extends_clause, field: type_arguments, has: { field: value, matches: role } } },
-                                                    { inside: { kind: call_expression, field: type_arguments, has: { field: function, matches: role }, inside: { kind: extends_clause, stopBy: { not: { kind: call_expression } } } } },
-                                                ],
-                                        },
-                                },
-                            ],
-                    },
-                ],
-        }
+                            - { inside: { kind: extends_clause, field: type_arguments, has: { field: value, matches: role } } }
+                            - { inside: { kind: call_expression, field: type_arguments, has: { field: function, matches: role }, inside: { kind: extends_clause, stopBy: { not: { kind: call_expression } } } } }
     nested-chain:
-        {
-            any:
-                [
-                    { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $OWNER } }, { has: { field: name, pattern: $OWNER } }] } },
-                    { inside: { kind: member_expression, field: object, inside: { kind: call_expression, field: function, matches: nested-chain } } },
-                ],
-        }
+        any:
+            - { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $OWNER } }, { has: { field: name, pattern: $OWNER } }] } }
+            - { inside: { kind: member_expression, field: object, inside: { kind: call_expression, field: function, matches: nested-chain } } }
     nested:
-        {
-            any:
-                [
-                    { kind: object_type, inside: { kind: union_type }, has: { kind: property_signature, has: { field: type, has: { kind: literal_type, pattern: $OWNER } } } },
-                    { kind: object, inside: { kind: arguments, has: { kind: string, matches: first, pattern: $OWNER }, inside: { kind: call_expression, inside: { kind: arguments } } } },
-                    { inside: { kind: arguments, inside: { kind: call_expression, all: [{ matches: chain-root }, { matches: nested-chain }] } } },
-                    { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $OWNER } }, { has: { field: name, pattern: $OWNER } }] } },
-                    { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $OWNER } } } },
-                    { kind: class_body, inside: { any: [{ kind: class, matches: nested }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $OWNER }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } },
-                ],
-        }
+        any:
+            - { kind: object_type, inside: { kind: union_type }, has: { kind: property_signature, has: { field: type, has: { kind: literal_type, pattern: $OWNER } } } }
+            - { kind: object, inside: { kind: arguments, has: { kind: string, matches: first, pattern: $OWNER }, inside: { kind: call_expression, inside: { kind: arguments } } } }
+            - { inside: { kind: arguments, inside: { kind: call_expression, all: [{ matches: chain-root }, { matches: nested-chain }] } } }
+            - { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $OWNER } }, { has: { field: name, pattern: $OWNER } }] } }
+            - { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $OWNER } } } }
+            - { kind: class_body, inside: { any: [{ kind: class, matches: nested }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $OWNER }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } }
     up-chain:
-        {
-            any:
-                [
-                    { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $UP } }, { has: { field: name, pattern: $UP } }] } },
-                    { inside: { kind: member_expression, field: object, inside: { kind: call_expression, field: function, matches: up-chain } } },
-                ],
-        }
+        any:
+            - { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $UP } }, { has: { field: name, pattern: $UP } }] } }
+            - { inside: { kind: member_expression, field: object, inside: { kind: call_expression, field: function, matches: up-chain } } }
     modifiers:
         all:
             - any: [{ has: { field: decorator, matches: first, pattern: $FIRSTDECORATOR } }, { regex: '' }]
@@ -1827,40 +1498,23 @@ utils:
                   - has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { kind: comment } } }, kind: 'arrow_function, function_expression, generator_function, identifier, member_expression, call_expression' } }
             - { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression', has: { matches: value } }
     case:
-        {
-            any:
-                [
-                    { kind: identifier, regex: '^(?:test|it)$' },
-                    {
-                        kind: identifier,
-                        pattern: $RUNNER,
-                        inside:
-                            { kind: 'arrow_function, function_expression', stopBy: end, any: [{ has: { field: parameter, pattern: $RUNNER } }, { has: { field: parameters, has: { kind: required_parameter, nthChild: { position: 1, ofRule: { not: { kind: comment } } }, has: { field: pattern, pattern: $RUNNER } } } }] },
-                    },
-                    { kind: member_expression, has: { field: object, matches: case } },
-                    { kind: call_expression, has: { field: function, matches: case } },
-                ],
-        }
+        any:
+            - { kind: identifier, regex: '^(?:test|it)$' }
+            - kind: identifier
+              pattern: $RUNNER
+              inside: { kind: 'arrow_function, function_expression', stopBy: end, any: [{ has: { field: parameter, pattern: $RUNNER } }, { has: { field: parameters, has: { kind: required_parameter, nthChild: { position: 1, ofRule: { not: { kind: comment } } }, has: { field: pattern, pattern: $RUNNER } } } }] }
+            - { kind: member_expression, has: { field: object, matches: case } }
+            - { kind: call_expression, has: { field: function, matches: case } }
     suite-up:
-        {
+        inside:
+            kind: expression_statement
             inside:
-                {
-                    kind: expression_statement,
+                kind: statement_block
+                inside:
+                    kind: 'arrow_function, function_expression'
                     inside:
-                        {
-                            kind: statement_block,
-                            inside:
-                                {
-                                    kind: 'arrow_function, function_expression',
-                                    inside:
-                                        {
-                                            kind: arguments,
-                                            inside: { kind: call_expression, all: [{ inside: { kind: expression_statement, inside: { kind: statement_block } } }, { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { kind: comment } } }, not: { regex: "\n" }, pattern: $ABOVE_SUITE } } }] },
-                                        },
-                                },
-                        },
-                },
-        }
+                        kind: arguments
+                        inside: { kind: call_expression, all: [{ inside: { kind: expression_statement, inside: { kind: statement_block } } }, { has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { kind: comment } } }, not: { regex: "\n" }, pattern: $ABOVE_SUITE } } }] }
     holder: { all: [{ matches: modifiers }, { matches: typed }, { has: { regex: '^[:=]$', pattern: $$SEPARATOR } }] }
     held: { any: [{ inside: { kind: pair, field: key, matches: holder } }, { inside: { kind: public_field_definition, field: name, matches: holder } }] }
 rule:
@@ -1900,18 +1554,14 @@ rewriters:
       fix: $ONE $REST
     - id: initializer
       rule:
-          {
-              kind: 'required_parameter, optional_parameter',
-              all:
-                  [
-                      { has: { field: value, regex: '' } },
-                      { has: { field: pattern, pattern: $BOUND } },
-                      { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] },
-                      { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] },
-                      { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] },
-                      { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] },
-                  ],
-          }
+          kind: 'required_parameter, optional_parameter'
+          all:
+              - { has: { field: value, regex: '' } }
+              - { has: { field: pattern, pattern: $BOUND } }
+              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
+              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
+              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
+              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
       transform:
           PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
           POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
@@ -1999,10 +1649,8 @@ rewriters:
       fix: $DECORATED$DECLARED$ACCESSED$STATICED$ABSTRACTED$OVERRIDDEN$READ$ACCESSORED$NAME$MARK$TYPE$GAPPED $MODIFIERfunction$STAR $GENERICS$ARGUMENTS$RESULT {…}
     - id: called-function
       rule:
-          {
-              kind: 'property_identifier, private_property_identifier, string, number, computed_property_name',
-              all: [{ matches: held }, { inside: { kind: 'pair, public_field_definition', has: { field: value, matches: called, has: { field: arguments, has: { kind: 'function_expression, generator_function', all: [{ matches: first }, { matches: parts }] } } } } }],
-          }
+          kind: 'property_identifier, private_property_identifier, string, number, computed_property_name'
+          all: [{ matches: held }, { inside: { kind: 'pair, public_field_definition', has: { field: value, matches: called, has: { field: arguments, has: { kind: 'function_expression, generator_function', all: [{ matches: first }, { matches: parts }] } } } } }]
       transform:
           DECORATED: { rewrite: { source: $FIRSTDECORATOR, rewriters: [decorators] } }
           ACCESSED: { replace: { source: $ACCESS, replace: $, by: ' ' } }
@@ -2027,10 +1675,8 @@ rewriters:
       fix: $DECORATED$DECLARED$ACCESSED$STATICED$ABSTRACTED$OVERRIDDEN$READ$ACCESSORED$NAME$MARK$TYPE$GAPPED $CALLED($MODIFIERfunction$STAR $GENERICS$ARGUMENTS$RESULT {…}$TRAIL2$TRAIL3$TRAIL4$TRAIL5)
     - id: called-arrow
       rule:
-          {
-              kind: 'property_identifier, private_property_identifier, string, number, computed_property_name',
-              all: [{ matches: held }, { inside: { kind: 'pair, public_field_definition', has: { field: value, matches: called, has: { field: arguments, has: { kind: arrow_function, all: [{ matches: first }, { matches: parts }] } } } } }],
-          }
+          kind: 'property_identifier, private_property_identifier, string, number, computed_property_name'
+          all: [{ matches: held }, { inside: { kind: 'pair, public_field_definition', has: { field: value, matches: called, has: { field: arguments, has: { kind: arrow_function, all: [{ matches: first }, { matches: parts }] } } } } }]
       transform:
           DECORATED: { rewrite: { source: $FIRSTDECORATOR, rewriters: [decorators] } }
           ACCESSED: { replace: { source: $ACCESS, replace: $, by: ' ' } }
@@ -2094,51 +1740,29 @@ parentRuleIds: [typescript-class, typescript-interface, typescript-type, typescr
 symbolType: constructor
 utils:
     up:
-        {
-            any:
-                [
-                    { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $UP } }, { has: { field: name, pattern: $UP } }] } },
-                    { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $UP } } } },
-                    { kind: class_body, inside: { any: [{ kind: class, matches: up }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $UP }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } },
-                ],
-        }
+        any:
+            - { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $UP } }, { has: { field: name, pattern: $UP } }] } }
+            - { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $UP } } } }
+            - { kind: class_body, inside: { any: [{ kind: class, matches: up }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $UP }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } }
     role: { any: [{ kind: member_expression, has: { field: object, regex: '^(?:Context|Data)$' } }, { kind: call_expression, has: { field: function, matches: role } }] }
     type-body:
-        {
-            any:
-                [
-                    { kind: interface_body },
-                    {
-                        kind: object_type,
+        any:
+            - { kind: interface_body }
+            - kind: object_type
+              any:
+                  - { inside: { kind: type_alias_declaration, field: value, stopBy: { not: { kind: 'union_type, intersection_type, parenthesized_type' } } } }
+                  - { inside: { kind: ambient_declaration } }
+                  - { inside: { kind: type_annotation, inside: { kind: property_signature, inside: { matches: type-body } } } }
+                  - inside:
+                        kind: type_arguments
                         any:
-                            [
-                                { inside: { kind: type_alias_declaration, field: value, stopBy: { not: { kind: 'union_type, intersection_type, parenthesized_type' } } } },
-                                { inside: { kind: ambient_declaration } },
-                                { inside: { kind: type_annotation, inside: { kind: property_signature, inside: { matches: type-body } } } },
-                                {
-                                    inside:
-                                        {
-                                            kind: type_arguments,
-                                            any:
-                                                [
-                                                    { inside: { kind: extends_clause, field: type_arguments, has: { field: value, matches: role } } },
-                                                    { inside: { kind: call_expression, field: type_arguments, has: { field: function, matches: role }, inside: { kind: extends_clause, stopBy: { not: { kind: call_expression } } } } },
-                                                ],
-                                        },
-                                },
-                            ],
-                    },
-                ],
-        }
+                            - { inside: { kind: extends_clause, field: type_arguments, has: { field: value, matches: role } } }
+                            - { inside: { kind: call_expression, field: type_arguments, has: { field: function, matches: role }, inside: { kind: extends_clause, stopBy: { not: { kind: call_expression } } } } }
     nested:
-        {
-            any:
-                [
-                    { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $OWNER } }, { has: { field: name, pattern: $OWNER } }] } },
-                    { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $OWNER } } } },
-                    { kind: class_body, inside: { any: [{ kind: class, matches: nested }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $OWNER }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } },
-                ],
-        }
+        any:
+            - { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $OWNER } }, { has: { field: name, pattern: $OWNER } }] } }
+            - { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $OWNER } } } }
+            - { kind: class_body, inside: { any: [{ kind: class, matches: nested }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $OWNER }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } }
     scope: { all: [{ any: [{ kind: class_body }, { matches: type-body }] }, { any: [{ matches: nested }, { kind: 'class_body, interface_body, object_type' }] }] }
     constructor: { kind: 'method_definition, method_signature, abstract_method_signature', not: { has: { regex: '^static$' } }, inside: { kind: class_body, matches: scope } }
 rule:
@@ -2166,18 +1790,14 @@ rewriters:
     - { id: comment, rule: { kind: comment }, fix: '' }
     - id: initializer
       rule:
-          {
-              kind: 'required_parameter, optional_parameter',
-              all:
-                  [
-                      { has: { field: value, regex: '' } },
-                      { has: { field: pattern, pattern: $BOUND } },
-                      { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] },
-                      { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] },
-                      { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] },
-                      { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] },
-                  ],
-          }
+          kind: 'required_parameter, optional_parameter'
+          all:
+              - { has: { field: value, regex: '' } }
+              - { has: { field: pattern, pattern: $BOUND } }
+              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
+              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
+              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
+              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
       transform:
           PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
           POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
@@ -2216,33 +1836,21 @@ utils:
     first: { nthChild: { position: 1, ofRule: { not: { kind: comment } } } }
     typed: { any: [{ has: { field: type, pattern: $TYPE } }, { regex: '' }] }
     built:
-        {
-            any:
-                [
-                    { kind: call_expression, not: { has: { field: function, kind: parenthesized_expression } } },
-                    { kind: 'new_expression, member_expression, array' },
-                    { kind: identifier, not: { regex: '^undefined$' } },
-                    { kind: 'as_expression, satisfies_expression, non_null_expression, parenthesized_expression, await_expression', has: { matches: built } },
-                ],
-        }
+        any:
+            - { kind: call_expression, not: { has: { field: function, kind: parenthesized_expression } } }
+            - { kind: 'new_expression, member_expression, array' }
+            - { kind: identifier, not: { regex: '^undefined$' } }
+            - { kind: 'as_expression, satisfies_expression, non_null_expression, parenthesized_expression, await_expression', has: { matches: built } }
     up:
-        {
-            any:
-                [
-                    { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $UP } }, { has: { field: name, pattern: $UP } }] } },
-                    { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $UP } } } },
-                    { kind: class_body, inside: { any: [{ kind: class, matches: up }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $UP }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } },
-                ],
-        }
+        any:
+            - { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $UP } }, { has: { field: name, pattern: $UP } }] } }
+            - { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $UP } } } }
+            - { kind: class_body, inside: { any: [{ kind: class, matches: up }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $UP }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } }
     nested:
-        {
-            any:
-                [
-                    { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $OWNER } }, { has: { field: name, pattern: $OWNER } }] } },
-                    { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $OWNER } } } },
-                    { kind: class_body, inside: { any: [{ kind: class, matches: nested }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $OWNER }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } },
-                ],
-        }
+        any:
+            - { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $OWNER } }, { has: { field: name, pattern: $OWNER } }] } }
+            - { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $OWNER } } } }
+            - { kind: class_body, inside: { any: [{ kind: class, matches: nested }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $OWNER }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } }
     modifiers:
         all:
             - any: [{ has: { field: decorator, matches: first, pattern: $FIRSTDECORATOR } }, { regex: '' }]
@@ -2255,14 +1863,10 @@ utils:
             - any: [{ has: { regex: '^accessor$', pattern: $$ACCESSOR } }, { regex: '' }]
             - any: [{ has: { regex: '^[?!]$', pattern: $$MARK } }, { regex: '' }]
     rooted:
-        {
-            kind: call_expression,
-            any:
-                [
-                    { has: { field: function, kind: member_expression, has: { field: object, matches: rooted } } },
-                    { not: { has: { field: function, kind: member_expression, any: [{ has: { field: object, kind: call_expression } }, { has: { field: property, regex: '^(?:annotate|annotateKey|check|pipe|rebuild)$' } }] } }, has: { field: arguments, has: { kind: object } } },
-                ],
-        }
+        kind: call_expression
+        any:
+            - { has: { field: function, kind: member_expression, has: { field: object, matches: rooted } } }
+            - { not: { has: { field: function, kind: member_expression, any: [{ has: { field: object, kind: call_expression } }, { has: { field: property, regex: '^(?:annotate|annotateKey|check|pipe|rebuild)$' } }] } }, has: { field: arguments, has: { kind: object } } }
     body-value: { any: [{ kind: 'class, object' }, { matches: rooted }, { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression', has: { matches: body-value } }] }
     scope: { kind: class_body, any: [{ matches: nested }, { kind: class_body }] }
 rule:
@@ -2273,12 +1877,10 @@ rule:
           not: { has: { field: value, matches: body-value } }
           inside: { matches: scope }
           any: [{ has: { field: value, matches: built, pattern: $VALUE } }, { has: { regex: '^=$', pattern: $$ELIDED } }, { kind: public_field_definition }]
-        - {
-              kind: 'property_identifier, private_property_identifier, string, number, computed_property_name',
-              pattern: $NAME,
-              all: [{ pattern: $ANCHOR }],
-              inside: { kind: public_field_definition, field: name, has: { field: value, matches: body-value }, inside: { matches: scope }, any: [{ has: { field: value, kind: call_expression, matches: built, pattern: $VALUE } }, { kind: public_field_definition }] },
-          }
+        - kind: 'property_identifier, private_property_identifier, string, number, computed_property_name'
+          pattern: $NAME
+          all: [{ pattern: $ANCHOR }]
+          inside: { kind: public_field_definition, field: name, has: { field: value, matches: body-value }, inside: { matches: scope }, any: [{ has: { field: value, kind: call_expression, matches: built, pattern: $VALUE } }, { kind: public_field_definition }] }
         - kind: required_parameter, optional_parameter
           pattern: $ANCHOR
           has: { field: pattern, pattern: $NAME }
@@ -2307,18 +1909,14 @@ rewriters:
       fix: $ONE $REST
     - id: initializer
       rule:
-          {
-              kind: 'required_parameter, optional_parameter',
-              all:
-                  [
-                      { has: { field: value, regex: '' } },
-                      { has: { field: pattern, pattern: $BOUND } },
-                      { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] },
-                      { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] },
-                      { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] },
-                      { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] },
-                  ],
-          }
+          kind: 'required_parameter, optional_parameter'
+          all:
+              - { has: { field: value, regex: '' } }
+              - { has: { field: pattern, pattern: $BOUND } }
+              - { any: [{ has: { kind: accessibility_modifier, pattern: $PACCESS } }, { regex: '' }] }
+              - { any: [{ has: { kind: override_modifier, pattern: $POVERRIDE } }, { regex: '' }] }
+              - { any: [{ has: { regex: '^readonly$', pattern: $$PREADONLY } }, { regex: '' }] }
+              - { any: [{ has: { field: type, pattern: $PTYPE } }, { regex: '' }] }
       transform:
           PACCESSED: { replace: { source: $PACCESS, replace: $, by: ' ' } }
           POVERRIDDEN: { replace: { source: $POVERRIDE, replace: $, by: ' ' } }
@@ -2354,7 +1952,7 @@ transform:
 name: $QUALIFIER$NAME
 signature: $SIGNATURE$INIT$OMITTED
 isPublic:
-    { not: { any: [{ kind: private_property_identifier }, { has: { kind: accessibility_modifier, regex: '^(?:private|protected)$' } }, { has: { field: name, kind: private_property_identifier } }, { inside: { kind: public_field_definition, has: { kind: accessibility_modifier, regex: '^(?:private|protected)$' } } }] } }
+    not: { any: [{ kind: private_property_identifier }, { has: { kind: accessibility_modifier, regex: '^(?:private|protected)$' } }, { has: { field: name, kind: private_property_identifier } }, { inside: { kind: public_field_definition, has: { kind: accessibility_modifier, regex: '^(?:private|protected)$' } } }] }
 ---
 id: typescript-member-property
 language: tsxlang
@@ -2364,95 +1962,57 @@ symbolType: property
 utils:
     first: { nthChild: { position: 1, ofRule: { not: { kind: comment } } } }
     owned-value:
-        {
-            any:
-                [
-                    { inside: { kind: 'variable_declarator, export_statement, extends_clause, public_field_definition, pair', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } },
-                    { inside: { kind: assignment_expression, field: right, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } },
-                    { inside: { kind: export_statement, has: { regex: '^=$' }, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } },
-                ],
-        }
+        any:
+            - { inside: { kind: 'variable_declarator, export_statement, extends_clause, public_field_definition, pair', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } }
+            - { inside: { kind: assignment_expression, field: right, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } }
+            - { inside: { kind: export_statement, has: { regex: '^=$' }, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } }
     chained: { kind: call_expression, any: [{ matches: owned-value }, { inside: { kind: member_expression, field: object, inside: { kind: call_expression, field: function, matches: chained } } }] }
     chain-root: { kind: call_expression, not: { has: { field: function, kind: member_expression, any: [{ has: { field: object, kind: call_expression } }, { has: { field: property, regex: '^(?:annotate|annotateKey|check|pipe|rebuild)$' } }] } }, matches: chained }
     owned-object: { kind: object, any: [{ matches: owned-value }, { inside: { kind: arguments, inside: { matches: chain-root } } }], not: { inside: { kind: statement_block, stopBy: end, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } } }
     built:
-        {
-            any:
-                [
-                    { kind: call_expression, not: { has: { field: function, kind: parenthesized_expression } } },
-                    { kind: 'new_expression, member_expression, array' },
-                    { kind: identifier, not: { regex: '^undefined$' } },
-                    { kind: 'as_expression, satisfies_expression, non_null_expression, parenthesized_expression, await_expression', has: { matches: built } },
-                ],
-        }
+        any:
+            - { kind: call_expression, not: { has: { field: function, kind: parenthesized_expression } } }
+            - { kind: 'new_expression, member_expression, array' }
+            - { kind: identifier, not: { regex: '^undefined$' } }
+            - { kind: 'as_expression, satisfies_expression, non_null_expression, parenthesized_expression, await_expression', has: { matches: built } }
     up:
-        {
-            any:
-                [
-                    { kind: object_type, inside: { kind: union_type }, has: { kind: property_signature, has: { field: type, has: { kind: literal_type, pattern: $UP } } } },
-                    { kind: object, inside: { kind: arguments, has: { kind: string, matches: first, pattern: $UP }, inside: { kind: call_expression, inside: { kind: arguments } } } },
-                    { inside: { kind: arguments, inside: { kind: call_expression, all: [{ matches: chain-root }, { matches: up-chain }] } } },
-                    { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $UP } }, { has: { field: name, pattern: $UP } }] } },
-                    { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $UP } } } },
-                    { kind: class_body, inside: { any: [{ kind: class, matches: up }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $UP }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } },
-                ],
-        }
+        any:
+            - { kind: object_type, inside: { kind: union_type }, has: { kind: property_signature, has: { field: type, has: { kind: literal_type, pattern: $UP } } } }
+            - { kind: object, inside: { kind: arguments, has: { kind: string, matches: first, pattern: $UP }, inside: { kind: call_expression, inside: { kind: arguments } } } }
+            - { inside: { kind: arguments, inside: { kind: call_expression, all: [{ matches: chain-root }, { matches: up-chain }] } } }
+            - { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $UP } }, { has: { field: name, pattern: $UP } }] } }
+            - { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $UP } } } }
+            - { kind: class_body, inside: { any: [{ kind: class, matches: up }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $UP }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } }
     role: { any: [{ kind: member_expression, has: { field: object, regex: '^(?:Context|Data)$' } }, { kind: call_expression, has: { field: function, matches: role } }] }
     type-body:
-        {
-            any:
-                [
-                    { kind: interface_body },
-                    {
-                        kind: object_type,
+        any:
+            - { kind: interface_body }
+            - kind: object_type
+              any:
+                  - { inside: { kind: type_alias_declaration, field: value, stopBy: { not: { kind: 'union_type, intersection_type, parenthesized_type' } } } }
+                  - { inside: { kind: ambient_declaration } }
+                  - { inside: { kind: type_annotation, inside: { kind: property_signature, inside: { matches: type-body } } } }
+                  - inside:
+                        kind: type_arguments
                         any:
-                            [
-                                { inside: { kind: type_alias_declaration, field: value, stopBy: { not: { kind: 'union_type, intersection_type, parenthesized_type' } } } },
-                                { inside: { kind: ambient_declaration } },
-                                { inside: { kind: type_annotation, inside: { kind: property_signature, inside: { matches: type-body } } } },
-                                {
-                                    inside:
-                                        {
-                                            kind: type_arguments,
-                                            any:
-                                                [
-                                                    { inside: { kind: extends_clause, field: type_arguments, has: { field: value, matches: role } } },
-                                                    { inside: { kind: call_expression, field: type_arguments, has: { field: function, matches: role }, inside: { kind: extends_clause, stopBy: { not: { kind: call_expression } } } } },
-                                                ],
-                                        },
-                                },
-                            ],
-                    },
-                ],
-        }
+                            - { inside: { kind: extends_clause, field: type_arguments, has: { field: value, matches: role } } }
+                            - { inside: { kind: call_expression, field: type_arguments, has: { field: function, matches: role }, inside: { kind: extends_clause, stopBy: { not: { kind: call_expression } } } } }
     nested-chain:
-        {
-            any:
-                [
-                    { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $OWNER } }, { has: { field: name, pattern: $OWNER } }] } },
-                    { inside: { kind: member_expression, field: object, inside: { kind: call_expression, field: function, matches: nested-chain } } },
-                ],
-        }
+        any:
+            - { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $OWNER } }, { has: { field: name, pattern: $OWNER } }] } }
+            - { inside: { kind: member_expression, field: object, inside: { kind: call_expression, field: function, matches: nested-chain } } }
     nested:
-        {
-            any:
-                [
-                    { kind: object_type, inside: { kind: union_type }, has: { kind: property_signature, has: { field: type, has: { kind: literal_type, pattern: $OWNER } } } },
-                    { kind: object, inside: { kind: arguments, has: { kind: string, matches: first, pattern: $OWNER }, inside: { kind: call_expression, inside: { kind: arguments } } } },
-                    { inside: { kind: arguments, inside: { kind: call_expression, all: [{ matches: chain-root }, { matches: nested-chain }] } } },
-                    { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $OWNER } }, { has: { field: name, pattern: $OWNER } }] } },
-                    { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $OWNER } } } },
-                    { kind: class_body, inside: { any: [{ kind: class, matches: nested }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $OWNER }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } },
-                ],
-        }
+        any:
+            - { kind: object_type, inside: { kind: union_type }, has: { kind: property_signature, has: { field: type, has: { kind: literal_type, pattern: $OWNER } } } }
+            - { kind: object, inside: { kind: arguments, has: { kind: string, matches: first, pattern: $OWNER }, inside: { kind: call_expression, inside: { kind: arguments } } } }
+            - { inside: { kind: arguments, inside: { kind: call_expression, all: [{ matches: chain-root }, { matches: nested-chain }] } } }
+            - { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $OWNER } }, { has: { field: name, pattern: $OWNER } }] } }
+            - { inside: { kind: type_annotation, inside: { kind: property_signature, has: { field: name, pattern: $OWNER } } } }
+            - { kind: class_body, inside: { any: [{ kind: class, matches: nested }, { kind: 'class_declaration, abstract_class_declaration', has: { field: name, pattern: $OWNER }, inside: { kind: statement_block, not: { inside: { kind: 'internal_module, module, ambient_declaration' } } } }] } }
     up-chain:
-        {
-            any:
-                [
-                    { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $UP } }, { has: { field: name, pattern: $UP } }] } },
-                    { inside: { kind: member_expression, field: object, inside: { kind: call_expression, field: function, matches: up-chain } } },
-                ],
-        }
+        any:
+            - { inside: { kind: 'pair, public_field_definition', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } }, any: [{ has: { field: key, pattern: $UP } }, { has: { field: name, pattern: $UP } }] } }
+            - { inside: { kind: member_expression, field: object, inside: { kind: call_expression, field: function, matches: up-chain } } }
     modifiers:
         all:
             - any: [{ has: { field: decorator, matches: first, pattern: $FIRSTDECORATOR } }, { regex: '' }]
@@ -2465,14 +2025,10 @@ utils:
             - any: [{ has: { regex: '^accessor$', pattern: $$ACCESSOR } }, { regex: '' }]
             - any: [{ has: { regex: '^[?!]$', pattern: $$MARK } }, { regex: '' }]
     rooted:
-        {
-            kind: call_expression,
-            any:
-                [
-                    { has: { field: function, kind: member_expression, has: { field: object, matches: rooted } } },
-                    { not: { has: { field: function, kind: member_expression, any: [{ has: { field: object, kind: call_expression } }, { has: { field: property, regex: '^(?:annotate|annotateKey|check|pipe|rebuild)$' } }] } }, has: { field: arguments, has: { kind: object } } },
-                ],
-        }
+        kind: call_expression
+        any:
+            - { has: { field: function, kind: member_expression, has: { field: object, matches: rooted } } }
+            - { not: { has: { field: function, kind: member_expression, any: [{ has: { field: object, kind: call_expression } }, { has: { field: property, regex: '^(?:annotate|annotateKey|check|pipe|rebuild)$' } }] } }, has: { field: arguments, has: { kind: object } } }
     body-value: { any: [{ kind: 'class, object' }, { matches: rooted }, { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression', has: { matches: body-value } }] }
     body: { all: [{ any: [{ kind: class_body }, { matches: type-body }, { matches: owned-object }] }, { any: [{ matches: nested }, { kind: 'class_body, interface_body, object_type, object' }] }] }
     typed: { all: [{ matches: type-body }, { any: [{ matches: nested }, { kind: 'interface_body, object_type' }] }] }
@@ -2547,14 +2103,10 @@ rewriters:
       fix: $ABOVE$STEP.
     - id: accessor
       rule:
-          {
-              kind: 'property_identifier, private_property_identifier, string, number, computed_property_name',
-              all:
-                  [
-                      { inside: { kind: 'method_definition, method_signature, abstract_method_signature', field: name, all: [{ matches: modifiers }, { has: { field: parameters, pattern: $PARAMETERS } }, { any: [{ has: { field: return_type, pattern: $RETURN } }, { regex: '' }] }] } },
-                      { follows: { regex: '^(?:get|set)$', pattern: $$KIND } },
-                  ],
-          }
+          kind: 'property_identifier, private_property_identifier, string, number, computed_property_name'
+          all:
+              - { inside: { kind: 'method_definition, method_signature, abstract_method_signature', field: name, all: [{ matches: modifiers }, { has: { field: parameters, pattern: $PARAMETERS } }, { any: [{ has: { field: return_type, pattern: $RETURN } }, { regex: '' }] }] } }
+              - { follows: { regex: '^(?:get|set)$', pattern: $$KIND } }
       transform:
           DECORATED: { rewrite: { source: $FIRSTDECORATOR, rewriters: [decorators] } }
           ACCESSED: { replace: { source: $ACCESS, replace: $, by: ' ' } }
@@ -2580,19 +2132,13 @@ transform:
 name: $QUALIFIER$NAME$SPREAD
 signature: $SIGNATURE$HELDSIGNATURE$INIT$OMITTED
 isPublic:
-    {
-        not:
-            {
-                any:
-                    [
-                        { kind: private_property_identifier },
-                        { has: { kind: accessibility_modifier, regex: '^(?:private|protected)$' } },
-                        { has: { field: name, kind: private_property_identifier } },
-                        { has: { field: key, kind: private_property_identifier } },
-                        { inside: { kind: property_signature, has: { kind: accessibility_modifier, regex: '^(?:private|protected)$' } } },
-                    ],
-            },
-    }
+    not:
+        any:
+            - { kind: private_property_identifier }
+            - { has: { kind: accessibility_modifier, regex: '^(?:private|protected)$' } }
+            - { has: { field: name, kind: private_property_identifier } }
+            - { has: { field: key, kind: private_property_identifier } }
+            - { inside: { kind: property_signature, has: { kind: accessibility_modifier, regex: '^(?:private|protected)$' } } }
 ---
 id: typescript-member-enum-member
 language: tsxlang
@@ -2615,29 +2161,17 @@ parentRuleIds: [typescript-function-owner, typescript-suite, typescript-class, t
 symbolType: 'null'
 rule:
     any:
-        - {
-              kind: ERROR,
-              any:
-                  [
-                      { not: { has: { kind: 'identifier, comment' } } },
-                      {
-                          not:
-                              {
-                                  has:
-                                      {
-                                          stopBy: end,
-                                          kind: 'method_definition, method_signature, abstract_method_signature, call_signature, construct_signature, index_signature, property_signature, public_field_definition, required_parameter, optional_parameter, class_static_block, pair, shorthand_property_identifier, spread_element, enum_body, enum_assignment, export_statement, expression_statement, function_declaration, generator_function_declaration, function_signature, class_declaration, abstract_class_declaration',
-                                      },
-                              },
-                      },
-                  ],
-          }
+        - kind: ERROR
+          any:
+              - { not: { has: { kind: 'identifier, comment' } } }
+              - not:
+                    has:
+                        stopBy: end
+                        kind: 'method_definition, method_signature, abstract_method_signature, call_signature, construct_signature, index_signature, property_signature, public_field_definition, required_parameter, optional_parameter, class_static_block, pair, shorthand_property_identifier, spread_element, enum_body, enum_assignment, export_statement, expression_statement, function_declaration, generator_function_declaration, function_signature, class_declaration, abstract_class_declaration'
         - { kind: 'identifier, comment', all: [{ inside: { kind: ERROR } }, { not: { follows: { kind: 'identifier, comment', stopBy: end } } }, { nthChild: { position: 1, ofRule: { kind: 'identifier, comment' } } }] }
-        - {
-              regex: '^$',
-              any: [{ kind: 'identifier, property_identifier, type_identifier' }, { pattern: ')' }, { pattern: '}' }, { pattern: ']' }, { pattern: '>' }, { pattern: '!' }, { pattern: '/' }, { pattern: ';' }, { pattern: ':' }, { pattern: '=>' }, { pattern: '(' }, { pattern: '{' }, { pattern: '=' }],
-              not: { inside: { kind: ERROR, stopBy: end } },
-          }
+        - regex: '^$'
+          any: [{ kind: 'identifier, property_identifier, type_identifier' }, { pattern: ')' }, { pattern: '}' }, { pattern: ']' }, { pattern: '>' }, { pattern: '!' }, { pattern: '/' }, { pattern: ';' }, { pattern: ':' }, { pattern: '=>' }, { pattern: '(' }, { pattern: '{' }, { pattern: '=' }]
+          not: { inside: { kind: ERROR, stopBy: end } }
 name: ERROR
 signature: ''
 isPublic: false

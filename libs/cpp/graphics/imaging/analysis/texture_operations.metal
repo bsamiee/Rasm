@@ -21,14 +21,16 @@ static inline auto ranked(const float4 own, const float4 other, const bool first
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant uint& inclusive [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]],
-    const uint lane [[thread_index_in_simdgroup]],
-    const uint group [[simdgroup_index_in_threadgroup]]) {
-    threadgroup float4 totals[64];
+    const uint index [[thread_index_in_threadgroup]],
+    const uint group [[simdgroup_index_in_threadgroup]],
+    const uint lanes [[threads_per_simdgroup]]) {
+    threadgroup float4 prefixes[64];
     const float4 value = input.read(position);
-    const float4 within = inclusive != 0U ? metal::simd_prefix_inclusive_sum(value) : metal::simd_prefix_exclusive_sum(value);
-    const float4 total = metal::simd_sum(value);
-    shared(totals[group], lane, [&] { return total; });
-    const auto prior = [&](const auto& self, const uint count, const float4 sum) -> float4 { return count > 0U ? self(self, count - 1U, sum + totals[count - 1U]) : sum; };
+    const float4 through = metal::simd_prefix_inclusive_sum(value);
+    const float4 within = inclusive != 0U ? through : metal::simd_prefix_exclusive_sum(value);
+    prefixes[index] = through;
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const auto prior = [&](const auto& self, const uint count, const float4 sum) -> float4 { return count > 0U ? self(self, count - 1U, sum + prefixes[count * lanes - 1U]) : sum; };
     output.write(prior(prior, group, within), position);
 }
 

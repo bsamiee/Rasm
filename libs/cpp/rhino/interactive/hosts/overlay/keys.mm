@@ -57,11 +57,11 @@ auto key_of(unsigned int key, unsigned int flags) -> std::expected<Key, Refusal>
         Row{.encoded = static_cast<unsigned int>(NSLeftArrowFunctionKey), .decoded = -1.0},
     };
     const auto adjust = [&] { return adjustments.decode(key).transform([flags](double steps) { return Key{Adjust{.steps = steps * input::gear_of(flags)}}; }); };
-    return (flags & NSEventModifierFlagCommand) != 0U ? std::unexpected{Refusal::declined}
-           : key == NSTabCharacter                    ? std::expected<Key, Refusal>{Traverse{(flags & NSEventModifierFlagShift) != 0U ? Direction::backward : Direction::forward}}
-           : key == escape                            ? std::expected<Key, Refusal>{Cancel{}}
+    return (flags & NSEventModifierFlagCommand) != 0U       ? std::unexpected{Refusal::declined}
+           : key == NSTabCharacter                          ? std::expected<Key, Refusal>{Traverse{(flags & NSEventModifierFlagShift) != 0U ? Direction::backward : Direction::forward}}
+           : key == escape                                  ? std::expected<Key, Refusal>{Cancel{}}
            : key == NSCarriageReturnCharacter || key == ' ' ? std::expected<Key, Refusal>{Activate{}}
-                                                      : adjust();
+                                                            : adjust();
 }
 
 }
@@ -136,13 +136,17 @@ Shortcuts::~Shortcuts() {
     std::ranges::for_each(monitor_ == nil ? std::nullopt : std::optional{monitor_}, [](id opened) { [NSEvent removeMonitor:opened]; });
 }
 
-auto scroll_phase_of(NSEvent* _Nullable event) -> Scroll_phase {
-    const NSEventPhase phase = event == nil || event.type != NSEventTypeScrollWheel ? NSEventPhaseNone : event.phase;
-    return phase == NSEventPhaseNone                                    ? Scroll_phase::unphased
-           : (phase & NSEventPhaseCancelled) != 0U                      ? Scroll_phase::cancelled
-           : (phase & NSEventPhaseEnded) != 0U                          ? Scroll_phase::ended
-           : (phase & (NSEventPhaseBegan | NSEventPhaseMayBegin)) != 0U ? Scroll_phase::began
-                                                                        : Scroll_phase::changed;
+// Momentum events coast after the gesture and move nothing
+auto scroll_phase_of(NSEvent* _Nullable event) -> std::optional<Scroll_phase> {
+    const bool wheel = event != nil && event.type == NSEventTypeScrollWheel;
+    const NSEventPhase phase = wheel ? event.phase : NSEventPhaseNone;
+    const bool coasting = wheel && event.momentumPhase != NSEventPhaseNone;
+    return coasting                                                     ? std::nullopt
+           : phase == NSEventPhaseNone                                  ? std::optional{Scroll_phase::unphased}
+           : (phase & NSEventPhaseCancelled) != 0U                      ? std::optional{Scroll_phase::cancelled}
+           : (phase & NSEventPhaseEnded) != 0U                          ? std::optional{Scroll_phase::ended}
+           : (phase & (NSEventPhaseBegan | NSEventPhaseMayBegin)) != 0U ? std::optional{Scroll_phase::began}
+                                                                        : std::optional{Scroll_phase::changed};
 }
 
 auto key_action_of(const scene::List& list, const Target&, std::uint32_t part, Activate) -> std::optional<Key_action> {

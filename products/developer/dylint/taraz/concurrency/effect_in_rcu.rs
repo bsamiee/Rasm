@@ -17,63 +17,56 @@ use crate::{Shared, emit, expanded_externally, paths};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    updates: FxHashSet<DefId>,
-    effects: FxHashSet<DefId>,
-    eager: FxHashSet<DefId>,
-}
-
-lint!(Pass; EFFECT_IN_RCU: "channel sends and notifications from retryable ArcSwap updates");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        let updates = paths(tcx, PathNS::Value, &["arc_swap::ArcSwapAny::rcu"]);
-        let methods = |listed: &[&str]| if updates.is_empty() { FxHashSet::default() } else { paths(tcx, PathNS::Value, listed) };
-        let effects = methods(&[
-            "std::sync::mpsc::Sender::send",
-            "std::sync::mpsc::SyncSender::send",
-            "std::sync::mpsc::SyncSender::try_send",
-            "tokio::sync::broadcast::Sender::send",
-            "tokio::sync::mpsc::UnboundedSender::send",
-            "tokio::sync::mpsc::Sender::try_send",
-            "tokio::sync::mpsc::Sender::blocking_send",
-            "tokio::sync::watch::Sender::send",
-            "tokio::sync::watch::Sender::send_replace",
-            "tokio::sync::watch::Sender::send_modify",
-            "tokio::sync::watch::Sender::send_if_modified",
-            "tokio::sync::Notify::notify_one",
-            "tokio::sync::Notify::notify_last",
-            "tokio::sync::Notify::notify_waiters",
-        ]);
-        let eager = methods(&[
-            "core::option::Option::map",
-            "core::option::Option::map_or",
-            "core::option::Option::map_or_else",
-            "core::option::Option::and_then",
-            "core::option::Option::or_else",
-            "core::option::Option::filter",
-            "core::option::Option::get_or_insert_with",
-            "core::option::Option::inspect",
-            "core::option::Option::is_none_or",
-            "core::option::Option::is_some_and",
-            "core::option::Option::ok_or_else",
-            "core::option::Option::take_if",
-            "core::option::Option::unwrap_or_else",
-            "core::result::Result::map",
-            "core::result::Result::map_or",
-            "core::result::Result::map_or_else",
-            "core::result::Result::map_err",
-            "core::result::Result::and_then",
-            "core::result::Result::or_else",
-            "core::result::Result::inspect",
-            "core::result::Result::inspect_err",
-            "core::result::Result::is_err_and",
-            "core::result::Result::is_ok_and",
-            "core::result::Result::unwrap_or_else",
-        ]);
-        Self { updates, effects, eager }
-    }
-}
+lint!(|tcx, _| {
+    let updates = paths(tcx, PathNS::Value, &["arc_swap::ArcSwapAny::rcu"]);
+    let methods = |listed: &[&str]| if updates.is_empty() { FxHashSet::default() } else { paths(tcx, PathNS::Value, listed) };
+    let effects = methods(&[
+        "std::sync::mpsc::Sender::send",
+        "std::sync::mpsc::SyncSender::send",
+        "std::sync::mpsc::SyncSender::try_send",
+        "tokio::sync::broadcast::Sender::send",
+        "tokio::sync::mpsc::UnboundedSender::send",
+        "tokio::sync::mpsc::Sender::try_send",
+        "tokio::sync::mpsc::Sender::blocking_send",
+        "tokio::sync::watch::Sender::send",
+        "tokio::sync::watch::Sender::send_replace",
+        "tokio::sync::watch::Sender::send_modify",
+        "tokio::sync::watch::Sender::send_if_modified",
+        "tokio::sync::Notify::notify_one",
+        "tokio::sync::Notify::notify_last",
+        "tokio::sync::Notify::notify_waiters",
+    ]);
+    let eager = methods(&[
+        "core::option::Option::map",
+        "core::option::Option::map_or",
+        "core::option::Option::map_or_else",
+        "core::option::Option::and_then",
+        "core::option::Option::or_else",
+        "core::option::Option::filter",
+        "core::option::Option::get_or_insert_with",
+        "core::option::Option::inspect",
+        "core::option::Option::is_none_or",
+        "core::option::Option::is_some_and",
+        "core::option::Option::ok_or_else",
+        "core::option::Option::take_if",
+        "core::option::Option::unwrap_or_else",
+        "core::result::Result::map",
+        "core::result::Result::map_or",
+        "core::result::Result::map_or_else",
+        "core::result::Result::map_err",
+        "core::result::Result::and_then",
+        "core::result::Result::or_else",
+        "core::result::Result::inspect",
+        "core::result::Result::inspect_err",
+        "core::result::Result::is_err_and",
+        "core::result::Result::is_ok_and",
+        "core::result::Result::unwrap_or_else",
+    ]);
+} Pass {
+    updates: FxHashSet<DefId> = updates,
+    effects: FxHashSet<DefId> = effects,
+    eager: FxHashSet<DefId> = eager,
+}; EFFECT_IN_RCU: "sends and notifications to shared observers from an `ArcSwapAny::rcu` callback");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

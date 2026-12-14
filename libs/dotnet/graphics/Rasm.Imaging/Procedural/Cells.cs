@@ -16,7 +16,7 @@ public sealed record CellGrid(long Columns, long Rows) {
     }
 
     public Fin<PixelPass> Means(PixelPass input)
-        => PixelExtent.Validated((int)Columns, (int)Rows).Map(PixelPass (cells) => new PixelPass.Generated(cells, new ProceduralField.CellMeans(input)));
+        => Fault.Unless((Columns, Rows) is ( > 0L and <= int.MaxValue, > 0L and <= int.MaxValue), ImagingReason.Range, (Columns, Rows)).Bind(_ => PixelExtent.Validated((int)Columns, (int)Rows)).Map(PixelPass (cells) => new PixelPass.Generated(cells, new ProceduralField.CellMeans(input)));
 }
 
 [SmartEnum<string>]

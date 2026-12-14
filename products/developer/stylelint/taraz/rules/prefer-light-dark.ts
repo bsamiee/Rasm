@@ -1,8 +1,7 @@
 import type { ComponentValue } from '@csstools/css-parser-algorithms';
-import type { DSNode } from 'css-tree';
+import type { DSNode, Lexer } from 'css-tree';
 import { Array, Option } from 'effect';
 import type { Declaration } from 'postcss';
-import type { PostcssResult } from 'stylelint';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
@@ -10,25 +9,23 @@ import { LintRule } from '#/lint-rule';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LIGHT_PROP = /^(?<stem>--.+)-light$/u;
-const ADAPTIVE = new Set(['color', 'image']);
+const ADAPTIVE = ['color', 'image'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const alternatives = (result: PostcssResult, values: readonly (readonly ComponentValue[])[]): boolean => ADAPTIVE.values().some((type) => values.every((nodes) => Value.matches(result, type, nodes)));
+const alternatives = (lexer: Lexer, values: readonly (readonly ComponentValue[])[]): boolean => ADAPTIVE.some((type) => values.every((nodes) => Value.matches(lexer, type, nodes)));
 
-const propertyType = (node: DSNode | null | undefined): Option.Option<string> =>
-    Option.match(Option.fromNullishOr(node), {
-        onNone: Option.none,
-        onSome: (syntax): Option.Option<string> =>
-            syntax.type === 'Type' ? Option.liftPredicate(syntax.name, (name) => ADAPTIVE.has(name)) : Option.flatMap(syntax.type === 'Group' && syntax.terms.length === 1 ? Array.head(syntax.terms) : Option.liftPredicate(syntax, (part) => part.type === 'Multiplier').pipe(Option.map(({ term }) => term)), propertyType),
-    });
+const propertyType = (node: DSNode | null | undefined): string | undefined => {
+    const inner = node?.type === 'Multiplier' ? node.term : node?.type === 'Group' && node.terms.length === 1 ? node.terms[0] : undefined;
+    return node?.type === 'Type' ? node.name : inner && propertyType(inner);
+};
 
-const adaptive = (result: PostcssResult, decl: Declaration, values: readonly (readonly ComponentValue[])[]): boolean =>
-    alternatives(result, values) ||
-    Value.lexer(result).pipe(
-        Option.flatMap((lexer) => propertyType(lexer.getProperty(decl.prop)?.syntax)),
-        Option.exists((type) => values.every((nodes) => Value.matches(result, type, nodes) || (Value.significant(nodes).length > 0 && Value.significant(nodes).every(Value.isCall('var'))))),
-    );
+const isReference = (nodes: readonly ComponentValue[]): boolean => nodes.length > 0 && nodes.every(Value.isCall('var'));
+
+const adaptive = (lexer: Lexer, decl: Declaration, values: readonly (readonly ComponentValue[])[]): boolean => {
+    const type = propertyType(lexer.getProperty(decl.prop)?.syntax) ?? '';
+    return alternatives(lexer, values) || (ADAPTIVE.includes(type) && values.every((nodes) => Value.matches(lexer, type, nodes) || isReference(Value.significant(nodes))));
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -38,57 +35,37 @@ const preferLightDark = LintRule.make(import.meta.url, {
         pair: (stem: string) => `Combine "${stem}-light" and "${stem}-dark" through "${stem}: light-dark(<light>, <dark>)"`,
     },
     options: {},
-    check: ({ result, sheet }) => {
-        const features = sheet
-            .mediaFeatures()
-            .filter(
-                ({ node, feature }) =>
-                    (node.type === 'decl' || Sheet.at('media')(node)) &&
-                    feature.getName().toLowerCase() === 'prefers-color-scheme' &&
-                    !Sheet.ancestors(node).some((ancestor) => Sheet.at('supports')(ancestor) && Value.collect(Value.of(ancestor).nodes, (part) => (Value.isCall('light-dark')(part) ? { emit: [part], recurse: false } : {})).length > 0),
-            );
-        const media = new Set(features.map(({ node }) => node).filter(Sheet.at('media')));
-        const affects = new Set(
-            (media.size === 0 ? [] : sheet.declarations).flatMap((decl) => {
-                const guarded = Sheet.ancestors(decl).filter((ancestor) => ancestor.type === 'atrule' && media.has(ancestor));
-                return guarded.length > 0 && adaptive(result, decl, [Value.of(decl).nodes]) ? guarded : [];
-            }),
-        );
+    check: ({ sheet, lexer, found }) => {
+        const supported = new Set(sheet.calls('light-dark').map(({ value }) => value.node));
+        const features = sheet.mediaFeatures.filter(({ value: { node }, feature }) => (node.type === 'decl' || Sheet.isAt('media')(node)) && feature.getName().toLowerCase() === 'prefers-color-scheme' && !Sheet.guards(node).some((ancestor) => Sheet.isAt('supports')(ancestor) && supported.has(ancestor)));
+        const isSwitched = (value: Value): boolean => {
+            const { node } = value;
+            const branches = Value.significant(value.nodes).slice(0, 1).filter(Value.isCall('if')).flatMap(Value.branches);
+            return node.type === 'decl'
+                ? branches.length > 1 &&
+                      adaptive(
+                          lexer,
+                          node,
+                          branches.map((branch) => branch.value),
+                      )
+                : Sheet.descendants(node).some((decl) => decl.type === 'decl' && adaptive(lexer, decl, [Value.of(decl).nodes]));
+        };
         return [
-            ...features
-                .filter(({ node }) =>
-                    node.type === 'decl'
-                        ? Option.exists(Array.head(Value.significant(Value.of(node).nodes)), (part) => {
-                              const branches = Value.isCall('if')(part) ? Value.branches(part) : [];
-                              return (
-                                  branches.length > 1 &&
-                                  adaptive(
-                                      result,
-                                      node,
-                                      branches.map(({ value }) => value),
-                                  )
-                              );
-                          })
-                        : affects.has(node),
-                )
-                .map(({ node, feature }) => ({ node, message: 'scheme' as const, args: [] as const, span: Value.of(node).at(Value.span(feature)) })),
-            ...sheet.containers.flatMap((container) => {
-                const declarations = Sheet.declarations(container);
-                const props = Map.groupBy(
-                    declarations.flatMap((decl) => Option.toArray(Sheet.customProperty(decl)).map((prop) => ({ prop, decl }))),
-                    ({ prop }) => prop,
-                );
-                return props
-                    .entries()
-                    .flatMap(([prop, [light]]) =>
-                        Array.fromNullishOr(LIGHT_PROP.exec(prop)?.groups?.['stem']).flatMap((stem) => {
-                            const [dark] = props.get(`${stem}-dark`) ?? [];
-                            return light !== undefined && dark !== undefined && !props.has(stem) && alternatives(result, [Value.of(light.decl).nodes, Value.of(dark.decl).nodes]) && props.get(prop)?.length === 1 && props.get(`${stem}-dark`)?.length === 1
-                                ? [{ node: light.decl, message: 'pair' as const, args: [stem] as const }]
-                                : [];
-                        }),
+            ...features.filter(({ value }) => isSwitched(value)).map(({ value, feature }) => found('scheme', value.at(Value.span(feature)))),
+            ...sheet.customProperties.flatMap((light) => {
+                const stem = LIGHT_PROP.exec(Sheet.property(light))?.groups?.['stem'];
+                const peers = stem === undefined || light.parent === undefined ? [] : Sheet.declarations(light.parent);
+                const [own, dark, combined] = ['-light', '-dark', ''].map((suffix) => peers.filter((decl) => Sheet.property(decl) === `${stem ?? ''}${suffix}`));
+                return stem !== undefined &&
+                    own?.length === 1 &&
+                    dark?.length === 1 &&
+                    combined?.length === 0 &&
+                    alternatives(
+                        lexer,
+                        [light, ...dark].map((decl) => Value.of(decl).nodes),
                     )
-                    .toArray();
+                    ? [found('pair', light, stem)]
+                    : [];
             }),
         ];
     },

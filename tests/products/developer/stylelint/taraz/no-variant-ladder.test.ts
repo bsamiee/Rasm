@@ -132,6 +132,7 @@ testRule({
         {
             description: 'CSS math functions can supply known points of the progression',
             code: '.item:nth-child(1) { inline-size: min(2em, 3em); } .item:nth-child(2) { inline-size: calc(2 * 2em); } .item:nth-child(3) { inline-size: 6em; }',
+            fixed: '.item:nth-child(1), .item:nth-child(2), .item:nth-child(3) { inline-size: calc(2em * sibling-index()); }',
             message: `Found 3 indexed rules assigning "inline-size" on ".item:nth-child(*)". Share the declaration with sibling-index() and retain the matching indices (${RULE_NAME})`,
             line: 1,
             column: 1,
@@ -139,6 +140,7 @@ testRule({
         {
             description: 'uses exact decimal arithmetic for a linear sequence',
             code: '.item:nth-child(1) { opacity: 0.1; } .item:nth-child(2) { opacity: 0.2; } .item:nth-child(3) { opacity: 0.3; }',
+            fixed: '.item:nth-child(1), .item:nth-child(2), .item:nth-child(3) { opacity: calc(0.1 * sibling-index()); }',
             message: `Found 3 indexed rules assigning "opacity" on ".item:nth-child(*)". Share the declaration with sibling-index() and retain the matching indices (${RULE_NAME})`,
             line: 1,
             column: 1,
@@ -146,6 +148,7 @@ testRule({
         {
             description: 'derives reverse positions using sibling-count()',
             code: '.item:nth-last-child(1) { order: 2; } .item:nth-last-child(2) { order: 4; } .item:nth-last-child(3) { order: 6; }',
+            fixed: '.item:nth-last-child(1), .item:nth-last-child(2), .item:nth-last-child(3) { order: calc(2 * (sibling-count() - sibling-index() + 1)); }',
             message: `Found 3 indexed rules assigning "order" on ".item:nth-last-child(*)". Share the declaration with calc(sibling-count() - sibling-index() + 1) and retain the matching indices (${RULE_NAME})`,
             line: 1,
             column: 1,
@@ -153,6 +156,7 @@ testRule({
         {
             description: '3-rule transition-delay stagger ladder',
             code: '.item:nth-child(1) { transition-delay: 0ms; } .item:nth-child(2) { transition-delay: 50ms; } .item:nth-child(3) { transition-delay: 100ms; }',
+            fixed: '.item:nth-child(1), .item:nth-child(2), .item:nth-child(3) { transition-delay: calc(0.05s * sibling-index() - 0.05s); }',
             message: `Found 3 indexed rules assigning "transition-delay" on ".item:nth-child(*)". Share the declaration with sibling-index() and retain the matching indices (${RULE_NAME})`,
             line: 1,
             column: 1,
@@ -171,6 +175,7 @@ testRule({
         {
             description: 'retains the selected indices in a sparse linear sequence',
             code: '.item:nth-child(1) { order: 2; } .item:nth-child(3) { order: 6; } .item:nth-child(7) { order: 14; }',
+            fixed: '.item:nth-child(1), .item:nth-child(3), .item:nth-child(7) { order: calc(2 * sibling-index()); }',
             message: `Found 3 indexed rules assigning "order" on ".item:nth-child(*)". Share the declaration with sibling-index() and retain the matching indices (${RULE_NAME})`,
             line: 1,
             column: 1,

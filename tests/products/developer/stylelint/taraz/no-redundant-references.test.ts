@@ -21,6 +21,7 @@ harness.createTestRule({ ruleName: 'taraz/no-redundant-references' })({
     reject: [
         {
             code: '.a { width: var(--width, var(--width, 2px)); }',
+            fixed: '.a { width: var(--width, 2px); }',
             message: 'Fallback repeats the lookup of "--width", keep one var() (taraz/no-redundant-references)',
             line: 1,
             column: 26,
@@ -29,6 +30,7 @@ harness.createTestRule({ ruleName: 'taraz/no-redundant-references' })({
         },
         {
             code: String.raw`.a { width: var(--wide, V\41 R(--w\69 de,)); }`,
+            fixed: '.a { width: var(--wide, ); }',
             message: 'Fallback repeats the lookup of "--wide", keep one var() (taraz/no-redundant-references)',
             line: 1,
             column: 25,
@@ -37,6 +39,7 @@ harness.createTestRule({ ruleName: 'taraz/no-redundant-references' })({
         },
         {
             code: '@function --scale(--factor <number>) { --m: var(--factor); result: calc(2 * var(--m)); }',
+            fixed: '@function --scale(--factor <number>) { result: calc(2 * var(--factor)); }',
             message: 'Local custom property "--m" forwards "--factor", read the source directly (taraz/no-redundant-references)',
             line: 1,
             column: 45,
@@ -45,6 +48,7 @@ harness.createTestRule({ ruleName: 'taraz/no-redundant-references' })({
         },
         {
             code: '@function --scale() { --factor: 3; --m: var(--factor); result: calc(2 * var(--m)); }',
+            fixed: '@function --scale() { --factor: 3; result: calc(2 * var(--factor)); }',
             message: 'Local custom property "--m" forwards "--factor", read the source directly (taraz/no-redundant-references)',
             line: 1,
             column: 41,

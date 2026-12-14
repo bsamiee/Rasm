@@ -50,7 +50,7 @@ def _aligned(form: object, found: object, /) -> Iterator[tuple[str, Expression] 
             return _aligned(owner, held)
         case Expression(), Expression() if type(form) is type(found) and not isinstance(form, RefExpr):
             return _aligned(fields(form), fields(found))
-        case (tuple() | list()), (tuple() | list()) if len(form) == len(found):
+        case ((tuple() | list()), (tuple() | list())) if len(form) == len(found):
             return chain.from_iterable(map(_aligned, form, found))
         case _:
             return iter(() if form == found and not isinstance(form, Expression) else (None,))

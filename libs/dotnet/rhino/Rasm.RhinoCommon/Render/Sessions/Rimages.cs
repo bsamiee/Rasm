@@ -73,7 +73,7 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
         Span<byte> lead = stackalloc byte[StartMark.Length + (2 * sizeof(int))];
         file.ReadExactly(lead);
         (int version, int length) = (BinaryPrimitives.ReadInt32LittleEndian(lead[StartMark.Length..]), BinaryPrimitives.ReadInt32LittleEndian(lead[^sizeof(int)..]));
-        return Ascii.Equals(lead[..StartMark.Length], StartMark) && version is Version && length >= 0 && length % sizeof(char) is 0
+        return Ascii.Equals(lead[..StartMark.Length], StartMark) && version == Version && length >= 0 && length % sizeof(char) is 0
                 && length <= Math.Min(file.Length - file.Position, System.Array.MaxLength) - sizeof(char) - BodyMark.Length
             ? Body(file, length)
             : Fault.Of(RhinoReason.Unqualified, (StartMark, version, length));

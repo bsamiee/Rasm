@@ -231,8 +231,8 @@ public abstract partial record ProceduralField {
         public int Side => Extent.Width / Columns;
 
         public static Fin<Glyphs> Validated(string characters, string font, double cell) {
-            StringInfo text = new(characters);
-            Seq<string> glyphs = toSeq(Enumerable.Range(0, text.LengthInTextElements).Select(element => text.SubstringByTextElements(element, 1))).Strict();
+            int[] starts = StringInfo.ParseCombiningCharacters(characters);
+            Seq<string> glyphs = toSeq(starts.Zip(starts.Skip(1).Append(characters.Length), (start, end) => characters[start..end]).ToArray());
             return from _ in Fault.Unless(
                        cell is > 0d and <= int.MaxValue && !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
                        && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0) is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),

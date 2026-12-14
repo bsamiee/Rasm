@@ -165,8 +165,8 @@ inline auto tone_curve_sigmoid_applied(const float3 color, const Tone_curve_sigm
     const float3 film =
         parameters.exponent > 0.0F ? parameters.exponent * metal::fast::log((parameters.offset + metal::max(color, 0.0F)) * (1.0F / (parameters.offset + parameters.middle_gray))) : float3(0.0F);
     const float3 paper = metal::fast::log(1.0F - metal::fast::exp(ceiling)) - film;
-    const float3 mapped =
-        metal::min(parameters.white, parameters.middle_gray * metal::fast::exp(-parameters.skew * (metal::max(ceiling, paper) + metal::fast::log(1.0F + metal::fast::exp(-metal::abs(ceiling - paper))))));
+    const float3 mapped = metal::min(
+        parameters.white, parameters.middle_gray * metal::fast::exp(-parameters.skew * (metal::max(ceiling, paper) + metal::fast::log(1.0F + metal::fast::exp(-metal::abs(ceiling - paper))))));
     return tone_curve_graded(color, mapped, parameters.tone_curve);
 }
 

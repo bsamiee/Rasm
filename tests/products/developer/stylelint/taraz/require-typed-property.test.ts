@@ -103,15 +103,6 @@ testRule({
             endColumn: 31,
         },
         {
-            description: 'quoted syntax is constrained to CSS registration syntax',
-            code: '@property --gap { syntax: "<length> <percentage>"; }',
-            message: `Invalid @property "--gap" syntax "<length> <percentage>" (${RULE_NAME})`,
-            line: 1,
-            column: 27,
-            endLine: 1,
-            endColumn: 50,
-        },
-        {
             description: 'a CSS-wide keyword cannot be a syntax alternative',
             code: '@property --gap { syntax: "inherit | <length>"; }',
             message: `Invalid @property "--gap" syntax "inherit | <length>" (${RULE_NAME})`,

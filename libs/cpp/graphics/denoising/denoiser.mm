@@ -151,9 +151,8 @@ constexpr auto accepts(const Filter_kind& kind, const rasm_metal_denoise_request
 auto check_device(oidn::DeviceRef& device) -> std::expected<void, Failure> {
     const char* message = nullptr;
     const auto error = device.getError(message);
-    return error == oidn::Error::None
-               ? std::expected<void, Failure>{}
-               : std::unexpected{graphics::denoising::described_failure(value_of(statuses, error).value_or(rasm_metal_status_failed), message != nullptr ? message : "")};
+    return error == oidn::Error::None ? std::expected<void, Failure>{}
+                                      : std::unexpected{graphics::denoising::described_failure(value_of(statuses, error).value_or(rasm_metal_status_failed), message != nullptr ? message : "")};
 }
 
 auto decode_request(const rasm_metal_denoise_request& request) -> std::expected<Denoise_job, Failure> {
@@ -236,9 +235,8 @@ auto synchronize(rasm_metal_denoiser& denoiser) -> std::expected<void, Failure> 
 }
 
 auto log_failure(const std::expected<void, Failure>& synchronized) noexcept -> void {
-    std::ranges::for_each(synchronized ? std::nullopt : std::optional<const Failure&>{synchronized.error()}, [](const Failure& failure) static {
-        os_log_error(OS_LOG_DEFAULT, "Unable to synchronize the native denoiser (%u): %{public}s", std::to_underlying(failure.status), failure.message.c_str());
-    });
+    std::ranges::for_each(synchronized ? std::nullopt : std::optional<const Failure&>{synchronized.error()},
+        [](const Failure& failure) static { os_log_error(OS_LOG_DEFAULT, "Unable to synchronize the native denoiser (%u): %{public}s", std::to_underlying(failure.status), failure.message.c_str()); });
 }
 
 auto submit(rasm_metal_denoiser& denoiser, rasm_metal_denoiser::Lane& lane) -> std::expected<void, Failure> {

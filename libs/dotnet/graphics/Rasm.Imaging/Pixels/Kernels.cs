@@ -1,4 +1,5 @@
 using System.Numerics;
+using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
 
 namespace Rasm.Imaging.Pixels;
@@ -31,6 +32,22 @@ internal static class Kernels {
                     .Select(item => running.Token.IsCancellationRequested ? Errors.Cancelled : step(held, item))
                     .FirstOrDefault(static outcome => outcome.IsFail, unit))).Bracket().RunSafe(environment)))))
             .Bind(static outcomes => IO.lift(outcomes.FirstOrDefault(static outcome => outcome.IsFail, unit)));
+
+    public static IO<Unit> Ordered(int count, Action<int, ArrayPoolBufferWriter<byte>> produce, Func<int, ArrayPoolBufferWriter<byte>, CancellationToken, ValueTask<Fin<Unit>>> commit)
+        => (from opened in toSeq(Range(0, int.Clamp(count, 1, 2 * Environment.ProcessorCount))).TraverseM(static _ => use(static () => new ArrayPoolBufferWriter<byte>())).As()
+            let writers = opened.ToArray()
+            from outcome in IO.liftVAsync(environment => Enumerable.Range(0, count).Chunk(writers.Length).ToAsyncEnumerable()
+                .SelectMany((int[] wave) => {
+                    _ = Parallel.For(0, wave.Length, slot => {
+                        writers[slot].Clear();
+                        produce(wave[slot], writers[slot]);
+                    });
+                    return wave;
+                })
+                .Select((int index, CancellationToken token) => commit(index, writers[index % writers.Length], token))
+                .FirstOrDefaultAsync(static outcome => outcome.IsFail, unit, environment.Token))
+            from committed in IO.lift(outcome)
+            select committed).Bracket();
 
     private readonly struct Component<TAlpha>(int component) : IKernel<Vector4, float> where TAlpha : struct, IKernel<Vector4, Vector4> {
         public float Invoke(Vector4 source) => default(TAlpha).Invoke(source)[component];

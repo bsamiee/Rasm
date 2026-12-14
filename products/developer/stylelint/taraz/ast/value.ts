@@ -49,9 +49,7 @@ class Value extends Source<AtRule | Declaration> {
 
     get offset(): number {
         const { node } = this;
-        return node.type === 'decl'
-            ? [rawPart(node.raws['prop'], 'prefix'), rawPart(node.raws['prop'], 'raw', node.prop), rawPart(node.raws['prop'], 'suffix'), rawPart(node.raws, 'between', ':'), rawPart(node.raws.value, 'prefix')].join('').length
-            : 1 + node.name.length + (node.raws.afterName?.length ?? 0);
+        return node.type === 'decl' ? [rawPart(node.raws['prop'], 'prefix'), rawPart(node.raws['prop'], 'raw', node.prop), rawPart(node.raws['prop'], 'suffix'), rawPart(node.raws, 'between', ':'), rawPart(node.raws.value, 'prefix')].join('').length : 1 + node.name.length + (node.raws.afterName?.length ?? 0);
     }
 
     static span(node: Parameters<typeof sourceIndices>[0]) {

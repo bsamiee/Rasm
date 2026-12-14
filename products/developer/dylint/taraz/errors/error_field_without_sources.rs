@@ -8,16 +8,10 @@ use crate::{Gate, Recorded, Shared, emit, is_error, path};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    recorded: Recorded,
-    report: Gate,
-}
-
-lint!(Pass; ERROR_FIELD_WITHOUT_SOURCES: "tracing fields recording an error outside `std::error::Report`");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self { Self { recorded: Recorded::new(tcx), report: Gate::item(tcx, shared.msrv, path(tcx, PathNS::Type, "std::error::Report")) } }
-}
+lint!(|tcx, shared| Pass {
+    recorded: Recorded = Recorded::new(tcx),
+    report: Gate = Gate::item(tcx, shared.msrv, path(tcx, PathNS::Type, "std::error::Report")),
+}; ERROR_FIELD_WITHOUT_SOURCES: "tracing fields formatting an error without preserving its sources");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

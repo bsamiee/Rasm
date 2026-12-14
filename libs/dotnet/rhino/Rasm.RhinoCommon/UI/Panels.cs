@@ -45,7 +45,6 @@ public static class HostPanels {
                 .Bind(shown => Docked(panel, shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show, dockBar)),
         };
 
-
     // --- [ICONS]
 
     public static IO<Unit> Icon(View.Panel row, IconResource icon)

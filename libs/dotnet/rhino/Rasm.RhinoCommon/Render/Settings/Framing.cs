@@ -31,14 +31,12 @@ public static class Framing {
 
     public static IO<Unit> Choose(RenderSettingsSource.Section section, RenderSize size)
         => SectionModels.Write(section.Host, Provider.RhinoSettings, data =>
-            (from settings in use(Products.Of(data.GetRenderSettings))
-             from written in IO.lift(() => {
-                 settings.UseViewportSize = size.Viewport;
-                 size.Size.Iter(pixels => settings.ImageSize = pixels);
-                 data.SetRenderSettings(settings);
-                 data.CustomImageSizeIsPreset = size.Preset;
-             })
-             select written).Bracket());
+            use(Products.Of(data.GetRenderSettings)).Bind(settings => IO.lift(() => {
+                settings.UseViewportSize = size.Viewport;
+                size.Size.Iter(pixels => settings.ImageSize = pixels);
+                data.SetRenderSettings(settings);
+                data.CustomImageSizeIsPreset = size.Preset;
+            })).Bracket());
 
     // --- [GUIDES]
 

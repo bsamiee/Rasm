@@ -1,4 +1,3 @@
-internal import Algorithms
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -30,10 +29,8 @@ public struct OceanSurface: Equatable, Sendable {
     }
 
     public struct Workspace: Sendable {
-        fileprivate let even: any MTLTexture
-        fileprivate let odd: any MTLTexture
-
-        public var waveMaps: any MTLTexture { even }
+        public let waveMaps: any MTLTexture
+        fileprivate let rows: any MTLTexture
     }
 
     public var sea: SeaState
@@ -74,29 +71,19 @@ public struct OceanSurface: Equatable, Sendable {
     }
 
     public func makeWorkspace(on device: any MTLDevice) throws(RenderingError) -> Workspace {
-        let even = try texture(layers: 6, on: device, label: "Ocean wave maps")
-        let odd = try texture(layers: 6, on: device, label: "Ocean Fourier scratch")
-        return Workspace(even: even, odd: odd)
+        try Workspace(waveMaps: texture(layers: 6, on: device, label: "Ocean wave maps"), rows: texture(layers: 6, on: device, label: "Ocean Fourier rows"))
     }
 
     public func evolve(_ spectrum: Spectrum, in workspace: Workspace, at time: Double, into graph: inout PassGraph) throws(RenderingError) {
-        try RenderingError.require(spectrum.sea == sea && workspace.even.width == sea.resolution && workspace.even.arrayLength >= 6 && workspace.odd.arrayLength >= 6, .parameters)
-        let evolvePass = EffectLibrary.pass(
-            "evolve_ocean_spectrum", textures: [workspace.even, spectrum.coefficients], buffers: [.array([SIMD4(sea.sizes, 0), SIMD4(max(sea.depth, 0.01), Float(time), max(choppiness, 0), 0)])],
-            grid: .threads(MTLSize(width: sea.resolution, height: sea.resolution, depth: 3)))
-        let stages = Array(
-            sequence(first: (radix: 1, span: 1)) { [resolution = sea.resolution] stage in
-                let span = stage.radix * stage.span
-                return span < resolution ? (radix: min(16, resolution / span), span: span) : nil
-            }.dropFirst())
-        let transforms = product(UInt32(0)...1, stages).enumerated().map { index, transform in
-            let (axis, stage) = transform
-            let (input, output) = index.isMultiple(of: 2) ? (workspace.even, workspace.odd) : (workspace.odd, workspace.even)
-            return EffectLibrary.pass(
-                "inverse_ocean_transform_\(stage.radix)", textures: [output, input], buffers: [.value(SIMD2(axis, UInt32(stage.span)))],
-                grid: .threads(MTLSize(width: sea.resolution / stage.radix, height: sea.resolution, depth: 6)))
-        }
-        try EffectLibrary.encode([evolvePass] + transforms, into: &graph)
+        try RenderingError.require(spectrum.sea == sea && workspace.waveMaps.width == sea.resolution, .parameters)
+        let butterflies = sea.resolution / 16
+        let group = MTLSize(width: butterflies, height: min(sea.resolution, max(1, 32 / butterflies)), depth: 1)
+        let lines = Pass.Grid.threads(MTLSize(width: butterflies, height: sea.resolution, depth: 6), threadsPerThreadgroup: group)
+        let rows = EffectLibrary.pass(
+            "evolve_ocean_rows_\(sea.resolution)", textures: [workspace.rows, spectrum.coefficients],
+            buffers: [.array([SIMD4(sea.sizes, 0), SIMD4(max(sea.depth, 0.01), Float(time), max(choppiness, 0), 0)])], grid: lines)
+        let columns = EffectLibrary.pass("transform_ocean_columns_\(sea.resolution)", textures: [workspace.waveMaps, workspace.rows], grid: lines)
+        try EffectLibrary.encode([rows, columns], into: &graph)
     }
 
     public func encode(_ workspace: Workspace, to output: any MTLTexture, into graph: inout PassGraph, sky: ClearSky.Lookup? = nil, context: EffectContext = .idle) throws(RenderingError) {
@@ -114,7 +101,7 @@ public struct OceanSurface: Equatable, Sendable {
         try RenderingError.require(valid, .parameters)
         let descriptor = MTLTextureDescriptor()
         descriptor.textureType = .type2DArray
-        descriptor.pixelFormat = device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
+        descriptor.pixelFormat = .rgba16Float
         descriptor.width = n
         descriptor.height = n
         descriptor.arrayLength = layers

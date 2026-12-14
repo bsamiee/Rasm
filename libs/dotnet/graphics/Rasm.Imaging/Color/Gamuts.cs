@@ -29,7 +29,7 @@ public sealed partial record Gamut : IConvertible<string> {
         Luminance = new Configuration(rgb, new XyzConfiguration(rgb.WhitePoint)) switch {
             var own => Columns(own, ColourSpace.RgbLinear, own, ColourSpace.Xyz) switch { var native => new Vector3(native.M12, native.M22, native.M32) },
         };
-        _primaries = Vector256.Create([.. Coordinates(rgb.ChromaticityR, rgb.ChromaticityG, rgb.ChromaticityB, rgb.WhitePoint).Map(static coordinate => (float)coordinate)]);
+        _primaries = Primaries(rgb.ChromaticityR, rgb.ChromaticityG, rgb.ChromaticityB, rgb.WhitePoint.Chromaticity);
     }
 
     private Gamut(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white, Option<string> name = default)
@@ -49,13 +49,15 @@ public sealed partial record Gamut : IConvertible<string> {
     public override int GetHashCode() => _primaries.GetHashCode();
 
     public static Fin<Gamut> Of(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white)
-        => Validated(red, green, blue, white).Map(static stated => Known.Find(known => Vector256.Sum(Vector256.Abs(known._primaries - stated._primaries)) < 1e-3f).IfNone(stated));
+        => Primaries(red, green, blue, white.Chromaticity) switch {
+            var stated => Known.Filter(known => Vector256.Sum(Vector256.Abs(known._primaries - stated)) < 1e-3f).Head.Match(Some: Fin.Succ, None: () => Validated(red, green, blue, white)),
+        };
 
     internal Fin<Gamut> Inset(Vector3 inset, Vector3 rotation) {
         RgbConfiguration rgb = Configuration.Rgb;
         Configuration own = new(rgb, new XyzConfiguration(rgb.WhitePoint));
         Chromaticity white = rgb.WhitePoint.Chromaticity;
-        return Validated(Moved(rgb.ChromaticityR, inset.X, rotation.X), Moved(rgb.ChromaticityG, inset.Y, rotation.Y), Moved(rgb.ChromaticityB, inset.Z, rotation.Z), rgb.WhitePoint);
+        return (inset, rotation) == default ? this : Validated(Moved(rgb.ChromaticityR, inset.X, rotation.X), Moved(rgb.ChromaticityG, inset.Y, rotation.Y), Moved(rgb.ChromaticityB, inset.Z, rotation.Z), rgb.WhitePoint);
 
         Chromaticity Moved(Chromaticity primary, double share, double turn) {
             (double sin, double cos) = double.SinCos(double.Atan2(primary.Y - white.Y, primary.X - white.X) + turn);
@@ -71,6 +73,9 @@ public sealed partial record Gamut : IConvertible<string> {
                 float.IsNormal(stated.ToXyz.GetDeterminant()) && Matrix<float>.Build.Dense(3, 3, (row, column) => stated.ToXyz[row, column]).ConditionNumber() < 1d / Precision.SinglePrecision,
                 ImagingReason.Degenerate, (red, green, blue, white)).Map(_ => stated),
         };
+
+    private static Vector256<float> Primaries(Chromaticity red, Chromaticity green, Chromaticity blue, Chromaticity white)
+        => Vector256.Create((float)red.X, (float)red.Y, (float)green.X, (float)green.Y, (float)blue.X, (float)blue.Y, (float)white.X, (float)white.Y);
 
     private static Seq<double> Coordinates(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white)
         => Seq(red, green, blue, white.Chromaticity).Bind(static point => Seq(point.X, point.Y));
@@ -130,7 +135,7 @@ public sealed partial record Gamut : IConvertible<string> {
 
     // --- [CONVERSION]
 
-    internal Matrix4x4 MatrixTo(Gamut target) => Columns(Configuration, ColourSpace.RgbLinear, target.Configuration, ColourSpace.RgbLinear);
+    internal Matrix4x4 MatrixTo(Gamut target) => this == target ? Matrix4x4.Identity : ToXyz * target.FromXyz;
 
     public Matrix4x4 Adapting(WhitePoint source, Option<WhitePoint> destination = default, Option<ChromaticAdaptation> transform = default)
         => ToXyz

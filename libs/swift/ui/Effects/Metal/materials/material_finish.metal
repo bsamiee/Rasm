@@ -9,9 +9,32 @@ namespace {
 constant uint material_kind [[function_constant(0)]];
 
 constexpr constant uint tile_width = 16U;
-constexpr constant uint tile_step = tile_width - 1U;
 
 }
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Height_tile {
+    threadgroup metal::packed_float3* heights;
+    uint2 local;
+    uint2 extent;
+    uint slot;
+
+    template <typename Height>
+    auto ahead(const float own, const Height height) const -> float2 {
+        const float right = slot < extent.y ? height(uint2(extent.x, slot)) : 0.0F;
+        const float below = slot < extent.x ? height(uint2(slot, extent.y)) : 0.0F;
+        heights[slot] = metal::packed_float3(own, right, below);
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        return float2(local.x + 1U < extent.x ? heights[slot + 1U].x : heights[local.y].y, local.y + 1U < extent.y ? heights[slot + extent.x].x : heights[local.x].z);
+    }
+};
+
+struct Traced_location {
+    Surface_location at;
+    bool covered;
+    bool2 joined;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,8 +45,8 @@ static inline auto film_color(const Surface_material sample, const Surface_words
 
 static inline auto specialized_kind(const Material_field field) -> Finish_kind { return is_function_constant_defined(material_kind) ? Finish_kind(material_kind) : field.kind(); }
 
-static inline auto material_channels(
-    const Finish_kind kind, const Surface_location location, const Surface_words words, const Surface_material surface, const float3 normal, const float variance) -> float4 {
+static inline auto material_channels(const Finish_kind kind, const Surface_location location, const Surface_words words, const Surface_material surface, const float3 normal, const float variance)
+    -> float4 {
     const uint output = uint(words[10].w);
     const uint encoding = uint(words[8].w);
     const float opacity = surface.color.a * words[10].z;
@@ -49,62 +72,67 @@ static inline auto relief_channels(const Material_field field, const Surface_loc
     return material_channels(specialized_kind(field), at, field.words, here, height_normal(slope, span), variance);
 }
 
-static inline auto tile_pixel(const uint2 group, const uint2 local) -> uint2 { return group * tile_step + local; }
+static inline auto traced(const metal::texture2d<float, metal::access::read> positions, const uint2 pixel) -> Traced_location {
+    const uint2 last = texture_extent(positions) - 1U;
+    const float4 p = positions.read(pixel);
+    const auto step = [&](const uint2 axis) {
+        const float4 next = metal::all(pixel + axis <= last) ? positions.read(pixel + axis) : float4(0.0F);
+        const auto retraced = [&] {
+            const float4 back = positions.read(pixel - metal::min(pixel, axis));
+            return back.w > 0.0F ? p.xyz - back.xyz : float3(0.0F);
+        };
+        return float4(next.w > 0.0F ? next.xyz - p.xyz : retraced(), next.w);
+    };
+    const float4 right = step(uint2(1U, 0U));
+    const float4 below = step(uint2(0U, 1U));
+    return {{p.xyz, right.xyz, below.xyz}, p.w > 0.0F, float2(right.w, below.w) > 0.0F};
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] [[max_total_threads_per_threadgroup(tile_width * tile_width)]] void finish_material_planar(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const device float* const values [[buffer(0)]],
-    const uint2 group [[threadgroup_position_in_grid]],
+    const uint2 pixel [[thread_position_in_grid]],
     const uint2 local [[thread_position_in_threadgroup]],
+    const uint2 extent [[threads_per_threadgroup]],
     const uint slot [[thread_index_in_threadgroup]]) {
-    threadgroup float heights[tile_width * tile_width];
+    threadgroup metal::packed_float3 heights[tile_width * tile_width];
     const Surface_words words{values};
     const Material_field field = material_field(words);
-    const uint2 pixel = tile_pixel(group, local);
+    const Finish_kind kind = specialized_kind(field);
     const float4 domain = words[11U + uint(words[10].y) * 2U];
     const float scale = field.finish.w * domain.w;
-    const Surface_location at{domain.xyz + float3((float2(pixel) + 0.5F) * scale, 0.0F), float3(scale, 0.0F, 0.0F), float3(0.0F, scale, 0.0F)};
-    const Surface_material here = sample_material(specialized_kind(field), field, at);
-    heights[slot] = here.height;
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const auto written = [&] { output.write(relief_channels(field, at, here, float2(heights[slot + 1U], heights[slot + tile_width])), pixel); };
-    metal::all(local < tile_step) && metal::all(pixel < texture_extent(output)) ? written() : void();
+    const auto placed = [&](const uint2 at) -> Surface_location { return {domain.xyz + float3((float2(at) + 0.5F) * scale, 0.0F), float3(scale, 0.0F, 0.0F), float3(0.0F, scale, 0.0F)}; };
+    const Surface_location at = placed(pixel);
+    const Surface_material here = sample_material(kind, field, at);
+    const float2 ahead = Height_tile{heights, local, extent, slot}.ahead(here.height, [&](const uint2 cell) { return sample_material(kind, field, placed(pixel - local + cell)).height; });
+    output.write(relief_channels(field, at, here, ahead), pixel);
 }
 
 [[kernel]] [[max_total_threads_per_threadgroup(tile_width * tile_width)]] void finish_material_projected(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     const device float* const values [[buffer(0)]],
-    const uint2 group [[threadgroup_position_in_grid]],
+    const uint2 pixel [[thread_position_in_grid]],
     const uint2 local [[thread_position_in_threadgroup]],
+    const uint2 extent [[threads_per_threadgroup]],
     const uint slot [[thread_index_in_threadgroup]]) {
-    threadgroup float heights[tile_width * tile_width];
+    threadgroup metal::packed_float3 heights[tile_width * tile_width];
     const Surface_words words{values};
     const Material_field field = material_field(words);
     const Finish_kind kind = specialized_kind(field);
-    const uint2 pixel = tile_pixel(group, local);
     const uint2 last = texture_extent(positions) - 1U;
-    const float4 p = positions.read(metal::min(pixel, last));
-    const auto reached = [&](const uint2 step) { return metal::all(pixel + step <= last) ? positions.read(pixel + step) : float4(0.0F); };
-    const auto retraced = [&](const uint2 step) {
-        const float4 back = positions.read(metal::min(pixel - metal::min(pixel, step), last));
-        return back.w > 0.0F ? p.xyz - back.xyz : float3(0.0F);
+    const auto surfaced = [&](const Traced_location place) { return place.covered ? sample_material(kind, field, place.at) : field.built(field.base, 0.0F, float2(1.0F, 0.0F), field.finish.x); };
+    const Traced_location place = traced(positions, pixel);
+    const Surface_material here = surfaced(place);
+    const float2 neighbors = Height_tile{heights, local, extent, slot}.ahead(here.height, [&](const uint2 cell) { return surfaced(traced(positions, metal::min(pixel - local + cell, last))).height; });
+    const auto rendered = [&] {
+        const auto raised = [&](const float3 step) { return sample_material(kind, field, {place.at.point + step, place.at.dx, place.at.dy}).height; };
+        const float2 ahead(place.joined.x ? neighbors.x : raised(place.at.dx), place.joined.y ? neighbors.y : raised(place.at.dy));
+        const float4 result = relief_channels(field, place.at, here, ahead);
+        const float coverage = positions.read(pixel).w;
+        return uint(words[10].w) == 0U ? result * coverage : float4(result.rgb, result.a * coverage);
     };
-    const float4 right = reached(uint2(1U, 0U));
-    const float4 below = reached(uint2(0U, 1U));
-    const Surface_location at{p.xyz, right.w > 0.0F ? right.xyz - p.xyz : retraced(uint2(1U, 0U)), below.w > 0.0F ? below.xyz - p.xyz : retraced(uint2(0U, 1U))};
-    const bool covered = p.w > 0.0F && metal::all(pixel <= last);
-    const Surface_material here = covered ? sample_material(kind, field, at) : field.built(field.base, 0.0F, float2(1.0F, 0.0F), field.finish.x);
-    heights[slot] = here.height;
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const auto rendered = [&]() {
-        const auto raised = [&](const float3 step) { return sample_material(kind, field, {at.point + step, at.dx, at.dy}).height; };
-        const float2 ahead = float2(right.w > 0.0F ? heights[slot + 1U] : raised(at.dx), below.w > 0.0F ? heights[slot + tile_width] : raised(at.dy));
-        const float4 result = relief_channels(field, at, here, ahead);
-        return uint(words[10].w) == 0U ? result * p.w : float4(result.rgb, result.a * p.w);
-    };
-    const auto written = [&] { output.write(covered ? rendered() : float4(0.0F), pixel); };
-    metal::all(local < tile_step) && metal::all(pixel <= last) ? written() : void();
+    output.write(place.covered ? rendered() : float4(0.0F), pixel);
 }
 
 [[kernel]] void finish_lit_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],

@@ -19,9 +19,9 @@ constexpr constant float match_span = 1.25F;
 
 static inline auto pixel_index(const uint2 at, const uint width) -> uint { return at.x + width * at.y; }
 
-static inline auto weighted_sum(device atomic_uint* const words, const uint term) -> void {
+static inline auto weighted_sum(device atomic_uint* const words, const uint term) -> uint {
     const uint previous = atomic_fetch_add_explicit(words, term, memory_order_relaxed);
-    static_cast<void>(previous > UINT_MAX - term ? atomic_fetch_add_explicit(words + 1, 1U, memory_order_relaxed) : 0U);
+    return previous > UINT_MAX - term ? atomic_fetch_add_explicit(words + 1, 1U, memory_order_relaxed) : 0U;
 }
 
 static inline auto accumulated(const device atomic_uint* const words) -> float {
@@ -55,8 +55,7 @@ static inline auto match_projection(const float coordinate) -> float { return (2
 
 // --- [STIPPLE]
 
-[[kernel]] void finishing_stipple_initialize(
-    device float2* const seeds [[buffer(0)]], const constant uint4* const settings [[buffer(1)]], const uint id [[thread_position_in_grid]]) {
+[[kernel]] void finishing_stipple_initialize(device float2* const seeds [[buffer(0)]], const constant uint4* const settings [[buffer(1)]], const uint id [[thread_position_in_grid]]) {
     const uint4 image = settings[0];
     const uint2 grid = settings[1].xy;
     const uint2 cell(id % grid.x, id / grid.x);
@@ -87,13 +86,11 @@ static inline auto match_projection(const float coordinate) -> float { return (2
     const float2 nearest = cells.read(id).xy;
     const uint owner = atomic_load_explicit(grid + pixel_index(uint2(max(nearest, 0.0F)), cells.get_width()), memory_order_relaxed);
     const uint weight = owner != UINT_MAX && nearest.x >= 0.0F ? uint(round(darkness(source.read(id)) * 255.0F)) : 0U;
-    const auto deposit = [&] {
+    const auto deposited = [&] {
         device atomic_uint* const moment = sums + owner * 6U;
-        weighted_sum(moment, weight * id.x);
-        weighted_sum(moment + 2U, weight * id.y);
-        weighted_sum(moment + 4U, weight);
+        return weighted_sum(moment, weight * id.x) | weighted_sum(moment + 2U, weight * id.y) | weighted_sum(moment + 4U, weight);
     };
-    weight > 0U ? deposit() : static_cast<void>(0);
+    static_cast<void>(weight > 0U ? deposited() : 0U);
 }
 
 [[kernel]] void finishing_stipple_centroid(device float2* const seeds [[buffer(0)]],
@@ -179,16 +176,15 @@ static inline auto match_projection(const float coordinate) -> float { return (2
 
 [[kernel]] void finishing_match_accumulate(device uint* const histograms [[buffer(0)]], const constant uint& bins [[buffer(1)]], const uint id [[thread_position_in_grid]]) {
     device uint* const cumulative = histograms + id * bins;
-    const auto accumulate = [&](const auto& self, const uint before, const uint bin) -> void {
+    const auto accumulate = [&](const auto& self, const uint before, const uint bin) -> uint {
         const uint through = before + cumulative[bin];
         cumulative[bin] = through;
-        bin + 1U < bins ? self(self, through, bin + 1U) : void();
+        return bin + 1U < bins ? self(self, through, bin + 1U) : through;
     };
-    accumulate(accumulate, 0U, 0U);
+    static_cast<void>(accumulate(accumulate, 0U, 0U));
 }
 
-[[kernel]] void finishing_match_curve(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uint* const standard [[buffer(0)]], const uint id [[thread_position_in_grid]]) {
+[[kernel]] void finishing_match_curve(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uint* const standard [[buffer(0)]], const uint id [[thread_position_in_grid]]) {
     const uint bins = output.get_width();
     const device uint* const reference = standard + bins;
     const float2 totals(standard[bins - 1U], reference[bins - 1U]);

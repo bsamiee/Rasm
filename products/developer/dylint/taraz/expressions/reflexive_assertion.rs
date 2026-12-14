@@ -9,7 +9,7 @@ use crate::{emit, expanded_externally};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-lint!(REFLEXIVE_ASSERTION: "test assertion comparing one ordered primitive binding with itself");
+lint!(REFLEXIVE_ASSERTION: "test assertions comparing one ordered primitive binding with itself");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

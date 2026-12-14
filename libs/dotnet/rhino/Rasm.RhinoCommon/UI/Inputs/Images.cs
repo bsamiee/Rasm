@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Numerics;
 using Eto.Drawing;
 using Eto.Forms;
@@ -34,7 +35,6 @@ public abstract partial record Thumbnail {
         hatching: static _ => { },
         solid: static _ => { }));
 
-    // Scales about the center by the tighter axis, and content no axis bounds keeps its own size.
     internal static RectangleF Fitted(SizeF content, RectangleF bounds)
         => float.Min(bounds.Width / content.Width, bounds.Height / content.Height) switch {
             var scale when float.IsFinite(scale) => content * scale,

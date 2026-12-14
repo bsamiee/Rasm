@@ -46,20 +46,19 @@ public static class Solutions {
     private static Error Cancellation(string subject, CancellationToken token)
         => token.IsCancellationRequested ? Errors.Cancelled : Fault.Of(SolutionServer.EnableSolutions ? RhinoReason.Taken : RhinoReason.Declined, subject);
 
-    private static Fin<Solution> Finished(Document document, Solution solution, Option<Error> fault, CancellationToken token) {
-        Seq<Error> messages = fault.ToSeq() + (
-            from member in toSeq(document.Objects.Forwards)
-            where member.State?.RelevantId == solution.Id
-            from message in toSeq(member.IterateOverAllMessages())
-            where message.Level is MessageLevel.Error
-            select (Error)Fault.Of(RhinoReason.Unfinished, (Conversions.Present(member.DisplayName).IfNone(member.Nomen.Name), message.Text),
-                inner: Conversions.Present(message.Info).Map(static info => Error.New(info))));
-        return (solution.Phase, token.IsCancellationRequested, fault.IsSome) switch {
-            (SolutionPhase.Cancelled, true, _) or (SolutionPhase.Cancelled, _, false) => Cancellation(solution.Id.ToString(), token),
-            (SolutionPhase.Completed, _, _) when messages.IsEmpty => solution,
-            (var phase, _, _) => Fault.Of(RhinoReason.Unfinished, (solution.Id, phase), inner: messages.IsEmpty ? None : Some(Error.Many(messages))),
-        };
-    }
+    private static Fin<Solution> Finished(Document document, Solution solution, Option<Error> fault, CancellationToken token)
+        => solution.Phase is SolutionPhase.Cancelled && (token.IsCancellationRequested || fault.IsNone)
+            ? Cancellation(solution.Id.ToString(), token)
+            : (solution.Phase, Errors: fault.ToSeq() + toSeq(
+                from member in document.Objects.Forwards
+                where member.State?.RelevantId == solution.Id
+                from message in member.IterateOverAllMessages()
+                where message.Level is MessageLevel.Error
+                select (Error)Fault.Of(RhinoReason.Unfinished, (Conversions.Present(member.DisplayName).IfNone(member.Nomen.Name), message.Text),
+                    inner: Conversions.Present(message.Info).Map(static info => Error.New(info)))).Strict()) switch {
+                    (SolutionPhase.Completed, { IsEmpty: true }) => solution,
+                    (var phase, var errors) => Fault.Of(RhinoReason.Unfinished, (solution.Id, phase), inner: errors.IsEmpty ? None : Some(Error.Many(errors))),
+                };
 }
 
 public static class DocumentFiles {

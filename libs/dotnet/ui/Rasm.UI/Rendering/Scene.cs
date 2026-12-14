@@ -46,6 +46,9 @@ internal sealed record Scene {
         Offsets = toHashMap(toSeq(pass.Offsets.AsIterable()).Choose(entry => _readers.Find(entry.Key).IfNone([]).Choose(index.Find).Choose(layout => Scroller.Of(layout, None, pass.Offsets)).Head
             .Map(scroller => (entry.Key, scroller.Held(scroller.Value)))));
         Timed = Order.Filter(static layout => layout.Timed).Strict();
+        Expiring = Order.Filter(static layout => layout.View.Expires.IsSome).Strict();
+        Pointing = Order.Filter(static layout => layout.View.Points).Rev().Strict();
+        Watching = Order.Filter(static layout => layout.View.Watches).Strict();
         Highlighted = Order.Filter(static layout => layout.View.States.Contains(StyleState.Highlighted)).Map(static layout => layout.Path).Strict();
         Triggered = root.Cons(layers).Bind(LayerStack.Declared).Map(layer => index.Find(layer.Path).IfNone(layer)).Choose(PlacedLayer.Of).Filter(static held => held.Layer.Trigger.IsSome).Strict();
         _anchors = Triggered.Fold(HashMap<Seq<Key>, Seq<PlacedLayer>>(), static (held, layer) => layer.Anchor.Map(anchor => held.AddOrUpdate(anchor, Some: layers => layers.Add(layer), None: () => [layer])).IfNone(held));
@@ -80,6 +83,9 @@ internal sealed record Scene {
     private HashMap<Seq<Key>, float> Offsets { get; }
     internal Seq<LayoutNode> Order { get; }
     internal Seq<LayoutNode> Timed { get; }
+    internal Seq<LayoutNode> Expiring { get; }
+    internal Seq<LayoutNode> Pointing { get; }
+    internal Seq<LayoutNode> Watching { get; }
     internal Seq<Seq<Key>> Highlighted { get; }
     internal Seq<PlacedLayer> Triggered { get; }
     internal HashSet<Seq<Key>> Inert { get; }
@@ -137,7 +143,10 @@ internal sealed record Scene {
 
     internal SceneChange Revealed(Option<Scene> prior)
         => Order.Choose(layout => layout.Lead.Filter(lead => prior.Bind(held => held.Index.Find(layout.Path)).Bind(static held => held.Lead) != Some(lead)))
-            .Fold(Unchanged, static (held, lead) => held.Scene.Reveal(lead) switch { var shown => shown with { Damage = held.Damage.Concat(shown.Damage) } });
+            .Fold(Unchanged, static (held, lead) => {
+                SceneChange shown = held.Scene.Reveal(lead);
+                return shown with { Damage = held.Damage + shown.Damage };
+            });
 
     internal SceneChange Fragment(Seq<Key> plot, Option<View> overlay) {
         Option<LayoutNode> was = Fragments.Find(plot);
@@ -225,10 +234,7 @@ internal sealed record Scene {
     }
 
     private static Seq<SKRect> Extents(LayoutNode layout, Place place)
-        => SKRect.Intersect(Place.Absolute(layout.SubtreeBounds, place.Origin), place.Clip) switch {
-            var reach when reach.IsEmpty => [],
-            var reach => [place.Transform.MapRect(reach)],
-        };
+        => Some(SKRect.Intersect(Place.Absolute(layout.SubtreeBounds, place.Origin), place.Clip)).Filter(static reach => !reach.IsEmpty).Map(place.Transform.MapRect).ToSeq();
 
     private static SKRect Painted(LayoutNode layout, Place place) => place.Transform.MapRect(SKRect.Intersect(Place.Absolute(layout.Painted, place.Origin), place.Clip));
 
@@ -278,7 +284,7 @@ internal sealed record Scene {
         => held.Layout.View.NativeSlot.Match(
             Some: entry => [new Hosted.Slot(entry) { Path = held.Layout.Path, Frame = held.Frame, Clip = held.Place.Clip }],
             None: () => (from glass in held.Layout.Glass.Filter(_ => held.Layout.Corners.Uniform.IsSome)
-                         where Host.Blending.Native(earlier.Exists(prior => prior is Hosted.Slot && prior.Frame.IntersectsWith(held.Frame)))
+                         where Host.Blending.Native(earlier.Exists(prior => prior.MapPartially(@default: false, slot: true) && prior.Frame.IntersectsWith(held.Frame)))
                          select (Hosted)new Hosted.Backdrop(held.Layout.Corners, glass.Clear,
                              toSeq(held.Layout.Style.Fills.SkipWhile(static fill => fill is not Material.Glass)).Tail.Choose(static fill => fill.BaseColor).Head.Bind(tint => held.Layout.Cascade.Theme.Color(tint, held.Layout.Style))) {
                              Spacing = Index.Find(held.Layout.Path.Init).Map(static parent => parent.Style.Metrics[Metric.Gap]).IfNone(0f),

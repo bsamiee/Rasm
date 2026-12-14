@@ -14,21 +14,12 @@ use crate::{Gate, Shared, emit, expanded_externally, path, pattern_fields, sugge
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    views: FxHashSet<DefId>,
-    gate: Gate,
-}
-
-lint!(Pass; MANUAL_DEREF_PATTERN: "`as_str`, `as_slice`, `as_deref`, or `&*` scrutinees that deref a value for its patterns");
+lint!(|tcx, shared| Pass {
+    views: FxHashSet<DefId> = [sym::string_as_str, sym::vec_as_slice].into_iter().filter_map(|view| tcx.get_diagnostic_item(view)).chain(path(tcx, PathNS::Value, "core::option::Option::as_deref")).collect(),
+    gate: Gate = Gate::language(tcx, shared.msrv, sym::deref_patterns),
+}; MANUAL_DEREF_PATTERN: "`as_str`, `as_slice`, `as_deref`, or `&*` scrutinees that deref a value for its patterns");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
-        Self {
-            views: [sym::string_as_str, sym::vec_as_slice].into_iter().filter_map(|view| tcx.get_diagnostic_item(view)).chain(path(tcx, PathNS::Value, "core::option::Option::as_deref")).collect(),
-            gate: Gate::language(tcx, shared.msrv, sym::deref_patterns),
-        }
-    }
-
     fn scrutinee<'tcx>(&self, cx: &LateContext<'tcx>, scrutinee: &'tcx Expr<'tcx>, patterns: impl IntoIterator<Item = &'tcx Pat<'tcx>>) {
         fn preserves_view<'tcx>(typeck: &TypeckResults<'tcx>, optional: bool, pat: &'tcx Pat<'tcx>) -> bool {
             match pat.kind {

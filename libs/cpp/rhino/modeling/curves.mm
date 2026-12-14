@@ -53,9 +53,7 @@ auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, std::s
 auto reflection_planes(const ON_NurbsCurve& curve, double tolerance, double angle, ON_SimpleArray<ON_Plane>& planes) -> std::expected<void, Refusal> {
     ON_SimpleArray<ON_PlaneEquation> equations;
     const int found = ON_Symmetry::FindNurbsCurveReflectionSymmetries(curve, tolerance, angle, equations);
-    return require(found == equations.Count(), Refusal::failed).and_then([&] {
-        return assign_range(planes, equations, [](const ON_PlaneEquation& equation) { return ON_Plane{equation}; });
-    });
+    return require(found == equations.Count(), Refusal::failed).and_then([&] { return assign_range(planes, equations, [](const ON_PlaneEquation& equation) { return ON_Plane{equation}; }); });
 }
 
 }

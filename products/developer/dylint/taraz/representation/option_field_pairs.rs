@@ -36,8 +36,8 @@ pub(crate) struct Pass {
 
 lint! {
     default Pass;
-    REDUNDANT_OPTION_FLAG: "`bool` fields that every construction sets from whether an `Option` field is `Some`",
-    OPTION_FIELDS_AS_RESULT: "`Option` value and `Option` error field pairs that every construction sets exactly one of",
+    REDUNDANT_OPTION_FLAG: "private `bool` fields that every construction sets from whether an `Option` field is `Some`",
+    OPTION_FIELDS_AS_RESULT: "private `Option` value and `Option` error field pairs when every construction sets exactly one of them",
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

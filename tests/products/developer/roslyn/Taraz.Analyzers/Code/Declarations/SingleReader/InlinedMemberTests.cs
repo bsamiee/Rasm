@@ -1,6 +1,5 @@
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.Code;
-using Taraz.Analyzers.CodeFixes.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -8,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations.SingleReader;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class InlinedMemberTests : CSharpCodeFixVerifier<SingleReaderRule, SingleReaderCodeFix> {
+public sealed class InlinedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> {
     [Fact]
     public Task PreservesCallerInformationOverflowContextAndValueCopies() => VerifyAnalyzerAsync(
         """

@@ -31,6 +31,7 @@ internal static class Fills {
     internal static Option<Action<SKCanvas>> Fill(FillContext held, Material material, Outline shape)
         => material.SwitchPartially(
             (Held: held, Shape: shape),
+            solid: static (state, solid) => state.Held.Color(solid.Color).Map<Action<SKCanvas>>(color => canvas => state.Shape.Draw(canvas, state.Held.Pass.Cache.Solid(color, state.Held.Blend))),
             @default: static (state, material) => state.Held.Pass.Cache.Brushes.GetOrAdd(
                     state.Held.Key(material is Material.Drawn { Timed: false, Pointing: false } ? state.Held.Context.Scale : 0f, material.Timed, material.Pointing),
                     () => Brush(state.Held, material))

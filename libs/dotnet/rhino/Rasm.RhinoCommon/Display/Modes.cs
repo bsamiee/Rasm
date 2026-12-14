@@ -69,11 +69,12 @@ public static class DisplayModes {
            from bases in Products.Each(modes.Map(static mode => mode.Base).Distinct().Map(static id => BaseKeys(id).Map(table => (id, table))))
            let sources = toHashMap(bases)
            from plans in Products.Each(modes.Map(mode => Planned(Id(owner, mode), mode, sources[mode.Base], package, present)))
-           let declared = plans.Map(static plan => plan.Id).Strict()
-           let imported = plans.Filter(static plan => plan.Change.Imports).Map(static plan => plan.Id).Strict()
-           let candidates = toSeq<(Guid Id, string Name)>(present).Filter(mode => mode.Id == Uuid.NewNameBased(owner, mode.Name) && !declared.Exists(id => id == mode.Id))
+           let declared = toHashSet(plans.Map(static plan => plan.Id))
+           let importing = plans.Filter(static plan => plan.Change.Imports).Strict()
+           let imported = importing.Map(static plan => plan.Id).Strict()
+           let candidates = toSeq<(Guid Id, string Name)>(present).Filter(mode => mode.Id == Uuid.NewNameBased(owner, mode.Name) && !declared.Contains(mode.Id))
                .Map(mode => (mode.Id, Successor: spec.Successors.Find(mode.Name).Map(successor => Id(owner, successor)))).Strict()
-           from retired in (from moved in Products.Each(plans.Filter(static plan => plan.Change.Imports).Map(plan => Applied(plan, package)))
+           from retired in (from moved in Products.Each(importing.Map(plan => Applied(plan, package)))
                             from recorded in Products.Each(plans.Filter(static plan => plan.Change.Records).Map(static plan => Record(plan.Id, plan.Owned)))
                             from gone in Retired(candidates)
                             select gone).Finally(IO.lift(DisplayModeDescription.SaveDisplayModes).OnUiThread())
@@ -231,7 +232,7 @@ public static class DisplayModes {
     private static Preference<Option<string>> Stored(Guid id)
         => Preference.Setting(SettingsNode.Current.Child(nameof(DisplayModes)), id.ToString("D"), hidden: true);
 
-    private static IO<Option<ModeTable>> Recorded(Guid id) => Stored(id).Read.Map(static text => text.Map(ModeTable.Read));
+    private static IO<Option<ModeTable>> Recorded(Guid id) => Stored(id).Read.Map(static text => text.Bind(static stored => ModeTable.Read(stored).ToOption()));
 
     private static IO<Unit> Record(Guid id, ModeTable owned) => Keys(id).Bind(live => Stored(id).Write(live.Restricted(owned).Owned.Serialized));
 
@@ -336,7 +337,7 @@ public static class DisplayModes {
     private static unsafe IO<Unit> WriteRows(DisplayModeDescription mode, ModeTable table)
         => IO.lift(() => {
             ModeRow[] rows = table.Ordered;
-            string characters = string.Concat(rows.SelectMany(static row => new[] { row.Section, row.Name, row.Value }));
+            string characters = string.Concat(rows.Select(static row => $"{row.Section}{row.Name}{row.Value}"));
             fixed (char* start = characters) {
                 nint units = (nint)start;
                 rasm_rhino_mode_row[] values = [.. rows.Zip(toSeq(rows).Scan(0, static (offset, row) => offset + (row.Section?.Length ?? 0) + row.Name.Length + row.Value.Length),

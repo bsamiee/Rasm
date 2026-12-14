@@ -12,8 +12,8 @@ namespace Rasm.RhinoCommon.Render.Content;
 [SmartEnum]
 public sealed partial class FieldInput {
     public static readonly FieldInput Value = new(linear: None);
-    public static readonly FieldInput Texture = new(linear: Some(false));
-    public static readonly FieldInput LinearTexture = new(linear: Some(true));
+    public static readonly FieldInput Texture = new(linear: false);
+    public static readonly FieldInput LinearTexture = new(linear: true);
 
     internal Option<bool> Linear { get; }
 }

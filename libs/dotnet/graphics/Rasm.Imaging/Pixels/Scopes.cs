@@ -43,13 +43,14 @@ public abstract partial record Scope {
     public sealed record Waveform(PixelExtent Plot, Gamut Working) : Scope(planes: 4);
 
     public sealed record Vectorscope : Scope {
-        private Vectorscope(PixelExtent plot, YbrConfiguration ybr, float magnification) : base(planes: 1) => (Plot, Ybr, Magnification) = (plot, ybr, magnification);
+        private Vectorscope(PixelExtent plot, YbrConfiguration ybr, float magnification) : base(planes: 1) => (Plot, Ybr, Magnification, ToYpbpr) = (
+            plot, ybr, magnification, new Configuration(ybrConfig: ybr) switch { var signal => Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr) });
 
         public PixelExtent Plot { get; }
         public YbrConfiguration Ybr { get; }
         public float Magnification { get; }
 
-        public Matrix4x4 ToYpbpr => new Configuration(ybrConfig: Ybr) switch { var signal => Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr) };
+        public Matrix4x4 ToYpbpr { get; }
 
         public float Reach => 0.5f / Magnification;
 

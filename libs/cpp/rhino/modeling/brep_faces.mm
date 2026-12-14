@@ -37,7 +37,8 @@ constexpr Correspondence bend_constraints{
     Row{
         .encoded = rasm_rhino_bend_constraint_kind_trim_curve,
         .decoded = +[](ON_BendFaceConstraint& held, const ON_BrepFace& face, const rasm_rhino_bend_constraint& row, double tolerance) static -> std::expected<bool, Refusal> {
-            return build_from([&](const ON_BrepTrim& trim, const ON_Curve& curve) { return held.SetCurveConstraint(&trim, &curve, tolerance); }, trim_of(face, row), geometry_of<ON_Curve>(row.geometry));
+            return build_from(
+                [&](const ON_BrepTrim& trim, const ON_Curve& curve) { return held.SetCurveConstraint(&trim, &curve, tolerance); }, trim_of(face, row), geometry_of<ON_Curve>(row.geometry));
         },
     },
     Row{

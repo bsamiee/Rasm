@@ -1,44 +1,37 @@
 import { type ComponentValue, isFunctionNode } from '@csstools/css-parser-algorithms';
-import { Array, Effect, Option, pipe, Schema } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CONDITIONAL = /if\(|\\/iu;
 const TESTS = new Set(['media', 'style', 'supports']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isIf = Value.isCall('if');
+const label = (condition: readonly ComponentValue[]): string => {
+    const [test, ...rest] = Value.significant(condition);
+    const name = Value.callee(test) ?? '';
+    return rest.length === 0 && isFunctionNode(test) && TESTS.has(name) ? `${name}(${Value.text(test.value)})` : Value.text(condition);
+};
 
-const conditions = (nodes: readonly ComponentValue[], target: string | undefined): readonly string[] =>
-    Value.collect(nodes, (node) =>
-        isIf(node)
-            ? pipe(
-                  Array.span(Value.branches(node), ({ condition }) => {
-                      const parts = Value.significant(condition);
-                      const [head] = parts;
-                      return head === undefined || parts.length !== 1 || !Option.contains(Value.ident(head), 'else');
-                  }),
-                  ([guards, [fallback]]) => ({
-                      recurse: false,
-                      emit: [
-                          ...guards.flatMap(({ condition, value }) => {
-                              const parts = Value.significant(condition);
-                              const [test] = parts;
-                              const name = parts.length === 1 && isFunctionNode(test) ? test.getName().toLowerCase() : '';
-                              const text = isFunctionNode(test) && TESTS.has(name) ? `${name}(${Value.text(test.value)})` : Value.text(condition);
-                              const cyclic = target !== undefined && Value.reads(condition, { kind: 'style', property: (read) => (read.name === target ? [read] : []) }).length > 0;
-                              return [...(text.length > 0 && !cyclic ? [text] : []), ...conditions(condition, target), ...conditions(value, target)];
-                          }),
-                          ...conditions(fallback?.value ?? [], target),
-                      ],
-                  }),
-              )
-            : {},
-    );
+const isFallback = ({ condition }: { readonly condition: readonly ComponentValue[] }): boolean => {
+    const [head, ...rest] = Value.significant(condition);
+    return rest.length === 0 && Option.contains(Value.ident(head), 'else');
+};
+
+const conditions = (nodes: readonly ComponentValue[], target: string): readonly string[] =>
+    Value.calls(nodes)
+        .filter(Value.isCall('if'))
+        .flatMap((call) => {
+            const branches = Value.branches(call);
+            const end = branches.findIndex(isFallback);
+            return (end === -1 ? branches : branches.slice(0, end)).flatMap(({ condition }) => {
+                const text = label(condition);
+                return text.length > 0 && !Value.reads(condition, { kind: 'style', property: ({ name }) => [name] }).includes(target) ? [text] : [];
+            });
+        });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -49,26 +42,19 @@ const noRepeatedIfExpression = LintRule.make(import.meta.url, {
     options: {
         threshold: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
     },
-    check: ({ sheet, options }) =>
-        Map.groupBy(
-            sheet.declarations.values().filter(({ value }) => CONDITIONAL.test(value)),
-            (decl) => decl.parent,
-        )
+    check: ({ sheet, options, found }) =>
+        Map.groupBy(new Set(sheet.calls('if').flatMap(({ value: { node } }) => (node.type === 'decl' ? [node] : []))), ({ parent }) => parent)
             .values()
-            .filter((block) => block.length >= options.threshold)
+            .filter(({ length }) => length >= options.threshold)
             .flatMap((block) =>
                 Map.groupBy(
-                    block.values().flatMap((decl) => {
-                        const custom = Option.getOrUndefined(Sheet.customProperty(decl));
-                        return conditions(Value.of(decl).nodes, custom).map((condition) => ({ condition, decl, property: custom ?? decl.prop.toLowerCase() }));
-                    }),
+                    block.flatMap((decl) => conditions(Value.of(decl).nodes, Sheet.property(decl)).map((condition) => ({ condition, decl }))),
                     ({ condition }) => condition,
-                ).entries(),
+                ),
             )
             .flatMap(([condition, uses]) => {
-                const [first] = uses;
-                const count = new Set(uses.values().map(({ property }) => property)).size;
-                return first !== undefined && count >= options.threshold ? [{ node: first.decl, message: 'rejected' as const, args: [count, condition] as const }] : [];
+                const count = new Set(uses.map(({ decl }) => Sheet.property(decl))).size;
+                return count >= options.threshold ? uses.slice(0, 1).map(({ decl }) => found('rejected', decl, count, condition)) : [];
             }),
 });
 

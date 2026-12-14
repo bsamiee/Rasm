@@ -97,7 +97,9 @@ static inline auto stroke_coverage(const float distance, const float width, cons
     constant shader_edt_uniforms& uniforms [[buffer(0)]],
     device ushort* offsets [[buffer(1)]],
     const uint2 line [[thread_position_in_grid]]) {
-    const auto inside = [&](const uint step) { return (float(source.read(uint2(line.y == 0U ? step : uniforms.width - 1U - step, line.x)).a) >= uniforms.alpha_threshold) != (uniforms.invert_mask != 0U); };
+    const auto inside = [&](const uint step) {
+        return (float(source.read(uint2(line.y == 0U ? step : uniforms.width - 1U - step, line.x)).a) >= uniforms.alpha_threshold) != (uniforms.invert_mask != 0U);
+    };
     const auto written = [&](const uint step, const ushort entry) {
         offsets[2U * (line.x * uniforms.width + (line.y == 0U ? step : uniforms.width - 1U - step)) + line.y] = entry;
         return entry;

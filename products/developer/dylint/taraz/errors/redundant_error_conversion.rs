@@ -17,15 +17,9 @@ use crate::{Gate, Shared, associated_trait, awaited_output, constructed, derived
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    heterogeneous: Gate,
-}
-
-lint!(Pass; REDUNDANT_ERROR_CONVERSION: "`map_err` conversions that `?` applies, and hand-written `From` impls that a `#[from]` field replaces");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self { Self { heterogeneous: Gate::language(tcx, shared.msrv, sym::try_blocks_heterogeneous) } }
-}
+lint!(|tcx, shared| Pass {
+    heterogeneous: Gate = Gate::language(tcx, shared.msrv, sym::try_blocks_heterogeneous),
+}; REDUNDANT_ERROR_CONVERSION: "`map_err` conversions that `?` applies, and hand-written `From` impls that a `#[from]` field replaces");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

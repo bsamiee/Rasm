@@ -50,16 +50,8 @@ static inline auto placed_region(const float4 region, const float4 bounds) -> fl
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_tint_color, const half4 arg_rim_color, const float material) {
     const shader_liquid_lens_uniforms uniforms = load_uniforms<shader_liquid_lens_uniforms>(ptr, size);
     const float4 region = placed_region(uniforms.bounds, bounds);
-    const float4 frame =
-        metal::all(uniforms.extent > 0.0F) ? float4(bounds.xy + uniforms.center, uniforms.extent) : float4(swiftui_rect_center(region), swiftui_rect_half_size(region));
-    const Glass_site site{frame,
-        swiftui_sample_inside(layer, position, bounds),
-        arg_tint_color,
-        arg_rim_color,
-        position,
-        swiftui_pixel_width(position),
-        Optical_material(uint(material)),
-        true};
+    const float4 frame = metal::all(uniforms.extent > 0.0F) ? float4(bounds.xy + uniforms.center, uniforms.extent) : float4(swiftui_rect_center(region), swiftui_rect_half_size(region));
+    const Glass_site site{frame, swiftui_sample_inside(layer, position, bounds), arg_tint_color, arg_rim_color, position, swiftui_pixel_width(position), Optical_material(uint(material)), true};
     return liquid_lens(site, uniforms, layer_taps(layer, bounds));
 }
 

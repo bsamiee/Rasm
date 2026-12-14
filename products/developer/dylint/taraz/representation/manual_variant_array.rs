@@ -15,17 +15,9 @@ use crate::{Shared, derived_impl, emit, expanded_externally, generated, paths};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    variants: FxHashSet<DefId>,
-}
-
-lint!(Pass; MANUAL_VARIANT_ARRAY: "borrowed slices listing every variant of a fieldless local `Copy` enum in declaration order");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        Self { variants: paths(tcx, PathNS::Type, &["strum::VariantArray"]).into_iter().filter(|array| tcx.extern_crate(array.krate).is_some_and(ExternCrate::is_direct)).collect() }
-    }
-}
+lint!(|tcx, _| Pass {
+    variants: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["strum::VariantArray"]).into_iter().filter(|array| tcx.extern_crate(array.krate).is_some_and(ExternCrate::is_direct)).collect(),
+}; MANUAL_VARIANT_ARRAY: "borrowed slices listing every variant of a fieldless local `Copy` enum in declaration order");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

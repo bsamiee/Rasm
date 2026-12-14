@@ -55,7 +55,7 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     // --- [IDENTITY]
 
-    private Option<Ports<TSelf>> _ports;
+    private Ports<TSelf>? _ports;
 
     protected Component()
         : base(TSelf.DeclaredNomen switch {
@@ -65,12 +65,12 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     protected Component(GrasshopperIO.IReader reader) : base(reader) {
         AddOutputs(new OutputAdder(this));
-        _ports.Iter(ports => ports.Restore(reader));
+        _ = _ports?.Restore(reader);
     }
 
     public Guid CustomIoId => DataTypes.IoId(typeof(TSelf));
 
-    public IEnumerable<Guid> SupportedPins => _ports.Match<IEnumerable<Guid>>(static ports => ports.SupportedPins, static () => []);
+    public IEnumerable<Guid> SupportedPins => _ports?.SupportedPins ?? [];
 
     // --- [TOPOLOGY]
 
@@ -78,19 +78,22 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     protected sealed override void AddOutputs(ModularOutputAdder outputs) { }
 
-    public sealed override void VariableParameterMaintenance() => _ports = _ports || Some(new Ports<TSelf>((TSelf)this));
+    public sealed override void VariableParameterMaintenance() => _ports ??= new Ports<TSelf>((TSelf)this);
 
     // --- [SOLUTION]
 
     protected sealed override void Process(IDataAccess access)
-        => _ports.Iter(ports => ignore(ports.Solve(access).IfFail(error => toSeq(error.AsIterable()).Filter(static leaf => !leaf.Is(Errors.Cancelled)).Iter(leaf => {
+        => _ = _ports?.Solve(access) is Fin<Unit>.Fail { Error: var error } ? Reported(access, error) : unit;
+
+    private static Unit Reported(IDataAccess access, Error error)
+        => toSeq(error.AsIterable()).Filter(static leaf => !leaf.Is(Errors.Cancelled)).Iter(leaf => {
             access.AddError(leaf.Message, leaf.Inner.Map(static cause => cause.Message).ValueUnsafe());
             Conversions.Present(leaf.IsExceptional, leaf).Iter(static failure => Session.Failed(failure));
-        }))));
+        });
 
     // --- [DISPLAY]
 
-    private Seq<IWidgetDisplay> Widgets => _ports.Match(static ports => ports.Widgets, static () => Seq<IWidgetDisplay>());
+    private Seq<IWidgetDisplay> Widgets => _ports?.Widgets ?? [];
 
     public sealed override bool DisplayCapable => base.DisplayCapable || !Widgets.IsEmpty;
 
@@ -138,7 +141,7 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
     public override void AppendToInputPanel(InputPanel panel) {
         base.AppendToInputPanel(panel);
         using IDisposable category = panel.BeginCategory(Nomen.Name);
-        _ports.ToSeq().Bind(static ports => ports.Rows).Choose(static row => row()).Iter(row => panel.AddBar(drawCategoryLabels: false, row));
+        (_ports?.Rows ?? []).Choose(static row => row()).Iter(row => panel.AddBar(drawCategoryLabels: false, row));
     }
 }
 
@@ -186,7 +189,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
 
     internal Func<IDataAccess, Fin<Unit>> Solve { get; }
 
-    internal LanguageExt.HashSet<Guid> SupportedPins { get; private set; } = HashSet<Guid>();
+    internal System.Collections.Generic.HashSet<Guid> SupportedPins { get; } = [];
 
     internal Seq<Func<Option<BarItem>>> Rows { get; private set; }
 
@@ -306,7 +309,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     // --- [CONTEXT]
 
     public Func<IDataAccess, double> Units(Rhino.UnitSystem basis) {
-        SupportedPins += HashSet(UnitSystemPin.Id);
+        SupportedPins.Add(UnitSystemPin.Id);
         return access => {
             access.GetUnitScaling(basis, out double scale);
             return scale;
@@ -314,7 +317,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     }
 
     public Func<IDataAccess, (double Absolute, double Relative, Angle Angular)> Tolerance() {
-        SupportedPins += HashSet(AbsoluteTolerancePin.Id, RelativeTolerancePin.Id, AngularTolerancePin.Id);
+        SupportedPins.UnionWith([AbsoluteTolerancePin.Id, RelativeTolerancePin.Id, AngularTolerancePin.Id]);
         return static access => {
             access.GetTolerance(out double absolute, out double relative);
             access.GetTolerance(out Angle angular);
@@ -323,7 +326,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     }
 
     public Func<IDataAccess, Language> Language() {
-        SupportedPins += HashSet(LinguisticCulturePin.Id);
+        SupportedPins.Add(LinguisticCulturePin.Id);
         return static access => {
             access.GetLanguage(out Language language);
             return language;
@@ -334,7 +337,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
 
     public Func<T> Setting<T>(GrasshopperIO.Name key, T fallback, Nomen nomen, Seq<T> choices = default) where T : notnull {
         Preference<T> preference = GrasshopperPreferences.Object(Owner, key, fallback, nomen);
-        Func<T> read = () => Session.Run(preference.Read, fallback);
+        Func<T> read = () => Session.Run(() => preference.Read.RunSafe(), fallback);
         Seq<T> offered = choices.IsEmpty && typeof(T).IsEnum ? toSeq((T[])Enum.GetValues(typeof(T))) : choices;
         Rows = Rows.Add(() => read() switch {
             bool state => Some<BarItem>(new RadioToggle(icon: null, nomen, state, value => Written(preference, (T)(object)value))),

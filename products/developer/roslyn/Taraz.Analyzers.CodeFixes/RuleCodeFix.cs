@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Reflection;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
@@ -13,103 +15,102 @@ namespace Taraz.Analyzers.CodeFixes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly record struct Fix(
-    DiagnosticDescriptor Rule,
-    Func<SyntaxNode, SyntaxGenerator, string> Title,
-    Func<Document, ImmutableArray<Diagnostic>, CancellationToken, Task<Document>> Change);
+internal readonly record struct Fix(DiagnosticDescriptor Rule, Func<Document, ImmutableArray<Diagnostic>, CancellationToken, Task<Document>> Change);
+
+internal readonly record struct Rewrite(string Text, ImmutableArray<int> Groups, ImmutableArray<TextSpan> Written) {
+    internal static Rewrite Plain(string text) => new(text, [], []);
+
+    public static Rewrite operator +(Rewrite left, Rewrite right)
+        => new(left.Text + right.Text, left.Groups.AddRange(right.Groups.Select(at => at + left.Text.Length)), left.Written.AddRange(right.Written.Select(span => new TextSpan(span.Start + left.Text.Length, span.Length))));
+
+    internal Rewrite Grouped(bool loose) => loose ? new Rewrite("(", [0], []) + this + Plain(")") : this;
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+/// <summary>Applies the edits each finding carries over a document, project, or solution.</summary>
 public abstract class RuleCodeFix : CodeFixProvider {
+    private static readonly SyntaxAnnotation s_written = new();
+
+    private static readonly Regex s_operands = new($"([{Edit.First}-{(char)(Edit.Next - 1)}])", RegexOptions.CultureInvariant);
+
     private readonly ImmutableDictionary<string, Fix> _fixes;
 
-    private protected RuleCodeFix(params Fix[] fixes) {
-        _fixes = fixes.ToImmutableDictionary(static fix => fix.Rule.Id, StringComparer.Ordinal);
-        FixableDiagnosticIds = [.. _fixes.Keys];
-    }
+    private protected RuleCodeFix(params Fix[] fixes) => _fixes = fixes.ToImmutableDictionary(static fix => fix.Rule.Id, StringComparer.Ordinal);
 
     // --- [REGISTRATION]
 
-    public sealed override ImmutableArray<string> FixableDiagnosticIds { get; }
+    public sealed override ImmutableArray<string> FixableDiagnosticIds { get; } = [
+        .. typeof(Descriptors).GetFields(BindingFlags.Static | BindingFlags.NonPublic).Select(static field => field.GetValue(null)).OfType<DiagnosticDescriptor>()
+            .Where(static rule => rule.CustomTags.Contains(RulePages.Fixed, StringComparer.Ordinal))
+            .Concat(TemplateRows.s_rows.Select(static row => row.Rule)).Select(static rule => rule.Id).Distinct(StringComparer.Ordinal),
+    ];
 
     public sealed override FixAllProvider GetFixAllProvider()
         => FixAllProvider.Create((context, document, diagnostics) =>
             FixedAsync(document, context.CodeActionEquivalenceKey!, [.. diagnostics.Where(diagnostic => string.Equals(diagnostic.Id, context.CodeActionEquivalenceKey, StringComparison.Ordinal))], context.CancellationToken)!,
             [.. WellKnownFixAllProviders.BatchFixer.GetSupportedFixAllScopes()]);
 
-    public sealed override async Task RegisterCodeFixesAsync(CodeFixContext context) {
-        SyntaxNode root = (await context.Document.GetSyntaxRootAsync(context.CancellationToken).ConfigureAwait(false))!;
-        SyntaxGenerator generator = SyntaxGenerator.GetGenerator(context.Document);
-        foreach (Diagnostic diagnostic in context.Diagnostics)
-            context.RegisterCodeFix(
-                CodeAction.Create(_fixes[diagnostic.Id].Title(Site(root, diagnostic.Location), generator), token => FixedAsync(context.Document, diagnostic.Id, [diagnostic], token), diagnostic.Id), diagnostic);
-    }
-
-    // --- [SYNTAX]
-
-    protected static SyntaxNode Site(SyntaxNode root, Location location) => root.FindNode(location.SourceSpan, getInnermostNodeForTie: true);
-
-    private protected static SyntaxTriviaList Relocated(IEnumerable<SyntaxTrivia> triviaList)
-        => SyntaxFactory.TriviaList(triviaList.SkipWhile(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia) || trivia.IsKind(SyntaxKind.EndOfLineTrivia)));
-
-    protected static SyntaxTriviaList Following(IEnumerable<SyntaxTrivia> triviaList)
-        => Relocated(triviaList) switch { { Count: 0 } empty => empty, var trivia => trivia.Insert(0, SyntaxFactory.Space) };
-
-    protected static T Extracted<T>(SyntaxNode owner, T value) where T : SyntaxNode
-        => value.WithLeadingTrivia(owner.GetLeadingTrivia().Concat(Relocated(owner.DescendantTrivia(TextSpan.FromBounds(owner.SpanStart, value.SpanStart)))))
-            .WithTrailingTrivia(Following(owner.DescendantTrivia(TextSpan.FromBounds(value.Span.End, owner.Span.End))).Concat(owner.GetTrailingTrivia()));
-
-    private protected static ParenthesizedExpressionSyntax Parenthesized(ExpressionSyntax expression)
-        => SyntaxFactory.ParenthesizedExpression(Punctuation(SyntaxKind.OpenParenToken), expression.WithoutTrivia(), Punctuation(SyntaxKind.CloseParenToken))
-            .WithTriviaFrom(expression).WithAdditionalAnnotations(Simplifier.Annotation);
-
-    private protected static SyntaxToken Punctuation(SyntaxKind kind) => SyntaxFactory.Token(default, kind, default);
-
-    private protected static SeparatedSyntaxList<T> Separated<T>(IEnumerable<T> nodes) where T : SyntaxNode
-        => SyntaxFactory.SeparatedList<T>(nodes.SelectMany(static IEnumerable<SyntaxNodeOrToken> (node, index) => index is 0 ? [node] : [Punctuation(SyntaxKind.CommaToken), node]));
-
-    protected static IdentifierNameSyntax Identifier(SyntaxGenerator generator, string name) => ((IdentifierNameSyntax)generator.IdentifierName(name)).WithoutTrivia();
-
-    private protected static TypeSyntax TypeExpression(SyntaxGenerator generator, ITypeSymbol type) => ((TypeSyntax)generator.TypeExpression(type)).NormalizeWhitespace().WithoutLeadingTrivia();
-
-    protected static MemberAccessExpressionSyntax Access(ExpressionSyntax expression, SimpleNameSyntax name)
-        => SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, expression, Punctuation(SyntaxKind.DotToken), name)
-            .WithAdditionalAnnotations(Simplifier.Annotation);
-
-    protected static InvocationExpressionSyntax Invoked(ExpressionSyntax expression, IEnumerable<ExpressionSyntax> arguments)
-        => SyntaxFactory.InvocationExpression(expression, SyntaxFactory.ArgumentList(Punctuation(SyntaxKind.OpenParenToken),
-            Separated(arguments.Select(static argument => SyntaxFactory.Argument(argument))), Punctuation(SyntaxKind.CloseParenToken)));
-
-    // --- [EDITS]
-
-    protected static Func<Document, ImmutableArray<Diagnostic>, CancellationToken, Task<Document>> Edited(Action<DocumentEditor, SyntaxNode, Diagnostic, CancellationToken> edit)
-        => async (document, diagnostics, cancellation) => {
-            DocumentEditor editor = await DocumentEditor.CreateAsync(document, cancellation).ConfigureAwait(false);
-            foreach (Diagnostic diagnostic in diagnostics.OrderBy(static diagnostic => diagnostic.Location.SourceSpan.End).ThenBy(static diagnostic => diagnostic.Location.SourceSpan.Length))
-                edit(editor, Site(editor.OriginalRoot, diagnostic.Location), diagnostic, cancellation);
-            return editor.GetChangedDocument();
-        };
-
-    protected static void Replaced(DocumentEditor editor, SyntaxNode site, Func<SyntaxNode, SyntaxGenerator, SyntaxNode> replace) {
-        editor.TrackNode(site);
-        editor.ReplaceNode(
-            site.GetFirstToken().GetPreviousToken().Parent is { } parent ? site.Ancestors().First(parent.AncestorsAndSelf().Contains) : site,
-            (current, generator) => {
-                SyntaxNode at = current.GetCurrentNode(site)!;
-                SyntaxToken before = at.GetFirstToken().GetPreviousToken();
-                SyntaxNode replacement = replace(at, generator);
-                SyntaxTriviaList leading = replacement.GetLeadingTrivia();
-                int moved = before.Parent is null || before.TrailingTrivia.Any(SyntaxKind.EndOfLineTrivia) ? 0 : leading.TakeWhile(static trivia => !trivia.IsKind(SyntaxKind.EndOfLineTrivia)).Count() + 1;
-                return current.ReplaceSyntax(
-                    [at], (_, _) => replacement.WithLeadingTrivia(leading.Skip(moved)),
-                    before.Parent is null ? [] : [before], (_, rewritten) => rewritten.WithTrailingTrivia(rewritten.TrailingTrivia.Concat(leading.Take(moved))),
-                    trivia: null, computeReplacementTrivia: null);
-            });
+    public sealed override Task RegisterCodeFixesAsync(CodeFixContext context) {
+        foreach (Diagnostic diagnostic in context.Diagnostics.Where(held => _fixes.ContainsKey(held.Id) || held.Properties.ContainsKey(nameof(Edit))))
+            context.RegisterCodeFix(CodeAction.Create(
+                diagnostic.Descriptor.Title.ToString(System.Globalization.CultureInfo.CurrentCulture), token => FixedAsync(context.Document, diagnostic.Id, [diagnostic], token), diagnostic.Id), diagnostic);
+        return Task.CompletedTask;
     }
 
     private async Task<Document> FixedAsync(Document document, string id, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellation) {
-        Document changed = await _fixes[id].Change(document, diagnostics, cancellation).ConfigureAwait(false);
+        Document changed = await (_fixes.TryGetValue(id, out Fix fix) ? fix.Change(document, diagnostics, cancellation) : RewrittenAsync(document, diagnostics, cancellation)).ConfigureAwait(false);
         Document simplified = await Simplifier.ReduceAsync(changed, Simplifier.Annotation, cancellationToken: cancellation).ConfigureAwait(false);
         return await Formatter.FormatAsync(simplified, Formatter.Annotation, cancellationToken: cancellation).ConfigureAwait(false);
     }
+
+    // --- [EDITS]
+
+    private static async Task<Document> RewrittenAsync(Document document, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellation) {
+        SourceText text = await document.GetTextAsync(cancellation).ConfigureAwait(false);
+        SyntaxNode root = (await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false))!;
+        Rewrite rewrite = Composed(root, text, new(0, text.Length), [.. diagnostics.SelectMany(static diagnostic => Edit.Read(diagnostic))]);
+        Document replaced = document.WithText(SourceText.From(rewrite.Text, text.Encoding, text.ChecksumAlgorithm));
+        SyntaxNode parsed = (await replaced.GetSyntaxRootAsync(cancellation).ConfigureAwait(false))!;
+        ImmutableHashSet<SyntaxNode> written = [.. rewrite.Written.Where(static span => !span.IsEmpty).Select(span => parsed.FindNode(span, getInnermostNodeForTie: true))];
+        ImmutableHashSet<SyntaxNode> loose = [
+            .. rewrite.Groups.Select(at => parsed.FindToken(at).Parent!),
+            .. written.SelectMany(static node => node.DescendantNodesAndSelf()).Where(static node => node is AliasQualifiedNameSyntax { Alias.Identifier.RawKind: (int)SyntaxKind.GlobalKeyword }).Select(static node => node.Parent!),
+        ];
+        Document annotated = replaced.WithSyntaxRoot(parsed.ReplaceNodes(loose.Union(written), (node, current) =>
+            current.WithAdditionalAnnotations([
+                .. loose.Contains(node) ? [Simplifier.Annotation] : Array.Empty<SyntaxAnnotation>(), .. written.Contains(node) ? [Formatter.Annotation, s_written] : Array.Empty<SyntaxAnnotation>(),
+            ])));
+        return await ImportAdder.AddImportsAsync(annotated, s_written, cancellationToken: cancellation).ConfigureAwait(false);
+    }
+
+    private static Rewrite Composed(SyntaxNode root, SourceText text, TextSpan span, ImmutableArray<Edit> edits) {
+        ImmutableArray<Edit> inside = [.. edits.Where(edit => span.Contains(edit.Target))];
+        (Rewrite done, int end) = inside.Where(edit => !inside.Any(outer => outer.Target != edit.Target && outer.Target.Contains(edit.Target))).OrderBy(static edit => edit.Target.Start)
+            .Aggregate((Done: Rewrite.Plain(""), End: span.Start), (held, edit) => edit.Target.Start < held.End ? held
+                : (held.Done + Rewrite.Plain(text.ToString(TextSpan.FromBounds(held.End, edit.Target.Start))) + Applied(root, text, edit, inside.Remove(edit)), edit.Target.End));
+        return done + Rewrite.Plain(text.ToString(TextSpan.FromBounds(end, span.End)));
+    }
+
+    private static Rewrite Applied(SyntaxNode root, SourceText text, Edit edit, ImmutableArray<Edit> inner) {
+        SyntaxNode target = root.FindNode(edit.Target, getInnermostNodeForTie: true);
+        ImmutableArray<(string Text, TextSpan? Operand)> pieces = [.. s_operands.Split(edit.Text).Select(piece => (piece, piece is [>= Edit.First and var held] ? edit.Spans[held - Edit.First] : (TextSpan?)null))];
+        Rewrite body = pieces.Select(piece => piece.Operand is { } operand
+                ? Composed(root, text, operand, inner).Grouped(root.FindNode(operand, getInnermostNodeForTie: true) is ExpressionSyntax held && Loose(held))
+                : Rewrite.Plain(piece.Text))
+            .Aggregate(static (left, right) => left + right);
+        ImmutableArray<SyntaxTrivia> comments = [
+            .. target.DescendantTrivia().Where(trivia => edit.Target.Contains(trivia.Span) && !pieces.Any(piece => piece.Operand is { } operand && operand.Contains(trivia.Span))
+                && trivia.Kind() is SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia),
+        ];
+        int last = pieces.Max(piece => piece.Operand?.Start ?? edit.Target.Start);
+        Rewrite whole = Rewrite.Plain(string.Concat(comments.Where(comment => comment.SpanStart < last).Select(static comment => comment.ToString() + (comment.IsKind(SyntaxKind.SingleLineCommentTrivia) ? "\n" : " "))))
+            + body.Grouped(target is ExpressionSyntax && target.Span == edit.Target && Loose(SyntaxFactory.ParseExpression(body.Text)))
+            + Rewrite.Plain(string.Concat(comments.Where(comment => comment.SpanStart >= last).Select(static comment => " " + comment.ToString())));
+        return whole with { Written = whole.Written.Add(new(0, whole.Text.Length)) };
+    }
+
+    private static bool Loose(ExpressionSyntax expression)
+        => expression is BinaryExpressionSyntax or AssignmentExpressionSyntax or ConditionalExpressionSyntax or CastExpressionSyntax or PrefixUnaryExpressionSyntax or AwaitExpressionSyntax or SwitchExpressionSyntax
+            or WithExpressionSyntax or RangeExpressionSyntax or IsPatternExpressionSyntax or QueryExpressionSyntax or ThrowExpressionSyntax or LambdaExpressionSyntax;
 }

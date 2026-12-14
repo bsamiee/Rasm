@@ -159,8 +159,9 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     internal string Rendered(Guid id) {
         IniData data = new() { Configuration = s_configuration };
+        string root = $"DisplayMode\\{id:D}";
         toSeq(toSeq<(ModeKey Key, string Value)>(Rows)
-                .Map(row => (Section: string.Join('\\', ["DisplayMode", id.ToString("D"), .. row.Key.Section.ToSeq()]), row.Key.Name, row.Value))
+                .Map(row => (Section: row.Key.Section.Match(Some: section => $"{root}\\{section}", None: () => root), row.Key.Name, row.Value))
                 .OrderBy(static row => row.Section, StringComparer.Ordinal).ThenBy(static row => row.Name, StringComparer.Ordinal))
             .Iter(row => data[row.Section][row.Name] = row.Value);
         return data.ToString();
@@ -175,14 +176,9 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     internal string Serialized => JsonSerializer.Serialize(Ordered, ArchivableDictionaries.Options);
 
-    internal static ModeTable Read(string stored) {
-        ReadOnlySpan<char> content = stored.AsSpan().TrimStart();
-        bool json = content.StartsWith("[{", StringComparison.Ordinal) || content.StartsWith("[]", StringComparison.Ordinal);
-        return json
-            ? new(toHashMap(Conversions.Rows(JsonSerializer.Deserialize<ModeRow[]>(stored, ArchivableDictionaries.Options))
-                .Map(static row => (new ModeKey(Optional(row.Section), row.Name), row.Value))))
-            : Parse(stored);
-    }
+    internal static Fin<ModeTable> Read(string stored)
+        => ArchivableDictionaries.Decoded(nameof(ModeTable), () => JsonSerializer.Deserialize<ModeRow[]>(stored, ArchivableDictionaries.Options))
+            .Map(static rows => new ModeTable(toHashMap(toSeq(rows).Map(static row => (new ModeKey(Optional(row.Section), row.Name), row.Value)))));
 
     // --- [MERGES]
 
@@ -217,4 +213,4 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
     }
 }
 
-internal sealed record ModeRow(string? Section, string Name, string Value);
+internal readonly record struct ModeRow(string? Section, string Name, string Value);

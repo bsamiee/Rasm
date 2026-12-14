@@ -1,12 +1,6 @@
-import { Effect, Option, Record, Schema, SchemaGetter } from 'effect';
-import type { AtRule, Declaration } from 'postcss';
-import { Sheet } from '#/ast/sheet';
+import { Effect, Record, Schema, SchemaGetter } from 'effect';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const QUERY_AT_RULES = new Set(['media', 'container']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -17,10 +11,6 @@ const Table = Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(
     }),
 );
 const documentDefault = Schema.decodeSync(Table)({ '/^(font|font-size|line-height)$/i': ['px'] });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const hits = (node: Declaration | AtRule, units: ReadonlySet<string>) => (units.size === 0 ? [] : Value.of(node).dimensions(units));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -35,20 +25,28 @@ const shadowDomUnits = LintRule.make(import.meta.url, {
         ignoreProperties: LintRule.Patterns,
         mode: Schema.Literals(['replace', 'merge']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('replace' as const))),
     },
-    check: ({ sheet, options: { isolated, ignoreProperties, mode }, primary }) => {
+    check: ({ sheet, options: { isolated, ignoreProperties, mode }, primary, found }) => {
         const document = primary === true ? documentDefault : primary;
         const shadow = mode === 'replace' ? isolated : [...document, ...isolated];
-        const policy = sheet.shadow ? shadow : document;
-        const queryUnits = new Set(isolated.values().flatMap(([, units]) => units));
-        const properties = new Map<string, ReadonlySet<string>>();
-        return [
-            ...sheet.declarations.flatMap((decl) => {
-                const property = Option.getOrElse(Sheet.customProperty(decl), () => decl.prop.toLowerCase());
-                const units = properties.getOrInsertComputed(property, (prop) => new Set(ignoreProperties(prop) ? [] : policy.values().flatMap(([matches, rejected]) => (matches(prop) ? rejected : []))));
-                return hits(decl, units).map(({ unit, span }) => ({ node: decl, message: 'rejectedDecl' as const, args: [unit, decl.prop] as const, span }));
+        const queryUnits = new Set(isolated.flatMap(([, units]) => units));
+        const rejected = (property: string): ReadonlySet<string> => new Set(ignoreProperties(property) ? [] : (sheet.shadow ? shadow : document).flatMap(([matches, units]) => (matches(property) ? units : [])));
+        return Iterator.concat(
+            sheet.properties.flatMap(([property, declarations]) => {
+                const units = rejected(property);
+                return units.size === 0
+                    ? []
+                    : declarations.flatMap((decl) =>
+                          Value.of(decl)
+                              .dimensions(units)
+                              .map(({ unit, span }) => found('rejectedDecl', Value.of(decl).at(span), unit, decl.prop)),
+                      );
             }),
-            ...(sheet.shadow ? sheet.atRules.filter((atRule) => QUERY_AT_RULES.has(atRule.name.toLowerCase())) : []).flatMap((atRule) => hits(atRule, queryUnits).map(({ unit, span }) => ({ node: atRule, message: 'rejectedQuery' as const, args: [unit, atRule.name] as const, span }))),
-        ];
+            (sheet.shadow ? sheet.at('media', 'container') : []).flatMap((atRule) =>
+                Value.of(atRule)
+                    .dimensions(queryUnits)
+                    .map(({ unit, span }) => found('rejectedQuery', Value.of(atRule).at(span), unit, atRule.name)),
+            ),
+        );
     },
 });
 

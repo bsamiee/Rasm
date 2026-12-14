@@ -168,8 +168,9 @@ inline auto transfer_hlg_applied(const float3 color, const Transfer_hlg_paramete
     const float scale = parameters.range.white / parameters.range.peak;
     const float3 weights = float3(parameters.luminance);
     const auto displayed = [&](const float3 scene) { return scene * (metal::fast::powr(metal::max(metal::dot(scene, weights), metal::fast::powr(black, 1.0F / gamma) / 3.0F), gamma - 1.0F) / scale); };
-    return parameters.transfer.inverted != 0U ? displayed(hlg_inverse_oetf(color))
-                                              : hlg_oetf(color * scale * metal::fast::powr(metal::max(metal::dot(color, weights) * scale, black / metal::fast::powr(3.0F, gamma)), (1.0F - gamma) / gamma));
+    return parameters.transfer.inverted != 0U
+               ? displayed(hlg_inverse_oetf(color))
+               : hlg_oetf(color * scale * metal::fast::powr(metal::max(metal::dot(color, weights) * scale, black / metal::fast::powr(3.0F, gamma)), (1.0F - gamma) / gamma));
 }
 
 inline auto transfer_aces_cc_applied(const float3 color, const Transfer_parameters parameters) -> float3 {

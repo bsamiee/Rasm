@@ -48,7 +48,7 @@ public sealed class TrailingCommaSuppressor() : RuleSuppressor(Descriptors.s_mea
 public sealed class SuppressionRule() : RuleSource(Descriptors.s_suppression) {
     private static readonly ImmutableArray<string> s_attributes = [typeof(SuppressMessageAttribute).FullName, "System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"];
 
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         ImmutableArray<INamedTypeSymbol> attributes = [.. s_attributes.Select(WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
         return [
             new TreeRule(static (tree, analysis) =>

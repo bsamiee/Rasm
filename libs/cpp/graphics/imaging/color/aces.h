@@ -83,7 +83,8 @@ inline auto aces_rgb_from_aab(const Aces_rendering parameters, const rasm_metal_
 inline auto aces_jmh(const Aces_rendering parameters, const rasm_metal_packed_float3x3 to_cone, const float3 rgb) -> float3 {
     const float3 aab = transform(parameters.aab_from_cone) * aces_compressed(transform(to_cone) * rgb);
     const float hue = metal::atan2(aab.z, aab.y) * (180.0F / M_PI_F);
-    const float3 jmh = float3(aces_reference_luminance * metal::fast::powr(aab.x, parameters.gamma), metal::fast::sqrt(metal::length_squared(aab.yz)), metal::select(hue, hue + float(aces_hues), hue < 0.0F));
+    const float3 jmh =
+        float3(aces_reference_luminance * metal::fast::powr(aab.x, parameters.gamma), metal::fast::sqrt(metal::length_squared(aab.yz)), metal::select(hue, hue + float(aces_hues), hue < 0.0F));
     return metal::select(jmh, float3(0.0F), bool3(aab.x <= 0.0F));
 }
 
@@ -126,13 +127,12 @@ inline auto aces_slice(const Aces_rendering parameters, const rasm_metal_table_t
 
 template <uint Domain>
 [[gnu::always_inline]] inline auto aces_knotted(const Aces_rendering parameters, const float at) -> float {
-    const auto knot = [&](const uint index) {
-        return index < parameters.nominal_length ? float2(parameters.nominal_hues[index], float(parameters.nominal_counts[index])) : float2(float(aces_hues));
-    };
+    const auto knot = [&](const uint index) { return index < parameters.nominal_length ? float2(parameters.nominal_hues[index], float(parameters.nominal_counts[index])) : float2(float(aces_hues)); };
     const auto risen = [=](const float2 start, const float2 end) {
         return metal::select(metal::saturate((at - start[Domain]) / (end[Domain] - start[Domain])), 1.0F, at >= end[Domain]) * (end - start)[1U - Domain];
     };
-    return [&](const auto... index) __attribute__((always_inline)) { return (risen(float2(0.0F), knot(0U)) + ... + risen(knot(index), knot(index + 1U))); }(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U);
+    return [&](const auto... index)
+               __attribute__((always_inline)) { return (risen(float2(0.0F), knot(0U)) + ... + risen(knot(index), knot(index + 1U))); }(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U);
 }
 
 [[gnu::always_inline]] inline auto aces_cusp(const Aces_rendering parameters, const rasm_metal_table_texture tables, const float hue) -> float3 {
@@ -185,7 +185,9 @@ inline auto aces_projected(const Aces_rendering parameters, const float2 jm, con
     return float3(axis.x, metal::select(limit - axis.x, axis.x, axis.x < focus) * (axis.x - focus) / (focus * gain), axis.y);
 }
 
-inline auto aces_crossed(const float2 line, const float inverse_gamma, const float3 hull) -> float { return hull.z * metal::fast::powr(line.x / hull.z, inverse_gamma) * hull.y / (hull.x - line.y * hull.y); }
+inline auto aces_crossed(const float2 line, const float inverse_gamma, const float3 hull) -> float {
+    return hull.z * metal::fast::powr(line.x / hull.z, inverse_gamma) * hull.y / (hull.x - line.y * hull.y);
+}
 
 inline auto aces_boundary(const Aces_rendering parameters, const float3 cusp, const float3 projection) -> float {
     const float lower = aces_crossed(projection.xy, parameters.lower_hull_gamma_inverse, float3(cusp.xy, projection.z));

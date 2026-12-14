@@ -3,6 +3,7 @@ using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
@@ -12,7 +13,7 @@ namespace Taraz.Analyzers.Code;
 public sealed class RedundantMemberMappingRule() : RuleSource(Descriptors.s_redundantMemberMapping) {
     internal override bool ReadsGeneratedCode => true;
 
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         Mappers mappers = Mappers.For(compilation);
         INamedTypeSymbol? obsolete = WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(ObsoleteAttribute));
         ISymbol? MemberOf(INamedTypeSymbol owner, string name, StringComparer comparer, bool written)
@@ -85,7 +86,7 @@ public sealed class RedundantMemberMappingRule() : RuleSource(Descriptors.s_redu
 }
 
 public sealed class MemberPathMappingRule() : RuleSource(Descriptors.s_memberPathMapping) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         Mappers mappers = Mappers.For(compilation);
         static (IOperation Instance, string Name)? Read(IOperation value)
             => Stripped(value) switch {
@@ -122,7 +123,7 @@ public sealed class MemberPathMappingRule() : RuleSource(Descriptors.s_memberPat
 }
 
 public sealed class WrappedMappingResultRule() : RuleSource(Descriptors.s_wrappedMappingResult) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         Mappers mappers = Mappers.For(compilation);
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         ImmutableArray<ISymbol> raisers = Declared(compilation, "M:LanguageExt.Common.Error.Throw", "M:LanguageExt.Common.Error.Throw``1");

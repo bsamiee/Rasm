@@ -68,6 +68,7 @@ testRule({
         {
             description: 'a conditional order entry cannot admit an unconditional layer',
             code: '@layer tokens; @media print { @layer paper; } @layer paper { .a { display: grid; } }',
+            fixed: '@layer tokens, paper; @media print { @layer paper; } @layer paper { .a { display: grid; } }',
             message: `Layer "paper" is missing from the @layer order statement. Add the layer to the order or use a declared layer (${RULE_NAME})`,
             line: 1,
             column: 54,
@@ -77,6 +78,7 @@ testRule({
         {
             description: 'sibling sub-layer missing from the order statement',
             code: '@layer tokens, components.buttons; @layer components.cards { .a { display: block; } }',
+            fixed: '@layer tokens, components.buttons, components.cards; @layer components.cards { .a { display: block; } }',
             message: `Layer "components.cards" is missing from the @layer order statement. Add the layer to the order or use a declared layer (${RULE_NAME})`,
             line: 1,
             column: 43,
@@ -86,6 +88,7 @@ testRule({
         {
             description: 'duplicate @layer block reopening',
             code: '@layer components.buttons { .a { display: block; } } @layer components.buttons { .b { display: grid; } }',
+            fixed: '@layer components.buttons { .a { display: block; } .b { display: grid; } }',
             message: `Unexpected duplicate @layer "components.buttons" block in the same context. Consolidate into one block (${RULE_NAME})`,
             line: 1,
             column: 54,
@@ -95,6 +98,7 @@ testRule({
         {
             description: 'an escaped dot in an identifier does not create a sub-layer',
             code: String.raw`@layer theme\.nested, theme.other; @layer theme.nested { .a { display: grid; } }`,
+            fixed: String.raw`@layer theme\.nested, theme.other, theme.nested; @layer theme.nested { .a { display: grid; } }`,
             message: `Layer "theme.nested" is missing from the @layer order statement. Add the layer to the order or use a declared layer (${RULE_NAME})`,
             line: 1,
             column: 43,
@@ -104,6 +108,7 @@ testRule({
         {
             description: 'duplicate blocks within the same media query can be consolidated',
             code: '@media print { @layer paper { .a { display: block; } } @layer paper { .b { display: grid; } } }',
+            fixed: '@media print { @layer paper { .a { display: block; } .b { display: grid; } } }',
             message: `Unexpected duplicate @layer "paper" block in the same context. Consolidate into one block (${RULE_NAME})`,
             line: 1,
             column: 56,

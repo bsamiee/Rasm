@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
@@ -78,7 +79,7 @@ public sealed class ValueParameter<T> : Parameter<T>, GrasshopperIO.ICustomIoId 
     protected override IIcon? IconInternal => TypeAssistant?.Icon;
 
     protected override void CreateDisplayFromTree(Tree<T> tree, DisplayBag bag, CancellationToken token)
-        => toSeq(tree.NonNullPears).TakeWhile(_ => !token.IsCancellationRequested).Iter(pear => TypeAssistant.Draw(pear, bag));
+        => tree.NonNullPears.TakeWhile(_ => !token.IsCancellationRequested).AsIterable().Iter(pear => TypeAssistant.Draw(pear, bag));
 }
 
 file class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Option<Func<ValueParameter<TValue>, Control>> control = default, Seq<Preset<TValue>> presets = default)
@@ -89,9 +90,9 @@ file class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Option
 
     // --- [IDENTITY]
 
-    public override IIcon Icon => Optional(AbstractIcon.FromResource(typeof(TValue))).IfNone(() => key.Icon);
+    public override IIcon Icon => field ??= AbstractIcon.FromResource(typeof(TValue)) ?? key.Icon;
 
-    public override IEnumerable<string> Constructors => [Name];
+    public override IEnumerable<string> Constructors => field ??= [Name];
 
     // --- [VALUES]
 
@@ -352,11 +353,13 @@ public static class DataTypes {
 
     // --- [IDENTITY]
 
+    private static readonly ConcurrentDictionary<Type, Guid> s_ids = [];
+
     internal static Guid IoId(Type type)
-        => Uuid.NewNameBased(
+        => s_ids.GetOrAdd(type, static type => Uuid.NewNameBased(
             (PlugInRegistry.Identity(type.Assembly).ToOption()
-                | Optional(PluginServer.FindPluginForObject(type)).Map(static plugin => plugin.Id)
-                | Session.BoundPlugIn.Map(static plugIn => plugIn.Id))
+                || Optional(PluginServer.FindPluginForObject(type)).Map(static plugin => plugin.Id)
+                || Session.BoundPlugIn.Map(static plugIn => plugIn.Id))
             .IfNone(() => throw Fault.Of(RhinoReason.Missing, type).ToException()),
-            type.ToString());
+            type.ToString()));
 }

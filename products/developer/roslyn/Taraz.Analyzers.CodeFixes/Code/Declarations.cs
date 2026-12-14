@@ -1,22 +1,19 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Editing;
 using Microsoft.CodeAnalysis.Formatting;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Simplification;
-using QuikGraph;
-using QuikGraph.Algorithms;
+using static Taraz.Analyzers.CodeFixes.Code.Pieces;
 
 namespace Taraz.Analyzers.CodeFixes.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(SingleReaderCodeFix))]
-public sealed class SingleReaderCodeFix() : RuleCodeFix(new Fix(Descriptors.s_singleReader, static (site, generator) => $"Inline `{generator.GetName(site)}`", FoldedAsync)) {
-    private static async Task<Document> FoldedAsync(Document document, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellation) {
+internal static class SingleReader {
+    internal static async Task<Document> FoldedAsync(Document document, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellation) {
         SyntaxNode root = (await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false))!;
         SemanticModel model = (await document.GetSemanticModelAsync(cancellation).ConfigureAwait(false))!;
         ImmutableArray<(SyntaxNode Declaration, SyntaxNode Site)> moves = [
@@ -43,9 +40,8 @@ public sealed class SingleReaderCodeFix() : RuleCodeFix(new Fix(Descriptors.s_si
                     .ToImmutableDictionary(static typing => typing.Use, static typing => typing.Type)
                 : []);
         ImmutableDictionary<SyntaxNode, SyntaxNode> declarations = moves.ToImmutableDictionary(static move => move.Declaration, static move => move.Site);
-        SyntaxNode inlined = moves.Select(static move => move.Declaration).ToAdjacencyGraph<SyntaxNode, SEdge<SyntaxNode>>(
-            declaration => declarations[declaration].AncestorsAndSelf().FirstOrDefault(declarations.ContainsKey) is { } reader ? [new SEdge<SyntaxNode>(declaration, reader)] : [],
-            allowParallelEdges: false).SourceFirstTopologicalSort().Aggregate(
+        int Readers(SyntaxNode declaration) => declarations[declaration].AncestorsAndSelf().FirstOrDefault(declarations.ContainsKey) is { } reader ? 1 + Readers(reader) : 0;
+        SyntaxNode inlined = moves.Select(static move => move.Declaration).OrderByDescending(Readers).Aggregate(
             root.TrackNodes(moves.SelectMany(static move => new[] { move.Declaration, move.Site }).Concat(bindings.Values.SelectMany(static bound => bound.Keys.Concat(bound.Values)))
                 .Concat(typings.Values.SelectMany(static typed => typed.Keys))),
             (current, declaration) => Inlined(current, declaration, declarations[declaration], bindings[declaration], typings[declaration], generator, model, cancellation));

@@ -7,6 +7,8 @@ namespace Rasm.Imaging.Color;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StandardObserver {
+    private static readonly ConditionalWeakTable<Observer, Spectrum> s_spectra = [];
+
     public static Seq<Illuminant> Illuminants { get; } = [
         Illuminant.A, At("B", new(0.34842d, 0.35161d)), Illuminant.C, Illuminant.D50, Illuminant.D55, Illuminant.D65, Illuminant.D75,
         At("D93", new Unicolour(9300d, Locus.Daylight).Chromaticity), Illuminant.E, At("F1", new(0.3131d, 0.3371d)), Illuminant.F2,
@@ -20,11 +22,9 @@ public static class StandardObserver {
         => working.Configuration.Xyz.Observer.Tabulated.Map(row => (row.Wavelength, Vector3.Transform(row.Matching, working.FromXyz)));
 
     extension(Observer observer) {
-        internal Arr<(float Wavelength, Vector3 Matching)> Tabulated
-            => [.. Functions(observer).OrderBy(static row => row.Key).Select(static row => ((float)row.Key, new Vector3((float)row.Value.x, (float)row.Value.y, (float)row.Value.z)))];
+        internal Arr<(float Wavelength, Vector3 Matching)> Tabulated => s_spectra.GetOrAdd(observer, Spectrum.Of).Rows;
 
-        public Arr<Vector2> Locus
-            => observer.Tabulated.Map(static row => row.Matching).Filter(static matching => Vector3.Dot(matching, Vector3.One) > 0f).Map(static matching => new Vector2(matching.X, matching.Y) / Vector3.Dot(matching, Vector3.One));
+        public Arr<Vector2> Locus => s_spectra.GetOrAdd(observer, Spectrum.Of).Locus;
     }
 
     extension(Wacton.Unicolour.Temperature temperature) {
@@ -42,4 +42,13 @@ public static class StandardObserver {
     private static extern ref readonly Cmf Functions(Observer observer);
 
     private static Illuminant At(string name, Chromaticity xy) => new(new WhitePoint(xy.X, xy.Y), $"Illuminant {name}");
+
+    private sealed record Spectrum(Arr<(float Wavelength, Vector3 Matching)> Rows, Arr<Vector2> Locus) {
+        public static Spectrum Of(Observer observer)
+            => Functions(observer).OrderBy(static row => row.Key).Select(static row => (Wavelength: (float)row.Key, Matching: new Vector3((float)row.Value.x, (float)row.Value.y, (float)row.Value.z))).ToArray() switch {
+                var rows => new(
+                    [.. rows],
+                    [.. rows.Select(static row => (row.Matching, Sum: Vector3.Dot(row.Matching, Vector3.One))).Where(static row => row.Sum > 0f).Select(static row => new Vector2(row.Matching.X, row.Matching.Y) / row.Sum)]),
+            };
+    }
 }

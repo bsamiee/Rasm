@@ -48,10 +48,7 @@ def _method(callee: Expression, names: Collection[str], /) -> str | None:
         case MemberExpr(name=method, expr=receiver) if method in names and _logger(receiver):
             return method
         case RefExpr(node=Var(type=CallableType(is_bound=True) as signature, is_final=True)) if (
-            isinstance(function := get_func_def(signature), FuncDef)
-            and function.name in names
-            and function.info is not FUNC_NO_INFO
-            and any(base.fullname in _LOGGERS for base in function.info.mro)
+            isinstance(function := get_func_def(signature), FuncDef) and function.name in names and function.info is not FUNC_NO_INFO and any(base.fullname in _LOGGERS for base in function.info.mro)
         ):
             return function.name
         case _:

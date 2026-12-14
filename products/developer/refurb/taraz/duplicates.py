@@ -1,15 +1,15 @@
 """Duplicate definitions with matching types, declarations, and operations."""
 
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable, Iterable, Mapping
 import inspect
 from itertools import chain, count, repeat, starmap
+from typing import override, Self
 
 from mypy.checker import flatten
 from mypy.nodes import (
     ARG_POS,
     AssignmentStmt,
     AwaitExpr,
-    Block,
     BytesExpr,
     CallExpr,
     ClassDef,
@@ -29,7 +29,6 @@ from mypy.nodes import (
     ListComprehension,
     ListExpr,
     MemberExpr,
-    MypyFile,
     NameExpr,
     OpExpr,
     RefExpr,
@@ -45,19 +44,103 @@ from mypy.nodes import (
     Var,
 )
 from mypy.types import AnyType, CallableType, get_proper_type
-from refurb.error import Error
 
-from .findings import Finding, fullname
-from .traversal import descended
+from .edits import Edit
+from .rules import File, Rule
+from .symbols import fullname
+from .traversal import descended, fields
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _REFLECTION = frozenset((*map(fullname, (locals, vars, dir, inspect.currentframe)), "builtins.eval", "builtins.exec", "sys._getframe"))
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _fingerprint(root: Expression, bound: Mapping[SymbolNode, int], /) -> Hashable | None:
+    """Key of a supported expression by its operations and resolved bindings, omitting local names."""
+
+    def branch(held: object, scope: Mapping[SymbolNode, int]) -> tuple[Hashable | None, tuple[tuple[object, Mapping[SymbolNode, int]], ...]]:
+        match held:
+            case RefExpr(fullname=name) if name in _REFLECTION:
+                return None, ()
+            case NameExpr(node=definition) if definition is not None:
+                return (RefExpr, scope.get(definition, definition)), ()
+            case MemberExpr(node=definition, fullname=name) if definition is not None and name and definition.fullname == name:
+                return (RefExpr, definition), ()
+            case MemberExpr(expr=owner, name=member):
+                return (MemberExpr, member), ((owner, scope),)
+            case GeneratorExpr() | DictionaryComprehension() if not any(held.is_async) and all(isinstance(target, NameExpr) for target in flatten(TupleExpr(held.indices))):
+                inner = {**scope, **{target.node: len(scope) + index for index, target in enumerate(flatten(TupleExpr(held.indices))) if isinstance(target, NameExpr) and target.node is not None}}
+                output = (held.left_expr,) if isinstance(held, GeneratorExpr) else (held.key, held.value)
+                return (type(held), len(held.indices)), (*zip(held.sequences, chain((scope,), repeat(inner))), *zip((*held.indices, held.condlists, *output), repeat(inner)))
+            case CallExpr(analyzed=None) | OpExpr(analyzed=None) | IndexExpr(analyzed=None):
+                return type(held), tuple(zip(fields(held), repeat(scope)))
+            case (AwaitExpr() | BytesExpr() | ComparisonExpr() | ComplexExpr() | ConditionalExpr() | DictExpr() | EllipsisExpr() | FloatExpr() | IntExpr()) | (
+                ListComprehension() | ListExpr() | SetComprehension() | SetExpr() | SliceExpr() | StarExpr() | StrExpr() | TupleExpr() | UnaryExpr()
+            ):
+                return type(held), tuple(zip(fields(held), repeat(scope)))
+            case tuple() | list():
+                return (tuple, len(held)), tuple(zip(held, repeat(scope)))
+            case Expression():
+                return None, ()
+            case value:
+                return (type(value), value), ()
+
+    keys = tuple(key for key, _ in descended((branch(root, bound),), lambda held: starmap(branch, held[1])))
+    return keys if None not in keys else None
+
+
+def _traversed(returned: Expression, /) -> GeneratorExpr | None:
+    """The generator a result collects into a tuple, or takes the first item of, alone or as a call's argument."""
+    match returned:
+        case CallExpr(callee=RefExpr(fullname="builtins.tuple"), args=[GeneratorExpr() as query], arg_kinds=[kind]) if kind is ARG_POS:
+            return query
+        case (
+            CallExpr(callee=RefExpr(fullname="builtins.next"), args=[GeneratorExpr() as query, NameExpr(fullname="builtins.None")], arg_kinds=kinds)
+            | CallExpr(args=[CallExpr(callee=RefExpr(fullname="builtins.next"), args=[GeneratorExpr() as query, NameExpr(fullname="builtins.None")], arg_kinds=kinds)], arg_names=[None])
+        ) if kinds == [ARG_POS, ARG_POS]:
+            return query
+        case _:
+            return None
+
+
+def _computed(function: FuncDef, /) -> tuple[Hashable, bool] | None:
+    """Key of a typed function of single assignments and a result past one name or literal, and whether it is a traversal callers collect or take the first result of."""
+    signature = get_proper_type(function.type)
+    steps = function.body.body[isinstance(function.body.body[0], ExpressionStmt) and isinstance(function.body.body[0].expr, StrExpr) :]
+    match steps:
+        case [ReturnStmt(expr=NameExpr() | StrExpr() | BytesExpr() | IntExpr() | FloatExpr() | ComplexExpr() | EllipsisExpr() | MemberExpr())]:
+            return None
+        case [*assignments, ReturnStmt(expr=Expression() as returned)] if (
+            isinstance(signature, CallableType)
+            and not (signature.implicit or signature.variables or function.is_generator or function.is_mypy_only or function.is_decorated)
+            and all(argument.initializer is None for argument in function.arguments)
+            and not any(isinstance(get_proper_type(argument), AnyType) for argument in signature.arg_types)
+        ):
+            held = tuple(
+                (target.node, step.type, step.rvalue)
+                for step in assignments
+                if isinstance(step, AssignmentStmt) and len(step.lvalues) == 1 and isinstance(target := step.lvalues[0], NameExpr) and isinstance(target.node, Var) and target.is_new_def
+            )
+            bound: dict[SymbolNode, int] = dict(zip(chain((argument.variable for argument in function.arguments), (variable for variable, _, _ in held)), count()))
+            traversal = _traversed(returned)
+            keys = tuple(_fingerprint(value, bound) for value in (*(value for _, _, value in held), traversal or returned))
+            types = (
+                tuple(zip(signature.arg_kinds, signature.arg_types, (name is None for name in signature.arg_names))),
+                tuple(annotation for _, annotation, _ in held),
+                function.is_coroutine,
+                None if traversal else signature.ret_type,
+            )
+            return ((types, keys), traversal is not None) if len(held) == len(assignments) and None not in keys else None
+        case _:
+            return None
+
+
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
-class ErrorDuplicateDefinition(Finding):
+class ErrorDuplicateDefinition(Rule):
     """Sibling functions repeat a computation with renamed bindings or share a traversal to collect every result and take its first.
 
     Bad:
@@ -82,155 +165,38 @@ class ErrorDuplicateDefinition(Finding):
     code = 116
     categories = ("readability",)
 
+    @override
+    @classmethod
+    def found(cls, file: File, /) -> Iterable[Self]:
+        """Reports repeated definitions of one module, class, or function body against the first matching computation."""
+        named = frozenset(found.callee for found in file.nodes(CallExpr) if any(found.arg_names))
+        called = frozenset(found.callee for found in file.nodes(CallExpr))
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+        def merged(function: FuncDef, owner: FuncDef) -> tuple[Edit, ...]:
+            """The repeated function's calls through the first, none where one passes a parameter by name or reads the function as a value."""
+            reads = tuple(found for found in file.nodes(NameExpr) if found.node is function)
+            return file.inlined(function, function, owner.name) if all(read in called and read not in named for read in reads) else ()
 
+        def repeated(siblings: Iterable[object], inherited: frozenset[str]) -> Iterable[Self]:
+            functions = tuple(found for found in siblings if isinstance(found, FuncDef) and not found.name.startswith("__") and found.name not in inherited)
+            rows = tuple((*found, function) for function in functions for found in filter(None, (_computed(function),))) if len(functions) > 1 else ()
+            original = {key: function for key, _, function in reversed(rows)}
+            return (
+                cls.at(function, f"`{function.name}` repeats the traversal of `{owner.name}`. Share an iterator and let callers decide how much to consume")
+                if traversal
+                else cls.at(function, f"`{function.name}` repeats the computation of `{owner.name}`. Keep one definition", merged(function, owner))
+                for key, traversal, function in rows
+                for owner in (original[key],)
+                if owner is not function
+            )
 
-def _fingerprint(expr: Expression, bound: Mapping[SymbolNode, int], /) -> Hashable | None:
-    """Key a supported expression by its operations and resolved bindings, omitting local names."""
-
-    def branch(held: Expression | None, scope: Mapping[SymbolNode, int]) -> tuple[Hashable | None, tuple[tuple[Expression | None, Mapping[SymbolNode, int]], ...]]:
-        def shape(parts: tuple[Expression | None, ...], *operators: Hashable) -> tuple[Hashable, tuple[tuple[Expression | None, Mapping[SymbolNode, int]], ...]]:
-            return (type(held), len(parts), operators), tuple(zip(parts, repeat(scope)))
-
-        match held:
-            case RefExpr(fullname=name) if name in _REFLECTION:
-                return None, ()
-            case NameExpr(node=definition) if definition is not None:
-                slot = scope.get(definition)
-                return ((RefExpr, definition) if slot is None else (NameExpr, slot)), ()
-            case MemberExpr(node=definition, fullname=name) if definition is not None and name and definition.fullname == name:
-                return (RefExpr, definition), ()
-            case MemberExpr(expr=owner, name=member):
-                return shape((owner,), member)
-            case StrExpr(value=value) | BytesExpr(value=value) | IntExpr(value=value) | FloatExpr(value=value) | ComplexExpr(value=value):
-                return (type(held), value), ()
-            case EllipsisExpr() | None:
-                return type(held), ()
-            case CallExpr(callee=callee, args=args, arg_kinds=kinds, arg_names=names, analyzed=None):
-                return shape((callee, *args), tuple(kinds), tuple(names))
-            case OpExpr(op=operator, left=left, right=right, analyzed=None):
-                return shape((left, right), operator)
-            case UnaryExpr(op=operator, expr=value):
-                return shape((value,), operator)
-            case AwaitExpr(expr=value) | StarExpr(expr=value):
-                return shape((value,))
-            case IndexExpr(base=base, index=index, analyzed=None):
-                return shape((base, index))
-            case SliceExpr(begin_index=start, end_index=stop, stride=step):
-                return shape((start, stop, step))
-            case ComparisonExpr(operands=operands, operators=operators):
-                return shape(tuple(operands), tuple(operators))
-            case ConditionalExpr(cond=test, if_expr=yes, else_expr=no):
-                return shape((test, yes, no))
-            case ListExpr(items=items) | TupleExpr(items=items) | SetExpr(items=items):
-                return shape(tuple(items))
-            case DictExpr(items=pairs):
-                return shape(tuple(chain.from_iterable(pairs)))
-            case ListComprehension(generator=generator) | SetComprehension(generator=generator):
-                return shape((generator,))
-            case GeneratorExpr() | DictionaryComprehension() if not any(held.is_async):
-                targets = tuple(chain.from_iterable(map(flatten, held.indices)))
-                variables = tuple(item.node for item in targets if isinstance(item, NameExpr) and isinstance(item.node, Var))
-                match len(variables) == len(targets):
-                    case False:
-                        return None, ()
-                    case True:
-                        pass
-                inner = dict(chain(scope.items(), zip(dict.fromkeys(variables), count(len(scope)))))
-                output = (held.left_expr,) if isinstance(held, GeneratorExpr) else (held.key, held.value)
-                nested = chain(held.indices, *held.condlists, output)
-                return (type(held), tuple(map(len, held.condlists))), (*zip(held.sequences, chain((scope,), repeat(inner))), *zip(nested, repeat(inner)))
-            case _:
-                return None, ()
-
-    keys = tuple(key for key, _ in descended((branch(expr, bound),), lambda held: starmap(branch, held[1])))
-    return keys if None not in keys else None
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-def check(node: MypyFile | ClassDef | FuncDef, errors: list[Error]) -> None:
-    """Report repeated sibling definitions against the first matching computation."""
-
-    def returned(function: FuncDef, /) -> tuple[Hashable, bool] | None:
-        """The function's computation, with a flag for a traversal across collection or first-result callers."""
-        match get_proper_type(function.type):
-            case CallableType(implicit=False, variables=[]) as signature if (
-                not (function.is_generator or function.is_mypy_only or function.is_decorated)
-                and not any(argument.initializer is not None for argument in function.arguments)
-                and not any(isinstance(get_proper_type(argument), AnyType) for argument in signature.arg_types)
-            ):
-                pass
-            case _:
-                return None
-        match function.body.body:
-            case [ExpressionStmt(expr=StrExpr()), *steps]:
-                pass
-            case steps:
-                pass
-        match steps:
-            case [ReturnStmt(expr=NameExpr() | StrExpr() | BytesExpr() | IntExpr() | FloatExpr() | ComplexExpr() | EllipsisExpr() | MemberExpr())]:
-                return None
-            case [*assignments, ReturnStmt(expr=Expression() as returned)]:
-                locals_ = tuple(
-                    (lhs.node, step.type, step.rvalue)
-                    for step in assignments
-                    if isinstance(step, AssignmentStmt) and len(step.lvalues) == 1 and isinstance(lhs := step.lvalues[0], NameExpr) and isinstance(lhs.node, Var) and lhs.is_new_def
-                )
-                match len(locals_) == len(assignments):
-                    case False:
-                        return None
-                    case True:
-                        pass
-                arguments = (argument.variable for argument in function.arguments)
-                bind: dict[SymbolNode, int] = dict(zip(chain(arguments, (symbol for symbol, _, _ in locals_)), count()))
-                consumed = returned.args[0] if isinstance(returned, CallExpr) and returned.arg_kinds == [ARG_POS] and isinstance(returned.args[0], CallExpr) else returned
-                traversal: GeneratorExpr | None
-                match returned, consumed:
-                    case CallExpr(callee=RefExpr(fullname=name), args=[GeneratorExpr() as query], arg_kinds=[kind]), _ if name == fullname(tuple) and kind is ARG_POS:
-                        traversal = query
-                    case _, CallExpr(callee=RefExpr(fullname=name), args=[GeneratorExpr() as query, NameExpr(fullname="builtins.None")], arg_kinds=[kind, default]) if (
-                        name == fullname(next) and kind is default is ARG_POS
-                    ):
-                        traversal = query
-                    case _:
-                        traversal = None
-                keys = (*(_fingerprint(rhs, bind) for _, _, rhs in locals_), _fingerprint(returned if traversal is None else traversal, bind))
-                types = (
-                    tuple(zip(signature.arg_kinds, signature.arg_types, (name is None for name in signature.arg_names))),
-                    tuple(annotation for _, annotation, _ in locals_),
-                    function.is_coroutine,
-                    None if traversal is not None else signature.ret_type,
-                )
-                return ((types, keys), traversal is not None) if None not in keys else None
-            case _:
-                return None
-
-    match node:
-        case MypyFile(defs=siblings) | ClassDef(defs=Block(body=siblings)) | FuncDef(body=Block(body=siblings)):
-            pass
-    functions = tuple(
-        function
-        for function in siblings
-        if isinstance(function, FuncDef) and not function.name.startswith("__") and (not isinstance(node, ClassDef) or not any(function.name in base.names for base in node.info.mro[1:]))
-    )
-    rows = tuple((key, traversal, function) for function in functions if (found := returned(function)) is not None for key, traversal in (found,)) if len(functions) > 1 else ()
-    original = {key: function for key, _, function in reversed(rows)}
-    errors.extend(
-        ErrorDuplicateDefinition.from_node(
-            function,
-            f"`{function.name}` repeats the traversal of `{owner.name}`. Share an iterator and let callers decide how much to consume"
-            if traversal
-            else f"`{function.name}` repeats the computation of `{owner.name}`. Keep one definition",
+        return chain(
+            repeated(file.tree.defs, frozenset()),
+            chain.from_iterable(repeated(found.defs.body, frozenset(chain.from_iterable(base.names for base in found.info.mro[1:]))) for found in file.nodes(ClassDef)),
+            chain.from_iterable(repeated(found.body.body, frozenset()) for found in file.nodes(FuncDef)),
         )
-        for key, traversal, function in rows
-        for owner in (original[key],)
-        if owner is not function
-    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("ErrorDuplicateDefinition", "check")
+__all__ = ("ErrorDuplicateDefinition",)

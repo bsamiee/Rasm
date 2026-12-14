@@ -119,10 +119,9 @@ public sealed class DefinedChangeFeed : ChangeQueue {
                 from meshes in toSeq(source.GetMeshes()).TraverseM(static lent => Products.Copied(lent)).As()
                 from mappings in toSeq(source.Mappings).TraverseM(static channel => Products.Acquired(Products.Of(() => channel.Mapping)).Map(mapping => new ChannelMapping(channel.Channel, mapping) { Local = Some(channel.Local) })).As()
                 from attributes in Products.Acquired(Products.Maybe(() => source.Attributes?.Duplicate()))
-                from original in Products.Acquired((
-                    from held in Products.Acquired(Products.Maybe(() => source.Object))
-                    from copy in held.Bind(static lent => Optional(lent.Geometry)).TraverseM(static lent => Products.Of(lent.Duplicate)).As()
-                    select copy).Bracket())
+                from original in Products.Acquired(Products.Acquired(Products.Maybe(() => source.Object))
+                    .Bind(static held => held.Bind(static lent => Optional(lent.Geometry)).TraverseM(static lent => Products.Of(lent.Duplicate)).As())
+                    .Bracket())
                 select (source.Id(), new SceneMesh(meshes, mappings, source.OcsTransform, attributes, original))).As()
             .Map(meshes => new SceneBatch { Meshes = Changed(deleted, meshes) }));
 

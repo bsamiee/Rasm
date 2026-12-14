@@ -37,15 +37,9 @@ enum Source<'tcx> {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    source: Option<DefId>,
-}
-
-lint!(Pass; MANUAL_ERROR_IMPL: "hand-written `core::error::Error` impls with default members or a field as their source");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self { Self { source: path(tcx, PathNS::Value, "core::error::Error::source") } }
-}
+lint!(|tcx, _| Pass {
+    source: Option<DefId> = path(tcx, PathNS::Value, "core::error::Error::source"),
+}; MANUAL_ERROR_IMPL: "hand-written `core::error::Error` impls with default members or a field as their source");
 
 impl<'ast> Visitor<'ast> for Pass {
     type Result = ControlFlow<()>;

@@ -37,13 +37,15 @@ public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) 
     public static Seq<PaletteEntry> Merge(Seq<PaletteEntry> clusters, Gamut working)
         => toSeq(toSeq(clusters.OrderByDescending(static cluster => cluster.Share))
             .Map(cluster => (cluster.Color / float.Max(Vector3.Dot(working.Luminance, cluster.Color), FrameStatistic.Floor)) switch {
-                var level => (Entry: cluster, Perceived: new Unicolour(working.Configuration, ColourSpace.RgbLinear, level.X, level.Y, level.Z).ConvertToConfiguration(Configuration.Default)),
+                var level => (Entry: cluster, Perceived: new Unicolour(working.Configuration, ColourSpace.RgbLinear, level.X, level.Y, level.Z).ConvertToConfiguration(Configuration.Default).Oklab.Tuple switch {
+                    var (lightness, red, yellow) => new Vector3((float)lightness, (float)red, (float)yellow),
+                }),
             })
-            .Fold(Lst<(PaletteEntry Entry, Unicolour Perceived)>.Empty, static (kept, next) =>
+            .Fold(Lst<(PaletteEntry Entry, Vector3 Perceived)>.Empty, static (kept, next) =>
                 toSeq(Range(0, kept.Count))
-                    .Map(index => (Distance: kept[index].Perceived.Difference(next.Perceived, DeltaE.Ok), Index: index))
-                    .Filter(static near => near.Distance < 0.08d)
-                    .Min<Seq, (double Distance, int Index)>()
+                    .Map(index => (Distance: Vector3.Distance(kept[index].Perceived, next.Perceived), Index: index))
+                    .Filter(static near => near.Distance < 0.08f)
+                    .Min<Seq, (float Distance, int Index)>()
                     .Match(
                         Some: near => kept[near.Index] switch { var held => kept.SetItem(near.Index, held with { Entry = held.Entry with { Share = held.Entry.Share + next.Entry.Share } }) },
                         None: () => kept.Add(next)))

@@ -19,18 +19,24 @@ public sealed class SceneView : Drawable {
     internal sealed class Backing(SKImageInfo format) : IDisposable {
         private Option<Bitmap> _held;
 
-        internal IO<Unit> Blit(Graphics graphics, SKSurface surface, Size logical, float scale)
+        internal IO<Unit> Blit(Graphics graphics, SKSurface surface, RectangleF clip, Size logical, float scale)
             => Size.Ceiling(logical * scale) switch {
                 { Width: > 0, Height: > 0 } pixels =>
-                    from target in IO.lift(() => _held.Filter(bitmap => bitmap.Size == pixels).IfNone(() => Allocated(pixels)))
-                    from _ in (from data in use(target.Lock)
-                               let strip = data.Flipped ? (Reads: pixels.Height, Rows: 1, Last: pixels.Height - 1) : (Reads: 1, Rows: pixels.Height, Last: 0)
-                               from read in IO.lift(Fault.Unless(Range(0, strip.Reads).ForAll(row =>
-                                   surface.ReadPixels(format.WithSize(pixels.Width, strip.Rows), data.Data + ((strip.Last - row) * data.ScanWidth), data.ScanWidth, 0, row)), UIReason.Refused, pixels))
+                    from held in IO.lift(() => {
+                        SKRectI whole = SKRectI.Create(pixels.Width, pixels.Height);
+                        return _held.Filter(bitmap => bitmap.Size == pixels)
+                            .Map(bitmap => (Target: bitmap, Stale: SKRectI.Intersect(whole, SKRectI.Ceiling(SKRect.Create(clip.X * scale, clip.Y * scale, clip.Width * scale, clip.Height * scale), outwards: true))))
+                            .IfNone(() => (Allocated(pixels), whole));
+                    })
+                    from _ in (from data in use(held.Target.Lock)
+                               let rows = data.Flipped ? 1 : held.Stale.Height
+                               from read in IO.lift(Fault.Unless(Range(0, held.Stale.IsEmpty ? 0 : held.Stale.Height / rows).Map(row => held.Stale.Top + row).ForAll(row =>
+                                   surface.ReadPixels(format.WithSize(held.Stale.Width, rows),
+                                       data.Data + ((data.Flipped ? pixels.Height - 1 - row : row) * data.ScanWidth) + (held.Stale.Left * format.BytesPerPixel), data.ScanWidth, held.Stale.Left, row)), UIReason.Refused, pixels))
                                select read).Bracket()
                     from drawn in IO.lift(() => {
                         graphics.ImageInterpolation = ImageInterpolation.None;
-                        graphics.DrawImage(target, new RectangleF(PointF.Empty, logical));
+                        graphics.DrawImage(held.Target, new RectangleF(PointF.Empty, logical));
                     })
                     select drawn,
                 _ => IO.pure(unit),
@@ -71,9 +77,13 @@ public sealed class SceneView : Drawable {
     private readonly Backing _backing;
     private readonly PixelLayout _layout = new();
     private readonly UITimer _frames;
+    private readonly float _line = SystemFonts.Default().LineHeight;
     private PlacedControls<Placed> _controls;
     private HashMap<Seq<Key>, Popped> _popups;
     private Option<Func<NodaTime.Duration, IO<Unit>>> _ticking;
+    private Option<Styling.Theme> _theme;
+    private Option<(CursorShape Cursor, Option<string> Help)> _pointed;
+    private Option<Window> _window;
 
     public SceneView(StyleSheet sheet, TimeProvider clock, NodaTime.Duration frame, Action<Error> faulted, Seq<SKTypeface> embedded = default) {
         (_sheet, _faulted) = (sheet, faulted);
@@ -88,8 +98,20 @@ public sealed class SceneView : Drawable {
         Content = _layout;
         CanFocus = true;
         EventHandler<EventArgs> rehosted = (_, _) => Run(Rehosted);
+        EventHandler<EventArgs> rescaled = (_, _) => Invalidate();
         LoadComplete += rehosted;
-        ThemeChanged += rehosted;
+        LoadComplete += (_, _) => {
+            _window = Optional(ParentWindow);
+            _window.Iter(window => window.LogicalPixelSizeChanged += rescaled);
+        };
+        UnLoad += (_, _) => {
+            _window.Iter(window => window.LogicalPixelSizeChanged -= rescaled);
+            _window = None;
+        };
+        ThemeChanged += (_, _) => {
+            _theme = None;
+            Run(Rehosted);
+        };
         GotFocus += rehosted;
         LostFocus += rehosted;
         SizeChanged += (_, _) => Run(when(Loaded, Rehosted).As());
@@ -105,8 +127,10 @@ public sealed class SceneView : Drawable {
     public IO<Unit> Show(View view) => _host.Show(view);
 
     private IO<Unit> Rehosted
-        => IO.lift(Projection.Themed).Bind(theme =>
-            _host.Rehost(new Host(new SKSize(Width, Height), theme, Visibility.Of(Visible, HasFocus), Parent is Window ? StyleRole.Window : StyleRole.Panel, CultureInfo.CurrentUICulture), _sheet));
+        => from theme in IO.lift(() => _theme.ToFin(Errors.None).BindFail(static _ => Projection.Themed()))
+           from kept in IO.lift(() => ignore(_theme = theme))
+           from hosted in _host.Rehost(new Host(new SKSize(Width, Height), theme, Visibility.Of(Visible, HasFocus), Parent is Window ? StyleRole.Window : StyleRole.Panel, CultureInfo.CurrentUICulture), _sheet)
+           select hosted;
 
     private bool Received(InputEvent input) => Run(_host.Now.Bind(now => _host.Receive(input, now)));
 
@@ -121,7 +145,7 @@ public sealed class SceneView : Drawable {
     private IO<Unit> Invalidated(Seq<SKRectI> damage)
         => IO.lift(() => {
             damage.Iter(rect => Invalidate(new Rectangle(rect.Left, rect.Top, rect.Width, rect.Height), invalidateChildren: false));
-            _popups.Iter(static (_, held) => held.Surface.Invalidate());
+            _popups.Filter(held => damage.Exists(rect => held.Popup.Frame.IntersectsWith(rect))).Iter(static (_, held) => held.Surface.Invalidate());
         });
 
     private IO<Func<bool, IO<Unit>>> Linked(Func<NodaTime.Duration, IO<Unit>> tick)
@@ -133,8 +157,11 @@ public sealed class SceneView : Drawable {
     private IO<Unit> Applied(Mount mount)
         => _controls.Reconciled(mount).Bind(next => IO.lift(() => {
             _controls = next;
-            Cursor = Projection.Pointer(mount.Cursor);
-            ToolTip = mount.Help.ValueUnsafe();
+            Some((mount.Cursor, mount.Help)).Filter(shown => _pointed != Some(shown)).Iter(shown => {
+                _pointed = shown;
+                Cursor = Projection.Pointer(shown.Cursor);
+                ToolTip = shown.Help.ValueUnsafe();
+            });
             _popups = Reopened(mount);
         }));
 
@@ -199,8 +226,8 @@ public sealed class SceneView : Drawable {
     }
 
     private Popped Framed(Popped held) {
-        held.Form.Location = Point.Round(PointToScreen(new PointF(held.Popup.Frame.Left, held.Popup.Frame.Top)));
-        held.Form.ClientSize = Size.Ceiling(new SizeF(held.Popup.Frame.Width, held.Popup.Frame.Height));
+        Some(Point.Round(PointToScreen(new PointF(held.Popup.Frame.Left, held.Popup.Frame.Top)))).Filter(at => held.Form.Location != at).Iter(at => held.Form.Location = at);
+        Some(Size.Ceiling(new SizeF(held.Popup.Frame.Width, held.Popup.Frame.Height))).Filter(size => held.Form.ClientSize != size).Iter(size => held.Form.ClientSize = size);
         return held;
     }
 
@@ -208,7 +235,7 @@ public sealed class SceneView : Drawable {
 
     private Drawable Wired(Drawable surface, Option<Seq<Key>> popup, Backing backing) {
         surface.Paint += (_, args) => Run(Optional(surface.ParentWindow).Map(static window => window.LogicalPixelSize)
-            .Traverse(scale => _host.Paint(scale, popup).Bind(drawn => drawn.Traverse(held => backing.Blit(args.Graphics, held, surface.Size, scale)).As()))
+            .Traverse(scale => _host.Paint(scale, popup).Bind(drawn => drawn.Traverse(held => backing.Blit(args.Graphics, held, args.ClipRectangle, surface.Size, scale)).As()))
             .As());
         surface.MouseDown += (_, args) => {
             args.Handled = Pointed(popup, EditPhase.Begin, 1, args);
@@ -222,7 +249,7 @@ public sealed class SceneView : Drawable {
         };
         surface.MouseLeave += (_, args) => args.Handled = Received(new InputEvent.Hover(None));
         surface.MouseWheel += (_, args) => args.Handled = Origin(popup).Map(InputEvent (origin) => new InputEvent.Scroll(Projection.At(args.Location, origin),
-            Edit.Of(EditPhase.Step, new Vector2(-args.Delta.Width, -args.Delta.Height) * SystemFonts.Default().LineHeight)) { Modifiers = Projection.Modifiers(args.Modifiers) }).Exists(Received);
+            Edit.Of(EditPhase.Step, new Vector2(-args.Delta.Width, -args.Delta.Height) * _line)) { Modifiers = Projection.Modifiers(args.Modifiers) }).Exists(Received);
         surface.KeyDown += (_, args) => args.Handled = Projection.Keyed(Current, args).Exists(Received);
         return surface;
     }
@@ -237,18 +264,18 @@ public sealed class SceneView : Drawable {
 
     // --- [RELEASE]
 
-    protected override void Dispose(bool disposing) {
-        if (IsDisposed)
-            return;
-        if (disposing) {
-            _frames.Dispose();
-            Run(_controls.Released);
-            _popups.Iter(static (_, held) => held.Dispose());
-            _backing.Dispose();
-            _layout.Dispose();
-            _host.Dispose();
-        }
+    protected override void Dispose(bool disposing)
+        => when(!IsDisposed,
+            from released in when(disposing, IO.lift(Release)).As()
+            from disposed in IO.lift(() => base.Dispose(disposing))
+            select disposed).As().Run();
 
-        base.Dispose(disposing);
+    private void Release() {
+        _frames.Dispose();
+        Run(_controls.Released);
+        _popups.Iter(static (_, held) => held.Dispose());
+        _backing.Dispose();
+        _layout.Dispose();
+        _host.Dispose();
     }
 }

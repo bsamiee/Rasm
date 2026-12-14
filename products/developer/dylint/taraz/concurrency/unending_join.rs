@@ -18,63 +18,46 @@ use crate::{Access, Shared, access, emit, expanded_externally, impl_owner, item_
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    joins: FxHashSet<DefId>,
-    join_macros: FxHashSet<DefId>,
-    maybe_done: FxHashSet<DefId>,
-    drains: FxHashSet<DefId>,
-    adapters: FxHashSet<DefId>,
-    wrappers: FxHashSet<DefId>,
-    senders: FxHashSet<DefId>,
-    subscriptions: FxHashSet<DefId>,
-    channels: FxHashSet<DefId>,
-}
-
-lint!(Pass; UNENDING_JOIN: "joined futures draining a `watch` or `broadcast` stream with a sender that outlives the join");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        let subscriptions = paths(tcx, PathNS::Value, &["tokio::sync::watch::Sender::subscribe", "tokio::sync::broadcast::Sender::subscribe"]);
-        Self {
-            joins: paths(tcx, PathNS::Value, &["futures::future::join", "futures::future::join3", "futures::future::join4", "futures::future::join5"]),
-            join_macros: paths(tcx, PathNS::Macro, &["tokio::join", "futures::join"]),
-            maybe_done: paths(tcx, PathNS::Value, &["futures::future::maybe_done", "tokio::macros::support::maybe_done"]),
-            drains: paths(
-                tcx,
-                PathNS::Value,
-                &[
-                    "futures::stream::StreamExt::collect",
-                    "futures::stream::StreamExt::concat",
-                    "futures::stream::StreamExt::count",
-                    "futures::stream::StreamExt::fold",
-                    "futures::stream::StreamExt::for_each",
-                    "futures::stream::StreamExt::for_each_concurrent",
-                    "futures::stream::StreamExt::unzip",
-                    "tokio_stream::StreamExt::fold",
-                ],
-            ),
-            adapters: paths(
-                tcx,
-                PathNS::Value,
-                &[
-                    "futures::stream::StreamExt::map",
-                    "futures::stream::StreamExt::filter",
-                    "futures::stream::StreamExt::filter_map",
-                    "futures::stream::StreamExt::inspect",
-                    "futures::stream::StreamExt::enumerate",
-                    "futures::stream::StreamExt::fuse",
-                    "tokio_stream::StreamExt::map",
-                    "tokio_stream::StreamExt::filter",
-                    "tokio_stream::StreamExt::filter_map",
-                ],
-            ),
-            wrappers: paths(tcx, PathNS::Value, &["tokio_stream::wrappers::WatchStream::new", "tokio_stream::wrappers::WatchStream::from_changes", "tokio_stream::wrappers::BroadcastStream::new"]),
-            senders: subscriptions.iter().filter_map(|&method| impl_owner(tcx, method).opt_def_id()).collect(),
-            subscriptions,
-            channels: paths(tcx, PathNS::Value, &["tokio::sync::watch::channel", "tokio::sync::broadcast::channel"]),
-        }
-    }
-}
+lint!(|tcx, _| {
+    let subscriptions = paths(tcx, PathNS::Value, &["tokio::sync::watch::Sender::subscribe", "tokio::sync::broadcast::Sender::subscribe"]);
+} Pass {
+    joins: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["futures::future::join", "futures::future::join3", "futures::future::join4", "futures::future::join5"]),
+    join_macros: FxHashSet<DefId> = paths(tcx, PathNS::Macro, &["tokio::join", "futures::join"]),
+    maybe_done: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["futures::future::maybe_done", "tokio::macros::support::maybe_done"]),
+    drains: FxHashSet<DefId> = paths(
+        tcx,
+        PathNS::Value,
+        &[
+            "futures::stream::StreamExt::collect",
+            "futures::stream::StreamExt::concat",
+            "futures::stream::StreamExt::count",
+            "futures::stream::StreamExt::fold",
+            "futures::stream::StreamExt::for_each",
+            "futures::stream::StreamExt::for_each_concurrent",
+            "futures::stream::StreamExt::unzip",
+            "tokio_stream::StreamExt::fold",
+        ],
+    ),
+    adapters: FxHashSet<DefId> = paths(
+        tcx,
+        PathNS::Value,
+        &[
+            "futures::stream::StreamExt::map",
+            "futures::stream::StreamExt::filter",
+            "futures::stream::StreamExt::filter_map",
+            "futures::stream::StreamExt::inspect",
+            "futures::stream::StreamExt::enumerate",
+            "futures::stream::StreamExt::fuse",
+            "tokio_stream::StreamExt::map",
+            "tokio_stream::StreamExt::filter",
+            "tokio_stream::StreamExt::filter_map",
+        ],
+    ),
+    wrappers: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["tokio_stream::wrappers::WatchStream::new", "tokio_stream::wrappers::WatchStream::from_changes", "tokio_stream::wrappers::BroadcastStream::new"]),
+    senders: FxHashSet<DefId> = subscriptions.iter().filter_map(|&method| impl_owner(tcx, method).opt_def_id()).collect(),
+    subscriptions: FxHashSet<DefId> = subscriptions,
+    channels: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["tokio::sync::watch::channel", "tokio::sync::broadcast::channel"]),
+}; UNENDING_JOIN: "joined futures draining a `watch` or `broadcast` stream with a sender that outlives the join");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -22,31 +22,16 @@ enum Anonymous {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass<'tcx> {
-    bodies: Bodies<'tcx>,
-    formatter: Gate,
-    generator: Gate,
-    implemented: Vec<(LocalDefId, LocalDefId)>,
-    mentions: FxIndexMap<LocalDefId, Option<HirId>>,
-}
-
-lint! {
-    Pass<'_>;
+lint!(|tcx, shared| Pass<'tcx> {
+    bodies: Bodies<'tcx> = Bodies::default(),
+    formatter: Gate = Gate::item(tcx, shared.msrv, path(tcx, PathNS::Value, "core::fmt::from_fn")),
+    generator: Gate = Gate::language(tcx, shared.msrv, sym::gen_blocks),
+    implemented: Vec<(LocalDefId, LocalDefId)> = Vec::new(),
+    mentions: FxIndexMap<LocalDefId, Option<HirId>> = FxIndexMap::default(),
+};
     MANUAL_FMT_FROM_FN: "structs built at one site with only `Display` or `Debug` impls",
     MANUAL_GEN_BLOCK: "structs consumed at one construction site implementing only `Iterator` or `FusedIterator`, with `next` their only method",
-}
-
-impl<'tcx> Pass<'tcx> {
-    pub(crate) fn new(tcx: TyCtxt<'tcx>, shared: &Shared) -> Self {
-        Self {
-            bodies: Bodies::default(),
-            formatter: Gate::item(tcx, shared.msrv, path(tcx, PathNS::Value, "core::fmt::from_fn")),
-            generator: Gate::language(tcx, shared.msrv, sym::gen_blocks),
-            implemented: Vec::new(),
-            mentions: FxIndexMap::default(),
-        }
-    }
-}
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

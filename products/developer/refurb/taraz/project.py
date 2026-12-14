@@ -6,7 +6,6 @@ from collections.abc import Iterator, Mapping
 from functools import lru_cache
 from io import StringIO
 from itertools import chain, groupby
-from operator import itemgetter
 from pathlib import Path
 import tomllib
 from types import MappingProxyType
@@ -36,7 +35,7 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _grouped[K, V](pairs: Iterator[tuple[K, V]], /) -> dict[K, tuple[V, ...]]:
-    return {key: tuple(value for _, value in group) for key, group in groupby(sorted(pairs), key=itemgetter(0))}
+    return {key: tuple(value for _, value in group) for key, group in groupby(sorted(pairs), key=lambda pair: pair[0])}
 
 
 def _dotted(node: ast.AST, /) -> str:

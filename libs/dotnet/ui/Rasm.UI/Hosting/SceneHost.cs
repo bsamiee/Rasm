@@ -49,6 +49,7 @@ public sealed class SceneHost : IDisposable {
 
     private readonly SceneBackend _backend;
     private readonly TimeProvider _clock;
+    private readonly long _epoch;
     private readonly ITimer _timer;
     private readonly Shaping _shaping;
     private readonly Lock _gate = new();
@@ -56,7 +57,7 @@ public sealed class SceneHost : IDisposable {
     private HashMap<Option<Seq<Key>>, Raster> _rasters;
 
     public SceneHost(SceneBackend backend, TimeProvider clock, Seq<SKTypeface> embedded = default) {
-        (_backend, _clock) = (backend, clock);
+        (_backend, _clock, _epoch) = (backend, clock, clock.GetTimestamp());
         _shaping = new Shaping(embedded);
         _timer = clock.CreateTimer(_ => TimerElapsed(), state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
@@ -65,7 +66,7 @@ public sealed class SceneHost : IDisposable {
 
     // --- [DERIVED]
 
-    public IO<NodaTime.Duration> Now => IO.lift(() => _clock.GetElapsedTime(0L).ToDuration());
+    public IO<NodaTime.Duration> Now => IO.lift(() => _clock.GetElapsedTime(_epoch).ToDuration());
 
     public Option<SKSize> Preferred(SKSize offered) => Current.Map(held => held.Scene.Preferred(offered));
 
@@ -98,7 +99,10 @@ public sealed class SceneHost : IDisposable {
     // --- [OUTPUTS]
 
     private IO<bool> Applied(Func<Session, (Session Next, Option<Fin<Mount>> Moved)> step)
-        => IO.lift(() => Stored(held => step(held) switch { var (next, moved) => (moved.Exists(static changed => changed.IsFail) ? held : next, (next.Running, Moved: moved)) }))
+        => IO.lift(() => Stored(held => {
+            (Session next, Option<Fin<Mount>> moved) = step(held);
+            return (moved.Exists(static changed => changed.IsFail) ? held : next, (next.Running, Moved: moved));
+        }))
             .Bind(stepped => stepped.Moved.Match(Some: moved => IO.lift(moved).Bind(mount => Emitted(stepped.Running, mount)), None: static () => IO.pure(value: false)));
 
     private IO<bool> Emitted(Option<Func<bool, IO<Unit>>> running, Mount mount)
@@ -128,7 +132,10 @@ public sealed class SceneHost : IDisposable {
                None: () => animating || mount.Timers.Due.IsSome
                    ? _backend.DisplayLinked(now => from animated in IO.lift(() => Animated)
                                                    from applied in Applied(held => held.Stepped(held.Current.Map(current => (Fin<Mount>)current.Tick(now, animated))))
-                                                   select unit).Map(started => Stored(current => (current with { Running = current.Running || Some(started) }) switch { var next => (next, next.Running) }))
+                                                   select unit).Map(started => Stored(current => {
+                                                       Option<Func<bool, IO<Unit>>> kept = current.Running || Some(started);
+                                                       return (current with { Running = kept }, kept);
+                                                   }))
                    : IO.pure(Option<Func<bool, IO<Unit>>>.None))
            from ran in running.Traverse(run => run(animating)).As()
            select unit;
@@ -148,7 +155,7 @@ public sealed class SceneHost : IDisposable {
            from now in Now
            from drawn in IO.lift((from current in held.Current
                                   from frame in popup.Match(
-                                      Some: path => current.Hosted.Find(hosted => hosted is Hosted.Popup && hosted.Path == path).Map(static hosted => hosted.Frame),
+                                      Some: path => current.Hosted.Find(hosted => hosted.Path == path && hosted.MapPartially(@default: false, popup: true)).Map(static hosted => hosted.Frame),
                                       None: Some(SKRect.Create(current.Host.Size)))
                                   let info = Capture.Info(frame.Size, scale, current.Scene.Extended, _backend.Format)
                                   where info.Width > 0 && info.Height > 0

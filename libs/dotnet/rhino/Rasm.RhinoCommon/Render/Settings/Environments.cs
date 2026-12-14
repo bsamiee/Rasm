@@ -39,19 +39,18 @@ public static class Environments {
     // --- [LIGHTING]
 
     public static IO<UInt128> LightingKey(RhinoDoc doc)
-        => from sky in RenderSettingsSource.Read(doc, static scope =>
-               (from sun in use(() => scope.Settings.Sun)
-                from skylight in use(() => scope.Settings.Skylight)
-                from environment in IO.lift(() => Optional(scope.Settings.RenderEnvironment(RenderSettings.EnvironmentUsage.Skylighting, RenderSettings.EnvironmentPurpose.ForRendering))
-                    .Map(static lit => lit.RenderHash))
-                select (Sun: sun.Hash, Skylight: skylight.Enabled, Shadow: skylight.ShadowIntensity, Environment: environment)).Bracket())
-           from key in IO.lift(() => ContentKeys.Of<RenderEnvironment>(stream => stream
-               .Rows(Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Strict(), static (held, row) => Fields(held.Id(row.Id), row.LightGeometry))
-               .Integer(sky.Sun)
-               .Integer(sky.Skylight ? 1 : 0)
-               .Number(sky.Shadow)
-               .Rows(sky.Environment.ToSeq(), static (held, hash) => held.Integer(hash))))
-           select key;
+        => RenderSettingsSource.Read(doc, static scope =>
+            (from sun in use(() => scope.Settings.Sun)
+             from skylight in use(() => scope.Settings.Skylight)
+             from environment in IO.lift(() => Optional(scope.Settings.RenderEnvironment(RenderSettings.EnvironmentUsage.Skylighting, RenderSettings.EnvironmentPurpose.ForRendering))
+                 .Map(static lit => lit.RenderHash))
+             select (Sun: sun.Hash, Skylight: skylight.Enabled, Shadow: skylight.ShadowIntensity, Environment: environment)).Bracket())
+        .Bind(sky => IO.lift(() => ContentKeys.Of<RenderEnvironment>(stream => stream
+            .Rows(Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Strict(), static (held, row) => Fields(held.Id(row.Id), row.LightGeometry))
+            .Integer(sky.Sun)
+            .Integer(sky.Skylight ? 1 : 0)
+            .Number(sky.Shadow)
+            .Rows(sky.Environment.ToSeq(), static (held, hash) => held.Integer(hash)))));
 
     private static XxHash128 Fields(XxHash128 stream, Light light)
         => Axis(Axis(Axis(Axis(Axis(stream

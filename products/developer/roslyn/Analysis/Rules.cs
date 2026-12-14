@@ -32,9 +32,8 @@ internal abstract record Rule {
             .GroupBy(static row => Declaration(row.Member), static row => row.Find, SymbolEqualityComparer.Default)
             .ToImmutableDictionary(static row => row.Key, static row => row.ToImmutableArray(), SymbolEqualityComparer.Default);
         IEnumerable<Diagnostic> Dispatched(OperationAnalysisContext analysis)
-            => Target(analysis.Operation) is { } member && members.TryGetValue(Declaration(member), out ImmutableArray<Func<OperationAnalysisContext, IEnumerable<Diagnostic>>> finds)
-                ? finds.SelectMany(find => find(analysis))
-                : [];
+            => Overridden(Target(analysis.Operation)).SelectMany(member => members.TryGetValue(Declaration(member), out ImmutableArray<Func<OperationAnalysisContext, IEnumerable<Diagnostic>>> finds) ? finds : [])
+                .SelectMany(find => find(analysis));
         Tabled(
             rules.SelectMany(static rule => rule.Operated).Concat(members.IsEmpty ? [] : s_named.Select(kind => (kind, (Func<OperationAnalysisContext, IEnumerable<Diagnostic>>)Dispatched))), static kind => (int)kind,
             (table, kinds) => start.RegisterOperationAction(analysis => Emit(analysis, generated || !analysis.IsGeneratedCode ? table[(int)analysis.Operation.Kind] : [], static (held, found) => held.ReportDiagnostic(found)), kinds));
@@ -142,7 +141,7 @@ public abstract class RuleSource(params DiagnosticDescriptor[] rules) : Analyzer
 
     public sealed override ImmutableArray<DiagnosticAnalyzer> GetAnalyzersForAllLanguages() => [new RuleHost(this)];
 
-    internal abstract IEnumerable<Rule> Rules(Compilation compilation);
+    internal abstract IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options);
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -162,7 +161,7 @@ public sealed class RuleHost : DiagnosticAnalyzer {
         context.ConfigureGeneratedCodeAnalysis(_sources.Any(static source => source.ReadsGeneratedCode) ? GeneratedCodeAnalysisFlags.Analyze : GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(start => {
             foreach (IGrouping<bool, RuleSource> sources in _sources.GroupBy(static source => source.ReadsGeneratedCode))
-                Rule.Register(start, sources.Key, [.. sources.SelectMany(source => source.Rules(start.Compilation))]);
+                Rule.Register(start, sources.Key, [.. sources.SelectMany(source => source.Rules(start.Compilation, start.Options))]);
         });
     }
 }

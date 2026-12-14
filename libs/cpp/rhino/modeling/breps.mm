@@ -41,8 +41,7 @@ auto merge_cylindrical_faces(std::int32_t face0, std::int32_t face1, const ON_Br
     const ON_COMPONENT_INDEX first{ON_COMPONENT_INDEX::brep_face, face0};
     const ON_COMPONENT_INDEX second{ON_COMPONENT_INDEX::brep_face, face1};
     return require(brep.Face(first) != nullptr && brep.Face(second) != nullptr, Refusal::out_of_range).and_then([&] { return require(first != second, Refusal::invalid); }).and_then([&] {
-        return modify(
-            std::unique_ptr<ON_Brep>{ON_Brep::New(brep)}, [&](ON_Brep& merged) { return RhinoMergeCylindricalFaces(merged, first, second, tolerance, angle_tolerance); });
+        return modify(std::unique_ptr<ON_Brep>{ON_Brep::New(brep)}, [&](ON_Brep& merged) { return RhinoMergeCylindricalFaces(merged, first, second, tolerance, angle_tolerance); });
     });
 }
 
@@ -74,34 +73,34 @@ auto joined_edge_tolerance(const ON_BrepEdge& edge, const ON_Brep& original, dou
 
 auto combine_topology(const ON_Brep& brep, std::span<const std::int32_t> vertex_marks, std::span<const std::int32_t> edge_marks, double tolerance, std::optional<bool&> complete)
     -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
-    return require(vertex_marks.size() == brep.m_V.UnsignedCount() && edge_marks.size() == brep.m_E.UnsignedCount(), Refusal::mismatched).and_then([&] {
-        return require(brep.IsValid(), Refusal::invalid);
-    }).and_then([&] {
-        auto owned = std::make_unique<ON_Brep>(brep);
-        auto& combined = *owned;
-        mark(combined.m_V, &ON_BrepVertex::m_vertex_user, vertex_marks);
-        mark(combined.m_E, &ON_BrepEdge::m_edge_user, edge_marks);
-        const bool all = RhinoBrepCombineMarkedVerticesAndEdges(combined, tolerance, false);
-        constexpr auto deleted = [](int index) static { return index < 0; };
-        const bool changed = std::ranges::any_of(combined.m_V, deleted, &ON_BrepVertex::m_vertex_index) || std::ranges::any_of(combined.m_E, deleted, &ON_BrepEdge::m_edge_index);
-        auto seams = combined.m_E | std::views::filter([](const ON_BrepEdge& edge) static { return edge.m_edge_index >= 0 && edge.TrimCount() > 1 && edge.m_tolerance < 0; });
-        const auto repair = [&](ON_BrepEdge& edge) {
-            // openNURBS can leave a joined edge tolerance unset, and its original trim indices survive until Compact
-            return combined.SetEdgeTolerance(edge) && edge.m_tolerance >= 0 ? std::expected<void, Refusal>{}
-                                                                            : joined_edge_tolerance(edge, brep, tolerance).transform([&](double bound) { edge.m_tolerance = bound; });
-        };
-        return require(changed, Refusal::declined)
-            .and_then([&] { return try_for_each(seams, repair); })
-            .and_then([&] {
-                combined.Compact();
-                combined.SetTolerancesBoxesAndFlags(true);
-                return require(combined.IsValid(), Refusal::invalid);
-            })
-            .transform([&] {
-                std::ranges::for_each(complete, [all](bool& out) { out = all; });
-                return std::move(owned);
-            });
-    });
+    return require(vertex_marks.size() == brep.m_V.UnsignedCount() && edge_marks.size() == brep.m_E.UnsignedCount(), Refusal::mismatched)
+        .and_then([&] { return require(brep.IsValid(), Refusal::invalid); })
+        .and_then([&] {
+            auto owned = std::make_unique<ON_Brep>(brep);
+            auto& combined = *owned;
+            mark(combined.m_V, &ON_BrepVertex::m_vertex_user, vertex_marks);
+            mark(combined.m_E, &ON_BrepEdge::m_edge_user, edge_marks);
+            const bool all = RhinoBrepCombineMarkedVerticesAndEdges(combined, tolerance, false);
+            constexpr auto deleted = [](int index) static { return index < 0; };
+            const bool changed = std::ranges::any_of(combined.m_V, deleted, &ON_BrepVertex::m_vertex_index) || std::ranges::any_of(combined.m_E, deleted, &ON_BrepEdge::m_edge_index);
+            auto seams = combined.m_E | std::views::filter([](const ON_BrepEdge& edge) static { return edge.m_edge_index >= 0 && edge.TrimCount() > 1 && edge.m_tolerance < 0; });
+            const auto repair = [&](ON_BrepEdge& edge) {
+                // openNURBS can leave a joined edge tolerance unset, and its original trim indices survive until Compact
+                return combined.SetEdgeTolerance(edge) && edge.m_tolerance >= 0 ? std::expected<void, Refusal>{}
+                                                                                : joined_edge_tolerance(edge, brep, tolerance).transform([&](double bound) { edge.m_tolerance = bound; });
+            };
+            return require(changed, Refusal::declined)
+                .and_then([&] { return try_for_each(seams, repair); })
+                .and_then([&] {
+                    combined.Compact();
+                    combined.SetTolerancesBoxesAndFlags(true);
+                    return require(combined.IsValid(), Refusal::invalid);
+                })
+                .transform([&] {
+                    std::ranges::for_each(complete, [all](bool& out) { out = all; });
+                    return std::move(owned);
+                });
+        });
 }
 
 constexpr Correspondence topology_edits{
@@ -109,7 +108,8 @@ constexpr Correspondence topology_edits{
         .encoded = rasm_rhino_brep_topology_kind_collapse_edge,
         .decoded = +[](const ON_Brep& source, const rasm_rhino_brep_topology_shape& shape) static -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
             const auto& [edge, vertex, close_gap, _] = shape.collapse;
-            return require(source.Edge({ON_COMPONENT_INDEX::brep_edge, edge}) != nullptr && (vertex == -1 || source.Vertex({ON_COMPONENT_INDEX::brep_vertex, vertex}) != nullptr), Refusal::out_of_range)
+            return require(
+                source.Edge({ON_COMPONENT_INDEX::brep_edge, edge}) != nullptr && (vertex == -1 || source.Vertex({ON_COMPONENT_INDEX::brep_vertex, vertex}) != nullptr), Refusal::out_of_range)
                 .and_then([&] {
                     return staged(source, [&](ON_Brep& edited) {
                         const bool collapsed = edited.CollapseEdge(edge, close_gap, vertex);
@@ -132,9 +132,8 @@ constexpr Correspondence topology_edits{
         .encoded = rasm_rhino_brep_topology_kind_unnest,
         .decoded = +[](const ON_Brep& source, const rasm_rhino_brep_topology_shape& shape) static -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
             return enumerator_of(shape.unnest.curves).and_then([&](rasm_rhino_unnest_curves curves) {
-                return staged(source, [&](ON_Brep& edited) {
-                    return edited.RemoveNesting(shape.unnest.extract_single_segments, curves != rasm_rhino_unnest_curves_trims, curves != rasm_rhino_unnest_curves_edges);
-                });
+                return staged(source,
+                    [&](ON_Brep& edited) { return edited.RemoveNesting(shape.unnest.extract_single_segments, curves != rasm_rhino_unnest_curves_trims, curves != rasm_rhino_unnest_curves_edges); });
             });
         },
     },
@@ -201,9 +200,8 @@ extern "C" rasm_rhino_status rasm_rhino_modeling_topology_combine(const void* br
 }
 
 extern "C" rasm_rhino_status rasm_rhino_modeling_brep_edit(const void* brep, rasm_rhino_brep_topology_edit edit, void* _Nullable* _Nonnull result) noexcept {
-    return boundary(borrowed(result), [=] {
-        return topology_edits.decode(edit.kind).and_then([&](auto apply) { return geometry_of<ON_Brep>(brep).and_then([&](const ON_Brep& source) { return apply(source, edit.edit); }); });
-    });
+    return boundary(borrowed(result),
+        [=] { return topology_edits.decode(edit.kind).and_then([&](auto apply) { return geometry_of<ON_Brep>(brep).and_then([&](const ON_Brep& source) { return apply(source, edit.edit); }); }); });
 }
 
 extern "C" rasm_rhino_status rasm_rhino_modeling_brep_split_disjoint(const void* brep, void* pieces, void* face_origins) noexcept {

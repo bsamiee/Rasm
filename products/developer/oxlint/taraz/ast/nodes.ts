@@ -1,4 +1,4 @@
-import type { ESTree, SourceCode } from '@oxlint/plugins';
+import type { ESTree, Ranged, SourceCode } from '@oxlint/plugins';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,12 +18,14 @@ const isKeyed = is('MemberExpression', 'MethodDefinition', 'Property', 'Property
 const equality = new Set(['===', '!==', '==', '!=']);
 const isConstant = (node: ESTree.Node): boolean => (node.type === 'Literal' && !('regex' in node)) || (node.type === 'TemplateLiteral' && node.expressions.length === 0);
 
-const children = (sourceCode: SourceCode, node: ESTree.Node): readonly ESTree.Node[] => (sourceCode.visitorKeys[node.type] ?? []).flatMap((key): unknown => Reflect.get(node, key)).filter((value): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string');
+const isNode = (value: unknown): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
+const children = (sourceCode: SourceCode, node: ESTree.Node): readonly ESTree.Node[] => (sourceCode.visitorKeys[node.type] ?? []).flatMap((key): unknown => Reflect.get(node, key)).filter(isNode);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Nodes = {
     is,
+    isNode,
     isCallable: is('ArrowFunctionExpression', 'FunctionDeclaration', 'FunctionExpression'),
     isClass: is('ClassDeclaration', 'ClassExpression'),
     isMainGuard: (node: ESTree.Node): boolean =>
@@ -52,7 +54,7 @@ const Nodes = {
         const theirs = sourceCode.getTokens(right);
         return ours.length === theirs.length && ours.every(({ type, value }, position) => theirs[position]?.type === type && theirs[position].value === value);
     },
-    contains: (outer: ESTree.Node, inner: ESTree.Node): boolean => outer.range[0] <= inner.range[0] && inner.range[1] <= outer.range[1],
+    contains: (outer: Ranged, inner: Ranged): boolean => outer.range[0] <= inner.range[0] && inner.range[1] <= outer.range[1],
     closest: <A extends ESTree.Node>(node: ESTree.Node, matches: (ancestor: ESTree.Node) => ancestor is A): A | undefined => {
         const { parent } = node;
         return parent === null || matches(parent) ? (parent ?? undefined) : Nodes.closest(parent, matches);
@@ -72,7 +74,7 @@ const Nodes = {
     },
     property: (node: ESTree.Node | null | undefined, name: string): ESTree.Node | undefined => {
         const property = node?.type === 'ObjectExpression' ? node.properties.find((held) => Nodes.key(held) === name) : undefined;
-        return property?.type === 'Property' ? property.value : undefined;
+        return property?.type === 'Property' && property.kind === 'init' && !property.method ? property.value : undefined;
     },
     returned: (node: ESTree.Node | null | undefined): ESTree.Node | undefined => {
         const body = Nodes.isCallable(node) ? (node.body ?? undefined) : undefined;

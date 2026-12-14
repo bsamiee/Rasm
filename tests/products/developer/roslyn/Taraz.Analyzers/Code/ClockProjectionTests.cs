@@ -1,4 +1,3 @@
-using Taraz.Analyzers.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,7 +5,7 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ClockProjectionTests : CSharpAnalyzerVerifier<ClockProjectionRule> {
+public sealed class ClockProjectionTests : CSharpAnalyzerVerifier<TemplateRule> {
     [Fact]
     public Task ReportsDirectInstantAndZoneProjections() => VerifyAnalyzerAsync(
         """

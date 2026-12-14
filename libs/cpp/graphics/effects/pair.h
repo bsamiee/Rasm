@@ -115,14 +115,13 @@ static inline auto pair_map(const shader_paired_transition_uniforms uniforms, co
         const float2 direction = bearing(uniforms.timing.x);
         return 0.5F + metal::dot(uv - 0.5F, direction) / metal::dot(metal::abs(direction), float2(1.0F));
     };
-    const float value =
-        uniforms.field == shader_paired_transition_field_direction ? line()
-        : uniforms.field == shader_paired_transition_field_radial  ? metal::fast::length(uv - origin) / metal::max(metal::length(metal::max(origin, 1.0F - origin)), 1e-5F)
-        : uniforms.field == shader_paired_transition_field_clock   ? pair_field_angle(uv - origin, uniforms.timing.x)
-        : uniforms.field == shader_paired_transition_field_blinds  ? metal::fract(line() * count)
-        : uniforms.field == shader_paired_transition_field_grid    ? 2.0F * metal::fast::length(metal::fract(uv * count) - 0.5F) * M_SQRT1_2_F
-        : uniforms.field == shader_paired_transition_field_noise   ? 0.5F + 0.5F * gradient_noise(2, float4(uv * count, 0.0F, 0.0F), uniforms.seed, gradient_shift(uniforms.seed))
-                                                                   : field(uv).x;
+    const float value = uniforms.field == shader_paired_transition_field_direction ? line()
+                        : uniforms.field == shader_paired_transition_field_radial  ? metal::fast::length(uv - origin) / metal::max(metal::length(metal::max(origin, 1.0F - origin)), 1e-5F)
+                        : uniforms.field == shader_paired_transition_field_clock   ? pair_field_angle(uv - origin, uniforms.timing.x)
+                        : uniforms.field == shader_paired_transition_field_blinds  ? metal::fract(line() * count)
+                        : uniforms.field == shader_paired_transition_field_grid    ? 2.0F * metal::fast::length(metal::fract(uv * count) - 0.5F) * M_SQRT1_2_F
+                        : uniforms.field == shader_paired_transition_field_noise   ? 0.5F + 0.5F * gradient_noise(2, float4(uv * count, 0.0F, 0.0F), uniforms.seed, gradient_shift(uniforms.seed))
+                                                                                   : field(uv).x;
     return metal::saturate(uniforms.invert == 0U ? value : 1.0F - value);
 }
 
@@ -169,8 +168,7 @@ inline auto pair_container_morph(const Pair_location location, const shader_pair
     const float2 uv = metal::saturate(local / extent);
     const float overlap = metal::max(0.002F, uniforms.parameters.z);
     const float weight = metal::smoothstep(0.5F - 0.5F * overlap, 0.5F + 0.5F * overlap, p);
-    const float4 color =
-        coverage > 0.0F ? pair_mix(sources, pair_aspect_fill(uv, location.from_extent, extent), pair_aspect_fill(uv, location.to_extent, extent), weight) * coverage : float4(0.0F);
+    const float4 color = coverage > 0.0F ? pair_mix(sources, pair_aspect_fill(uv, location.from_extent, extent), pair_aspect_fill(uv, location.to_extent, extent), weight) * coverage : float4(0.0F);
     return pair_over(color, premultiply(uniforms.tint, shadow));
 }
 

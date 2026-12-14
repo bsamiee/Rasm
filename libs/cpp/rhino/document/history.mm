@@ -160,12 +160,13 @@ public:
 
     static auto acquire(CRhinoHistoryManager& manager, std::uint32_t document) -> std::expected<std::shared_ptr<History_pause>, Refusal> {
         [[clang::no_destroy]] static ankerl::unordered_dense::map<std::uint32_t, std::weak_ptr<History_pause>> active;
-        auto& slot = active[document];
-        const auto held = slot.lock();
-        return held != nullptr ? std::expected<std::shared_ptr<History_pause>, Refusal>{held} : push(manager, document).transform([&slot](std::shared_ptr<History_pause> pushed) {
-            slot = pushed;
-            return pushed;
-        });
+        std::erase_if(active, [](const auto& entry) static { return entry.second.expired(); });
+        const auto held = active.find(document);
+        return held != active.end() ? std::expected<std::shared_ptr<History_pause>, Refusal>{held->second.lock()}
+                                    : push(manager, document).transform([document](std::shared_ptr<History_pause> pushed) {
+                                          active.insert_or_assign(document, pushed);
+                                          return pushed;
+                                      });
     }
 
 private:

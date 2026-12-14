@@ -115,7 +115,7 @@ public enum PlatformImagePass: Sendable {
         let (width, height, depth) = (Int(grid.x), Int(grid.y), Int(grid.z))
         let gain = try allocator.makeTexture(width: width, height: height, depth: depth, pixelFormat: .rgba16Float, label: "Tone.Gain")
         let bias = try allocator.makeTexture(width: width, height: height, depth: depth, pixelFormat: .rgba16Float, label: "Tone.Bias")
-        let prediction = EffectLibrary.pass("learned_tone_predict", textures: [gain, bias, thumbnail], buffers: [.array(weights)], grid: .threads(MTLSize(width: width, height: height, depth: 1)))
+        let prediction = EffectLibrary.pass("learned_tone_predict", textures: [gain, bias, thumbnail], buffers: [.array(weights)])
         let apply = EffectLibrary.pass("learned_tone", textures: [destination, source, gain, bias], buffers: [.value(min(max(0, strength), 1))])
         try EffectLibrary.encode([prediction, apply], into: &graph)
     }

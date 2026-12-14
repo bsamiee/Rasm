@@ -131,11 +131,13 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
                 .Map(held => (Index: x < held.X == held.Run.Direction is TextDirection.LTR ? held.Run.Text.Start : held.Run.End, X: x < held.X ? held.X : held.X + held.Run.Width))
                 .AsEnumerable().OrderBy(edge => MathF.Abs(edge.X - x)).AsIterable().Head.Map(static edge => (edge.Index, -1));
 
-        internal static (float Baseline, float Height) Measure(IEnumerable<Run> runs)
-            => runs.Aggregate((Baseline: 0f, Descent: 0f), static (held, run) => {
+        internal static (float Baseline, float Height) Measure(IEnumerable<Run> runs) {
+            (float baseline, float descent) = runs.Aggregate((Baseline: 0f, Descent: 0f), static (held, run) => {
                 float leading = (((run.Metrics.Descent - run.Metrics.Ascent) * (run.Style.LineHeight - 1f)) + run.Metrics.Leading) / 2f;
                 return (float.MaxNumber(held.Baseline, -run.Metrics.Ascent + run.Rise + leading), float.MaxNumber(held.Descent, run.Metrics.Descent - run.Rise + leading));
-            }) switch { var metrics => (metrics.Baseline, metrics.Baseline + metrics.Descent) };
+            });
+            return (baseline, baseline + descent);
+        }
     }
 }
 

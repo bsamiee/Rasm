@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Analyzer.Utilities;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -33,7 +34,7 @@ internal static class HostConditions {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class HostModeRule() : RuleSource(Descriptors.s_mainThreadDispatch, Descriptors.s_unattendedDialog) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         HostTypes host = HostTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ControlFlow flow = ControlFlow.For(compilation);

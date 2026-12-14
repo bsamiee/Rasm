@@ -20,28 +20,15 @@ use crate::{Shared, associated_trait, emit, expanded_externally, path, repeatabl
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    msrv: Msrv,
-    whole: [Option<DefId>; 2],
-    first: [Option<DefId>; 2],
-    last: [Option<DefId>; 2],
-    copied: Option<DefId>,
-}
-
-lint!(Pass; MANUAL_SLICE_AS_ARRAY: "`try_into` and `try_from` conversions checking a slice's length to view it as an array");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
-        let methods = |names: [&str; 2]| names.map(|name| path(tcx, PathNS::Value, name));
-        Self {
-            msrv: shared.msrv.into(),
-            whole: methods(["slice::as_array", "slice::as_mut_array"]),
-            first: methods(["slice::first_chunk", "slice::first_chunk_mut"]),
-            last: methods(["slice::last_chunk", "slice::last_chunk_mut"]),
-            copied: path(tcx, PathNS::Value, "core::option::Option::copied"),
-        }
-    }
-}
+lint!(|tcx, shared| {
+    let methods = |names: [&str; 2]| names.map(|name| path(tcx, PathNS::Value, name));
+} Pass {
+    msrv: Msrv = shared.msrv.into(),
+    whole: [Option<DefId>; 2] = methods(["slice::as_array", "slice::as_mut_array"]),
+    first: [Option<DefId>; 2] = methods(["slice::first_chunk", "slice::first_chunk_mut"]),
+    last: [Option<DefId>; 2] = methods(["slice::last_chunk", "slice::last_chunk_mut"]),
+    copied: Option<DefId> = path(tcx, PathNS::Value, "core::option::Option::copied"),
+}; MANUAL_SLICE_AS_ARRAY: "`try_into` and `try_from` conversions checking a slice's length to view it as an array");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

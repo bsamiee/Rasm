@@ -14,38 +14,24 @@ use crate::{Access, Shared, access, emit, expanded_externally, impl_owner, path,
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    handles: FxHashMap<DefId, &'static str>,
-    trackers: FxHashSet<DefId>,
-    fresh_tracker: Option<DefId>,
-    tracked: FxHashSet<DefId>,
-    tracking: FxHashSet<DefId>,
-    spawns: FxHashSet<DefId>,
-    detach_all: FxHashSet<DefId>,
-    unowned: FxIndexMap<HirId, (Span, (DefId, &'static str))>,
-}
-
-lint!(Pass; DETACHED_TASK: "task and thread handle drops that detach work, and `JoinSet::detach_all` calls");
+lint!(|tcx, _| {
+    let tracking = paths(tcx, PathNS::Value, &["tokio_util::task::TaskTracker::track_future"]);
+} Pass {
+    handles: FxHashMap<DefId, &'static str> = resolve(tcx, PathNS::Type, &[("tokio::task::JoinHandle", "task"), ("std::thread::JoinHandle", "thread")]),
+    trackers: FxHashSet<DefId> = tracking.iter().filter_map(|&method| impl_owner(tcx, method).opt_def_id()).collect(),
+    fresh_tracker: Option<DefId> = path(tcx, PathNS::Value, "tokio_util::task::TaskTracker::new"),
+    tracked: FxHashSet<DefId> = tracking.iter().filter_map(|&method| signature(tcx, method).output().opt_def_id()).collect(),
+    tracking: FxHashSet<DefId> = tracking,
+    spawns: FxHashSet<DefId> = paths(
+        tcx,
+        PathNS::Value,
+        &["tokio::task::spawn", "tokio::task::spawn_local", "tokio::runtime::Runtime::spawn", "tokio::runtime::Handle::spawn", "tokio::task::LocalSet::spawn_local"],
+    ),
+    detach_all: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["tokio::task::JoinSet::detach_all"]),
+    unowned: FxIndexMap<HirId, (Span, (DefId, &'static str))> = FxIndexMap::default(),
+}; DETACHED_TASK: "task and thread handle drops that detach work, and `JoinSet::detach_all` calls");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        let tracking = paths(tcx, PathNS::Value, &["tokio_util::task::TaskTracker::track_future"]);
-        Self {
-            handles: resolve(tcx, PathNS::Type, &[("tokio::task::JoinHandle", "task"), ("std::thread::JoinHandle", "thread")]),
-            trackers: tracking.iter().filter_map(|&method| impl_owner(tcx, method).opt_def_id()).collect(),
-            fresh_tracker: path(tcx, PathNS::Value, "tokio_util::task::TaskTracker::new"),
-            tracked: tracking.iter().filter_map(|&method| signature(tcx, method).output().opt_def_id()).collect(),
-            tracking,
-            spawns: paths(
-                tcx,
-                PathNS::Value,
-                &["tokio::task::spawn", "tokio::task::spawn_local", "tokio::runtime::Runtime::spawn", "tokio::runtime::Handle::spawn", "tokio::task::LocalSet::spawn_local"],
-            ),
-            detach_all: paths(tcx, PathNS::Value, &["tokio::task::JoinSet::detach_all"]),
-            unowned: FxIndexMap::default(),
-        }
-    }
-
     fn detached(&self, cx: &LateContext<'_>, handle: &Expr<'_>) -> Option<(DefId, &'static str)> {
         let typeck = cx.typeck_results();
         let dropped = typeck.expr_ty(handle).opt_def_id()?;

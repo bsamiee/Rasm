@@ -33,18 +33,10 @@ enum Pattern<'tcx> {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    contains: FxHashSet<DefId>,
-}
-
-lint!(Pass; WILDCARD_WORKSPACE_ENUM_MATCH_ARM: "`match` catch-all arms short of relaying an error unchanged, `if .. else` variant tests, \
+lint!(|tcx, _| Pass {
+    contains: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["slice::contains", "alloc::collections::VecDeque::contains", "std::collections::HashSet::contains", "alloc::collections::BTreeSet::contains"]),
+}; WILDCARD_WORKSPACE_ENUM_MATCH_ARM: "`match` catch-all arms short of relaying an error unchanged, `if .. else` variant tests, \
     and `matches!` and `let .. else` patterns that send each workspace enum variant they leave unnamed to one branch");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        Self { contains: paths(tcx, PathNS::Value, &["slice::contains", "alloc::collections::VecDeque::contains", "std::collections::HashSet::contains", "alloc::collections::BTreeSet::contains"]) }
-    }
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

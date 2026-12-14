@@ -64,9 +64,7 @@ struct Pose {
     std::optional<ON_Xform> motion{};
     bool visible{true};
 
-    auto then(const Pose& next) const -> Pose {
-        return {.motion = motion && next.motion ? *next.motion * *motion : next.motion ? next.motion : motion, .visible = visible && next.visible};
-    }
+    auto then(const Pose& next) const -> Pose { return {.motion = motion && next.motion ? *next.motion * *motion : next.motion ? next.motion : motion, .visible = visible && next.visible}; }
 };
 
 struct Effect {
@@ -96,9 +94,7 @@ struct Look {
     auto places() const -> bool { return pose.motion || !pose.visible; }
 
     auto channels() const -> UINT {
-        return (restyles() ? CSupportChannels::SC_OBJECTDISPLAYATTRS : 0U)
-               | (places() ? CSupportChannels::SC_OBJECTCULLING : 0U)
-               | (pose.motion ? CSupportChannels::SC_CALCBOUNDINGBOX : 0U);
+        return (restyles() ? CSupportChannels::SC_OBJECTDISPLAYATTRS : 0U) | (places() ? CSupportChannels::SC_OBJECTCULLING : 0U) | (pose.motion ? CSupportChannels::SC_CALCBOUNDINGBOX : 0U);
     }
 };
 
@@ -184,25 +180,27 @@ private:
 
     auto narrow() -> void {
         const auto scopes = settings_.looks | std::views::transform(&Look::scope);
-        const auto selects = [](const Scope& scope) static { return scope.selection == rasm_rhino_selection_scope_selected || scope.selection == rasm_rhino_selection_scope_selected_including_subobjects; };
+        const auto selects = [](const Scope& scope) static {
+            return scope.selection == rasm_rhino_selection_scope_selected || scope.selection == rasm_rhino_selection_scope_selected_including_subobjects;
+        };
         const bool named = std::ranges::none_of(scopes, [](const Scope& scope) static { return scope.objects.empty(); });
         ON_SimpleArray<ON_UUID> objects;
-        std::ranges::for_each(scopes | std::views::filter([named](const Scope&) { return named; }),
-            [&objects](const Scope& scope) { objects.Append(static_cast<int>(scope.objects.size()), scope.objects.data()); });
+        std::ranges::for_each(
+            scopes | std::views::filter([named](const Scope&) { return named; }), [&objects](const Scope& scope) { objects.Append(static_cast<int>(scope.objects.size()), scope.objects.data()); });
         SetGeometryFilter(std::ranges::fold_left(scopes | std::views::transform(&Scope::geometry), 0U, std::bit_or{}));
         SetSelectedFilter(!scopes.empty() && std::ranges::all_of(scopes, selects), std::ranges::contains(scopes, rasm_rhino_selection_scope_selected_including_subobjects, &Scope::selection));
         SetObjectFilter(objects);
     }
 
     auto execute_object(CRhinoDisplayPipeline& pipeline, UINT channel) -> bool {
-        unpooled_catch([](rasm_rhino_status) static noexcept {}, [&] {
-            const auto seen = borrowed(pipeline.GetRhinoVP()).and_then([&](const CRhinoViewport& viewport) { return shows(viewport) ? borrowed(m_pChannelAttrs) : std::nullopt; });
-            std::ranges::for_each(seen, [&](CChannelAttributes& attrs) {
-                std::ranges::for_each(borrowed(attrs.m_pObject), [&](const CRhinoObject& object) {
-                    std::invoke(channel == CSupportChannels::SC_OBJECTCULLING ? &Conduit::place : &Conduit::restyle, this, pipeline, attrs, object);
+        unpooled_catch([](rasm_rhino_status) static noexcept {},
+            [&] {
+                const auto seen = borrowed(pipeline.GetRhinoVP()).and_then([&](const CRhinoViewport& viewport) { return shows(viewport) ? borrowed(m_pChannelAttrs) : std::nullopt; });
+                std::ranges::for_each(seen, [&](CChannelAttributes& attrs) {
+                    std::ranges::for_each(borrowed(attrs.m_pObject),
+                        [&](const CRhinoObject& object) { std::invoke(channel == CSupportChannels::SC_OBJECTCULLING ? &Conduit::place : &Conduit::restyle, this, pipeline, attrs, object); });
                 });
             });
-        });
         return true;
     }
 
@@ -217,9 +215,8 @@ private:
         };
         contain([&] {
             std::ranges::for_each(borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& viewport) { return shows(viewport); }), [&](const CRhinoViewport& viewport) {
-                std::ranges::for_each(borrowed(m_pChannelAttrs), [&](CChannelAttributes& attrs) {
-                    return handlers.decode(channel).transform([&](auto handler) { std::invoke(handler, this, pipeline, viewport, attrs, now); });
-                });
+                std::ranges::for_each(borrowed(m_pChannelAttrs),
+                    [&](CChannelAttributes& attrs) { return handlers.decode(channel).transform([&](auto handler) { std::invoke(handler, this, pipeline, viewport, attrs, now); }); });
             });
         });
         return true;
@@ -235,7 +232,8 @@ private:
 
     auto restyle(CRhinoDisplayPipeline&, CChannelAttributes&, const CRhinoObject& object) -> void {
         std::ranges::for_each(borrowed(m_pDisplayAttrs), [&](CDisplayPipelineAttributes& display) {
-            std::ranges::for_each(looks_at(object, &Look::restyles) | std::views::transform(&Look::attributes) | std::views::join, [&display](const Attribute& attribute) { attribute.apply(display); });
+            std::ranges::for_each(
+                looks_at(object, &Look::restyles) | std::views::transform(&Look::attributes) | std::views::join, [&display](const Attribute& attribute) { attribute.apply(display); });
         });
     }
 
@@ -312,9 +310,8 @@ public:
                     const bool exclusive = std::ranges::any_of(hosts, [&viewport](const Host& host) { return host.excludes(viewport); });
                     const auto showing = [&, shows](const Host& host) { return (!exclusive || host.excludes(viewport)) && std::invoke(shows, host, viewport); };
                     attrs.m_BoundingBox.Union(std::ranges::fold_left(hosts | std::views::filter(showing), ON_BoundingBox::EmptyBoundingBox, [&](ON_BoundingBox box, const Host& host) {
-                        box.Union(state_.lists.find(host.list())
-                                      .transform([&](const std::shared_ptr<List>& list) { return bounds_of(*list, pipeline, now); })
-                                      .value_or(ON_BoundingBox::EmptyBoundingBox));
+                        box.Union(
+                            state_.lists.find(host.list()).transform([&](const std::shared_ptr<List>& list) { return bounds_of(*list, pipeline, now); }).value_or(ON_BoundingBox::EmptyBoundingBox));
                         return box;
                     }));
                 });

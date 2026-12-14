@@ -156,13 +156,13 @@ auto publish_transforms(const std::shared_ptr<Object_binding>& binding) -> void 
     const auto restored = boost::scope::make_scope_exit([&binding] noexcept { binding->delivering_transforms = false; });
     const auto pending = std::exchange(binding->transforms, {});
     std::ranges::for_each(pending, [&](const Transform_event& event) { raise(*binding, event.kind, event.xform); });
-    std::ranges::for_each(binding->transforms.empty() ? std::nullopt : std::optional{binding}, post_transforms);
+    std::ranges::for_each(std::views::single(binding) | std::views::filter([](const auto& held) { return !held->transforms.empty(); }), post_transforms);
 }
 
 auto post_transforms(const std::shared_ptr<Object_binding>& binding) -> void {
     post([held = std::weak_ptr{binding}] {
         const auto ready = held.lock();
-        std::ranges::for_each(ready && !ready->delivering_transforms ? std::optional{ready} : std::nullopt, publish_transforms);
+        std::ranges::for_each(std::views::single(ready) | std::views::filter([](const auto& held) { return held && !held->delivering_transforms; }), publish_transforms);
     });
 }
 
@@ -186,7 +186,7 @@ auto active_object(const Object_binding& binding) -> std::optional<CRhinoObject&
 auto reconcile(const std::shared_ptr<Object_binding>& binding) -> void {
     post([held = std::weak_ptr{binding}] {
         const auto live = held.lock();
-        std::ranges::for_each(borrowed(live && live->hosted && live->residence != Residence::removed ? live.get() : nullptr), [](Object_binding& bound) {
+        std::ranges::for_each(borrowed(live.get()) | std::views::filter([](const Object_binding& bound) { return bound.hosted && bound.residence != Residence::removed; }), [](Object_binding& bound) {
             const Residence next = active_object(bound) ? Residence::attached : bound.residents.empty() || bound.removed_in_edit ? Residence::removed : Residence::detached;
             const Residence previous = std::exchange(bound.residence, next);
             bound.removed_in_edit = false;
@@ -687,7 +687,9 @@ auto attach(scene::State& scene_state, State& widgets, const grips::State& grips
                 const auto binding = std::make_shared<Object_binding>(Object_binding{
                     .display = scene_state.weak_from_this(),
                     .widgets = widgets.weak_from_this(),
-                    .associated = associated | std::views::transform([](const rasm_rhino_uuid& id) { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>(),
+                    .associated = associated | std::views::transform([](const rasm_rhino_uuid& id) {
+                        return std::bit_cast<ON_UUID>(id);
+                    }) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>(),
                     .grips = grips.id(),
                     .object = ON_nil_uuid,
                     .list = list,

@@ -28,17 +28,17 @@ public static class Session {
         public JoinableTaskFactory Starting { get; } = Pending.Context.CreateFactory(Pending);
     }
 
-    private static volatile JoinableTaskContext? s_threading;
-    private static volatile Bound? s_state;
+    private static readonly Atom<Option<JoinableTaskContext>> s_threading = Atom(Option<JoinableTaskContext>.None);
+    private static readonly Atom<(Option<Bound> Current, Option<Bound> Closing)> s_state = Atom((Current: Option<Bound>.None, Closing: Option<Bound>.None));
 
     private static IO<JoinableTaskContext> Threading
-        => IO.liftVAsync(static async environment => s_threading ?? (RhinoApp.IsOnMainThread
+        => IO.liftVAsync(static async environment => s_threading.Value.ValueUnsafe() ?? (RhinoApp.IsOnMainThread
             ? OnMain()
             : await Application.Instance.InvokeAsync(OnMain).WaitAsync(environment.Token).ConfigureAwait(false)));
 
-    private static JoinableTaskContext OnMain() => s_threading ??= new JoinableTaskContext();
+    private static JoinableTaskContext OnMain() => s_threading.Swap(static held => held.IsSome ? held : new JoinableTaskContext()).ToFin().ThrowIfFail();
 
-    public static Option<PlugIn> BoundPlugIn => Optional(s_state).Bind(static bound => bound.Host.ToOption());
+    public static Option<PlugIn> BoundPlugIn => s_state.Value.Current.Bind(static bound => bound.Host.ToOption());
 
     public static PlugIn PlugIn => Read(static bound => bound.Host.IfLeft(static skin => throw new InvalidOperationException($"{skin.GetType().FullName} binds a skin session, not a plug-in")));
 
@@ -51,10 +51,10 @@ public static class Session {
     private static EnvIO Scope => Read(static bound => bound.Scope);
 
     internal static Fin<NativeSession> Native
-        => s_state is { } bound ? bound.Native : Fault.Of(RhinoReason.Missing, typeof(NativeSession));
+        => s_state.Value.Current.Match(Some: static bound => bound.Native, None: static () => Fault.Of(RhinoReason.Missing, typeof(NativeSession)));
 
     private static T Read<T>(Func<Bound, T> read)
-        => s_state is { } bound ? read(bound) : throw new InvalidOperationException($"{typeof(Session).Assembly.GetName().Name} holds no bound session");
+        => s_state.Value.Current.Match(Some: read, None: static () => throw new InvalidOperationException($"{typeof(Session).Assembly.GetName().Name} holds no bound session"));
 
     // --- [LIFECYCLE]
 
@@ -63,8 +63,8 @@ public static class Session {
     public static IO<Unit> Bind(Skin skin, Type definition) => Open(skin, definition);
 
     public static IO<Unit> Close
-        => (from taken in IO.lift(static () => Optional(Interlocked.Exchange(ref s_state, value: null)))
-            from closed in taken.Traverse(Release).As()
+        => (from state in s_state.SwapIO(static state => (None, state.Current))
+            from closed in state.Closing.Traverse(Release).As()
             select unit).Uninterruptible();
 
     private static IO<Unit> Open(Either<Skin, PlugIn> host, Type category)
@@ -77,8 +77,8 @@ public static class Session {
                    new(() => RunSafe(Composed(threading, host, category, held.Activities).Scoped(held.Logging), CancellationToken.None)),
                    held.Scope, held.Logging, threading.CreateCollection(), native),
            })
-           from bound in IO.lift(() => Interlocked.CompareExchange(ref s_state, fresh, comparand: null) is null)
-           from taken in unless(bound, Release(fresh) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()
+           from state in s_state.SwapIO(state => state.Current.IsSome ? state : (fresh, None))
+           from taken in unless(state.Current.Exists(bound => ReferenceEquals(bound, fresh)), Release(fresh) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()
            select unit;
 
     private static IO<Unit> Release(Bound bound)
@@ -125,7 +125,7 @@ public static class Session {
             .RunSafeAsync().AsTask();
 
     private static Fin<T> Joined<T>(Func<Task<Fin<T>>> work)
-        => (s_threading is { } held ? held : Threading.RunSafe()).Bind(threading => threading.Factory.Run(work));
+        => s_threading.Value.Match(Some: static held => held, None: static () => Threading.RunSafe()).Bind(threading => threading.Factory.Run(work));
 
     public static T Run<T>(IO<T> effect, T failed, [CallerMemberName] string member = "") => Run(() => Joined(() => effect.RunSafeAsync().AsTask()), failed, member);
 
@@ -163,13 +163,13 @@ public static class Session {
             return answer;
         }).Task);
 
-    public static Unit Failed(Error error, [CallerMemberName] string member = "") => Optional(s_state).Iter(bound => bound.Logger.Value.IfSucc(held => held.Failed(error, member)));
+    public static Unit Failed(Error error, [CallerMemberName] string member = "") => s_state.Value.Current.Iter(bound => bound.Logger.Value.IfSucc(held => held.Failed(error, member)));
 
     // --- [THREADS]
 
     extension<T>(IO<T> effect) {
         public IO<T> OnUiThread()
-            => IO.liftVAsync(environment => s_threading is { IsOnMainThread: true } ? effect.RunAsync(environment) : SwitchedAsync(effect, environment));
+            => IO.liftVAsync(environment => s_threading.Value.Exists(static held => held.IsOnMainThread) ? effect.RunAsync(environment) : SwitchedAsync(effect, environment));
 
         public IO<T> Scoped(EnvIO scope) => IO.liftVAsync(_ => effect.RunAsync(scope));
 

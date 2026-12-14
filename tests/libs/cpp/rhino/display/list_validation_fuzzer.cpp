@@ -95,17 +95,12 @@ constexpr auto parse = [](this const auto& self, std::span<const Token> tokens) 
     const auto last = tokens.empty() ? std::nullopt : std::optional{tokens.back()};
     return last.and_then([&](Token token) -> std::optional<Parsed> {
         const auto rest = tokens.first(tokens.size() - 1U);
-        switch (token) {
-        case Token::literal:
-            return Parsed{.unused = rest.size(), .stack = 1U};
-        case Token::unknown:
-            return std::nullopt;
-        case Token::add:
+        const auto added = [&] {
             return self(rest).and_then([&](Parsed right) {
                 return self(rest.first(right.unused)).transform([right](Parsed left) { return Parsed{.unused = left.unused, .stack = std::max(left.stack, 1U + right.stack)}; });
             });
-        }
-        std::unreachable();
+        };
+        return token == Token::literal ? std::optional{Parsed{.unused = rest.size(), .stack = 1U}} : token == Token::add ? added() : std::nullopt;
     });
 };
 
@@ -128,17 +123,8 @@ auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     return valid ? (stack_matches ? std::nullopt : std::optional<std::string_view>{"postfix maximum stack and deduplication"}) : std::optional<std::string_view>{"postfix grammar"};
 }
 
-auto verify(FuzzedDataProvider& input, Scenario scenario) -> std::optional<std::string_view> {
-    switch (scenario) {
-    case Scenario::span:
-        return spans(input);
-    case Scenario::characters:
-        return characters(input);
-    case Scenario::postfix:
-        return programs(input);
-    }
-    std::unreachable();
-}
+constexpr std::array scenarios{&spans, &characters, &programs};
+static_assert(scenarios.size() == magic_enum::enum_count<Scenario>());
 
 }
 
@@ -151,7 +137,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t len
     @autoreleasepool {
         ON::Begin();
         const auto scenario = input.PickValueInArray(magic_enum::enum_values<Scenario>());
-        std::ranges::for_each(verify(input, scenario), [](std::string_view failure) static {
+        std::ranges::for_each(scenarios[std::to_underlying(scenario)](input), [](std::string_view failure) static {
             std::println(stderr, "Display list oracle failed: {}", failure);
             std::abort();
         });

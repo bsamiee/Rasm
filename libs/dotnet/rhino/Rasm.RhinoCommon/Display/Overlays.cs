@@ -60,7 +60,6 @@ public sealed record Overlay(BoundingBox Bounds, Action<DisplayPipeline> Draw) {
            from redrawn in Subscriptions.Changed(overlays).Attach(_ =>
                binding.Documents.Bind(docs => Products.Each(docs.Map(doc => Commits.WithinRedraw(doc, redraw, IO.pure(unit))))).Map(unit))
            select unit;
-
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -174,9 +173,9 @@ public sealed class RenderState {
 
     // --- [STATE]
 
-    private readonly Either<FrameState, Action<DisplayPipeline, Action<DisplayPipeline>>> _kind;
+    private readonly Either<FrameState, Func<Action<DisplayPipeline>, Action<DisplayPipeline>>> _kind;
 
-    private RenderState(Either<FrameState, Action<DisplayPipeline, Action<DisplayPipeline>>> kind) => _kind = kind;
+    private RenderState(Either<FrameState, Func<Action<DisplayPipeline>, Action<DisplayPipeline>>> kind) => _kind = kind;
 
     private sealed record FrameState {
         private const rasm_rhino_frame_push_flags DepthFlags = rasm_rhino_frame_push_flags.clears_depth | rasm_rhino_frame_push_flags.clears_depth_in_place;
@@ -185,9 +184,6 @@ public sealed class RenderState {
         public Option<Seq<Light>> Lighting { get; init; }
         public Seq<Action<DisplayPipelineAttributes>> Edits { get; init; }
         public rasm_rhino_frame_push_flags Options { get; init; }
-
-        public bool SavesDepthAfterClear(FrameState inner)
-            => Options.HasFlag(rasm_rhino_frame_push_flags.clears_depth_in_place) && inner.Options.HasFlag(rasm_rhino_frame_push_flags.clears_depth);
 
         public FrameState Then(FrameState next) => new() {
             Projected = next.Projected | Projected,
@@ -231,7 +227,8 @@ public sealed class RenderState {
 
     // --- [STATES]
 
-    public static RenderState Scoped(Action<DisplayPipeline, Action<DisplayPipeline>> draw) => new(draw);
+    public static RenderState Scoped(Action<DisplayPipeline, Action<DisplayPipeline>> draw)
+        => new(Right<FrameState, Func<Action<DisplayPipeline>, Action<DisplayPipeline>>>(body => pipeline => draw(pipeline, body)));
 
     public static RenderState DepthTest(bool enabled) => Pushed(pipeline => pipeline.PushDepthTesting(enabled), static pipeline => pipeline.PopDepthTesting());
 
@@ -283,10 +280,11 @@ public sealed class RenderState {
         (Option<FrameState> Frame, Action<DisplayPipeline> Body) plan = states.FoldBack(
             (Frame: Option<FrameState>.None, Body: draw),
             static (next, state) => state._kind.Match<(Option<FrameState>, Action<DisplayPipeline>)>(
-                Left: frame => next.Frame.Exists(frame.SavesDepthAfterClear)
+                Left: frame => frame.Options.HasFlag(rasm_rhino_frame_push_flags.clears_depth_in_place)
+                    && next.Frame.Exists(static inner => inner.Options.HasFlag(rasm_rhino_frame_push_flags.clears_depth))
                     ? (Some(frame), WithinFrame(next.Frame, next.Body))
                     : (Some(next.Frame.Match(Some: frame.Then, None: () => frame)), next.Body),
-                Right: around => WithinFrame(next.Frame, next.Body) switch { var body => (None, pipeline => around(pipeline, body)) }));
+                Right: around => (None, around(WithinFrame(next.Frame, next.Body)))));
         Action<DisplayPipeline> composed = WithinFrame(plan.Frame, plan.Body);
         return pipeline => Session.Run(Fin<Unit> () => {
             composed(pipeline);
@@ -302,7 +300,7 @@ public sealed class RenderState {
             None: () => draw);
 
     private static RenderState Pushed<T>(Func<DisplayPipeline, T> push, Action<DisplayPipeline, T> pop)
-        => new((pipeline, draw) => {
+        => Scoped((pipeline, draw) => {
             T held = push(pipeline);
             try {
                 draw(pipeline);
@@ -312,7 +310,7 @@ public sealed class RenderState {
         });
 
     private static RenderState Pushed(Action<DisplayPipeline> push, Action<DisplayPipeline> pop)
-        => new((pipeline, draw) => {
+        => Scoped((pipeline, draw) => {
             push(pipeline);
             try {
                 draw(pipeline);

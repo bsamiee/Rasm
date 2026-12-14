@@ -67,15 +67,18 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     device metal::atomic_uint* digest [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]],
-    const uint group [[simdgroup_index_in_threadgroup]],
-    const uint groups [[simdgroups_per_threadgroup]]) {
-    threadgroup uint4 partials[32];
+    const uint index [[thread_index_in_threadgroup]]) {
+    threadgroup metal::atomic_uint sums[4];
     const uint4 place = pcg(uint4(position, source.get_width(), source.get_height()));
     const uint4 partial = metal::simd_sum(pcg(as_type<uint4>(source.read(position)) ^ place));
-    shared(partials[group], lane, [&] { return partial; });
-    const uint4 sum = metal::simd_sum(lane < groups ? partials[lane] : uint4(0U));
-    const auto added = [&](const uint word) { return group + lane == 0U ? metal::atomic_fetch_add_explicit(&digest[word], sum[word], metal::memory_order_relaxed) : 0U; };
-    [&](const auto... word) { (added(word), ...); }(0U, 1U, 2U, 3U);
+    const auto words = [](const auto& visit) { [&](const auto... word) { (visit(word), ...); }(0U, 1U, 2U, 3U); };
+    words([&](const uint word) { metal::atomic_store_explicit(&sums[word], 0U, metal::memory_order_relaxed); });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    words([&](const uint word) { return lane == 0U ? metal::atomic_fetch_add_explicit(&sums[word], partial[word], metal::memory_order_relaxed) : 0U; });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    words([&](const uint word) {
+        return index == 0U ? metal::atomic_fetch_add_explicit(&digest[word], metal::atomic_load_explicit(&sums[word], metal::memory_order_relaxed), metal::memory_order_relaxed) : 0U;
+    });
 }
 
 [[kernel]] void metering_samples(metal::texture2d<float, metal::access::write> output [[texture(0)]],

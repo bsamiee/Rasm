@@ -23,8 +23,8 @@ harness.createTestRule({ ruleName: 'taraz/prefer-state-pseudo-class' })({
             code: `${HTML}details[open], dialog[open] { display: block; }`,
             fixed: `${HTML}details:open, dialog:open { display: block; }`,
             warnings: [
-                { message: OPEN, line: 2, column: 22, endLine: 2, endColumn: 28 },
                 { message: OPEN, line: 2, column: 8, endLine: 2, endColumn: 14 },
+                { message: OPEN, line: 2, column: 22, endLine: 2, endColumn: 28 },
             ],
         },
         {
@@ -49,8 +49,8 @@ harness.createTestRule({ ruleName: 'taraz/prefer-state-pseudo-class' })({
             code: `${HTML}${String.raw`details:i\73([/*keep*/open], .active)[open] { color: inherit }`}`,
             fixed: `${HTML}${String.raw`details:i\73(:open/*keep*/, .active):open { color: inherit }`}`,
             warnings: [
-                { message: OPEN, line: 2, column: 38, endLine: 2, endColumn: 44 },
                 { message: OPEN, line: 2, column: 14, endLine: 2, endColumn: 28 },
+                { message: OPEN, line: 2, column: 38, endLine: 2, endColumn: 44 },
             ],
         },
         {

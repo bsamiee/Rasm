@@ -46,8 +46,8 @@ pub(crate) struct Pass {
 
 lint!(default Pass;
     ORPHAN_MODULE: "source files and `mod.rs` folders in a module's folder that no module of the package declares and no Cargo target names",
-    SINGLE_READER: "crate-private free items and inherent methods with one reference site and no declaration or dispatch that ties them to their module",
-    FORWARDING_FUNCTION: "functions and inherent methods that forward their inputs and output without adapting them or fixing a generic choice"
+    SINGLE_READER: "crate-private free items and inherent methods with one reference site when their declarations can move to the reader",
+    FORWARDING_FUNCTION: "a function or inherent method that calls another operation with each unchanged argument and returns the same result"
 );
 
 impl Pass {

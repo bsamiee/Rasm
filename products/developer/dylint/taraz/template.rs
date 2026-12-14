@@ -1,4 +1,6 @@
+use core::array;
 use core::iter;
+use core::mem::{self, Discriminant};
 use core::ops::ControlFlow;
 
 use clippy_utils::higher::{ForLoop, Range, RangeTy, While};
@@ -35,10 +37,10 @@ enum Kind {
     Integer(u128),
     Flag(bool),
     Borrow(Mutability),
-    Unary(UnOp),
-    Binary(BinOpKind),
+    Unary(Discriminant<UnOp>),
+    Binary(Discriminant<BinOpKind>),
     Assign,
-    Update(AssignOpKind),
+    Update(Discriminant<AssignOpKind>),
     Range { started: bool },
     Try,
     While,
@@ -132,7 +134,7 @@ impl Templates {
                 let bound = self.parts(cx, form, span.ctxt(), &form.shape, &parts, [None; HOLES])?;
                 (form.sound(cx, span.ctxt(), &bound) && !expanded_externally(cx, span)).then_some((form, terminator, bound))
             })
-            && let Some(holes) = (0..form.rewrite.holes.len()).map(|hole| bound.get(hole).copied().flatten()).collect::<Option<Vec<_>>>()
+            && let holes = bound.into_iter().flatten().collect::<Vec<_>>()
             && form.rewrite.when.iter().all(|when| when(cx, expr, &holes))
         {
             let mut site = Site { cx, form, expr, holes: &holes, ctxt: span.ctxt(), applicability: if matches!(form.gate, Gate::Feature(_)) { Applicability::MaybeIncorrect } else { Applicability::MachineApplicable } };
@@ -162,13 +164,13 @@ impl Templates {
                 _ => None,
             },
             ExprKind::AddrOf(BorrowKind::Ref, mutability, part) => Some((Kind::Borrow(mutability), iter::once(part).collect())),
-            ExprKind::Unary(operator, part) => Some((Kind::Unary(operator), iter::once(part).collect())),
+            ExprKind::Unary(operator, part) => Some((Kind::Unary(mem::discriminant(&operator)), iter::once(part).collect())),
             ExprKind::Binary(operator, left, right) => {
-                let (operator, operands) = ordered(operator.node, left, right);
-                Some((Kind::Binary(operator), operands.into_iter().collect()))
+                let (kind, operands) = ordered(operator.node, left, right);
+                Some((kind, operands.into_iter().collect()))
             }
             ExprKind::Assign(place, value, _) => Some((Kind::Assign, [place, value].into_iter().collect())),
-            ExprKind::AssignOp(operator, place, value) => Some((Kind::Update(operator.node), [place, value].into_iter().collect())),
+            ExprKind::AssignOp(operator, place, value) => Some((Kind::Update(mem::discriminant(&operator.node)), [place, value].into_iter().collect())),
             ExprKind::Struct(..) => match Range::hir(cx, expr)? {
                 Range { ty: RangeTy::OpsRange | RangeTy::OpsTo, start, end: Some(end), .. } => Some((Kind::Range { started: start.is_some() }, start.into_iter().chain([end]).collect())),
                 _ => None,
@@ -196,15 +198,12 @@ impl Templates {
         }
     }
 
-    fn matched<'tcx>(&self, cx: &LateContext<'tcx>, form: &Form, ctxt: SyntaxContext, shape: &Shape, expr: &'tcx Expr<'tcx>, mut bound: [Option<&'tcx Expr<'tcx>>; HOLES]) -> Option<[Option<&'tcx Expr<'tcx>>; HOLES]> {
+    fn matched<'tcx>(&self, cx: &LateContext<'tcx>, form: &Form, ctxt: SyntaxContext, shape: &Shape, expr: &'tcx Expr<'tcx>, bound: [Option<&'tcx Expr<'tcx>>; HOLES]) -> Option<[Option<&'tcx Expr<'tcx>>; HOLES]> {
         match shape {
             &Shape::Hole(hole) => {
                 let typed = form.types[hole].is_none_or(|held| simplify_type(cx.tcx, cx.typeck_results().expr_ty_adjusted(expr).peel_refs(), TreatParams::AsRigid) == Some(held));
-                let slot = bound.get_mut(hole)?;
-                (typed && slot.is_none_or(|earlier| eq_expr_value(cx, ctxt, earlier.peel_borrows(), expr.peel_borrows()))).then(|| {
-                    _ = slot.get_or_insert(expr);
-                    bound
-                })
+                let repeats = bound[hole].is_none_or(|earlier| eq_expr_value(cx, ctxt, earlier.peel_borrows(), expr.peel_borrows()));
+                (typed && repeats).then(|| array::from_fn(|slot| if slot == hole { bound[slot].or(Some(expr)) } else { bound[slot] }))
             }
             Shape::Node(Kind::Item(item), _) => fn_item_value(cx, expr).is_some_and(|named| self.canonical(named) == *item).then_some(bound),
             Shape::Node(expected, _) => {
@@ -299,6 +298,10 @@ impl Site<'_, '_> {
             ast::ExprKind::Path(None, named) if let [segment] = &named.segments[..] => self.hole(segment.ident.as_str()),
             ast::ExprKind::AddrOf(_, mutability, part) if let Some(hole) = self.form.rewrite.holes.iter().position(|&(hole, _)| pprust::expr_to_string(part) == hole) => Some(self.borrowed(*mutability, self.holes[hole], operand)),
             ast::ExprKind::Binary(operator, left, right) => Some(make_binop(operator.node, &self.render(left, true)?, &self.render(right, true)?)),
+            ast::ExprKind::MethodCall(call) => {
+                let (receiver, arguments) = (self.render(&call.receiver, true)?.maybe_paren(), call.args.iter().map(|argument| self.render(argument, false)).collect::<Option<Vec<_>>>()?);
+                Some(Sugg::NonParen(format!("{receiver}.{}({})", call.seg.ident, arguments.iter().format(", ")).into()))
+            }
             ast::ExprKind::Try(part) => Some(Sugg::NonParen(format!("{}?", self.render(part, true)?.maybe_paren()).into())),
             ast::ExprKind::Call(callee, arguments) => {
                 let arguments = arguments.iter().map(|argument| self.render(argument, false)).collect::<Option<Vec<_>>>()?;
@@ -416,13 +419,13 @@ impl Compiler<'_, '_> {
             }
             .map(|kind| untyped(Shape::Node(kind, Vec::new()))),
             ast::ExprKind::AddrOf(_, mutability, part) => self.nodes(Kind::Borrow(*mutability), [&**part]).map(untyped),
-            ast::ExprKind::Unary(operator, part) => self.nodes(Kind::Unary(*operator), [&**part]).map(untyped),
+            ast::ExprKind::Unary(operator, part) => self.nodes(Kind::Unary(mem::discriminant(operator)), [&**part]).map(untyped),
             ast::ExprKind::Binary(operator, left, right) => {
-                let (operator, operands) = ordered(operator.node, &**left, &**right);
-                self.nodes(Kind::Binary(operator), operands).map(untyped)
+                let (kind, operands) = ordered(operator.node, &**left, &**right);
+                self.nodes(kind, operands).map(untyped)
             }
             ast::ExprKind::Assign(place, value, _) => self.nodes(Kind::Assign, [&**place, &**value]).map(untyped),
-            ast::ExprKind::AssignOp(operator, place, value) => self.nodes(Kind::Update(operator.node), [&**place, &**value]).map(untyped),
+            ast::ExprKind::AssignOp(operator, place, value) => self.nodes(Kind::Update(mem::discriminant(&operator.node)), [&**place, &**value]).map(untyped),
             ast::ExprKind::Range(start, Some(end), RangeLimits::HalfOpen) => self.nodes(Kind::Range { started: start.is_some() }, start.iter().chain([end]).map(|bound| &**bound)).map(untyped),
             ast::ExprKind::Try(part) => self.nodes(Kind::Try, [&**part]).map(untyped),
             ast::ExprKind::While(condition, body, _) => self.nodes(Kind::While, iter::once(&**condition).chain(run(body))).map(untyped),
@@ -437,12 +440,13 @@ impl Compiler<'_, '_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn ordered<T>(operator: BinOpKind, left: T, right: T) -> (BinOpKind, [T; 2]) {
-    match operator {
+fn ordered<T>(operator: BinOpKind, left: T, right: T) -> (Kind, [T; 2]) {
+    let (operator, operands) = match operator {
         BinOpKind::Lt => (BinOpKind::Gt, [right, left]),
         BinOpKind::Ge => (BinOpKind::Le, [right, left]),
         _ => (operator, [left, right]),
-    }
+    };
+    (Kind::Binary(mem::discriminant(&operator)), operands)
 }
 
 fn written(span: Span) -> Span { if span.desugaring_kind().is_some() { span.ctxt().outer_expn_data().call_site } else { span } }

@@ -1,5 +1,4 @@
 using Taraz.Analyzers.Code;
-using Taraz.Analyzers.CodeFixes.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -7,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class FoldedSumTests : CSharpCodeFixVerifier<FoldedSumRule, ExpressionsCodeFix> {
+public sealed class FoldedSumTests : CSharpCodeFixVerifier<FoldedSumRule> {
 
     [Fact]
     public Task RewritesBothNestedFoldsInOneFixAllPass() => VerifyAsync(new() {

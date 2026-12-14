@@ -15,8 +15,8 @@ use crate::{Access, access, emit, expanded_externally, workspace_def};
 // --- [SERVICES] ------------------------------------------------------------------------
 
 lint!(
-    TYPE_ALIAS: "aliases renaming a known type or single bound that callers can write directly",
-    VALUE_ALIAS: "a by-value copy of an immutable binding or constant renamed without changing its type"
+    TYPE_ALIAS: "free and inherent associated aliases that rename an existing type, and trait aliases that rename one bound",
+    VALUE_ALIAS: "a binding that only copies an immutable value under a second name"
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

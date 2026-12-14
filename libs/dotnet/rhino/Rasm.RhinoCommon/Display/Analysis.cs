@@ -16,7 +16,7 @@ namespace Rasm.RhinoCommon.Display;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public delegate double VertexMeasure(RhinoObject obj, int meshIndex, Mesh mesh, int vertex);
+public delegate void VertexMeasure(RhinoObject obj, int meshIndex, Mesh mesh, Span<double> values);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,9 +25,9 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
     // --- [TABLES]
 
     public Option<Func<double, Color>> Tabulate()
-        => from ordered in Conversions.Present(!Stops.IsEmpty && Range.IsValid, Stops).Map(static stops => stops.OrderBy(static stop => stop.Position).ToArray())
-           let positions = ordered.Select(static stop => stop.Position).ToArray()
-           let table = Enumerable.Range(0, byte.MaxValue + 1).Select(texel => Sampled(ordered, positions, texel / (double)byte.MaxValue)).ToArray()
+        => from stops in Conversions.Present(!Stops.IsEmpty && Range.IsValid, Stops)
+           let ordered = stops.OrderBy(static stop => stop.Position).Select(static stop => (stop.Position, Color: RhinoTheme.ToUnicolour(stop.Color))).ToArray()
+           let table = Enumerable.Range(0, byte.MaxValue + 1).Select(texel => Sampled(ordered, texel / (double)byte.MaxValue)).ToArray()
            select fun((double value) => {
                double fraction = Range.NormalizedParameterAt(value);
                return double.IsNaN(fraction) ? Color.Transparent : table[(int)Math.Round(double.Clamp(fraction, 0d, 1d) * byte.MaxValue, MidpointRounding.ToEven)];
@@ -70,13 +70,10 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
         return swatch;
     }
 
-    private static Color Sampled(ColorStop[] ordered, double[] positions, double at) {
-        int found = System.Array.BinarySearch(positions, at);
-        int high = found >= 0 ? found : ~found;
-        ColorStop low = ordered[int.Clamp(high - 1, 0, ordered.Length - 1)];
-        ColorStop upper = ordered[int.Min(high, ordered.Length - 1)];
-        double fraction = upper.Position > low.Position ? double.Clamp((at - low.Position) / (upper.Position - low.Position), 0d, 1d) : 0d;
-        return RhinoTheme.ToColor(RhinoTheme.ToUnicolour(low.Color).Mix(RhinoTheme.ToUnicolour(upper.Color), ColourSpace.Oklab, fraction));
+    private static Color Sampled((double Position, Unicolour Color)[] ordered, double at) {
+        int high = int.Min(ordered.Count(stop => stop.Position < at), ordered.Length - 1);
+        ((double start, Unicolour low), (double end, Unicolour upper)) = (ordered[int.Max(high - 1, 0)], ordered[high]);
+        return RhinoTheme.ToColor(low.Mix(upper, ColourSpace.Oklab, end > start ? double.Clamp((at - start) / (end - start), 0d, 1d) : 0d));
     }
 }
 
@@ -207,14 +204,18 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
     // --- [STATE]
 
     private readonly AnalysisDefinition _definition;
-    private readonly Option<Action<RhinoObject, DisplayPipeline>> _drawObject;
-    private readonly Option<Action<RhinoObject, GeometryBase, DisplayPipeline>> _drawGeometry;
+    private readonly Action<CurveObject, DisplayPipeline> _drawCurve;
+    private readonly Action<RhinoObject, DisplayPipeline> _drawObject;
+    private readonly Action<RhinoObject, GeometryBase, DisplayPipeline> _drawGeometry;
     private readonly Atom<Option<(FalseColorScale Scale, Func<double, Color> Color)>> _table = Atom(Option<(FalseColorScale, Func<double, Color>)>.None);
 
     protected DefinedAnalysisMode() {
         _definition = TSelf.Definition;
         Option<AnalysisDefinition.Wireframe> wires = Optional(_definition as AnalysisDefinition.Wireframe);
-        (_drawObject, _drawGeometry) = (wires.Bind(static held => held.DrawObject), wires.Bind(static held => held.DrawGeometry));
+        Option<Action<RhinoObject, DisplayPipeline>> drawObject = wires.Bind(static held => held.DrawObject);
+        _drawCurve = drawObject.Match<Action<CurveObject, DisplayPipeline>>(Some: static draw => draw, None: () => base.DrawCurveObject);
+        _drawObject = drawObject.IfNone(static (_, _) => { });
+        _drawGeometry = wires.Bind(static held => held.DrawGeometry).IfNone(static (_, _, _) => { });
     }
 
     // --- [DEFINITIONS]
@@ -248,33 +249,31 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
     }
 
     private static void Painted(Func<double, Color> color, VertexMeasure measure, RhinoObject obj, Mesh[] meshes)
-        => meshes.ForEach((held, index) => Optional(held).Iter(mesh =>
-            mesh.VertexColors.SetColors([.. Enumerable.Range(0, mesh.Vertices.Count).Select(vertex => color(measure(obj, index, mesh, vertex)))])));
+        => meshes.ForEach((held, index) => Optional(held).Iter(mesh => {
+            double[] values = new double[mesh.Vertices.Count];
+            measure(obj, index, mesh, values);
+            _ = mesh.VertexColors.SetColors(System.Array.ConvertAll(values, color.Invoke));
+        }));
 
     // --- [DRAWING]
 
-    protected sealed override void DrawCurveObject(CurveObject curve, DisplayPipeline pipeline)
-        => _drawObject.Match(Some: draw => draw(curve, pipeline), None: () => base.DrawCurveObject(curve, pipeline));
+    protected sealed override void DrawCurveObject(CurveObject curve, DisplayPipeline pipeline) => _drawCurve(curve, pipeline);
 
-    protected sealed override void DrawBrepObject(BrepObject brep, DisplayPipeline pipeline) => Drawn(brep, pipeline);
+    protected sealed override void DrawBrepObject(BrepObject brep, DisplayPipeline pipeline) => _drawObject(brep, pipeline);
 
-    protected sealed override void DrawExtrusionObject(ExtrusionObject extrusion, DisplayPipeline pipeline) => Drawn(extrusion, pipeline);
+    protected sealed override void DrawExtrusionObject(ExtrusionObject extrusion, DisplayPipeline pipeline) => _drawObject(extrusion, pipeline);
 
-    protected sealed override void DrawMeshObject(MeshObject mesh, DisplayPipeline pipeline) => Drawn(mesh, pipeline);
+    protected sealed override void DrawMeshObject(MeshObject mesh, DisplayPipeline pipeline) => _drawObject(mesh, pipeline);
 
-    protected sealed override void DrawSubDObject(SubDObject subd, DisplayPipeline pipeline) => Drawn(subd, pipeline);
+    protected sealed override void DrawSubDObject(SubDObject subd, DisplayPipeline pipeline) => _drawObject(subd, pipeline);
 
-    protected sealed override void DrawPointObject(PointObject point, DisplayPipeline pipeline) => Drawn(point, pipeline);
+    protected sealed override void DrawPointObject(PointObject point, DisplayPipeline pipeline) => _drawObject(point, pipeline);
 
-    protected sealed override void DrawPointCloudObject(PointCloudObject pointCloud, DisplayPipeline pipeline) => Drawn(pointCloud, pipeline);
+    protected sealed override void DrawPointCloudObject(PointCloudObject pointCloud, DisplayPipeline pipeline) => _drawObject(pointCloud, pipeline);
 
-    protected sealed override void DrawMesh(RhinoObject obj, Mesh mesh, DisplayPipeline pipeline) => Drawn(obj, mesh, pipeline);
+    protected sealed override void DrawMesh(RhinoObject obj, Mesh mesh, DisplayPipeline pipeline) => _drawGeometry(obj, mesh, pipeline);
 
-    protected sealed override void DrawNurbsCurve(RhinoObject obj, NurbsCurve curve, DisplayPipeline pipeline) => Drawn(obj, curve, pipeline);
+    protected sealed override void DrawNurbsCurve(RhinoObject obj, NurbsCurve curve, DisplayPipeline pipeline) => _drawGeometry(obj, curve, pipeline);
 
-    protected sealed override void DrawNurbsSurface(RhinoObject obj, NurbsSurface surface, DisplayPipeline pipeline) => Drawn(obj, surface, pipeline);
-
-    private void Drawn(RhinoObject obj, DisplayPipeline pipeline) => _drawObject.Iter(draw => draw(obj, pipeline));
-
-    private void Drawn(RhinoObject obj, GeometryBase geometry, DisplayPipeline pipeline) => _drawGeometry.Iter(draw => draw(obj, geometry, pipeline));
+    protected sealed override void DrawNurbsSurface(RhinoObject obj, NurbsSurface surface, DisplayPipeline pipeline) => _drawGeometry(obj, surface, pipeline);
 }

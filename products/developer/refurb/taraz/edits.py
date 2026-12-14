@@ -2,7 +2,7 @@
 
 import ast
 from collections.abc import Iterable, Mapping
-from functools import partial, reduce
+from functools import reduce
 from io import StringIO
 from itertools import accumulate, chain, pairwise
 import re
@@ -94,13 +94,7 @@ def _removed(source: Source, tree: ast.Module, start: int, end: int, /) -> _Part
 
     text = source.text
     _, node, items, index = min(
-        (
-            (last - first, node, items, index)
-            for node in ast.walk(tree)
-            for items in groups(node)
-            for index, (first, last) in enumerate(map(source.span, items))
-            if first <= start and end <= last
-        ),
+        ((last - first, node, items, index) for node in ast.walk(tree) for items in groups(node) for index, (first, last) in enumerate(map(source.span, items)) if first <= start and end <= last),
         key=lambda found: found[0],
     )
     first, last = source.span(items[index])
@@ -112,7 +106,9 @@ def _removed(source: Source, tree: ast.Module, start: int, end: int, /) -> _Part
             return _Part(*source.span(node), "()")
         case _, [ast.stmt()] if not isinstance(node, ast.Module):
             return _Part(first, last, "pass")
-        case _, [ast.stmt(), *_] if (lines := re.compile(r"(?:^[ \t]*#.*\n)*^[ \t]*\Z", re.MULTILINE).search(text, 0, first)) and (rest := re.compile(r"[ \t]*(?:#.*)?(?:\r?\n\s*^|\Z)", re.MULTILINE).match(text, last)):
+        case _, [ast.stmt(), *_] if (lines := re.compile(r"(?:^[ \t]*#.*\n)*^[ \t]*\Z", re.MULTILINE).search(text, 0, first)) and (
+            rest := re.compile(r"[ \t]*(?:#.*)?(?:\r?\n\s*^|\Z)", re.MULTILINE).match(text, last)
+        ):
             return _Part(lines.start(), rest.end())
         case _ if index:
             return _Part(text.rindex(";" if isinstance(items[0], ast.stmt) else ",", source.span(items[index - 1])[1], first), last)
@@ -134,10 +130,7 @@ def _merged(text: str, changes: Iterable[Iterable[_Part]], /) -> tuple[_Part, ..
 
 
 def applied(text: str, changes: Iterable[tuple[Edit, ...]], /) -> str:
-    """Source after each change whose edits all fit, less the imports only replaced code read.
-
-    Changes reaching a line of non-ASCII text are left out, as mypy's native parser counts its columns short.
-    """
+    """Source after each change whose edits all fit, less the imports only replaced code read, and less changes reaching a line of non-ASCII text, whose columns mypy's native parser counts short."""
     source, tree = Source.of(text), ast.parse(text)
     lines = tuple(StringIO(text, newline=""))
 

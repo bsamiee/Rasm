@@ -66,11 +66,11 @@ def _unpacked(target: Expression, source: Expression | Type, /) -> tuple[tuple[E
     """Operands an assignment target unpacks, at each depth of its pattern."""
     operand, found = (source, _typed(source)) if isinstance(source, Expression) else (target, source)
     match target, source if isinstance(source, TupleExpr | ListExpr) else get_proper_type(found):
-        case (TupleExpr(items=items) | ListExpr(items=items)), _ if any(isinstance(item, StarExpr) for item in items):
+        case ((TupleExpr(items=items) | ListExpr(items=items)), _) if any(isinstance(item, StarExpr) for item in items):
             return ((operand, found),)
-        case (TupleExpr(items=items) | ListExpr(items=items)), (TupleExpr(items=parts) | ListExpr(items=parts) | TupleType(items=parts)) if len(parts) == len(items):
+        case ((TupleExpr(items=items) | ListExpr(items=items)), (TupleExpr(items=parts) | ListExpr(items=parts) | TupleType(items=parts))) if len(parts) == len(items):
             return ((operand, found), *chain.from_iterable(map(_unpacked, items, parts)))
-        case (TupleExpr(items=items) | ListExpr(items=items)), _:
+        case ((TupleExpr(items=items) | ListExpr(items=items)), _):
             return ((operand, found), *chain.from_iterable(map(_unpacked, items, repeat(_element(found)))))
         case _:
             return ()
@@ -82,7 +82,10 @@ def _passed(call: CallExpr, /) -> tuple[tuple[Expression, Type], ...]:
     callee, declared = typed(call.callee), call.callee.node if isinstance(call.callee, RefExpr) else None
     signatures = (
         made.items
-        for made in (type_object_type(callee) if isinstance(callee, TypeInfo) else callee, get_proper_type(declared.type) if isinstance(declared, OverloadedFuncDef | Decorator) and declared.type else None)
+        for made in (
+            type_object_type(callee) if isinstance(callee, TypeInfo) else callee,
+            get_proper_type(declared.type) if isinstance(declared, OverloadedFuncDef | Decorator) and declared.type else None,
+        )
         if isinstance(made, FunctionLike)
     )
 

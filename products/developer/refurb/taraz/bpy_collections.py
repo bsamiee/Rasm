@@ -40,10 +40,7 @@ class ErrorCollectionTypeTest(Rule):
         return (
             cls.at(reference, f"`{info.fullname}` names a collection declaration, read the collection as its owner's attribute")
             for reference in descended(
-                (
-                    *(call.args[1] for _, call in file.calls(("builtins.isinstance", "builtins.issubclass")) if len(call.args) == 2),
-                    *(pattern.class_ref for pattern in file.nodes(ClassPattern)),
-                ),
+                (*(call.args[1] for _, call in file.calls(("builtins.isinstance", "builtins.issubclass")) if len(call.args) == 2), *(pattern.class_ref for pattern in file.nodes(ClassPattern))),
                 lambda part: part.items if isinstance(part, TupleExpr) else (part.left, part.right) if isinstance(part, OpExpr) and part.op == "|" else (),
             )
             if isinstance(reference, RefExpr) and isinstance(owner := reference.node, TypeInfo | TypeAlias)

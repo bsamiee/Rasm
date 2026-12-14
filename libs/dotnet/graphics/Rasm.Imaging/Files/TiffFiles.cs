@@ -235,38 +235,29 @@ public abstract partial record ImageFile {
                 let rows = int.Clamp((1 << 18) / line, 1, frame.Extent.Height)
                 from stripped in IO.lift(Fault.Unless(tiff.SetField(TiffTag.ROWSPERSTRIP, rows), ImagingReason.Refused, TiffTag.ROWSPERSTRIP))
                 let count = (frame.Extent.Height + rows - 1) / rows
-                let wave = int.Min(count, 2 * Environment.ProcessorCount)
-                from strips in toSeq(Range(0, wave)).TraverseM(_ => use(() => new ArrayPoolBufferWriter<byte>(rows * line))).As()
-                from written in IO.lift(Fin<Unit> (environment) => toSeq(Enumerable.Sequence(0, count - 1, wave)).FoldM(unit, (Unit _, int first) => {
-                    int coded = int.Min(wave, count - first);
-                    ParallelHelper.For(0, coded, new StripAction<TSample, TKernel>(frame, depth, coding, line, rows, first, strips));
-                    return guard(!environment.Token.IsCancellationRequested, Errors.Cancelled).ToFin().Bind(_ => Enumerable.Range(first, coded)
-                        .Select(index => Written(tiff, index, strips[index - first].DangerousGetArray()))
-                        .FirstOrDefault(static outcome => outcome.IsFail, unit));
-                }).As())
+                from written in Kernels.Ordered(
+                    count,
+                    (strip, coded) => Coded<TSample, TKernel>(frame, depth, coding, line, (strip * rows, int.Min(rows, frame.Extent.Height - (strip * rows))), coded),
+                    (strip, coded, _) => ValueTask.FromResult(coded.DangerousGetArray() switch {
+                        var bytes => Fault.Unless(tiff.WriteRawStrip(strip, bytes.Array, bytes.Offset, bytes.Count) >= 0, ImagingReason.Refused, nameof(Tiff), strip),
+                    }))
                 from flushed in IO.lift(() => Fault.Unless(tiff.Flush(), ImagingReason.Refused, frame.Extent))
                 select flushed).Bracket();
     }
 
-    private static Fin<Unit> Written(BitMiracle.LibTiff.Classic.Tiff tiff, int index, ArraySegment<byte> strip)
-        => Fault.Unless(tiff.WriteRawStrip(index, strip.Array, strip.Offset, strip.Count) >= 0, ImagingReason.Refused, nameof(Tiff), index);
-
-    private readonly struct StripAction<TSample, TKernel>(PixelFrame frame, OutputDepth depth, StripCoding coding, int line, int rows, int first, Seq<ArrayPoolBufferWriter<byte>> strips) : IAction
+    private static void Coded<TSample, TKernel>(PixelFrame frame, OutputDepth depth, StripCoding coding, int line, (int Top, int Rows) strip, ArrayPoolBufferWriter<byte> destination)
         where TSample : unmanaged where TKernel : struct, IKernel<Vector4, TSample> {
-        public void Invoke(int i) {
-            (int top, PixelFrame source, OutputDepth encoding, RowPredictor predictor) = ((first + i) * rows, frame, depth, coding.Predictor(depth));
-            strips[i].Clear();
-            using Stream coded = coding.Opened(strips[i].AsStream());
-            using MemoryOwner<TSample> samples = MemoryOwner<TSample>.Allocate(frame.Extent.Width);
-            using MemoryOwner<byte> encoded = MemoryOwner<byte>.Allocate(line);
-            using MemoryOwner<byte> predicted = MemoryOwner<byte>.Allocate(line);
-            Range(top, int.Min(rows, frame.Extent.Height - top)).Iter(y => {
-                source.Scanline(y, samples.Span, default(TKernel));
-                encoding.Encode(MemoryMarshal.Cast<TSample, float>(samples.Span), encoded.Span);
-                predictor.Apply(encoded.Span, Unsafe.SizeOf<TSample>() / sizeof(float), predicted.Span);
-                coded.Write(predicted.Span);
-            });
-        }
+        RowPredictor predictor = coding.Predictor(depth);
+        using Stream coded = coding.Opened(destination.AsStream());
+        using MemoryOwner<TSample> samples = MemoryOwner<TSample>.Allocate(frame.Extent.Width);
+        using MemoryOwner<byte> encoded = MemoryOwner<byte>.Allocate(line);
+        using MemoryOwner<byte> predicted = MemoryOwner<byte>.Allocate(line);
+        Range(strip.Top, strip.Rows).Iter(y => {
+            frame.Scanline(y, samples.Span, default(TKernel));
+            depth.Encode(MemoryMarshal.Cast<TSample, float>(samples.Span), encoded.Span);
+            predictor.Apply(encoded.Span, Unsafe.SizeOf<TSample>() / sizeof(float), predicted.Span);
+            coded.Write(predicted.Span);
+        });
     }
 }
 

@@ -50,21 +50,12 @@ impl Statement {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    neighbors: FxHashSet<DefId>,
-    controls: FxHashMap<DefId, bool>,
-}
-
-lint!(Pass; STATEMENT_CONTROL_FLOW: "loops, `if` statements without `else`, `return` before the tail, and reassignment of local variables");
+lint!(|tcx, _| Pass {
+    neighbors: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["static_aabb2d_index::StaticAABB2DIndex::visit_neighbors", "static_aabb2d_index::StaticAABB2DIndex::visit_neighbors_with_queue"]),
+    controls: FxHashMap<DefId, bool> = resolve(tcx, PathNS::Value, &[("static_aabb2d_index::Control::Break", true), ("static_aabb2d_index::Control::Continue", false)]),
+}; STATEMENT_CONTROL_FLOW: "loops, `if` statements without `else`, `return` before the tail, and reassignment of local variables");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        Self {
-            neighbors: paths(tcx, PathNS::Value, &["static_aabb2d_index::StaticAABB2DIndex::visit_neighbors", "static_aabb2d_index::StaticAABB2DIndex::visit_neighbors_with_queue"]),
-            controls: resolve(tcx, PathNS::Value, &[("static_aabb2d_index::Control::Break", true), ("static_aabb2d_index::Control::Continue", false)]),
-        }
-    }
-
     fn prunes<'tcx>(&self, cx: &LateContext<'tcx>, closure: &'tcx Expr<'tcx>, body: &'tcx Expr<'tcx>, updated: HirId, local: HirId) -> bool {
         fn outcome<'tcx>(expr: &'tcx Expr<'tcx>) -> &'tcx Expr<'tcx> {
             match expr.kind {

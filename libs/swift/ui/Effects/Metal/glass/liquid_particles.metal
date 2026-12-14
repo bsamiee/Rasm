@@ -110,8 +110,7 @@ static inline auto blue_texels(const metal::texture2d<float> image, const float2
     const float area = metal::smoothstep(0.4F * surface.y, surface.y, level);
     const float4 under = background.read(gid);
     const auto liquid = [&]() -> float4 {
-        const float2 slope = 0.5F * float2(weighed(halves[0], center[1]), weighed(center[0], halves[1]))
-                             + 0.125F * float2(weighed(whole[0], straddle[1]), weighed(straddle[0], whole[1]));
+        const float2 slope = 0.5F * float2(weighed(halves[0], center[1]), weighed(center[0], halves[1])) + 0.125F * float2(weighed(whole[0], straddle[1]), weighed(straddle[0], whole[1]));
         const float4 back = background.sample(linear, p + slope * (surface.z / (level + surface.y)));
         const float3 attenuation = metal::exp(-metal::max(1.0F - tint.rgb, 0.0F) * (level * tint.a));
         const float3 normal = safe_normalize(float3(-slope, 1.0F));

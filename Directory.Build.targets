@@ -9,6 +9,10 @@
         <CentralPackageTransitivePinningEnabled Condition="'$(CentralPackageTransitivePinningEnabled)' == '' and '$(IsPackable)' != 'true'">true</CentralPackageTransitivePinningEnabled>
     </PropertyGroup>
 
+    <PropertyGroup Label="Test Access">
+        <TestAssemblyName>$(AssemblyName).Tests</TestAssemblyName>
+    </PropertyGroup>
+
     <PropertyGroup Label="Package Output">
         <PackageOutputPath>$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', 'package', '$(MSBuildProjectName)', '$(Version)'))</PackageOutputPath>
     </PropertyGroup>
@@ -64,7 +68,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Test Access">
-        <InternalsVisibleTo Include="$(AssemblyName).Tests" Condition="!$(AssemblyName.EndsWith('.Tests'))" />
+        <InternalsVisibleTo Include="$(TestAssemblyName)" Condition="!$(AssemblyName.EndsWith('.Tests'))" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Analyzers" Condition="'$(IsRoslynComponent)' != 'true' and '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.Analyzers'))' != 'true'"> <!-- Taraz.Analyzers from source until its first NuGet release, which README Delivery switches to a GlobalPackageReference; its suite references it as a library -->

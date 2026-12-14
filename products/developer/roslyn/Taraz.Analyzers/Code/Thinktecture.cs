@@ -3,6 +3,7 @@ using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
@@ -10,7 +11,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchAll) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         Generated generated = Generated.For(compilation);
         bool HasSwitch(INamedTypeSymbol owner)
             => generated.Closed(owner) is not null && Members(owner, "Switch").Any(method => !method.IsStatic && generated.Emitted(method));
@@ -104,7 +105,7 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
 }
 
 public sealed class ThrowingFactoryRule() : RuleSource(Descriptors.s_throwingFactory) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation)
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
         => (Declared(compilation, "M:Thinktecture.IObjectFactory`3.Validate(`1,System.IFormatProvider,`0@)").FirstOrDefault(),
             Declared(compilation, "M:Thinktecture.ISmartEnum`3.Get(`0)").FirstOrDefault(),
             Declared(compilation, "P:Thinktecture.ValueObjectAttributeBase.CreateFactoryMethodName").FirstOrDefault()) is ( { Name: var validator }, { Name: var lookup }, { Name: var factories })
@@ -154,7 +155,7 @@ public sealed class ThrowingFactoryRule() : RuleSource(Descriptors.s_throwingFac
 }
 
 public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         ImmutableArray<ISymbol> finiteness = Declared(compilation,
             "M:System.Numerics.INumberBase`1.IsFinite(`0)", "M:System.Numerics.INumberBase`1.IsNormal(`0)", "M:System.Numerics.INumberBase`1.IsInfinity(`0)",
             "M:System.Numerics.INumberBase`1.IsPositiveInfinity(`0)", "M:System.Numerics.INumberBase`1.IsNegativeInfinity(`0)");
@@ -282,7 +283,7 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
 }
 
 public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         Generated generated = Generated.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         LanguageExtTypes languageExt = LanguageExtTypes.For(compilation);
@@ -383,7 +384,7 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
 }
 
 public sealed class SpanKeyLookupRule() : RuleSource(Descriptors.s_spanKeyLookup) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         Generated generated = Generated.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? readOnlySpan = types.Resolved(typeof(ReadOnlySpan<>));

@@ -58,6 +58,7 @@ const taraz = {
             'declaration-property-value-no-unknown': [true, { ignoreProperties: { '/.*/': [/(?<![\w-])--[\w-]+\(/u] } }],
             'no-unknown-custom-media': null,
             'no-unknown-custom-properties': null,
+            'syntax-string-no-invalid': true,
         },
     ),
 } satisfies Config;

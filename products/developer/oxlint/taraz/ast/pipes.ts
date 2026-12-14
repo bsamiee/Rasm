@@ -1,5 +1,5 @@
 import type { ESTree, SourceCode } from '@oxlint/plugins';
-import { Members } from '#/ast/members';
+import { Members, type Selector } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 
@@ -43,6 +43,7 @@ const Pipes = {
         return isCall && Members.is(sourceCode, node.callee, { Function: ['pipe'] }) ? node.arguments : method;
     },
     result: (sourceCode: SourceCode, node: ESTree.Node): ESTree.Node => (node.parent !== null && Pipes.steps(sourceCode, node.parent).at(-1) === node ? Pipes.result(sourceCode, node.parent) : node),
+    calls: (sourceCode: SourceCode, selector: Selector): readonly ESTree.Node[] => Members.uses(sourceCode, selector).map((member) => Pipes.applied(sourceCode, member)?.node ?? member),
     applied: (sourceCode: SourceCode, callee: ESTree.Node): Step | undefined => {
         const node = Nodes.call(callee) ?? callee;
         const steps = Pipes.steps(sourceCode, node.parent);

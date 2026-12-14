@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -7,7 +8,7 @@ namespace Taraz.Analyzers.Rhino;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class CachedInstanceRule() : RuleSource(Descriptors.s_cachedInstance) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         ImmutableArray<INamedTypeSymbol> caches = HostTypes.For(compilation).Caches;
         ImmutableArray<ISymbol> disposals = Declared(compilation, "M:System.IDisposable.Dispose");
         LanguageExtTypes languageExt = LanguageExtTypes.For(compilation);

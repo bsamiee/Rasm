@@ -26,12 +26,6 @@ public abstract partial record EffectEntry {
     public sealed record Listed(Guid Id, bool On, bool Shown) : EffectEntry(Id);
 
     public sealed record Selectable(Guid Id, bool Selected) : EffectEntry(Id);
-
-    internal static EffectEntry Of(PostEffectData data, Guid selected)
-        => data.Type is PostEffectType.ToneMapping ? new Selectable(data.Id, data.Id == selected) : new Listed(data.Id, data.On, data.Shown);
-
-    internal static EffectEntry Of(PostEffect effect)
-        => effect.PostEffectType is PostEffectType.ToneMapping ? new Selectable(effect.Id, effect.IsSelected) : new Listed(effect.Id, effect.On, effect.Shown);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -47,11 +41,15 @@ public static class EffectList {
     public static IO<Seq<EffectEntry>> Read(RenderSettings settings)
         => Within(settings, static (effects, held) =>
             from selected in IO.lift(() => ToneMapper(Conversions.Present(effects.GetSelectedPostEffect(ToneMappingStage, out Guid id), id)))
-            select held.Map(data => EffectEntry.Of(data, selected)).Strict());
+            select held.Map<EffectEntry>(data => data.Type is PostEffectType.ToneMapping
+                ? new EffectEntry.Selectable(data.Id, data.Id == selected)
+                : new EffectEntry.Listed(data.Id, data.On, data.Shown)).Strict());
 
     public static IO<Seq<EffectEntry>> Read(RenderSettingsSource source) => RenderSettingsSource.Read(source, static scope => Read(scope.Settings));
 
-    public static IO<Seq<EffectEntry>> Read(EtoPostEffectCollapsibleSection section) => IO.lift(() => Listed(section).Map(EffectEntry.Of).Strict());
+    public static IO<Seq<EffectEntry>> Read(EtoPostEffectCollapsibleSection section) => IO.lift(() => Listed(section).Map<EffectEntry>(static effect => effect.PostEffectType is PostEffectType.ToneMapping
+            ? new EffectEntry.Selectable(effect.Id, effect.IsSelected)
+            : new EffectEntry.Listed(effect.Id, effect.On, effect.Shown)).Strict());
 
     public static HostEvent<Unit> Changed(RhinoDoc doc) => Documents.PropertiesChanged.Documents().In(doc.RuntimeSerialNumber).Signal;
 

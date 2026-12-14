@@ -22,7 +22,7 @@ pub(crate) struct Pass {
     readers: LocalDefIdMap<Option<FxIndexSet<(HirId, HirId)>>>,
 }
 
-lint!(default Pass; VARIANT_CONSTANT_FUNCTIONS: "repeated enum dispatch for constant values always read together");
+lint!(default Pass; VARIANT_CONSTANT_FUNCTIONS: "functions that match a fieldless local enum to constants whenever their callers read the results together from the same enum value");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

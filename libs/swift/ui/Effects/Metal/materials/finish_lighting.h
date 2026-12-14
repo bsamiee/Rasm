@@ -163,8 +163,7 @@ static inline auto lit_lobe(const Surface_lobes surface, const float4 source) ->
         const float3 reflected = surface.film_weight > 0.0F ? metal::mix(fresnel, film_reflectance(vo_h, surface.film), surface.film_weight) : fresnel;
         const float3 body = surface.diffuse * (1.0F - reflected) + reflected * normal_distribution(half_vector, broad) * visible_distribution(view, light, broad);
         const auto draped = [&]() -> float3 {
-            return surface.cloth * metal::fast::powr(metal::max(1e-5F, 1.0F - half_vector.z * half_vector.z), surface.cloth_exponent)
-                   / metal::max(4.0F * (light.z + no_v - light.z * no_v), 1e-4F);
+            return surface.cloth * metal::fast::powr(metal::max(1e-5F, 1.0F - half_vector.z * half_vector.z), surface.cloth_exponent) / metal::max(4.0F * (light.z + no_v - light.z * no_v), 1e-4F);
         };
         const float3 clothed = metal::any(surface.cloth > 0.0F) ? body + draped() : body;
         const auto coated = [&]() -> float3 {

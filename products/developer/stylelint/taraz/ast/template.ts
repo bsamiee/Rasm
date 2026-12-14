@@ -41,9 +41,7 @@ class Template<M extends string> extends Data.Class<{
 
     static #arguments(node: ComponentValue, arity: number): readonly Binding[] {
         const { value = [], endToken = undefined, name = undefined } = isFunctionNode(node) ? node : {};
-        const commas = value
-            .flatMap((item, index) => (isTokenNode(item) && isTokenComma(item.value) ? [index] : []))
-            .slice(0, arity - 1);
+        const commas = value.flatMap((item, index) => (isTokenNode(item) && isTokenComma(item.value) ? [index] : [])).slice(0, arity - 1);
         return name === undefined || endToken === undefined
             ? []
             : Array.zipWith([-1, ...commas], [...commas, value.length], (from, to) => {
@@ -60,7 +58,10 @@ class Template<M extends string> extends Data.Class<{
         const parameters = isFunctionNode(pattern) ? Value.args(pattern).map((nodes) => Value.significant(nodes)[0]) : [];
         const supplied = only === undefined || others.length > 0 || Value.callee(only) !== Value.callee(pattern) || !isFunctionNode(only) || !isTokenCloseParen(only.endToken) ? [] : Template.#arguments(only, Template.#hole(parameters.at(-1)) === REST ? parameters.length : Infinity);
         return hole === undefined
-            ? Array.zip(parameters, supplied).reduce((bound, [parameter, argument]) => Option.flatMap(bound, (bindings) => Template.#bind(parameter, argument, lexer, bindings)), Option.liftPredicate(held, () => supplied.length > 0 && supplied.length === parameters.length))
+            ? Array.zip(parameters, supplied).reduce(
+                  (bound, [parameter, argument]) => Option.flatMap(bound, (bindings) => Template.#bind(parameter, argument, lexer, bindings)),
+                  Option.liftPredicate(held, () => supplied.length > 0 && supplied.length === parameters.length),
+              )
             : Option.liftPredicate(new Map([...held, [hole, prior ?? target]]), () => (prior === undefined ? hole === REST || (only !== undefined && Value.matches(lexer, hole, target.nodes)) : Value.text(prior.nodes) === Value.text(target.nodes)));
     }
 

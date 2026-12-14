@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using MathNet.Numerics;
 using Rasm.Imaging.Color;
@@ -64,9 +65,12 @@ public static class Gaussian {
         => Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => (2 * (int)double.Ceiling(radius)) + 1);
 
     public static Fin<ImmutableArray<double>> Kernel(double sigma, double norm = 1d)
-        => Taps(4d * sigma).Map(taps => sigma > 0d
-            ? ImmutableCollectionsMarshal.AsImmutableArray(MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(Window.Gauss(taps, 2d * sigma / (taps - 1))).Normalize(norm).AsArray())
-            : [1d]);
+        => Taps(4d * sigma).Map(taps => sigma > 0d ? Normalized(Window.Gauss(taps, 2d * sigma / (taps - 1)), norm) : [1d]);
+
+    private static ImmutableArray<double> Normalized(double[] weights, double norm) {
+        TensorPrimitives.Divide(weights, MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(weights).Norm(norm), weights);
+        return ImmutableCollectionsMarshal.AsImmutableArray(weights);
+    }
 }
 
 public static class Glare {

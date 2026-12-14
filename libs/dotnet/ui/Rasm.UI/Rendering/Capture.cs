@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.UI.Hosting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
@@ -12,16 +13,14 @@ public static class Capture {
     // --- [TARGETS]
 
     private static readonly SKSurfaceProperties s_scaled = new(SKSurfacePropsFlags.UseDeviceIndependentFonts, SKPixelGeometry.Unknown);
+    private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_linear = new();
     private static readonly SKImageInfo s_document = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, SKColorSpace.CreateSrgb());
 
     internal static SKSizeI Pixels(SKSize size, float scale) => SKRectI.Ceiling(SKRect.Create(size.Width * scale, size.Height * scale), outwards: true).Size;
 
     internal static SKImageInfo Info(SKSize size, float scale, bool extended, SKImageInfo format)
-        => (Pixels(size, scale), format.ColorSpace ?? s_document.ColorSpace) switch {
-            var (pixels, space) => extended
-                ? new SKImageInfo(pixels.Width, pixels.Height, SKColorType.RgbaF16, SKAlphaType.Premul, space.ToLinearGamma())
-                : format.WithSize(pixels.Width, pixels.Height),
-        };
+        => (extended ? new SKImageInfo(0, 0, SKColorType.RgbaF16, SKAlphaType.Premul, s_linear.GetOrAdd(format.ColorSpace ?? s_document.ColorSpace, static space => space.ToLinearGamma())) : format)
+            .WithSize(Pixels(size, scale));
 
     // --- [RASTER]
 
@@ -45,7 +44,7 @@ public static class Capture {
             using SKDocument document = SKDocument.CreatePdf(stream, metadata with { RasterDpi = SKDocument.DefaultRasterDpi * scale });
             Fin<Unit> painted = Painted(document.BeginPage(page.Width, page.Height), mount, scale, s_document);
             document.EndPage();
-            document.Close();
+            painted.Match(Succ: _ => document.Close(), Fail: _ => document.Abort());
             return painted;
         });
 

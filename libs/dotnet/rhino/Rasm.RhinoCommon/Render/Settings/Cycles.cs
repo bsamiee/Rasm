@@ -42,7 +42,7 @@ public static class Cycles {
 
     private static IO<Guid> Installed(string name)
         => IO.lift(() => s_installed.Find(name).Match(
-            Some: Fin<Guid> (held) => held,
+            Some: static Fin<Guid> (held) => held,
             None: () => Conversions.Required(Conversions.Present(PlugIn.IdFromName(name)), subject: name).Map(id => s_installed.FindOrAdd(name, id))));
 
     // --- [DOCUMENTS]

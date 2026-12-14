@@ -12,15 +12,9 @@ use crate::{Gate, Shared, emit, expanded_externally, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    gate: Gate,
-}
-
-lint!(Pass; MANUAL_TYPE_CHANGING_STRUCT_UPDATE: "struct literals copying each unchanged field from the same struct with other type arguments");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self { Self { gate: Gate::language(tcx, shared.msrv, sym::type_changing_struct_update) } }
-}
+lint!(|tcx, shared| Pass {
+    gate: Gate = Gate::language(tcx, shared.msrv, sym::type_changing_struct_update),
+}; MANUAL_TYPE_CHANGING_STRUCT_UPDATE: "struct literals copying each unchanged field from the same struct with other type arguments");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

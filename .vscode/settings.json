@@ -65,6 +65,7 @@
     "files.exclude": {
         "**/.artifacts": true,
         "**/.build": true,
+        "**/.build.lock": true,
         "**/.cache": true,
         "**/.cloudflare": true,
         "**/.nx": true,

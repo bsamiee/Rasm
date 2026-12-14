@@ -73,26 +73,24 @@ struct Lattice_morph final : Batched_morph {
     std::vector<ON_3dPoint> weighted;
 
     Lattice_morph(const ON_Xform& transform, std::array<int, 3> cv_counts, std::span<const rasm_rhino_point> points)
-        : world_to_unit{std::bit_cast<std::array<std::array<double, 4>, 4>>(transform)}
-        , counts{cv_counts}
-        , weighted{std::from_range, std::views::indices(points.size()) | std::views::transform([&](std::size_t index) {
-            const auto across = static_cast<std::size_t>(cv_counts[0]);
-            const auto along = static_cast<std::size_t>(cv_counts[1]);
-            const auto binomial = [&](std::size_t axis, std::size_t step) {
-                const auto at = static_cast<int>(step);
-                return ON_BinomialCoefficient(at, cv_counts[axis] - 1 - at);
-            };
-            return binomial(0, index % across) * binomial(1, (index / across) % along) * binomial(2, index / across / along) * std::bit_cast<ON_3dPoint>(points[index]);
-        })} {}
+        : world_to_unit{std::bit_cast<std::array<std::array<double, 4>, 4>>(transform)},
+          counts{cv_counts},
+          weighted{std::from_range, std::views::indices(points.size()) | std::views::transform([&](std::size_t index) {
+                       const auto across = static_cast<std::size_t>(cv_counts[0]);
+                       const auto along = static_cast<std::size_t>(cv_counts[1]);
+                       const auto binomial = [&](std::size_t axis, std::size_t step) {
+                           const auto at = static_cast<int>(step);
+                           return ON_BinomialCoefficient(at, cv_counts[axis] - 1 - at);
+                       };
+                       return binomial(0, index % across) * binomial(1, (index / across) % along) * binomial(2, index / across / along) * std::bit_cast<ON_3dPoint>(points[index]);
+                   })} {}
 
-    auto MorphPoint(ON_3dPoint point) const -> ON_3dPoint override {
-        return std::bit_cast<ON_3dPoint>(place(std::array{point.x, point.y, point.z}));
-    }
+    auto MorphPoint(ON_3dPoint point) const -> ON_3dPoint override { return std::bit_cast<ON_3dPoint>(place(std::array{point.x, point.y, point.z})); }
 
     auto morph_all(std::span<ON_3dPoint> points) const -> void override {
         dispatch_apply((points.size() + run_length - 1) / run_length, DISPATCH_APPLY_AUTO, ^(std::size_t run) {
-          const auto held = points.subspan(run * run_length);
-          morph_run(held.first(std::min(held.size(), run_length)));
+            const auto held = points.subspan(run * run_length);
+            morph_run(held.first(std::min(held.size(), run_length)));
         });
     }
 
@@ -131,6 +129,7 @@ private:
             Lane z;
             Lane power;
         };
+
         const Lane rest = 1.0 - at;
         const auto [sum_x, sum_y, sum_z, _] = std::ranges::fold_left(std::views::indices(count), Partial{.x = {}, .y = {}, .z = {}, .power = Lane{} + 1.0}, [&](const Partial& held, int index) {
             const auto& [x, y, z] = weighted_at(index);

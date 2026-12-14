@@ -12,19 +12,11 @@ use crate::{Shared, emit, expanded_externally, generated, in_test, path};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass<'tcx> {
-    lazy: Option<DefId>,
-    global_alloc: Option<DefId>,
-    interior: InteriorMut<'tcx>,
-}
-
-lint!(Pass<'_>; INTERIOR_MUTABLE_STATIC: "`static` items and `thread_local!` statics holding an interior mutable type");
-
-impl<'tcx> Pass<'tcx> {
-    pub(crate) fn new(tcx: TyCtxt<'tcx>, _: &Shared) -> Self {
-        Self { lazy: path(tcx, PathNS::Type, "std::sync::LazyLock"), global_alloc: path(tcx, PathNS::Type, "core::alloc::GlobalAlloc"), interior: InteriorMut::new(tcx, &[]) }
-    }
-}
+lint!(|tcx, _| Pass<'tcx> {
+    lazy: Option<DefId> = path(tcx, PathNS::Type, "std::sync::LazyLock"),
+    global_alloc: Option<DefId> = path(tcx, PathNS::Type, "core::alloc::GlobalAlloc"),
+    interior: InteriorMut<'tcx> = InteriorMut::new(tcx, &[]),
+}; INTERIOR_MUTABLE_STATIC: "`static` items and `thread_local!` statics holding an interior mutable type");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

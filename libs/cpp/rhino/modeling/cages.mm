@@ -119,7 +119,8 @@ auto weights_of(std::span<const double> points) {
 }
 
 auto check_points(std::span<const double> points) -> std::expected<void, Refusal> {
-    return require(std::transform_reduce(points.begin(), points.end(), true, std::bit_and<bool>{}, [](double value) static { return ON_IS_VALID(value); }) && !std::ranges::contains(weights_of(points), 0.0),
+    return require(
+        std::transform_reduce(points.begin(), points.end(), true, std::bit_and<bool>{}, [](double value) static { return ON_IS_VALID(value); }) && !std::ranges::contains(weights_of(points), 0.0),
         Refusal::invalid);
 }
 
@@ -142,9 +143,8 @@ auto lattice_of(const rasm_rhino_cage& dimensions, std::span<const double> point
         .and_then([&] {
             Lattice lattice{.dimensions = dimensions, .points = points, .knots{std::from_range, knots}};
             lattice.knots.resize(offsets.back());
-            lattice.dimensions.rational = dimensions.rational || std::ranges::any_of(weights_of(points), [](double weight) static {
-                return std::bit_cast<std::uint64_t>(weight) != std::bit_cast<std::uint64_t>(1.0);
-            });
+            lattice.dimensions.rational =
+                dimensions.rational || std::ranges::any_of(weights_of(points), [](double weight) static { return std::bit_cast<std::uint64_t>(weight) != std::bit_cast<std::uint64_t>(1.0); });
             const auto valid_axis = [&](std::size_t axis) {
                 auto* const along = std::span{lattice.knots}.subspan(offsets[axis]).data();
                 return (!knots.empty() || (ON_MakeClampedUniformKnotVector(order[axis], counts[axis], along) && ON_SetKnotVectorDomain(order[axis], counts[axis], along, 0.0, 1.0)))
@@ -464,9 +464,10 @@ auto set_cage(rasm_rhino_object object, const rasm_rhino_cage_definition& defini
 
 auto create_control(const rasm_rhino_control_definition& definition, std::span<const rasm_rhino_localizer> localizers) -> std::expected<std::unique_ptr<ON_MorphControl>, Refusal> {
     auto made = std::make_unique<ON_MorphControl>();
-    return control_shapes.decode(definition.kind).and_then([&](auto shape) { return shape(*made, definition.geometry); }).and_then([&] { return try_for_each(localizers, [&](const rasm_rhino_localizer& row) { return add_localizer(*made, row); }); }).transform([&] {
-        return std::move(made);
-    });
+    return control_shapes.decode(definition.kind)
+        .and_then([&](auto shape) { return shape(*made, definition.geometry); })
+        .and_then([&] { return try_for_each(localizers, [&](const rasm_rhino_localizer& row) { return add_localizer(*made, row); }); })
+        .transform([&] { return std::move(made); });
 }
 
 }

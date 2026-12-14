@@ -1,6 +1,5 @@
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.Code;
-using Taraz.Analyzers.CodeFixes.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -8,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Switches;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class CatchAllArmTests : CSharpCodeFixVerifier<CatchAllArmRule, CatchAllArmCodeFix> {
+public sealed class CatchAllArmTests : CSharpCodeFixVerifier<CatchAllArmRule> {
 
     // --- [TRZ3002]
 

@@ -3,6 +3,7 @@
 from collections import Counter
 from collections.abc import Iterable
 from itertools import chain
+from typing import override, Self
 
 from mypy.nodes import (
     AssignmentExpr,
@@ -30,35 +31,8 @@ from mypy.nodes import (
     WithStmt,
 )
 from mypy.patterns import AsPattern, MappingPattern, StarredPattern
-from refurb.error import Error
 
-from .findings import Finding, spelled
-from .traversal import Collected
-
-# --- [ERRORS] ---------------------------------------------------------------------------
-
-
-class ErrorAliasedBinding(Finding):
-    """A module binding gives a resolved declaration a second name.
-
-    Bad:
-
-    ```
-    from pathlib import Path
-
-    Filename = Path
-    ```
-
-    Good:
-
-    ```
-    from pathlib import Path
-    ```
-    """
-
-    code = 115
-    categories = ("readability",)
-
+from .rules import File, Rule
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -99,31 +73,56 @@ def _writes(found: Node, /) -> Iterable[tuple[RefExpr, Expression | None]]:
             return ()
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [ERRORS] ---------------------------------------------------------------------------
 
 
-def check(node: MypyFile, errors: list[Error]) -> None:
-    """Reports relays of typed declarations and final names, including literal unpacking and chained assignments."""
-    bindings = tuple(
-        chain.from_iterable(
-            map(_writes, Collected(node, (AssignmentExpr, AssignmentStmt, AsPattern, DelStmt, ForStmt, MappingPattern, OperatorAssignmentStmt, StarredPattern, TryStmt, WithStmt)).nodes)
+class ErrorAliasedBinding(Rule):
+    """A module binding gives a resolved declaration a second name.
+
+    Bad:
+
+    ```
+    from pathlib import Path
+
+    Filename = Path
+    ```
+
+    Good:
+
+    ```
+    from pathlib import Path
+    ```
+    """
+
+    code = 115
+    categories = ("readability",)
+
+    @override
+    @classmethod
+    def found(cls, file: File, /) -> Iterable[Self]:
+        """Reports relays of typed declarations and final names, including literal unpacking and chained assignments."""
+        bindings = tuple(
+            chain.from_iterable(map(_writes, file.nodes(AssignmentExpr, AssignmentStmt, AsPattern, DelStmt, ForStmt, MappingPattern, OperatorAssignmentStmt, StarredPattern, TryStmt, WithStmt)))
         )
-    )
-    writes = Counter(target.fullname for target, _ in bindings)
-    errors.extend(
-        ErrorAliasedBinding.from_node(target, f"`{target.name}` renames `{spelled(node, source)}`, use the owning declaration directly")
-        for target, source in bindings
-        if isinstance(target, NameExpr)
-        and isinstance(source, RefExpr)
-        and (isinstance(source, NameExpr) or (isinstance(source, MemberExpr) and isinstance(source.expr, RefExpr) and isinstance(source.expr.node, MypyFile)))
-        and writes[target.fullname] == 1
-        and (
-            (isinstance(source.node, MypyFile | TypeAlias | TypeInfo | FuncDef | OverloadedFuncDef | Decorator) and writes[source.fullname] == 0)
-            or (isinstance(source.node, Var) and source.node.is_final and writes[source.fullname] <= 1)
+        writes = Counter(target.fullname for target, _ in bindings)
+        alone = {found.lvalues[0]: found for found in file.nodes(AssignmentStmt) if len(found.lvalues) == 1}
+        return (
+            cls.at(
+                target,
+                f"`{target.name}` renames `{file.line(source)}`, use the owning declaration directly",
+                file.inlined(alone[target], target.node, file.text(source)) if target in alone and target.node is not None else (),
+            )
+            for target, source in bindings
+            if isinstance(target, NameExpr)
+            and (isinstance(source, NameExpr) or (isinstance(source, MemberExpr) and isinstance(source.expr, RefExpr) and isinstance(source.expr.node, MypyFile)))
+            and writes[target.fullname] == 1
+            and (
+                (isinstance(source.node, MypyFile | TypeAlias | TypeInfo | FuncDef | OverloadedFuncDef | Decorator) and writes[source.fullname] == 0)
+                or (isinstance(source.node, Var) and source.node.is_final and writes[source.fullname] <= 1)
+            )
         )
-    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("ErrorAliasedBinding", "check")
+__all__ = ("ErrorAliasedBinding",)

@@ -18,7 +18,7 @@ internal abstract class Outline : IDisposable {
 
     internal static Fin<Outline> Of(Slot<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float offset) {
         OutlineKey key = new(layout.Style.Shape, layout.Corners, layout.Smoothing, frame, offset, layout.Style.Metrics[Metric.Inset], layout.Style.Metrics[Metric.Turn],
-            layout.Cascade.Theme.Face.Combine(layout.Style.Face).Weight.IfNone(SKFontStyleWeight.Normal));
+            layout.Style.Shape.Weighted ? layout.Cascade.Theme.Face.Combine(layout.Style.Face).Weight.IfNone(SKFontStyleWeight.Normal) : SKFontStyleWeight.Normal);
         return outlines.GetOrAdd(key, () => key.Shape is Shape.Rounded or Shape.Capsule && key.Smoothing <= 0f && key.Turn is 0f
             ? new Rounded(Radii(key.Corners, key.Frame, key.Offset))
             : Lowered(key).Map(path => (Outline)new Traced(Turned(path, key))));
@@ -43,7 +43,9 @@ internal abstract class Outline : IDisposable {
     private Outline() { }
 
     private sealed class Rounded(SKRoundRect shape) : Outline {
-        private readonly Lazy<SKPath> _path = new(() => Built(builder => builder.AddRoundRect(shape)));
+        private readonly Vector4 _radii = Clockwise(shape, static (_, radius) => radius);
+        private readonly Vector4 _across = Clockwise(shape, static (frame, radius) => new Vector4(-frame.Left, frame.Right, frame.Right, -frame.Left) - radius);
+        private readonly Vector4 _down = Clockwise(shape, static (frame, radius) => new Vector4(-frame.Top, -frame.Top, frame.Bottom, frame.Bottom) - radius);
 
         internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawRoundRect(shape, paint);
 
@@ -54,12 +56,15 @@ internal abstract class Outline : IDisposable {
             canvas.DrawRoundRectDifference(far, shape, paint);
         }
 
-        internal override bool Contains(SKPoint at) => _path.Value.Contains(at.X, at.Y);
-
-        public override void Dispose() {
-            (_path.IsValueCreated ? _path.Value : null)?.Dispose();
-            shape.Dispose();
+        internal override bool Contains(SKPoint at) {
+            Vector4 across = Vector4.Max(Vector4.Zero, (at.X * new Vector4(-1f, 1f, 1f, -1f)) - _across);
+            Vector4 down = Vector4.Max(Vector4.Zero, (at.Y * new Vector4(-1f, -1f, 1f, 1f)) - _down);
+            return shape.Rect.Contains(at) && Vector4.LessThanOrEqualAll((across * across) + (down * down), _radii * _radii);
         }
+
+        public override void Dispose() => shape.Dispose();
+
+        private static Vector4 Clockwise(SKRoundRect shape, Func<SKRect, Vector4, Vector4> placed) => placed(shape.Rect, new Vector4([.. shape.Radii.Select(static radius => radius.X)]));
     }
 
     internal sealed class Traced : Outline {
@@ -84,7 +89,7 @@ internal abstract class Outline : IDisposable {
         internal override bool Contains(SKPoint at) => Path.Contains(at.X, at.Y);
 
         public override void Dispose() {
-            (_inverted.IsValueCreated ? _inverted.Value : null)?.Dispose();
+            Some(_inverted).Filter(static held => held.IsValueCreated).Iter(static held => held.Value.Dispose());
             Path.Dispose();
         }
     }
@@ -126,19 +131,23 @@ internal abstract class Outline : IDisposable {
             });
 
     private static SKPath Turned(SKPath path, OutlineKey key) {
-        using SKPath? turned = key.Turn is 0f ? null : path;
-        return turned is null ? path : Built(builder => builder.AddPath(turned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)));
+        return key.Turn is 0f ? path : Rotated();
+
+        SKPath Rotated() {
+            using SKPath owned = path;
+            return Built(builder => builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)));
+        }
     }
 
     private static Fin<SKPath> Offset(SKPath path, float by) {
-        using SKPath? owned = by is 0f ? null : path;
-        using SKPaint? rim = owned is null ? null : new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 2f * MathF.Abs(by), StrokeJoin = SKStrokeJoin.Round };
-        using SKPath? edge = rim?.GetFillPath(path);
-        return (owned, edge) switch {
-            (null, _) => path,
-            (_, { } stroked) => Joined(path, stroked, by > 0f ? SKPathOp.Union : SKPathOp.Difference),
-            _ => Fault.Of(UIReason.Refused, (path.Bounds, by)),
-        };
+        return by is 0f ? path : Grown();
+
+        Fin<SKPath> Grown() {
+            using SKPath owned = path;
+            using SKPaint rim = new() { Style = SKPaintStyle.Stroke, StrokeWidth = 2f * MathF.Abs(by), StrokeJoin = SKStrokeJoin.Round };
+            using SKPath? edge = rim.GetFillPath(owned);
+            return Optional(edge).ToFin(Fault.Of(UIReason.Refused, (owned.Bounds, by))).Bind(stroked => Joined(owned, stroked, by > 0f ? SKPathOp.Union : SKPathOp.Difference));
+        }
     }
 
     private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op)
@@ -163,14 +172,13 @@ internal abstract class Outline : IDisposable {
     private static void Continuous(SKPathBuilder path, SKRoundRect shape, float smoothing) {
         (SKRect frame, Seq<float> radii) = (shape.Rect, toSeq(shape.Radii).Map(static radius => radius.X));
         Seq<SKPoint> vertices = [new(frame.Left, frame.Top), new(frame.Right, frame.Top), new(frame.Right, frame.Bottom), new(frame.Left, frame.Bottom)];
-        Seq<(float P, float A, float B, float C, float D, float Arc)> shapes = radii.Map((radius, corner) => Smoothed(radius,
-            float.Min(Share(radii, corner, (corner + 1) % 4, Side(frame, corner)), Share(radii, corner, (corner + 3) % 4, Side(frame, (corner + 3) % 4))), float.Min(smoothing, 1f)));
+        Seq<(float P, float A, float B, float C, float D, float Arc)> shapes = radii.Map((radius, corner) => radius <= 0f ? default : Smoothed(radius,
+            float.Min(Share(radii, corner, (corner + 1) % 4, Side(frame, corner)), Share(radii, corner, (corner + 3) % 4, Side(frame, (corner + 3) % 4))), float.Min(smoothing, 1f))).Strict();
         path.MoveTo(vertices[0] - (SKPoint)(s_directions[0] * shapes[0].P));
-        shapes.Iter((corner, shape) => {
-            float radius = radii[corner];
+        shapes.AsIterable().Iter((shape, corner) => {
             (Vector2 along, Vector2 turned) = (s_directions[corner], s_directions[(corner + 1) % 4]);
             SKPoint origin = vertices[corner] - (SKPoint)(along * shape.P);
-            (radius > 0f ? Some(radius) : None).Iter(arc => {
+            Some(radii[corner]).Filter(static radius => radius > 0f).Iter(arc => {
                 SKPoint At(float u, float v) => origin + (SKPoint)((along * u) + (turned * v));
                 path.CubicTo(At(shape.A, 0f), At(shape.A + shape.B, 0f), At(shape.A + shape.B + shape.C, shape.D));
                 path.ArcTo(new SKPoint(arc, arc), 0f, SKPathArcSize.Small, SKPathDirection.Clockwise, At(shape.A + shape.B + shape.C + shape.Arc, shape.D + shape.Arc));
@@ -190,10 +198,10 @@ internal abstract class Outline : IDisposable {
         float c = radius * MathF.Tan(((MathF.PI / 2f) - sweep) / 4f) * MathF.Cos(bend);
         float d = c * MathF.Tan(bend);
         float b = (extent - arc - c - d) / 3f;
-        return radius switch { <= 0f => default, _ => (extent, 2f * b, b, c, d, arc) };
+        return (extent, 2f * b, b, c, d, arc);
     }
 
     private static float Side(SKRect frame, int corner) => int.IsEvenInteger(corner) ? frame.Width : frame.Height;
 
-    private static float Share(Seq<float> radii, int corner, int adjacent, float side) => radii[corner] <= 0f ? 0f : side * radii[corner] / (radii[corner] + radii[adjacent]);
+    private static float Share(Seq<float> radii, int corner, int adjacent, float side) => side * radii[corner] / (radii[corner] + radii[adjacent]);
 }

@@ -22,6 +22,11 @@
         <Using Include="Taraz.Analyzers.Semantics" Static="true" />
     </ItemGroup>
 
+    <ItemGroup Label="Templates"> <!-- Analyzer and code fix parse the rows and bind them in the consumer's compilation -->
+        <Compile Remove="Templates/**/*.cs" />
+        <EmbeddedResource Include="$(RuleProject)/Templates/**/*.cs;$(MSBuildThisFileDirectory)Analysis/Templates/*.cs" LogicalName="%(Filename)%(Extension)" />
+    </ItemGroup>
+
     <ItemGroup Label="Rule Pages">
         <Compile Include="$(MSBuildThisFileDirectory)RulePages.cs" />
         <AssemblyMetadata Include="Help" Value="$(RulePages)" />

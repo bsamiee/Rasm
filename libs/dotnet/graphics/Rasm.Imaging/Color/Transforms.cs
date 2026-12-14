@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Text;
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Enumerables;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Tone;
@@ -30,6 +31,8 @@ public sealed class Lut1D {
          halfDomain ? unit : Luts.Checked(rows.Span, domainMinimum, domainMaximum))
             .Apply((_, _) => new Lut1D(rows.Span, domainMinimum, domainMaximum, halfDomain)).As();
 
+    internal ReadOnlyMemory<float> Rows => _data;
+
     internal ReadOnlyRefEnumerable<float> Channel(int channel) => new ReadOnlySpan2D<float>(_data, Length, 3).GetColumn(channel);
 }
 
@@ -40,10 +43,13 @@ public sealed record CurveInversion {
 
     internal static Fin<CurveInversion> Of(Lut1D table)
         => Fault.Unless(!table.HalfDomain, ImagingReason.Unsupported, nameof(table.HalfDomain))
-            .Bind(_ => Seq(0, 1, 2).Traverse(channel => Monotonic(table.Channel(channel).ToArray(), channel)).As())
+            .Bind(_ => Seq(0, 1, 2).Traverse(channel => Monotonic(table, channel)).As())
             .Map(static channels => new CurveInversion(channels));
 
-    private static Fin<(bool Rising, int Start, int End)> Monotonic(ReadOnlySpan<float> entries, int channel) {
+    private static Fin<(bool Rising, int Start, int End)> Monotonic(Lut1D table, int channel) {
+        using SpanOwner<float> column = SpanOwner<float>.Allocate(table.Length);
+        table.Channel(channel).CopyTo(column.Span);
+        ReadOnlySpan<float> entries = column.Span;
         ReadOnlyTensorSpan<float> preceding = new(entries[..^1]);
         ReadOnlyTensorSpan<float> following = new(entries[1..]);
         bool rising = Tensor.LessThanOrEqualAll(in preceding, in following);
@@ -221,6 +227,12 @@ public sealed record SignalLight(Vector4 Linear, ColorTransform Encoding);
 public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, ColorTransform Back) {
     public static LutSpace Filmic { get; } = Of(Gamut.StandardRgb, LogCurve.Allocation(float.Log2(Metering.MiddleGray) - 10f, float.Log2(Metering.MiddleGray) + 15f, 0f));
 
+    private static readonly ColorTransform s_formed = ColorTransform.Of([
+        new ColorTransform.Affine(Gamut.EGamut.MatrixTo(Gamut.Rec2020) * Gamut.Rec2020
+            .Inset(new(0.32965205f, 0.28051336f, 0.12475368f), Vector3.DegreesToRadians(new(2.13976149f, -1.22827335f, -3.05174246f))).ThrowIfFail().MatrixTo(Gamut.Rec2020)),
+        Filmic.Into]);
+    private static readonly ColorTransform s_unformed = s_formed.Inverse().ThrowIfFail();
+
     public static LutSpace Of(ColorEncoding signal) => new(signal, ColorTransform.Of([]), ColorTransform.Of([]));
 
     public static LutSpace Of(Gamut gamut, LogCurve allocation) => new(new(gamut, new Transfer.Linear()), new ColorTransform.Log(allocation), new ColorTransform.Log(allocation, Inverted: true));
@@ -232,14 +244,11 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
         return new(new(gamut, new Transfer.Linear()), into, ColorTransform.Of([into.Inverse().ThrowIfFail(), new ColorTransform.Range(None, Some(((float)Half.MaxValue, (float)Half.MaxValue)))]));
     }
 
-    public static LutSpace AgX(Lut3D compensation) {
-        Gamut inset = Gamut.Rec2020.Inset(new(0.32965205f, 0.28051336f, 0.12475368f), Vector3.DegreesToRadians(new(2.13976149f, -1.22827335f, -3.05174246f))).ThrowIfFail();
-        ColorTransform formed = ColorTransform.Of([new ColorTransform.Affine(Gamut.EGamut.MatrixTo(Gamut.Rec2020) * inset.MatrixTo(Gamut.Rec2020)), Filmic.Into]);
-        return new(
+    public static LutSpace AgX(Lut3D compensation)
+        => new(
             new(Gamut.EGamut, new Transfer.Linear()),
-            ColorTransform.Of([Filmic.Into, new ColorTransform.Cube(compensation, LutInterpolation.Tetrahedral), Filmic.Back, formed]),
-            formed.Inverse().ThrowIfFail());
-    }
+            ColorTransform.Of([Filmic.Into, new ColorTransform.Cube(compensation, LutInterpolation.Tetrahedral), Filmic.Back, s_formed]),
+            s_unformed);
 
     public ColorTransform Around(ColorEncoding working, ColorTransform step) => ColorTransform.Of([working.To(Encoding), Into, step, Back, Encoding.To(working)]);
 }

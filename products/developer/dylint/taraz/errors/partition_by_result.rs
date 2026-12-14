@@ -15,23 +15,11 @@ use crate::{Shared, emit, expanded_externally, fn_item_value, path, resolve, res
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    partition: Option<DefId>,
-    cases: FxHashMap<DefId, bool>,
-    as_ref: Option<DefId>,
-}
-
-lint!(Pass; PARTITION_BY_RESULT: "`partition` calls splitting `Result` items by `is_ok`, `is_err`, or an `Ok` or `Err` pattern");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        Self {
-            partition: path(tcx, PathNS::Value, "core::iter::Iterator::partition"),
-            cases: resolve(tcx, PathNS::Value, &[("core::result::Result::is_ok", true), ("core::result::Result::is_err", false)]),
-            as_ref: path(tcx, PathNS::Value, "core::result::Result::as_ref"),
-        }
-    }
-}
+lint!(|tcx, _| Pass {
+    partition: Option<DefId> = path(tcx, PathNS::Value, "core::iter::Iterator::partition"),
+    cases: FxHashMap<DefId, bool> = resolve(tcx, PathNS::Value, &[("core::result::Result::is_ok", true), ("core::result::Result::is_err", false)]),
+    as_ref: Option<DefId> = path(tcx, PathNS::Value, "core::result::Result::as_ref"),
+}; PARTITION_BY_RESULT: "`partition` calls splitting `Result` items by `is_ok`, `is_err`, or an `Ok` or `Err` pattern");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

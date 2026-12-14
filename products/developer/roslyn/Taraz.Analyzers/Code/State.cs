@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
@@ -13,7 +14,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         ControlFlow flow = ControlFlow.For(compilation);
         Mutations mutations = Mutations.For(compilation);
         static bool Combinator(IInvocationOperation call)
@@ -123,7 +124,7 @@ public sealed class MutableStateRule() : RuleSource(Descriptors.s_mutableState) 
 
     private const string Shared = "`static readonly` immutable values, return next state from each operation, or share an `Atom` its owner creates once";
 
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? collection = types.Resolved(typeof(ICollection));
         INamedTypeSymbol? immutable = types.Resolved(typeof(IImmutableList<>));
@@ -163,7 +164,7 @@ public sealed class MutableStateRule() : RuleSource(Descriptors.s_mutableState) 
 }
 
 public sealed class SelfNestingStateRule() : RuleSource(Descriptors.s_selfNestingState) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         ImmutableArray<IMethodSymbol> equalities = [
             .. Members(compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals)),
             .. Members(WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(IEquatable<>)), nameof(IEquatable<>.Equals)),
@@ -210,7 +211,7 @@ public sealed class StoredCollectionViewRule() : RuleSource(Descriptors.s_stored
         "System.Runtime.InteropServices.CollectionsMarshal", "System.ArraySegment`1", "System.Span`1", "System.ReadOnlySpan`1", .. s_memories,
     ];
 
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> memories = types.Present(s_memories);
         ImmutableArray<IMethodSymbol> copies = [.. types.Present(s_owners).SelectMany(static owner => Members(owner, s_copies)), .. LanguageExtTypes.For(compilation).Methods(s_copies)];
@@ -242,7 +243,7 @@ public sealed class StoredCollectionViewRule() : RuleSource(Descriptors.s_stored
 }
 
 public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         Mutations mutations = Mutations.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ControlFlow flow = ControlFlow.For(compilation);

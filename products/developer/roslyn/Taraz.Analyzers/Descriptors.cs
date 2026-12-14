@@ -295,12 +295,6 @@ internal static class Descriptors {
         "`{0}` uses the global namespace qualifier, resolve namespace and type conflicts at their owning declarations and import the required type or namespace with `using`",
         "Import the intended namespace where it resolves directly. Resolve any conflicting source declarations or dependencies at their origin.");
 
-    internal static readonly DiagnosticDescriptor s_clockProjection = Rule(
-        "TRZ3031", Categories.CSharp,
-        "Clock projection restates a NodaTime API",
-        "Read the clock directly with `{0}`",
-        "A TimeProvider supplies an instant through GetCurrentInstant and a local zone through BclDateTimeZone.FromTimeZoneInfo. Use ToClock or ToZonedClock when the adapter itself is needed.");
-
     internal static readonly DiagnosticDescriptor s_quantityProjection = Rule(
         "TRZ3033", Categories.CSharp,
         "Quantity materialized for its scalar value alone",

@@ -17,7 +17,13 @@ def _exposed(file: File, found: Expression, held: Mapping[str, Expression], /) -
     return isinstance(held["mapping"], DictExpr | DictionaryComprehension) and any(
         isinstance(proper := get_proper_type(declared), Instance) and proper.type.fullname in {"typing.Mapping", "collections.abc.Mapping"}
         for declared in chain(
-            (target.node.type for statement in file.nodes(AssignmentStmt) if statement.rvalue is found for target in statement.lvalues if isinstance(target, NameExpr) and isinstance(target.node, Var)),
+            (
+                target.node.type
+                for statement in file.nodes(AssignmentStmt)
+                if statement.rvalue is found
+                for target in statement.lvalues
+                if isinstance(target, NameExpr) and isinstance(target.node, Var)
+            ),
             (function.type.ret_type for function in file.nodes(FuncDef) if isinstance(function.type, CallableType) and any(step.expr is found for step in evaluated(function.body, ReturnStmt))),
         )
         if declared is not None

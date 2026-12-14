@@ -34,18 +34,20 @@ public static class DocumentEdits {
             (from actions in IO.lift(static () => ActionList.Empty)
              let close = fun((Action<Record> complete) => IO.lift(() => Optional(actions.ToRecord(name)).Iter(record => {
                  complete(record);
-                 document.File.AutoSave(toSeq(actions.Actions).Fold(AutoSaveReason.Unspecified, static (reason, action) => reason | Reason(action)));
+                 document.File.AutoSave(actions.Actions.Aggregate(AutoSaveReason.Unspecified, static (reason, action) => reason | Reason(action)));
                  AutoResponse(document.Undo, record.Response);
              })))
              from value in IO.lift(() => body(actions)).Flatten().Scoped(environment).Catch(IO<T> (Error error) =>
                  close(record => record.Undo(document)).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
              from committed in close(record => {
                  document.Undo.Do(record);
-                 toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response))
-                     .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
-                         s_responses.Filter(row => entry.Value.HasFlag(row.Flag)).Iter(row => row.Apply(target));
-                         Modified(target, entry.Value);
-                     }));
+                 Seq<(IDocumentObject Target, Effects Response)> changed = toSeq(
+                     from entry in actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response)
+                     let target = document.Objects.Find(entry.Key)
+                     where target is not null
+                     select (target, entry.Value)).Strict();
+                 s_responses.Iter(row => changed.Filter(entry => entry.Response.HasFlag(row.Flag)).Iter(entry => row.Apply(entry.Target)));
+                 changed.Iter(static entry => Modified(entry.Target, entry.Response));
              })
              select value).Uninterruptible());
 
@@ -146,8 +148,9 @@ public static class DocumentEdits {
 
     public static IO<Unit> Rename(IParameter start, Side side, string userName, ActionList actions)
         => from document in Located(start)
-           from members in IO.lift(() => start.Cons(Traversals.Reached(Seq(start), member =>
-               member == start || member.Kind is Kind.Floating ? Ends(document, side switch { Side.Input => member.Inputs, Side.Output => member.Outputs }) : [])).Strict())
+           from members in IO.lift(() => start.Cons(Traversals.Reached(Seq(start), members => members
+               .Filter(member => member == start || member.Kind is Kind.Floating)
+               .Bind(member => Ends(document, side switch { Side.Input => member.Inputs, Side.Output => member.Outputs })))).Strict())
            from renamed in IO.lift(() => members.Iter(member => {
                actions.Add(new RenameAction(member));
                member.UserName = userName;

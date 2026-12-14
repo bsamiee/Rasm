@@ -394,7 +394,7 @@ internal sealed class DefinedPropertiesPage(View.PropertiesPage row) : ObjectPro
                         Subscriptions.On<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h).Documents(static args => args.DocumentSerialNumber).In(document.RuntimeSerialNumber).Choose(static args => Some(args.RhinoObject.Id)),
                         Subscriptions.Watched<RhinoReplaceObjectEventArgs>(static (watcher, h) => watcher.ReplaceRhinoObject += h).Documents(static args => args.DocumentSerialNumber).In(document.RuntimeSerialNumber).Choose(static args => Some(args.ObjectId)))))
                     .Coalesced(static id => id, static _ => unit)
-                    .Attach(changed => when(IO.lift(() => Array.Exists(page.SelectedObjects, target => changed.ContainsKey(target.Id))), body.Reread).As())
+                    .Attach(changed => when(IO.lift(() => System.Array.Exists(page.SelectedObjects, target => changed.ContainsKey(target.Id))), body.Reread).As())
                 select unit),
             viewport: static (_, _) => Option<Func<ViewBody, IO<Unit>>>.None);
 }

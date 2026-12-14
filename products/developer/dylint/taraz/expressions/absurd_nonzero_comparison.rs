@@ -15,15 +15,9 @@ use crate::{Shared, associated_trait, emit, expanded_externally, path, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    get: Option<DefId>,
-}
-
-lint!(Pass; ABSURD_NONZERO_COMPARISON: "comparisons of a `NonZero` value with `0` or `1` that the type decides");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self { Self { get: path(tcx, PathNS::Value, "core::num::NonZero::get") } }
-}
+lint!(|tcx, _| Pass {
+    get: Option<DefId> = path(tcx, PathNS::Value, "core::num::NonZero::get"),
+}; ABSURD_NONZERO_COMPARISON: "comparisons of a `NonZero` value with `0` or `1` that the type decides");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

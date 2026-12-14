@@ -30,32 +30,33 @@ internal sealed class WidgetSliders : Responses, IResponsive {
     public Responses Responder => this;
 
     public (SizeF Minimum, SizeF Maximum) Limits() {
-        float height = Session.Run(Numbered, []).Count * StandardLayout.ParameterMinHeight;
+        float height = Numbered.Count * StandardLayout.ParameterMinHeight;
         return (new SizeF(StandardLayout.ParameterMinWidth, height), new SizeF(StandardLayout.LargeObjectWidth, height));
     }
 
-    private IO<Seq<(Knob Knob, UiNumber Number)>> Numbered
-        => _knobs.Map(static found => found.Choose(static knob => knob.Number(knob.Value).Map(number => (knob, number))));
+    private Seq<(Knob Knob, UiNumber Number)> Numbered
+        => Session.Run(() => _knobs.RunSafe(), []).Choose(static knob => knob.Number(knob.Value).Map(number => (knob, number))).Strict();
 
     // --- [DRAWING]
 
     public void Paint(Context context, Skin skin, RectangleF box) {
-        _rows = toHashMap(_rows.Map(static row => (row.Knob.At, row))) switch {
-            var prior => Session.Run(Numbered, []).Map(held => {
-                bool reused = prior.TryGetValue(held.Knob.At, out Row row);
-                Slider slider = reused ? row.Slider : new(held.Number) { GripDisplay = GripShape.Knob, Format = "{6}" };
-                Conversions.Present(!_captured.Exists(captured => ReferenceEquals(captured.Slider, slider)) && !slider.Limits.EqualsFull(held.Number), held.Number).Iter(slider.SetLimits);
-                slider.CustomFormatting = reused && string.Equals(row.Knob.Caption, held.Knob.Caption, StringComparison.Ordinal) && row.Knob.Measure == held.Knob.Measure
-                    ? slider.CustomFormatting : value => held.Knob.Text(slider.Limits, value);
-                return new Row(held.Knob, slider);
-            }).Strict(),
-        };
+        Seq<Row> prior = _rows;
+        _rows = Numbered.Map((held, index) => Current(
+            prior.At(index).Filter(row => row.Knob.At == held.Knob.At) || prior.Find(row => row.Knob.At == held.Knob.At), held.Knob, held.Number)).Strict();
         float height = box.Height / int.Max(_rows.Count, 1);
-        _rows.Map((row, index) => (row.Slider, Bounds: new RectangleF(box.Left, box.Top + (index * height), box.Width, height))).Iter(laid => {
-            laid.Slider.Bounds = laid.Bounds;
-            laid.Slider.SlabThickness = skin.Shape.Thickness;
-            laid.Slider.Draw(context);
+        _rows.Iter((index, row) => {
+            row.Slider.Bounds = new RectangleF(box.Left, box.Top + (index * height), box.Width, height);
+            row.Slider.SlabThickness = skin.Shape.Thickness;
+            row.Slider.Draw(context);
         });
+    }
+
+    private Row Current(Option<Row> prior, Knob knob, UiNumber number) {
+        Slider slider = prior.Map(static row => row.Slider).IfNone(() => new Slider(number) { GripDisplay = GripShape.Knob, Format = "{6}" });
+        Conversions.Present(!_captured.Exists(captured => ReferenceEquals(captured.Slider, slider)) && !slider.Limits.EqualsFull(number), number).Iter(slider.SetLimits);
+        slider.CustomFormatting = prior.Exists(row => string.Equals(row.Knob.Caption, knob.Caption, StringComparison.Ordinal) && row.Knob.Measure == knob.Measure)
+            ? slider.CustomFormatting : value => knob.Text(slider.Limits, value);
+        return new Row(knob, slider);
     }
 
     // --- [RESPONSES]

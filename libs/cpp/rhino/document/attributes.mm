@@ -150,9 +150,8 @@ extern "C" rasm_rhino_status rasm_rhino_document_overrides_read(
 
 extern "C" rasm_rhino_status rasm_rhino_document_override_write(void* staged, rasm_rhino_uuid viewport, rasm_rhino_uuid mode) noexcept {
     return boundary([=] {
-        return with_attributes(staged).and_then([id = std::bit_cast<ON_UUID>(viewport), value = std::bit_cast<ON_UUID>(mode)](ON_3dmObjectAttributes& attributes) {
-            return ON_UuidIsNil(value) ? remove_override(attributes, id) : add_override(attributes, id, value);
-        });
+        return with_attributes(staged).and_then([id = std::bit_cast<ON_UUID>(viewport), value = std::bit_cast<ON_UUID>(mode)](
+                                                    ON_3dmObjectAttributes& attributes) { return ON_UuidIsNil(value) ? remove_override(attributes, id) : add_override(attributes, id, value); });
     });
 }
 

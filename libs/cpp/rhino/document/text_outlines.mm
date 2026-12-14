@@ -95,7 +95,8 @@ public:
         return require(std::in_range<int>(total.vertices) && std::in_range<int>(total.triangles), Refusal::out_of_range)
             .and_then([&] {
                 mesh = ON_Mesh{};
-                return require((total.vertices == 0U || mesh.m_dV.Reserve(total.vertices) != nullptr) && (total.triangles == 0U || mesh.m_F.Reserve(total.triangles) != nullptr), Refusal::out_of_memory);
+                return require(
+                    (total.vertices == 0U || mesh.m_dV.Reserve(total.vertices) != nullptr) && (total.triangles == 0U || mesh.m_F.Reserve(total.triangles) != nullptr), Refusal::out_of_memory);
             })
             .transform([&] {
                 mesh.m_dV.SetCount(static_cast<int>(total.vertices));
@@ -141,9 +142,8 @@ private:
 
     auto shape_of(const ON_FontGlyph& glyph, double scale) -> std::expected<std::reference_wrapper<const Glyph_shape>, Refusal> {
         const auto held = shapes_.find(&glyph);
-        return held != shapes_.end() ? std::expected<std::reference_wrapper<const Glyph_shape>, Refusal>{held->second} : triangulate(glyph, scale).transform([&](Glyph_shape shape) {
-            return std::cref(shapes_.emplace(&glyph, std::move(shape)).first->second);
-        });
+        return held != shapes_.end() ? std::expected<std::reference_wrapper<const Glyph_shape>, Refusal>{held->second}
+                                     : triangulate(glyph, scale).transform([&](Glyph_shape shape) { return std::cref(shapes_.emplace(&glyph, std::move(shape)).first->second); });
     }
 
     auto triangulate(const ON_FontGlyph& glyph, double scale) const -> std::expected<Glyph_shape, Refusal> {
@@ -151,7 +151,8 @@ private:
         ONX_ErrorCounter errors;
         Glyph_shape shape{.vertices = {}, .triangles = {}, .metrics = {}, .outlined = glyph.GetOutline(false, outline)};
         auto& [vertices, triangles, metrics, _] = shape;
-        return require(outline.FigureCount() == 0U || outline.GetOutlineMesh(tolerance_ / scale, scale, vertices, triangles, &metrics.boundary_area, &metrics.triangle_area, &errors) > 0U, Refusal::declined)
+        return require(
+            outline.FigureCount() == 0U || outline.GetOutlineMesh(tolerance_ / scale, scale, vertices, triangles, &metrics.boundary_area, &metrics.triangle_area, &errors) > 0U, Refusal::declined)
             .and_then([&] {
                 const auto count = vertices.UnsignedCount();
                 return require(std::ranges::all_of(triangles, [count](const ON_3udex& triangle) { return std::max({triangle.i, triangle.j, triangle.k}) < count; }), Refusal::failed);
@@ -226,9 +227,9 @@ auto installed_face(const std::wstring& face) -> bool {
 auto font_census(const CRhinoDoc& doc) -> Font_census {
     Font_census census;
     const auto& styles = doc.m_dimstyle_table;
-    std::ranges::for_each(std::views::indices(styles.DimStyleCount())
-                              | std::views::transform([&styles](int index) -> const CRhinoDimStyle& { return styles[index]; })
-                              | std::views::filter([](const CRhinoDimStyle& style) static { return !style.IsDeleted(); }),
+    std::ranges::for_each(std::views::indices(styles.DimStyleCount()) | std::views::transform([&styles](int index) -> const CRhinoDimStyle& {
+        return styles[index];
+    }) | std::views::filter([](const CRhinoDimStyle& style) static { return !style.IsDeleted(); }),
         [&](const CRhinoDimStyle& style) { style.FontSubstituted() ? census.substituted.insert(&style.FontCharacteristics()) : census.used.insert(&style.Font()); });
     CRhinoObjectIterator objects{doc, CRhinoObjectIterator::undeleted_and_idef_objects, CRhinoObjectIterator::active_and_reference_objects};
     objects.SetObjectFilter(static_cast<unsigned>(ON::annotation_object) | static_cast<unsigned>(ON::text_dot));

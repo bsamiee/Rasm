@@ -3650,6 +3650,9 @@ importers:
       '@oxlint/plugins':
         specifier: 'catalog:'
         version: 1.97.0
+      acorn:
+        specifier: 'catalog:'
+        version: 8.19.0
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

@@ -261,7 +261,7 @@ public abstract partial record Figure : IInterpolated<Figure> {
 
         private void Outlined(SKPathBuilder path, PlotFrame frame, Pen pen, bool closed) {
             path.FillType = Holes.IsEmpty ? path.FillType : SKPathFillType.EvenOdd;
-            Vertices.Cons(Holes).Iter((index, loop) => {
+            Vertices.Cons(Holes).AsIterable().Iter((loop, index) => {
                 SKPoint[] knots = Knots(frame, pen, loop, closed || index > 0);
                 Interpolation.Edges(path, knots, () => Interpolation.Chords(knots), pen.Density, closed || index > 0);
             });

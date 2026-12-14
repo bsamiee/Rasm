@@ -41,7 +41,7 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
                     row.TopLevel,
                     icon,
                     collection => Session.Run(Results.Of(IO.lift(() => Conversions.Rows(collection)).Bind(row.Run)), Result.Failure),
-                    (collection, context) => Session.Run(() => Fin.Succ(row.Enabled(collection, context)), failed: false))))))
+                    (collection, context) => Session.Run(Fin<bool> () => row.Enabled(collection, context), failed: false))))))
             .Map(unit);
 
     private bool Enabled(RenderContentCollection? collection, RenderContentMenu.Context context)

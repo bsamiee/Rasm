@@ -35,9 +35,6 @@ public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int
     public Option<double> Progress => Limit.Map(limit => Pass >= limit ? 1d : (double)Pass / limit);
 
     internal RealtimeSession Restarted(Instant now) => this with { Started = now, Pass = 0, Frame = None };
-
-    internal RealtimeSession Resumed(Instant now)
-        => PausedAt.Match(Some: at => this with { Started = Started + (now - at), PausedAt = None }, None: () => this);
 }
 
 [SmartEnum]
@@ -56,7 +53,9 @@ public sealed partial class HudControl {
         static mode => Hud(handler => mode.HudPlayButtonLeftClicked += handler, handler => mode.HudPlayButtonLeftClicked -= handler),
         static mode => Hud(handler => mode.HudPlayButtonRightClicked += handler, handler => mode.HudPlayButtonRightClicked -= handler),
         static mode => Hud(handler => mode.HudPlayButtonDoubleClicked += handler, handler => mode.HudPlayButtonDoubleClicked -= handler)) {
-        Act = Some(static (RealtimeSession session, Instant now) => session.Resumed(now)),
+        Act = Some(static (RealtimeSession session, Instant now) => session.PausedAt.Match(
+            Some: at => session with { Started = session.Started + (now - at), PausedAt = None },
+            None: () => session)),
     };
     public static readonly HudControl Pause = new(
         static mode => Hud(handler => mode.HudPauseButtonLeftClicked += handler, handler => mode.HudPauseButtonLeftClicked -= handler),
@@ -192,7 +191,7 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
                 where act.IsSome || Hud.IsSome
                 select (Control: control, Gesture: gesture, Act: act))
             .TraverseM(row => row.Gesture.Of(row.Control)(this).Attach(_ =>
-                row.Act.TraverseM(act => Changed(act)).As() >> Delivered(new HudEvent.Clicked(row.Control, row.Gesture)))).As()
+                row.Act.TraverseM(Changed).As().Map(static _ => unit) >> Delivered(new HudEvent.Clicked(row.Control, row.Gesture)))).As()
            from passes in Subscriptions.On<HudMaxPassesChangedEventArgs>(handler => MaxPassesChanged += handler, handler => MaxPassesChanged -= handler).Attach(args => Edited(args.MaxPasses))
            from settings in Settings.TraverseM(react => Subscriptions.Inline<DisplayPipelineSettingsChangedEventArgs>(
                handler => OnDisplayPipelineSettingsChanged += handler, handler => OnDisplayPipelineSettingsChanged -= handler).Attach(args => react(args.Attributes))).As()

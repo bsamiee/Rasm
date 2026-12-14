@@ -142,13 +142,22 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
             .SelectMany(index => Matches(pattern[0].Term, subject[index].Term, held).SelectMany(found => Assigned(pattern.RemoveAt(0), subject.RemoveAt(index), commutes, found)));
 
     private IEnumerable<Bindings> Bound(IParameterSymbol parameter, ITypeSymbol type, IOperation subject, ImmutableArray<ISymbol> over, Bindings held)
-        => Chain(subject, static held => held is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion ? conversion.Operand : null)
-                .Select(value => (Value: value, Typed: Unified(type, value.Type, held))).FirstOrDefault(static row => row.Typed is not null) is { Typed: { } typed, Value: var value }
+        => (from step in Chain(subject, static held => held is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion ? conversion.Operand : null)
+            from candidate in step is IInstanceReferenceOperation ? Bases(step.Type) : Enumerable.Repeat(step.Type, 1)
+            let unified = Unified(type, candidate, held)
+            where unified is not null
+            select (Value: step, Typed: unified)).FirstOrDefault() is { Typed: { } typed, Value: var value }
+            && Detachable(value)
             && !value.DescendantsAndSelf().Select(Variable).OfType<ISymbol>().Any(read => held.Locals.Values.Contains(read, SymbolEqualityComparer.Default) && !over.Contains(read, SymbolEqualityComparer.Default))
             ? held.Operands.TryGetValue(parameter.Ordinal, out Operand? earlier)
                 ? earlier.Over.SequenceEqual(over, SymbolEqualityComparer.Default) && Matches(earlier.Value, value, Bindings.s_empty).Any() ? [typed] : []
                 : [typed with { Operands = typed.Operands.Add(parameter.Ordinal, new(value, over)) }]
             : [];
+
+    /// <summary>Refuses code that means something else once it moves, a `base` call or the receiver of a `?.` chain.</summary>
+    private static bool Detachable(IOperation value)
+        => value.DescendantsAndSelf().All(held => held.Syntax is not BaseExpressionSyntax
+            && (held is not IConditionalAccessInstanceOperation || Chain(held.Parent, static outer => outer.Parent).TakeWhile(outer => outer != value.Parent).Any(static outer => outer is IConditionalAccessOperation)));
 
     private static (BinaryOperatorKind Kind, IOperation Left, IOperation Right)? Compared(IBinaryOperation binary)
         => binary.OperatorMethod is not (null or { ContainingType.TypeKind: TypeKind.Interface }) ? null : binary.OperatorKind switch {
@@ -162,7 +171,7 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
 
     private Bindings? Unified(ISymbol? pattern, ISymbol? subject, Bindings held)
         => pattern is ITypeSymbol type ? Unified(type, subject as ITypeSymbol, held)
-            : !Same(pattern, subject) ? null
+            : !Overridden(subject).Any(held => Same(pattern, held)) ? null
             : Unified(pattern!.ContainingType?.TypeArguments ?? [], subject!.ContainingType?.TypeArguments ?? [], held) is { } outer && (pattern, subject) is (IMethodSymbol left, IMethodSymbol right)
                 ? Unified(left.TypeArguments, right.TypeArguments, outer)
                 : Unified(pattern.ContainingType?.TypeArguments ?? [], subject.ContainingType?.TypeArguments ?? [], held);
@@ -196,11 +205,14 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
         => (piece.AsNode(), piece.AsNode() is ExpressionSyntax expression ? Model.GetSymbolInfo(expression).Symbol : null) switch {
             (null, _) => [piece.AsToken().Text + string.Concat(piece.GetTrailingTrivia().Where(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia)))],
             (IdentifierNameSyntax, IParameterSymbol parameter) when parameter.ContainingSymbol is IMethodSymbol owner && Same(owner, Model.GetSymbolInfo(Call).Symbol) && match.Operands.TryGetValue(parameter.Ordinal, out Operand? operand) =>
-                operand.Over switch {
-                    [] => [operand.Value.Syntax],
-                    [var only] => [$"{only.Name} => ", operand.Value.Syntax],
-                    var over => [$"({string.Join(", ", over.Select(static variable => variable.Name))}) => ", operand.Value.Syntax],
-                },
+                [
+                    operand.Over switch {
+                        [] => "",
+                        [var only] => $"{only.Name} => ",
+                        var over => $"({string.Join(", ", over.Select(static variable => variable.Name))}) => ",
+                    },
+                    operand.Value is IInstanceReferenceOperation { IsImplicit: true } ? "this" : operand.Value.Syntax,
+                ],
             (TypeSyntax and not PredefinedTypeSyntax, ITypeSymbol type) => [Filled(type, match), string.Concat(piece.GetTrailingTrivia().Where(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia)))],
             (InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access, ArgumentList.Arguments: var arguments }, IMethodSymbol { MethodKind: MethodKind.ReducedExtension, ReducedFrom: { } method }) => [
                 method.ContainingType, ".", .. Parts(access.Name, match), "(", .. Parts(access.Expression, match), .. arguments.SelectMany(argument => Parts(argument, match).Prepend(", ")), ")",
@@ -250,7 +262,8 @@ internal static class Templates {
            where rows.Key.GetRoot() is CompilationUnitSyntax unit && unit.Usings.All(held => held.Name is null || model.GetSymbolInfo(held.Name).Symbol is not null)
            from row in rows
            let owner = model.GetDeclaredSymbol(row.Method)
-           let lambdas = ((BaseObjectCreationExpressionSyntax)row.Method.ExpressionBody!.Expression).ArgumentList!.Arguments.Select(static argument => argument.Expression).OfType<LambdaExpressionSyntax>().ToImmutableArray()
+           from element in ((CollectionExpressionSyntax)row.Method.ExpressionBody!.Expression).Elements.OfType<ExpressionElementSyntax>()
+           let lambdas = ((BaseObjectCreationExpressionSyntax)element.Expression).ArgumentList!.Arguments.Select(static argument => argument.Expression).OfType<LambdaExpressionSyntax>().ToImmutableArray()
            from written in lambdas.Skip(1)
            let template = model.GetOperation(written) is IAnonymousFunctionOperation function ? new Template(row.Rule, owner, function, lambdas[0], model) : null
            where template?.Complete is true
@@ -261,7 +274,7 @@ internal static class Templates {
 
 /// <summary>Reports every hand-written form a template states, members indexed by symbol and operators by kind, type, and operand count.</summary>
 public sealed class TemplateRule() : RuleSource([.. TemplateRows.s_rows.Select(static row => row.Rule)]) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation) {
+    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         ILookup<bool, Template> templates = Templates.For(compilation).ToLookup(static template => Target(template.Root) is not null);
         ILookup<(OperationKind, BinaryOperatorKind, SpecialType, int), Template> operators = templates[false].ToLookup(static template => Key(template.Root, template.Root.Type?.SpecialType ?? SpecialType.None));
         return [

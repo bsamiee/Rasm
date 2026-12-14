@@ -13,19 +13,11 @@ use crate::{Access, Place, Renderings, Shared, access, associated_trait, constru
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    identifiers: FxHashSet<DefId>,
-    format_args: FormatArgsStorage,
-    renderings: Renderings,
-}
-
-lint!(Pass; STRINGIFIED_UUID: "text fields of local structs set from a `Uuid` rendered to text");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
-        Self { identifiers: paths(tcx, PathNS::Type, &["uuid::Uuid", "uuid::fmt::Hyphenated", "uuid::fmt::Simple", "uuid::fmt::Urn", "uuid::fmt::Braced"]), format_args: shared.format_args.clone(), renderings: shared.renderings.clone() }
-    }
-}
+lint!(|tcx, shared| Pass {
+    identifiers: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["uuid::Uuid", "uuid::fmt::Hyphenated", "uuid::fmt::Simple", "uuid::fmt::Urn", "uuid::fmt::Braced"]),
+    format_args: FormatArgsStorage = shared.format_args.clone(),
+    renderings: Renderings = shared.renderings.clone(),
+}; STRINGIFIED_UUID: "text fields of local structs set from a `Uuid` rendered to text");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

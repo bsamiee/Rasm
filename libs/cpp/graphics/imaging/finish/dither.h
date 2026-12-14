@@ -96,12 +96,13 @@ inline auto triangular(const float3 draw, const float3 code, const float max_cod
 // --- [FOLDS]
 
 template <typename Body>
-[[gnu::always_inline]] inline void each(const uint first, const uint limit, const uint step, const Body body) {
-    const auto run = [&](const auto& self, const uint index) __attribute__((always_inline)) -> void {
+[[gnu::always_inline]] inline auto each(const uint first, const uint limit, const uint stride, const Body body) -> uint {
+    const auto next = [&](const uint index) __attribute__((always_inline)) {
         body(index);
-        return limit - index > step ? self(self, index + step) : void();
+        return index + stride;
     };
-    return first < limit ? run(run, first) : void();
+    const auto run = [&](const auto& self, const uint index) __attribute__((always_inline)) -> uint { return index < limit ? self(self, next(index)) : index; };
+    return run(run, first);
 }
 
 template <uint Capacity>
@@ -150,39 +151,34 @@ template <typename Weight, typename Quantize>
     const uint2 size) {
     const uint2 extent = uint2(output.get_width(), output.get_height());
     const uint2 reach = uint2(dither.weights.get_width(), dither.weights.get_height());
+    const uint before = uint(dither.offset);
     const auto settled = [&] {
         output.fence();
         metal::threadgroup_barrier(metal::mem_flags::mem_texture);
     };
-    const auto loaded = [&] {
-        each(local.y, extent.y, size.y, [&](const uint row) {
-            each(local.x, extent.x, size.x, [&](const uint column) { output.write(unpremultiply_translucent(input.read(uint2(column, row))), uint2(column, row)); });
-        });
-        settled();
-    };
-    const auto placed = [&](const uint2 at, const float4 value) {
+    const auto placed = [&](const uint2 at) {
+        const float4 value = output.read(at);
+        const bool covered = value.a != 0.0F;
         const float3 entry = quantize(value.rgb);
         const float3 error = (value.rgb - entry) * strength;
-        const uint2 origin = at - uint2(uint(dither.offset), 0U);
-        output.write(premultiply_translucent(float4(entry, value.a)), at);
-        const auto diffuse = [&](const auto& self, const uint2 tap) -> void {
-            const uint2 target = origin + tap;
-            const float share = weight(tap.y * reach.x + tap.x).x;
-            const float4 held = share != 0.0F && metal::all(target < extent) ? output.read(target) : float4(0.0F);
-            held.a > 0.0F ? output.write(float4(metal::saturate(held.rgb + error * share), held.a), target) : void();
-            const uint2 next = metal::select(tap + uint2(1U, 0U), uint2(0U, tap.y + 1U), bool2(tap.x + 1U >= reach.x));
-            return next.y < reach.y ? self(self, next) : void();
-        };
-        diffuse(diffuse, uint2(0U));
+        output.write(covered ? premultiply_translucent(float4(entry, value.a)) : value, at);
+        each(0U, covered ? metal::min(reach.y, extent.y - at.y) : 0U, 1U, [&](const uint row) {
+            const uint first = row == 0U ? before + 1U : before - metal::min(before, at.x);
+            each(first, metal::min(reach.x, extent.x + before - at.x), 1U, [&](const uint column) {
+                const uint2 target(at.x + column - before, at.y + row);
+                const float share = weight(row * reach.x + column).x;
+                const float4 held = output.read(target);
+                output.write(metal::select(held, float4(metal::saturate(held.rgb + error * share), held.a), bool4(share != 0.0F && held.a > 0.0F)), target);
+            });
+        });
     };
-    window.start == 0U ? loaded() : void();
+    each(local.y, window.start == 0U ? extent.y : 0U, size.y, [&](const uint row) {
+        each(local.x, extent.x, size.x, [&](const uint column) { output.write(unpremultiply_translucent(input.read(uint2(column, row))), uint2(column, row)); });
+    });
+    settled();
     each(window.start, window.end, 1U, [&](const uint step) {
         const uint first = step < extent.x ? 0U : (step - extent.x) / reach.x + 1U;
-        each(first + local.y * size.x + local.x, metal::min(extent.y, step / reach.x + 1U), size.x * size.y, [&](const uint row) {
-            const uint2 at(step - reach.x * row, row);
-            const float4 value = output.read(at);
-            value.a != 0.0F ? placed(at, value) : void();
-        });
+        each(first + local.y * size.x + local.x, metal::min(extent.y, step / reach.x + 1U), size.x * size.y, [&](const uint row) { placed(uint2(step - reach.x * row, row)); });
         settled();
     });
 }

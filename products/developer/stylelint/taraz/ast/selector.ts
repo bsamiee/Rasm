@@ -61,7 +61,7 @@ class Selector extends Source<Rule> {
         return isTokenIdent(name) ? `${value.slice(0, colons)}${name[4].value.toLowerCase()}` : value.toLowerCase();
     }
 
-    static isPseudo(node: selectorParser.Node | undefined, names: ReadonlySet<string>): node is selectorParser.Pseudo {
+    static isPseudo(node: selectorParser.Container<string, selectorParser.Node> | selectorParser.Node | undefined, names: ReadonlySet<string>): node is selectorParser.Pseudo {
         return selectorParser.isPseudo(node) && names.has(Selector.pseudoName(node));
     }
 
@@ -83,7 +83,7 @@ class Selector extends Source<Rule> {
 
     descendsFrom(ancestor: Selector): boolean {
         return Option.exists(Option.all([this.resolved, ancestor.resolved]), ([inner, outer]) => {
-            const enclosing = [...outer.nodes, ...(outer.nodes.length > 1 ? parser.astSync(`:is(${outer.nodes.join(',')})`).nodes : [])].map((selector) => ({ text: normalize(selector.toString()), size: selector.nodes.length }));
+            const enclosing = [...outer.nodes, ...(outer.nodes.length > 1 ? parser.astSync(`:is(${outer.map((selector) => selector.toString().trim()).join(',')})`).nodes : [])].map((selector) => ({ text: normalize(selector.toString()), size: selector.nodes.length }));
             return inner.nodes.every(({ nodes: parts }) =>
                 parts.some(
                     (part, index) =>

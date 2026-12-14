@@ -77,7 +77,7 @@ public sealed record PlacedControls<TControl>(
     public IO<Unit> Released => Controls.Values.ToSeq().Iter(held => Removed(held.Control)).As();
 
     public IO<PlacedControls<TControl>> Reconciled(Mount mount) {
-        HashMap<Seq<Key>, Hosted.Slot> wanted = toHashMap(mount.Hosted.Choose(static hosted => Optional(hosted as Hosted.Slot)).Map(static slot => (slot.Path, slot)));
+        HashMap<Seq<Key>, Hosted.Slot> wanted = toHashMap(mount.Hosted.Choose(static hosted => hosted.Switch(slot: static slot => Some((slot.Path, slot)), backdrop: static _ => None, popup: static _ => None)));
         return toSeq(Controls.AsIterable().FullOuterHashJoin(wanted.AsIterable(),
             static entry => entry.Key,
             static entry => entry.Key,

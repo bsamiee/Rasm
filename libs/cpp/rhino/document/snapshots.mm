@@ -153,9 +153,7 @@ auto opaque_pixel(const CRhinoDib& image, long column, long row) -> std::uint32_
     int red{};
     int green{};
     int blue{};
-    return image.GetPixel(column, row, red, green, blue)
-               ? 0xFF000000U | (static_cast<std::uint32_t>(red) << 16U) | (static_cast<std::uint32_t>(green) << 8U) | static_cast<std::uint32_t>(blue)
-               : 0U;
+    return image.GetPixel(column, row, red, green, blue) ? 0xFF000000U | (static_cast<std::uint32_t>(red) << 16U) | (static_cast<std::uint32_t>(green) << 8U) | static_cast<std::uint32_t>(blue) : 0U;
 }
 
 auto read_pixels(const CRhinoDib& image, std::span<std::uint32_t> pixels) -> void {

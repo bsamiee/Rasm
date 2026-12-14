@@ -101,15 +101,15 @@ public sealed class RenderWindowScope {
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<T> WithDocumentWindow<T>(RhinoDoc document, ViewInfo camera, Size extent, Func<RenderWindowScope, IO<T>> useWindow)
-        => (from opened in Products.Acquired(
-                Native.Call<nint>((document, extent), (_, window) => {
-                    rasm_rhino_status status = NativeMethods.rasm_rhino_render_window_create(document.RuntimeSerialNumber, (void*)ConstPointer(camera), extent.Width, extent.Height, (void**)window);
-                    GC.KeepAlive(camera);
-                    return status;
-                }).Map(static address => Atom(Optional(WrapWindow(address)))),
-                static cell => IO.lift(() => Destroyed(cell)).OnUiThread())
-            from result in useWindow(new RenderWindowScope(opened))
-            select result).Bracket();
+        => Products.Acquired(
+            Native.Call<nint>((document, extent), (_, window) => {
+                rasm_rhino_status status = NativeMethods.rasm_rhino_render_window_create(document.RuntimeSerialNumber, (void*)ConstPointer(camera), extent.Width, extent.Height, (void**)window);
+                GC.KeepAlive(camera);
+                return status;
+            }).Map(static address => Atom(Optional(WrapWindow(address)))),
+            static cell => IO.lift(() => Destroyed(cell)).OnUiThread())
+            .Bind(opened => useWindow(new RenderWindowScope(opened)))
+            .Bracket();
 
     [SupportedOSPlatform("macos")]
     private static unsafe Unit Destroyed(Atom<Option<RenderWindow>> cell)

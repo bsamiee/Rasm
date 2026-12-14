@@ -33,7 +33,7 @@ internal static class PersistenceFixtures {
         Seq<int> materials = toSeq(archive.AllMaterials.Select(static material => material.Index)).Strict();
         toSeq(Range(0, Storeys)).Iter(storey => {
             Guid level = archive.AllLayers.FindIndex(archive.AllLayers.AddLayer(string.Create(CultureInfo.InvariantCulture, $"Level {storey:D2}"), Color.SlateGray)).Id;
-            s_systems.Iter((index, system) => {
+            s_systems.AsIterable().Iter((system, index) => {
                 using Layer layer = new() { Name = system, ParentLayerId = level, RenderMaterialIndex = materials[index] };
                 archive.AllLayers.Add(layer);
             });

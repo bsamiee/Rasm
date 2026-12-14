@@ -49,70 +49,54 @@ enum Rendering {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass<'tcx> {
-    format_args: FormatArgsStorage,
-    renderings: Renderings,
-    assertions: FxHashSet<DefId>,
-    test_target: bool,
-    calls: FxHashMap<DefId, (&'static [usize], ControlFlow<Sink>)>,
-    applied: FxHashSet<DefId>,
-    io_error: Option<DefId>,
-    uses: FxHashMap<LocalDefId, Uses<'tcx>>,
-}
-
-lint!(Pass<'_>; STRINGIFIED_ERROR: "errors rendered to text that is stored, returned, or compared, and values rendered to text that is compared, text adapters aside");
-
-impl Pass<'_> {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self {
-        let calls: [(&[&str], &'static [usize], ControlFlow<Sink>); _] = [
-            (
-                &[
-                    "str::contains",
-                    "str::starts_with",
-                    "str::ends_with",
-                    "str::eq_ignore_ascii_case",
-                    "str::eq_ignore_case_unnormalized",
-                    "std::collections::BTreeSet::contains",
-                    "std::collections::HashSet::contains",
-                    "std::collections::BTreeMap::contains_key",
-                    "std::collections::HashMap::contains_key",
-                ],
-                &[0, 1],
-                ControlFlow::Break(Sink::Compared),
-            ),
-            (&["slice::join"], &[0, 1], ControlFlow::Continue(())),
-            (
-                &[
-                    "core::option::Option::unwrap_or_default",
-                    "core::option::Option::as_deref",
-                    "str::split_once",
-                    "str::trim_start",
-                    "str::trim_end",
-                    "str::trim_ascii",
-                    "str::trim_ascii_start",
-                    "str::trim_ascii_end",
-                    "str::to_lowercase",
-                    "str::to_uppercase",
-                    "str::to_ascii_lowercase",
-                    "str::to_ascii_uppercase",
-                ],
-                &[0],
-                ControlFlow::Continue(()),
-            ),
-            (&["alloc::vec::Vec::push"], &[1], ControlFlow::Break(Sink::Stored)),
-        ];
-        Self {
-            format_args: shared.format_args.clone(),
-            renderings: shared.renderings.clone(),
-            assertions: assertions(tcx),
-            test_target: cargo_test_target(tcx),
-            calls: calls.into_iter().flat_map(|(listed, positions, flow)| paths(tcx, PathNS::Value, listed).into_iter().map(move |callee| (callee, (positions, flow)))).collect(),
-            applied: paths(tcx, PathNS::Value, &["core::option::Option::map", "core::result::Result::map", "core::result::Result::map_err"]),
-            io_error: path(tcx, PathNS::Type, "std::io::Error"),
-            uses: FxHashMap::default(),
-        }
-    }
-}
+lint!(|tcx, shared| {
+    let calls: [(&[&str], &'static [usize], ControlFlow<Sink>); _] = [
+        (
+            &[
+                "str::contains",
+                "str::starts_with",
+                "str::ends_with",
+                "str::eq_ignore_ascii_case",
+                "str::eq_ignore_case_unnormalized",
+                "std::collections::BTreeSet::contains",
+                "std::collections::HashSet::contains",
+                "std::collections::BTreeMap::contains_key",
+                "std::collections::HashMap::contains_key",
+            ],
+            &[0, 1],
+            ControlFlow::Break(Sink::Compared),
+        ),
+        (&["slice::join"], &[0, 1], ControlFlow::Continue(())),
+        (
+            &[
+                "core::option::Option::unwrap_or_default",
+                "core::option::Option::as_deref",
+                "str::split_once",
+                "str::trim_start",
+                "str::trim_end",
+                "str::trim_ascii",
+                "str::trim_ascii_start",
+                "str::trim_ascii_end",
+                "str::to_lowercase",
+                "str::to_uppercase",
+                "str::to_ascii_lowercase",
+                "str::to_ascii_uppercase",
+            ],
+            &[0],
+            ControlFlow::Continue(()),
+        ),
+        (&["alloc::vec::Vec::push"], &[1], ControlFlow::Break(Sink::Stored)),
+    ];
+} Pass<'tcx> {
+    format_args: FormatArgsStorage = shared.format_args.clone(),
+    renderings: Renderings = shared.renderings.clone(),
+    assertions: FxHashSet<DefId> = assertions(tcx),
+    test_target: bool = cargo_test_target(tcx),
+    calls: FxHashMap<DefId, (&'static [usize], ControlFlow<Sink>)> = calls.into_iter().flat_map(|(listed, positions, flow)| paths(tcx, PathNS::Value, listed).into_iter().map(move |callee| (callee, (positions, flow)))).collect(),
+    applied: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["core::option::Option::map", "core::result::Result::map", "core::result::Result::map_err"]),
+    io_error: Option<DefId> = path(tcx, PathNS::Type, "std::io::Error"),
+    uses: FxHashMap<LocalDefId, Uses<'tcx>> = FxHashMap::default(),
+}; STRINGIFIED_ERROR: "errors rendered to text that is stored, returned, or compared, and values rendered to text that is compared, text adapters aside");
 
 struct Uses<'tcx> {
     tcx: TyCtxt<'tcx>,

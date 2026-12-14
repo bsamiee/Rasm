@@ -1,0 +1,158 @@
+"""Properties forwarding a member another object already holds."""
+
+from collections.abc import Iterable
+import enum
+import functools
+import operator
+import types
+from typing import override, Self
+
+from mypy.nodes import (
+    ArgKind,
+    AssignmentStmt,
+    Block,
+    CallExpr,
+    ClassDef,
+    Context,
+    Decorator,
+    DelStmt,
+    Expression,
+    ExpressionStmt,
+    FuncDef,
+    LambdaExpr,
+    MemberExpr,
+    NameExpr,
+    OverloadedFuncDef,
+    RefExpr,
+    ReturnStmt,
+    Statement,
+    StrExpr,
+    SuperExpr,
+)
+from mypy.types import OVERRIDE_DECORATOR_NAMES
+from refurb.checks.common import is_equivalent
+
+from .rules import File, Rule
+from .symbols import fullname
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_CACHED = fullname(functools.cached_property)
+_PROPERTIES = frozenset((fullname(property), fullname(enum.property), fullname(types.DynamicClassAttribute), _CACHED))
+_GETTER = f"{operator.__name__}.attrgetter"
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _steps(function: FuncDef, /) -> tuple[Statement, ...]:
+    """Statements of a function body past its docstring."""
+    match function.body.body:
+        case [ExpressionStmt(expr=StrExpr()), *rest] | rest:
+            return tuple(rest)
+
+
+def _forwarded(value: Expression, owner: str, /, *, cached: bool) -> bool:
+    """Whether a getter returns a member chain past its own object's attributes, a `super()` member, or a call of its own method without arguments outside a cached property."""
+    match value:
+        case MemberExpr(expr=NameExpr(name=name)) if name == owner:
+            return False
+        case SuperExpr() | MemberExpr(expr=NameExpr() | SuperExpr()):
+            return True
+        case MemberExpr(expr=MemberExpr() as inner):
+            return _forwarded(inner, "", cached=cached)
+        case CallExpr(callee=MemberExpr(expr=NameExpr(name=name)), args=[]) if name == owner:
+            return not cached
+        case _:
+            return False
+
+
+def _plain(target: Expression, accessor: Decorator, /) -> bool:
+    """Whether a setter or deleter only assigns its value to the forwarded member or deletes it."""
+    match accessor.func.arguments, _steps(accessor.func):
+        case [_, value], (AssignmentStmt(lvalues=[written], rvalue=NameExpr(name=name)),) if name == value.variable.name:
+            return is_equivalent(written, target)
+        case [_], (DelStmt(expr=deleted),):
+            return is_equivalent(deleted, target)
+        case _:
+            return False
+
+
+def _getter(value: Expression, /, *, cached: bool) -> Expression | None:
+    """The member a property call's getter returns: a lambda of one parameter forwarding it, or `operator.attrgetter` of a dotted path."""
+    match value:
+        case LambdaExpr(arguments=[parameter], body=Block(body=[ReturnStmt(expr=Expression() as returned)])) if _forwarded(returned, parameter.variable.name, cached=cached):
+            return returned
+        case CallExpr(callee=RefExpr(fullname=name), args=[StrExpr(value=path) as read], arg_kinds=[ArgKind.ARG_POS]) if name == _GETTER and "." in path:
+            return read
+        case _:
+            return None
+
+
+def _forwarding(statement: Statement, /) -> tuple[tuple[Context, str, Expression], ...]:
+    """The property a class body statement declares forwarding a member: a decorated getter alone or with plain accessors, or a property call of a forwarding getter and its docstring."""
+    match statement:
+        case Decorator(func=FuncDef(is_property=True) as function, original_decorators=decorators):
+            others: tuple[Decorator, ...] = ()
+        case OverloadedFuncDef(is_property=True, items=[Decorator(func=function, original_decorators=decorators), *rest]):
+            others = tuple(item for item in rest if isinstance(item, Decorator))
+        case AssignmentStmt(lvalues=[NameExpr(name=name)], rvalue=CallExpr(callee=RefExpr(fullname=callee), args=arguments, arg_kinds=kinds, arg_names=keywords)) if callee in _PROPERTIES:
+            slots = tuple("fget" if index == 0 and kind is ArgKind.ARG_POS else keyword for index, (kind, keyword) in enumerate(zip(kinds, keywords)))
+            read = next((_getter(argument, cached=callee == _CACHED) for argument, slot in zip(arguments, slots) if slot == "fget"), None)
+            return ((statement, name, read),) if read is not None and {"fget", "doc"}.issuperset(slots) else ()
+        case _:
+            return ()
+    match function.arguments, _steps(function):
+        case [parameter], (ReturnStmt(expr=Expression() as returned),) if (
+            all(isinstance(decorator, RefExpr) and (decorator.fullname in _PROPERTIES or decorator.fullname in OVERRIDE_DECORATOR_NAMES) for decorator in decorators)
+            and _forwarded(returned, parameter.variable.name, cached=any(isinstance(decorator, RefExpr) and decorator.fullname == _CACHED for decorator in decorators))
+            and (not function.is_explicit_override or (isinstance(returned, SuperExpr) and returned.name == function.name))
+            and all(_plain(returned, other) for other in others)
+        ):
+            return ((function, function.name, returned),)
+        case _:
+            return ()
+
+
+# --- [ERRORS] ---------------------------------------------------------------------------
+
+
+class ErrorForwardingProperty(Rule):
+    """Property returning a member another object holds, unchanged, so one value has two names.
+
+    Bad:
+
+    ```
+    class Run:
+        @property
+        def steps(self) -> tuple[str, ...]:
+            return self.job.steps
+    ```
+
+    Good:
+
+    ```
+    run.job.steps
+    ```
+    """
+
+    code = 122
+    categories = ("class",)
+
+    @override
+    @classmethod
+    def found(cls, file: File, /) -> Iterable[Self]:
+        """Reports each property returning a member chain, a `super()` member, or its own method's result, its setter and deleter as plain."""
+        return (
+            cls.at(
+                site,
+                f"Property `{name}` forwards `{file.line(read)}` unchanged, read `<owner>.<member>` or call `<owner>.<method>()` at each use with the held record a public field, or delete an override returning `super().{name}`",
+            )
+            for definition in file.nodes(ClassDef)
+            for statement in definition.defs.body
+            for site, name, read in _forwarding(statement)
+        )
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ("ErrorForwardingProperty",)

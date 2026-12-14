@@ -151,16 +151,16 @@ static inline auto aurora_curtains(const Backdrop backdrop) -> float4 {
         const float x = uv.x * backdrop.first.z;
         const float crest = backdrop.second.x - 0.06F * index + 0.02F * metal::fast::sin(uv.x * 8.0F + time) - uv.y;
         const auto hung = [&]() -> float4 {
-        const float wave = fbm(2, float4(x + 3.3F * index, 0.21F * time, 0.0F, 0.0F), {2.0F, 0.52F, 2.13F}, branch(backdrop.seed, uint(index)));
-        const float height = crest + 0.19F * wave;
-        const auto lit = [&]() -> float4 {
-        const float fade = metal::fast::exp(-metal::max(height, 0.0F) / backdrop.first.y);
-        const float fringe = 0.56F + 0.44F * gradient_noise(2, float4(x * 6.0F, 0.63F * time + index, 0.0F, 0.0F), backdrop.seed);
-        const float border = metal::smoothstep(hem_softness, 0.012F, height);
-        const float4 band = perceptual_mix(backdrop.high, backdrop.accent, metal::saturate(height / backdrop.first.y));
-        return float4(band.rgb, 1.0F) * (band.a * fade * fringe * border / (1.0F + 0.55F * index));
-        };
-        return height > hem_softness ? lit() : float4(0.0F);
+            const float wave = fbm(2, float4(x + 3.3F * index, 0.21F * time, 0.0F, 0.0F), {2.0F, 0.52F, 2.13F}, branch(backdrop.seed, uint(index)));
+            const float height = crest + 0.19F * wave;
+            const auto lit = [&]() -> float4 {
+                const float fade = metal::fast::exp(-metal::max(height, 0.0F) / backdrop.first.y);
+                const float fringe = 0.56F + 0.44F * gradient_noise(2, float4(x * 6.0F, 0.63F * time + index, 0.0F, 0.0F), backdrop.seed);
+                const float border = metal::smoothstep(hem_softness, 0.012F, height);
+                const float4 band = perceptual_mix(backdrop.high, backdrop.accent, metal::saturate(height / backdrop.first.y));
+                return float4(band.rgb, 1.0F) * (band.a * fade * fringe * border / (1.0F + 0.55F * index));
+            };
+            return height > hem_softness ? lit() : float4(0.0F);
         };
         return crest > hem_softness - 0.25F ? hung() : float4(0.0F);
     };

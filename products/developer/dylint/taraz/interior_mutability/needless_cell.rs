@@ -15,34 +15,22 @@ use crate::{Shared, emit, expanded_externally, resolve};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    operations: FxHashMap<DefId, bool>,
-    locals: FxHashMap<BodyId, FxIndexMap<HirId, (HirId, Span, Ident)>>,
-    captures: FxHashMap<LocalDefId, UnordSet<HirId>>,
-}
-
-lint!(Pass; NEEDLESS_CELL: "uncaptured local cells over copyable values used only for native value access and replacement");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        Self {
-            operations: resolve(
-                tcx,
-                PathNS::Value,
-                &[
-                    ("core::cell::Cell::get", false),
-                    ("core::cell::Cell::set", false),
-                    ("core::cell::Cell::update", false),
-                    ("core::cell::Cell::replace", true),
-                    ("core::cell::Cell::take", false),
-                    ("core::cell::Cell::into_inner", false),
-                ],
-            ),
-            locals: FxHashMap::default(),
-            captures: FxHashMap::default(),
-        }
-    }
-}
+lint!(|tcx, _| Pass {
+    operations: FxHashMap<DefId, bool> = resolve(
+        tcx,
+        PathNS::Value,
+        &[
+            ("core::cell::Cell::get", false),
+            ("core::cell::Cell::set", false),
+            ("core::cell::Cell::update", false),
+            ("core::cell::Cell::replace", true),
+            ("core::cell::Cell::take", false),
+            ("core::cell::Cell::into_inner", false),
+        ],
+    ),
+    locals: FxHashMap<BodyId, FxIndexMap<HirId, (HirId, Span, Ident)>> = FxHashMap::default(),
+    captures: FxHashMap<LocalDefId, UnordSet<HirId>> = FxHashMap::default(),
+}; NEEDLESS_CELL: "uncaptured local cells over copyable values used only for native value access and replacement");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

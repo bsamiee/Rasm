@@ -302,7 +302,8 @@ public:
                 const input::Settings& settings = pressed.drag->settings;
                 return input::apply(settings, getter)
                     .transform([&] {
-                        std::ranges::for_each(borrowed(settings.excluded ? nullptr : grip.Owner()), [&getter](const CRhinoObject& owner) { getter.ProhibitObjectSnap(&owner); });
+                        const CRhinoObject* const excluded = settings.excluded.transform([](const CRhinoObjRef& reference) { return reference.Object(); }).value_or(grip.Owner());
+                        std::ranges::for_each(borrowed(excluded), [&getter](const CRhinoObject& object) { getter.ProhibitObjectSnap(&object); });
                         drag_viewport_ = viewport->RuntimeSerialNumber();
                         held_.push_back(std::move(pressed));
                     })
@@ -485,9 +486,9 @@ public:
     ~Grips_host() override {
         contain([this] {
             std::ranges::for_each(borrowed(grips_.lock().get()), [this](State& state) {
-                const CRhinoObject* const object = CRhinoObject::FromId(owner_.document, owner_.object);
-                const bool owned = object != nullptr && object->m_grips != nullptr && state.owns_grips(*object->m_grips, owner_.token);
-                std::ranges::for_each(borrowed(owned ? object : nullptr), [](const CRhinoObject& held) { const_cast<CRhinoObject&>(held).EnableGrips(false); });
+                const auto owned = [&](const CRhinoObject& object) { return object.m_grips != nullptr && state.owns_grips(*object.m_grips, owner_.token); };
+                std::ranges::for_each(
+                    borrowed(CRhinoObject::FromId(owner_.document, owner_.object)) | std::views::filter(owned), [](const CRhinoObject& held) { const_cast<CRhinoObject&>(held).EnableGrips(false); });
                 state.release(owner_);
             });
         });

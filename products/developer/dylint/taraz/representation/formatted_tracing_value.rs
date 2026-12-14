@@ -25,16 +25,10 @@ enum Rendering<'tcx> {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    recorded: Recorded,
-    renderings: Renderings,
-}
-
-lint!(Pass; FORMATTED_TRACING_VALUE: "tracing events and spans recording values rendered to text in place of typed fields");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self { Self { recorded: Recorded::new(tcx), renderings: shared.renderings.clone() } }
-}
+lint!(|tcx, shared| Pass {
+    recorded: Recorded = Recorded::new(tcx),
+    renderings: Renderings = shared.renderings.clone(),
+}; FORMATTED_TRACING_VALUE: "tracing events and spans recording values rendered to text in place of typed fields");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

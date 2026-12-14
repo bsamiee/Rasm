@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
 
@@ -57,6 +58,13 @@ internal static class Semantics {
     internal static AttributeData? Marked(ISymbol symbol, INamedTypeSymbol? attribute) => symbol.GetAttributes().FirstOrDefault(data => attribute is not null && Same(data.AttributeClass, attribute));
 
     internal static bool Sourced(ISymbol symbol) => symbol.Locations.Any(static location => location.IsInSource);
+
+    /// <summary>Finds whether source outside this compilation can read its internals, the project's own tests aside, as a test only an internal member serves reads that member's owner instead.</summary>
+    internal static bool Befriended(Compilation compilation, AnalyzerOptions options)
+        => WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(InternalsVisibleToAttribute)) is var friend
+        && (options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("build_property.TestAssemblyName", out string? named) ? named : null) is var tests
+        && compilation.Assembly.GetAttributes().Any(mark => Same(mark.AttributeClass, friend) && mark.ConstructorArguments is [{ Value: string name }]
+            && !(AssemblyIdentity.TryParseDisplayName(name, out AssemblyIdentity? identity) && string.Equals(identity.Name, tests, StringComparison.OrdinalIgnoreCase)));
 
     internal static bool FixedDispatch(IMethodSymbol method)
         => method.IsSealed || method.ContainingType.IsSealed || method is { IsVirtual: false, IsOverride: false, IsAbstract: false };

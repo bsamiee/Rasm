@@ -3,8 +3,9 @@
 from typing import Protocol
 
 from mypy.nodes import Expression, MemberExpr, RefExpr, SymbolNode, TypeInfo
-from mypy.types import get_proper_type, Type, TypeType
-from refurb.checks.common import extract_typeinfo, get_mypy_type
+from mypy.typeops import try_getting_instance_fallback
+from mypy.types import get_proper_type, Instance, Type, TypeType
+from refurb.checks.common import get_mypy_type
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -30,9 +31,13 @@ def typed(expression: Expression, /) -> Type | SymbolNode | None:
 
 
 def classed(expression: Expression, /) -> TypeInfo | None:
-    """Class of an expression's value, or the class it names."""
+    """Class of an expression's value, through the bound of a type variable and the fallback of a literal, tuple, or callable, or the class it names."""
     found = typed(expression)
-    return extract_typeinfo(found.item if isinstance(found, TypeType) else found)
+    match try_getting_instance_fallback(found.item if isinstance(found, TypeType) else found) if isinstance(found, Type) else found:
+        case (TypeInfo() as info) | Instance(type=info):
+            return info
+        case _:
+            return None
 
 
 def resolved(reference: Expression, /) -> str:

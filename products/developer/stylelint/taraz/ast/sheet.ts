@@ -61,7 +61,7 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
     static readonly #held = new WeakMap<Root, Sheet>();
     static readonly #calls = Function.memoize(({ nodes }: Sheet) =>
         Map.groupBy(
-            nodes.flatMap((node) => (node.type === 'decl' && node.value.includes('(')) || (node.type === 'atrule' && node.params.includes('(')) ? Value.calls(Value.of(node).nodes).map((call) => ({ value: Value.of(node), call })) : []),
+            nodes.flatMap((node) => ((node.type === 'decl' && node.value.includes('(')) || (node.type === 'atrule' && node.params.includes('(')) ? Value.calls(Value.of(node).nodes).map((call) => ({ value: Value.of(node), call })) : [])),
             ({ call }) => Value.callee(call),
         ),
     );
@@ -71,10 +71,13 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
 
     readonly rules = this.nodes.filter((node) => node.type === 'rule');
     readonly containers = [this.root, ...this.nodes.filter((node) => node.type === 'rule' || node.type === 'atrule')];
-    readonly #declarations = Map.groupBy(
-        this.nodes.filter((node) => node.type === 'decl'),
-        Sheet.property,
-    );
+    readonly properties = [
+        ...Map.groupBy(
+            this.nodes.filter((node) => node.type === 'decl'),
+            Sheet.property,
+        ),
+    ];
+    readonly #declarations = new Map(this.properties);
     readonly #atRules = Map.groupBy(
         this.nodes.filter((node) => node.type === 'atrule'),
         ({ name }) => name.toLowerCase(),
@@ -84,9 +87,13 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
     static index(root: Root, { fixersData, rangesOfComputedEditInfos }: Pick<PostcssResult['stylelint'], 'fixersData' | 'rangesOfComputedEditInfos'> = { fixersData: {}, rangesOfComputedEditInfos: [] }): Sheet {
         const revision = Object.values(fixersData).reduce((total, count) => total + count, rangesOfComputedEditInfos.length);
         const held = Sheet.#held.get(root);
-        const sheet = held?.revision === revision ? held : new Sheet({ root, nodes: descendants(root), revision });
+        const sheet = held?.revision === revision ? held : new Sheet({ root, nodes: Sheet.descendants(root), revision });
         Sheet.#held.set(root, sheet);
         return sheet;
+    }
+
+    static descendants(container: Container): readonly ChildNode[] {
+        return (container.nodes ?? []).flatMap((child) => ('nodes' in child ? [child, ...Sheet.descendants(child)] : [child]));
     }
 
     get registry(): Registry {
@@ -102,7 +109,7 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
     }
 
     get customProperties(): readonly Declaration[] {
-        return [...this.#declarations].flatMap(([property, declarations]) => (property.startsWith('--') ? declarations : []));
+        return this.properties.flatMap(([property, declarations]) => (property.startsWith('--') ? declarations : []));
     }
 
     at(...names: readonly string[]): readonly AtRule[] {
@@ -134,7 +141,7 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
 
     get mediaFeatures() {
         return [
-            ...this.at('media', 'custom-media', 'import').flatMap((atRule) => Sheet.#features(Value.of(atRule)).map((feature) => ({ value: Value.of(atRule), feature }))),
+            ...this.at('import', 'custom-media', 'media').flatMap((atRule) => Sheet.#features(Value.of(atRule)).map((feature) => ({ value: Value.of(atRule), feature }))),
             ...this.calls('media').flatMap(({ value, call }) => (value.node.type === 'decl' ? Value.media(call).map((feature) => ({ value, feature })) : [])),
         ];
     }
@@ -210,7 +217,13 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
 
     static layerSteps(atRule: AtRule, name: LayerName) {
         const parent = Sheet.layerOf(atRule);
-        return Array.map(Array.prepend(name.segments().map((_, index) => parent?.concat(name.slice(0, index + 1)) ?? name.slice(0, index + 1)), parent), (layer) => ({ segments: layer?.segments() ?? [], label: layer?.name() ?? '' }));
+        return Array.map(
+            Array.prepend(
+                name.segments().map((_, index) => parent?.concat(name.slice(0, index + 1)) ?? name.slice(0, index + 1)),
+                parent,
+            ),
+            (layer) => ({ segments: layer?.segments() ?? [], label: layer?.name() ?? '' }),
+        );
     }
 
     static isWithinLayer(node: Declaration | Rule, layers: ReadonlySet<string>): boolean {
@@ -225,7 +238,7 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
         return Array.findFirst(Sheet.guards(node), Sheet.isAt('function'));
     }
 
-    static registration(property: AtRule): Option.Option<{ readonly names: readonly string[]; readonly syntax: { readonly text: string; readonly value: Value | undefined } | undefined; readonly initialValue: Pick<Value, 'nodes'> & { readonly value: Value } | undefined }> {
+    static registration(property: AtRule): Option.Option<{ readonly names: readonly string[]; readonly syntax: { readonly text: string; readonly value: Value | undefined } | undefined; readonly initialValue: (Pick<Value, 'nodes'> & { readonly value: Value }) | undefined }> {
         const prelude = Value.of(property);
         const descriptor = (name: string): Value | undefined => Array.fromNullishOr(Sheet.declarations(property).findLast((decl) => Sheet.property(decl) === name)).map(Value.of)[0];
         const [syntax, initialValue] = [descriptor('syntax'), descriptor('initial-value')];
@@ -249,8 +262,6 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const descendants = (container: Container): readonly ChildNode[] => (container.nodes ?? []).flatMap((child) => ('nodes' in child ? [child, ...descendants(child)] : [child]));
 
 const parsed = <A>(value: A | false): Option.Option<A> => Option.liftPredicate(value, (held): held is A => held !== false);
 

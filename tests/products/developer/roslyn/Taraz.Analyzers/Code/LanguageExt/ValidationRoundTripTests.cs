@@ -1,7 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.Code;
-using Taraz.Analyzers.CodeFixes.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -9,7 +8,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationRoundTripRule, LanguageExtCodeFix> {
+public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationRoundTripRule> {
 
     // --- [TRZ1004]
 
@@ -137,7 +136,7 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
     // --- [TOP_LEVEL]
 
     [Fact]
-    public Task DeletesRoundTripInTopLevelStatement() => new CSharpCodeFixTest<ValidationRoundTripRule, LanguageExtCodeFix> {
+    public Task DeletesRoundTripInTopLevelStatement() => new CSharpCodeFixTest<ValidationRoundTripRule> {
         TestState = { OutputKind = OutputKind.ConsoleApplication },
         TestCode = """
             LanguageExt.ValidationExtensions.{|TRZ1004:ToFin(LanguageExt.Fin.Succ(1).ToValidation())|};

@@ -15,7 +15,7 @@ use crate::{emit, expanded_externally, exported};
 // --- [SERVICES] ------------------------------------------------------------------------
 
 lint!(
-    NEEDLESS_IMPORT_RENAME: "named aliases in imports and re-exports",
+    NEEDLESS_IMPORT_RENAME: "named aliases in imports, re-exports, and explicit crate imports",
     REEXPORTED_DEPENDENCY: "exported `use` items naming a dependency's module, glob, value, or macro, or a dependency type or trait no exported signature names"
 );
 

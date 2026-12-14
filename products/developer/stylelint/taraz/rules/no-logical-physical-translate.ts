@@ -1,8 +1,7 @@
-import { calc } from '@csstools/css-calc';
-import { type ComponentValue, isFunctionNode } from '@csstools/css-parser-algorithms';
+import { type ComponentValue, isFunctionNode, isSimpleBlockNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { type CSSToken, isTokenDimension, isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Option, Predicate, Record } from 'effect';
-import type { AtRule, Declaration, Rule } from 'postcss';
+import { Array, Option, Predicate } from 'effect';
+import type { AtRule, Declaration } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
@@ -11,60 +10,59 @@ import { LintRule } from '#/lint-rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INSET_PROPS = new Set(['inset-inline', 'inset-inline-start', 'inset-inline-end']);
+const DIRECTION = new Set([':dir']);
+const INSET_PROPS = ['inset-inline', 'inset-inline-start', 'inset-inline-end'];
 const INSET_KEYWORDS = new Set(['auto', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
 const INLINE_EDGE = /inline-(?:start|end)$/iu;
+const TRANSLATIONS = ['translate', 'transform'];
 const TRANSLATE_FUNCTIONS = new Set(['translate', 'translatex', 'translate3d']);
 const CONDITIONS = new Set(['media', 'supports', 'container']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const horizontal = (nodes: readonly ComponentValue[]): readonly ComponentValue[] =>
-    Option.match(Array.head(Value.significant(nodes)), {
-        onNone: Array.empty,
-        onSome: (first) => (Value.isCall('if')(first) ? Value.branches(first).flatMap(({ value }) => horizontal(value)) : [first]),
-    });
-
-const TRANSLATIONS: Record.ReadonlyRecord<string, (decl: Declaration) => readonly { readonly nodes: readonly ComponentValue[]; readonly at: ComponentValue }[]> = {
-    translate: (decl) => horizontal(Value.of(decl).nodes).map((node) => ({ nodes: [node], at: node })),
-    transform: (decl) =>
-        Value.collect(Value.of(decl).nodes, (node) =>
-            isFunctionNode(node) && TRANSLATE_FUNCTIONS.has(node.getName().toLowerCase())
-                ? {
-                      emit: Array.head(Value.args(node)).pipe(
-                          Option.map((nodes) => ({ nodes, at: node })),
-                          Option.toArray,
-                      ),
-                      recurse: false,
-                  }
-                : {},
-        ),
+const horizontal = (nodes: readonly ComponentValue[]): readonly ComponentValue[] => {
+    const [first] = Value.significant(nodes);
+    return isFunctionNode(first) && Value.isCall('if')(first) ? Value.branches(first).flatMap(({ value }) => horizontal(value)) : Array.fromNullishOr(first);
 };
 
-const shifts = (nodes: readonly ComponentValue[], test: (token: CSSToken) => boolean): boolean =>
-    nodes.some((node) =>
-        Value.match(node, {
-            onFunction: (fn) => {
-                const source = Value.isMath(fn) ? fn.toString() : undefined;
-                const simplified = source === undefined ? undefined : calc(source, { rawPercentages: true });
-                return shifts(simplified === undefined || simplified === source ? fn.value : Value.parse(simplified), test);
-            },
-            onBlock: (block) => shifts(block.value, test),
-            onToken: ({ value }) => test(value),
-            onOther: () => false,
-        }),
-    );
+const translations = (decl: Declaration): readonly { readonly nodes: readonly ComponentValue[]; readonly at: ComponentValue }[] =>
+    Sheet.property(decl) === 'translate'
+        ? horizontal(Value.of(decl).nodes).map((node) => ({ nodes: [node], at: node }))
+        : Value.calls(Value.of(decl).nodes)
+              .filter((call) => TRANSLATE_FUNCTIONS.has(Value.callee(call) ?? ''))
+              .flatMap((call) =>
+                  Value.args(call)
+                      .slice(0, 1)
+                      .map((nodes) => ({ nodes, at: call })),
+              );
 
-const INTENTS = [
-    {
-        holds: (rule: Rule): boolean => Option.exists(Selector.of(rule).resolved, (ast) => Selector.nodes(ast).some((node) => (selectorParser.isAttribute(node) || selectorParser.isClassName(node)) && Predicate.isString(node.value) && INLINE_EDGE.test(node.value))),
-        moves: (nodes: readonly ComponentValue[], reads: readonly string[]): boolean => reads.length > 0 || shifts(nodes, (token) => (isTokenDimension(token) || isTokenPercentage(token)) && token[4].value !== 0),
-    },
-    {
-        holds: (rule: Rule): boolean => Sheet.declarations(rule).some((decl) => INSET_PROPS.has(decl.prop.toLowerCase()) && Value.significant(Value.of(decl).nodes).some((node) => !Option.exists(Value.ident(node), (ident) => INSET_KEYWORDS.has(ident)))),
-        moves: (nodes: readonly ComponentValue[]): boolean => shifts(nodes, (token) => isTokenPercentage(token) && token[4].value !== 0),
-    },
-] as const;
+const shifts = (nodes: readonly ComponentValue[], test: (token: CSSToken) => boolean): boolean =>
+    nodes.some((node) => {
+        const [simplified, ...rest] = Value.isMath(node) ? Value.simplify([node], { rawPercentages: true }) : [];
+        const reduced = simplified !== undefined && rest.length === 0 && simplified.toString() !== node.toString() ? simplified : node;
+        return isFunctionNode(reduced) || isSimpleBlockNode(reduced) ? shifts(reduced.value, test) : isTokenNode(reduced) && test(reduced.value);
+    });
+
+const isPlaced = (selector: Selector): boolean => Option.exists(selector.resolved, (ast) => Selector.nodes(ast).some((node) => (selectorParser.isAttribute(node) || selectorParser.isClassName(node)) && Predicate.isString(node.value) && INLINE_EDGE.test(node.value)));
+
+const isInset = (decl: Declaration): boolean => INSET_PROPS.includes(Sheet.property(decl)) && Value.significant(Value.of(decl).nodes).some((node) => !Option.exists(Value.ident(node), (ident) => INSET_KEYWORDS.has(ident)));
+
+const directed = (sheet: Sheet) =>
+    sheet.rules
+        .filter((rule) => Option.isSome(Selector.of(rule).direction))
+        .flatMap((rule) => {
+            const parent = Sheet.ancestors(rule).find((node) => node.type === 'rule');
+            const refinesDirection = Option.exists(Selector.of(rule).ast, (ast) => ast.every((parts) => parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some((part) => Selector.isPseudo(part, DIRECTION))));
+            const families =
+                refinesDirection && parent !== undefined
+                    ? [Selector.of(parent).canonical]
+                    : Selector.of(rule)
+                          .families((node) => (Selector.isPseudo(node, DIRECTION) && selectorParser.isRoot(node.parent?.parent) ? Option.some({ wildcard: '', variant: node.value }) : Option.none()))
+                          .map(({ family }) => family);
+            const scope = Sheet.guards(rule).filter(({ name }) => name.toLowerCase() !== 'layer');
+            const overrides = Sheet.declarations(rule).filter((decl) => TRANSLATIONS.includes(Sheet.property(decl)) || Sheet.isCustom(decl));
+            return families.flatMap((family) => overrides.map((decl) => ({ family, decl, property: Sheet.property(decl), scope })));
+        });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -73,63 +71,35 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
         rejected: (selector: string, translation: string) => `Rule "${selector}" pairs logical inline placement with horizontal translation "${translation}", which ignores writing direction; add a :dir() override or a var() sign set under :dir()`,
     },
     options: {},
-    check: ({ root, result, sheet }) => {
-        const directed = [...new Set([...result.stylelint.referenceRoots.map(Sheet.index), sheet])].flatMap(({ rules }) =>
-            rules
-                .filter((rule) => Option.isSome(Selector.of(rule).direction))
-                .flatMap((rule) => {
-                    const ancestors = Sheet.ancestors(rule);
-                    const parent = ancestors.find((node) => node.type === 'rule');
-                    const refinesDirection = Option.exists(Selector.of(rule).ast, ({ nodes }) => nodes.every(({ nodes: parts }) => parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some((part) => selectorParser.isPseudo(part) && Selector.pseudoName(part) === ':dir')));
-                    const declarations = Sheet.declarations(rule).filter((decl) => Record.has(TRANSLATIONS, decl.prop.toLowerCase()) || Option.isSome(Sheet.customProperty(decl)));
-                    const families =
-                        refinesDirection && parent !== undefined
-                            ? [Selector.of(parent).canonical]
-                            : Selector.families(rule, (node) => (selectorParser.isPseudo(node) && Selector.pseudoName(node) === ':dir' && node.parent?.type === 'selector' && node.parent.parent?.type === 'root' ? Option.some({ wildcard: '', variant: node.value }) : Option.none())).map(({ family }) => family);
-                    const scope = ancestors.flatMap((node) => (node.type === 'atrule' && node.name.toLowerCase() !== 'layer' ? [node] : []));
-                    return families.flatMap((family) => declarations.map((decl) => ({ family, decl, scope })));
-                }),
-        );
-        const overrides = Map.groupBy(
-            directed.filter(({ decl }) => decl.root() === root),
-            ({ family }) => family,
-        );
-        const variables = Map.groupBy(
-            directed.flatMap((entry) => Option.toArray(Sheet.customProperty(entry.decl)).map((name) => ({ name, ...entry }))),
-            ({ name }) => name,
-        );
+    check: ({ root, lexer, sheet, references, found }) => {
+        const translated = Map.groupBy(sheet.declared(...TRANSLATIONS), ({ parent }) => parent);
+        const overrides = Map.groupBy(translated.size === 0 ? [] : [...references, sheet].flatMap(directed), ({ property }) => property);
         return sheet.rules
-            .filter((rule) => Option.isNone(Selector.of(rule).direction))
-            .flatMap((rule) =>
-                Option.toArray(Array.findFirst(INTENTS, (intent) => intent.holds(rule))).flatMap((intent) => {
-                    const family = Selector.of(rule).canonical;
-                    const ancestors = Sheet.ancestors(rule).filter((node) => node.type === 'atrule');
-                    const inScope = ({ scope }: { readonly scope: readonly AtRule[] }): boolean => scope.every((guard) => ancestors.some((ancestor) => ancestor === guard || (CONDITIONS.has(guard.name.toLowerCase()) && ancestor.name.toLowerCase() === guard.name.toLowerCase() && ancestor.params === guard.params)));
-                    const covered = overrides.get(family);
-                    const declarations = Sheet.declarations(rule);
-                    const local = Map.groupBy(declarations, (decl) => Option.getOrUndefined(Sheet.customProperty(decl)));
-                    return declarations.flatMap((decl) => {
-                        const property = decl.prop.toLowerCase();
-                        const overridden = covered?.some((entry) => entry.decl.prop.toLowerCase() === property && (decl.important !== true || entry.decl.important === true) && inScope(entry)) === true;
-                        return overridden
-                            ? []
-                            : Option.toArray(Record.get(TRANSLATIONS, property)).flatMap((translate) =>
-                                  translate(decl).flatMap(({ nodes, at }) => {
-                                      const reads = Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] });
-                                      return intent.moves(nodes, reads) &&
-                                          !reads.some((name) => {
-                                              const own = local.get(name);
-                                              const winner = own?.findLast(({ important }) => important) ?? own?.at(-1);
-                                              const numeric = winner !== undefined && ['number', 'length-percentage'].some((type) => Value.matches(result, type, Value.of(winner).nodes));
-                                              return variables.get(name)?.some((entry) => inScope(entry) && (entry.family === family ? winner?.important !== true || entry.decl.important === true : !numeric && (entry.family === ':root' || (sheet.shadow && entry.family === ':host')))) === true;
-                                          })
-                                          ? [{ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.of(decl).at(Value.span(at)) }]
-                                          : [];
-                                  }),
-                              );
-                    });
-                }),
-            );
+            .filter((rule) => translated.has(rule) && Option.isNone(Selector.of(rule).direction))
+            .flatMap((rule) => {
+                const placed = isPlaced(Selector.of(rule));
+                const declarations = Sheet.declarations(rule);
+                const family = Selector.of(rule).canonical;
+                const guards = Sheet.guards(rule);
+                const inScope = ({ scope }: { readonly scope: readonly AtRule[] }): boolean => scope.every((guard) => guards.some((held) => held === guard || (CONDITIONS.has(guard.name.toLowerCase()) && held.name.toLowerCase() === guard.name.toLowerCase() && held.params === guard.params)));
+                const outranks = (entry: Declaration, held: Declaration | undefined): boolean => held?.important !== true || entry.important === true;
+                const signed = (name: string): boolean => {
+                    const own = Sheet.winner(declarations.filter((decl) => Sheet.property(decl) === name));
+                    const numeric = own !== undefined && ['number', 'length-percentage'].some((type) => Value.matches(lexer, type, Value.of(own).nodes));
+                    return overrides.get(name)?.some((entry) => inScope(entry) && (entry.family === family ? outranks(entry.decl, own) : !numeric && (entry.family === ':root' || (sheet.shadow && entry.family === ':host')))) === true;
+                };
+                const moves = (nodes: readonly ComponentValue[], reads: readonly string[]): boolean => (placed && reads.length > 0) || shifts(nodes, (token) => (isTokenPercentage(token) || (placed && isTokenDimension(token))) && token[4].value !== 0);
+                return placed || declarations.some(isInset)
+                    ? (translated.get(rule) ?? [])
+                          .filter((decl) => overrides.get(Sheet.property(decl))?.some((entry) => entry.decl.root() === root && entry.family === family && outranks(entry.decl, decl) && inScope(entry)) !== true)
+                          .flatMap((decl) =>
+                              translations(decl).flatMap(({ nodes, at }) => {
+                                  const reads = Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] });
+                                  return moves(nodes, reads) && !reads.some(signed) ? [found('rejected', Value.of(decl).at(Value.span(at)), rule.selector, at.toString())] : [];
+                              }),
+                          )
+                    : [];
+            });
     },
 });
 

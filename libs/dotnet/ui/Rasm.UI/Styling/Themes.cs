@@ -66,7 +66,7 @@ internal sealed partial class Tone {
     public static readonly Tone Text = Toned(1d, 1d, TextFloor, EnhancedFloor);
     public static readonly Tone Solid = new(GraphicFloor, TextFloor, static (seeds, _) => seeds.Accent);
     public static readonly Tone SolidHover = new(1d, 1d, static (_, tone) => Hovered(tone(Solid)));
-    public static readonly Tone Tint = new(1d, 1d, static (_, tone) => (tone(Active), tone(Solid)) switch { var (lightness, hue) => new Unicolour(ColourSpace.Oklch, lightness.Oklch.L, hue.Oklch.C, hue.Oklch.H) });
+    public static readonly Tone Tint = new(1d, 1d, static (_, tone) => Tinted(tone(Active), tone(Solid)));
     public static readonly Tone OnSolid = new(1d, 1d, static (seeds, tone) => seeds.Background.Contrast(tone(Solid)) >= seeds.Foreground.Contrast(tone(Solid)) ? seeds.Background : seeds.Foreground);
     public static readonly Tone Clear = new(1d, 1d, static (_, tone) => Faded(tone(Element), 0d));
     public static readonly Tone Muted = new(1d, 1d, static (seeds, _) => Faded(seeds.Foreground, DisabledAlpha));
@@ -92,6 +92,8 @@ internal sealed partial class Tone {
         double shift = HoverShift / (lightness + 0.1d);
         return new Unicolour(ColourSpace.Oklch, lightness > 0.4d ? lightness - shift : lightness + shift, chroma * HoverChroma, hue);
     }
+
+    private static Unicolour Tinted(Unicolour ground, Unicolour hue) => new(ColourSpace.Oklch, ground.Oklch.L, hue.Oklch.C, hue.Oklch.H);
 
     private static Unicolour Faded(Unicolour color, double alpha) => new(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B, alpha);
 }
@@ -147,21 +149,25 @@ public sealed partial class Theme {
         => (Fault.Unless(face.Family.IsSome, UIReason.Missing, face.Family),
          Fault.Unless(float.IsFinite(fontSize) && fontSize > 0f && float.IsFinite(seeds.Control) && seeds.Control > 0f && seeds.Corner.ForAll(static corner => float.IsFinite(corner) && corner >= 0f),
              UIReason.Range, (fontSize, seeds.Control, seeds.Corner)))
-            .Apply((_, _) => (seeds with {
-                Background = stated.Find(Token.Canvas).Map(static color => color.ToUnicolour()).IfNone(seeds.Background),
-                Foreground = stated.Find(Token.CanvasText).Map(static color => color.ToUnicolour()).IfNone(seeds.Foreground),
-                Accent = stated.Find(Token.AccentColor).Map(static color => color.ToUnicolour()).IfNone(seeds.Accent),
-            }, configuration.IfNone(Configuration.Default)) switch {
-                var (held, gamut) => new Theme(
+            .Apply((_, _) => {
+                Seeds held = seeds with {
+                    Background = Stated(Token.Canvas, seeds.Background),
+                    Foreground = Stated(Token.CanvasText, seeds.Foreground),
+                    Accent = Stated(Token.AccentColor, seeds.Accent),
+                };
+                Configuration gamut = configuration.IfNone(Configuration.Default);
+                return new Theme(
                     Derived(held, states.Contains(StyleState.IncreaseContrast), gamut).Union(stated, Merge: static (_, _, over) => over),
                     held.Dark ? states.TryAdd(StyleState.Dark) : states.Remove(StyleState.Dark),
-                    held, face, fontSize, gamut),
+                    held, face, fontSize, gamut);
+
+                Unicolour Stated(Token token, Unicolour seeded) => stated.Find(token).Map(static color => color.ToUnicolour()).IfNone(seeded);
             }).As();
 
     private static HashMap<Token, SKColorF> Derived(Seeds seeds, bool increased, Configuration gamut) {
         SKColorF ground = seeds.Background.Mapped(gamut);
         HashMap<Tone, SKColorF> ramp = toSeq(Tone.Items).Fold(HashMap<Tone, SKColorF>(), (held, tone) =>
-            held.Add(tone, s_lifted.GetOrAdd((tone.Derived(seeds, prior => held[prior].ToUnicolour()).Mapped(gamut), ground, tone.Floor(increased), gamut), Lift)));
+            held.Add(tone, Lift((tone.Derived(seeds, prior => held[prior].ToUnicolour()).Mapped(gamut), ground, tone.Floor(increased)), gamut)));
         return s_painted.Map(tone => ramp[tone]);
     }
 
@@ -187,14 +193,15 @@ public sealed partial class Theme {
 
     // --- [COLORS]
 
-    private static readonly ConcurrentDictionary<(Unicolour Color, Configuration Gamut), SKColorF> s_gamuted = new();
+    [IgnoreMember]
+    private readonly ConcurrentDictionary<Unicolour, SKColorF> _gamuted = new();
 
-    private static SKColorF Gamuted(Unicolour color, Configuration gamut) => s_gamuted.GetOrAdd((color, gamut), static held => held.Color.Mapped(held.Gamut));
+    private SKColorF Gamuted(Unicolour color) => _gamuted.GetOrAdd(color, static (held, gamut) => held.Mapped(gamut), Configuration);
 
     internal Option<SKColorF> Color(ColorValue value, RoleStyle style, Option<DataSeries> series = default)
         => (value.Switch(
                 (Theme: this, Style: style, Series: series),
-                @fixed: static (held, @fixed) => Some(Gamuted(@fixed.Color, held.Theme.Configuration)),
+                @fixed: static (held, @fixed) => Some(held.Theme.Gamuted(@fixed.Color)),
                 host: static (held, host) => held.Theme.Chrome.Find(host.Token),
                 current: static (held, current) => held.Theme.RoleColor(current, held.Style, current.Interaction)
                     || (current.Channel.Inherited ? held.Style.Enclosing.Bind(enclosing => held.Theme.Color(enclosing.Text, enclosing, held.Series)) : None),
@@ -235,20 +242,21 @@ public sealed partial class Theme {
 
     private Option<SKColorF> Ordinal(DataSeries series, RoleStyle style)
         => style.Cascaded.Palette.Filter(static palette => !palette.IsEmpty).Bind(palette => Color(palette[(int)(series.Ordinal % (uint)palette.Count)], style))
-        || Some(Gamuted(s_categorical[(int)(series.Ordinal % (uint)s_categorical.Count)], Configuration));
+        || Some(Gamuted(s_categorical[(int)(series.Ordinal % (uint)s_categorical.Count)]));
 
     // --- [LEGIBILITY]
 
     private const double Accuracy = 1e-6;
 
-    private static readonly ConcurrentDictionary<(SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut), SKColorF> s_lifted = new();
+    [IgnoreMember]
+    private readonly ConcurrentDictionary<(SKColorF Color, SKColorF Ground, double Ratio), SKColorF> _lifted = new();
 
     internal double Floor(Tone tone) => tone.Floor(States.Contains(StyleState.IncreaseContrast));
 
     internal SKColorF Legible(RoleStyle style, SKColorF under, SKColorF color, Tone tone)
-        => style.States.Contains(StyleState.Disabled) ? color : s_lifted.GetOrAdd((color, under, Floor(tone), Configuration), Lift);
+        => style.States.Contains(StyleState.Disabled) ? color : _lifted.GetOrAdd((color, under, Floor(tone)), Lift, Configuration);
 
-    private static SKColorF Lift((SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut) held)
+    private static SKColorF Lift((SKColorF Color, SKColorF Ground, double Ratio) held, Configuration gamut)
         => Some(held.Color).Filter(color => color.Contrast(held.Ground) >= held.Ratio).IfNone(() => {
             Unicolour ground = held.Ground.WithAlpha(1f).ToUnicolour();
             (double lightness, double chroma, double hue) = held.Color.ToUnicolour().Oklch.Tuple;
@@ -257,7 +265,7 @@ public sealed partial class Theme {
             return spans.Find(span => Margin(span.From) < 0d && Margin(span.To) >= 0d).Bind(span => Brent.TryFindRoot(Margin, span.From, span.To, Accuracy, 100, out double shade) ? Some(At(shade)) : None)
                 .IfNone(() => spans.Map(static span => span.To).Map(At).MaxBy(Contrasted));
 
-            SKColorF At(double shade) => new Unicolour(ColourSpace.Oklch, shade, chroma, hue, held.Color.Alpha).Mapped(held.Gamut);
+            SKColorF At(double shade) => new Unicolour(ColourSpace.Oklch, shade, chroma, hue, held.Color.Alpha).Mapped(gamut);
 
             double Contrasted(SKColorF color) => color.ToUnicolour().Blend(ground, BlendMode.Normal).Contrast(ground);
 
@@ -267,23 +275,23 @@ public sealed partial class Theme {
 
 public sealed record Scheme {
     public static readonly Scheme Glass = new() { States = [StyleState.Glass] };
-    public static readonly Scheme Neutral =
-        new Seeds(new Unicolour("#EBEBEB"), new Unicolour("#282828"), Css.RoyalBlue) { Control = 20f, Corner = 4f } switch {
-            var light => new Scheme {
-                Light = light,
-                Dark = light with { Background = new Unicolour("#2D2D2D"), Foreground = Css.Gainsboro },
-                Face = new TextFace { Weight = SKFontStyleWeight.Light },
-                States = [StyleState.Neutral],
-            },
-        };
+
+    private static readonly Seeds s_neutral = new(new Unicolour("#EBEBEB"), new Unicolour("#282828"), Css.RoyalBlue) { Control = 20f, Corner = 4f };
+
+    public static readonly Scheme Neutral = new() {
+        Light = s_neutral,
+        Dark = s_neutral with { Background = new Unicolour("#2D2D2D"), Foreground = Css.Gainsboro },
+        Face = new TextFace { Weight = SKFontStyleWeight.Light },
+        States = [StyleState.Neutral],
+    };
 
     public Option<Seeds> Light { get; init; }
     public Option<Seeds> Dark { get; init; }
     public TextFace Face { get; init; } = TextFace.Empty;
     public HashSet<StyleState> States { get; init; }
 
-    public Fin<Theme> Over(Theme host)
-        => (host.States.Contains(StyleState.Dark) ? Dark : Light).Match(Some: static seeds => (seeds, HashMap<Token, SKColorF>()), None: () => (host.Seeds, host.Chrome)) switch {
-            var (seeds, stated) => Theme.Validated(seeds, host.Face.Combine(Face), host.FontSize, stated, host.States.Union(States), host.Configuration),
-        };
+    public Fin<Theme> Over(Theme host) {
+        (Seeds seeds, HashMap<Token, SKColorF> stated) = (host.States.Contains(StyleState.Dark) ? Dark : Light).Match(Some: static seeds => (seeds, HashMap<Token, SKColorF>()), None: () => (host.Seeds, host.Chrome));
+        return Theme.Validated(seeds, host.Face.Combine(Face), host.FontSize, stated, host.States.Union(States), host.Configuration);
+    }
 }

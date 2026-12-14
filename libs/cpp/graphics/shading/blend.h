@@ -57,7 +57,7 @@ static inline auto color_burn(const float3 backdrop, const float3 source) -> flo
 // --- [MODES]
 
 [[gnu::always_inline]] static inline auto blend(const Blending_mode_code mode, const float3 backdrop, const float3 source) -> float3 {
-    return mode == blending_mode_code_multiply      ? backdrop * source
+    return mode == blending_mode_code_multiply        ? backdrop * source
            : mode == blending_mode_code_screen        ? premul_screen(backdrop, source)
            : mode == blending_mode_code_overlay       ? hard_light(source, backdrop)
            : mode == blending_mode_code_darken        ? metal::min(backdrop, source)
@@ -82,7 +82,7 @@ static inline auto color_burn(const float3 backdrop, const float3 source) -> flo
            : mode == blending_mode_code_vivid_light   ? metal::select(color_dodge(backdrop, 2.0F * source - 1.0F), color_burn(backdrop, 2.0F * source), source <= 0.5F)
            : mode == blending_mode_code_pin_light     ? metal::select(metal::max(backdrop, 2.0F * source - 1.0F), metal::min(backdrop, 2.0F * source), source <= 0.5F)
            : mode == blending_mode_code_hard_mix      ? metal::step(float3(1.0F), backdrop + source)
-                                                    : source;
+                                                      : source;
 }
 
 // --- [COMPOSITION]
@@ -103,10 +103,9 @@ static inline auto blend_premultiplied(const metal::vec<T, 4> backdrop, const me
         const float3 rgb = under.rgb * (1.0F - over.a) + over.rgb * (1.0F - under.a) + overlap * (under.a * over.a);
         return metal::vec<T, 4>(metal::vec<T, 3>(rgb), T(metal::fma(1.0F - over.a, under.a, over.a)));
     };
-    return mode == blending_mode_code_screen ? premul_screen(backdrop, source)
-           : mode == blending_mode_code_normal || mode == blending_mode_code_dissolve || backdrop.a == T(0) || source.a == T(0)
-               ? blend_normal_premul(backdrop, source)
-               : mixed();
+    return mode == blending_mode_code_screen                                                                                    ? premul_screen(backdrop, source)
+           : mode == blending_mode_code_normal || mode == blending_mode_code_dissolve || backdrop.a == T(0) || source.a == T(0) ? blend_normal_premul(backdrop, source)
+                                                                                                                                : mixed();
 }
 
 static inline auto porter_duff_factors(const Pixel_alpha_composition_mode_code mode, const float source, const float backdrop) -> float2 {

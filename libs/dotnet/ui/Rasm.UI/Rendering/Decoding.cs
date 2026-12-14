@@ -39,7 +39,7 @@ internal abstract partial record LoadedMedia : IDisposable {
         => Switch(now,
             picture: static (_, _) => { },
             smil: static (now, smil) => smil.Document.SetAnimationTime(now.ToTimeSpan()),
-            lottie: static (now, lottie) => lottie.Motion.Seek(lottie.Motion.Duration switch { { Ticks: > 0L } length => now / NodaTime.Duration.FromTimeSpan(length) % 1d, _ => 0d }));
+            lottie: static (now, lottie) => lottie.Motion.Seek(Decoded.Phase(now, lottie.Motion.Duration.ToDuration())));
 
     internal void Draw(SKCanvas canvas, SKRect into, Option<SKPaint> tint) {
         using SKAutoCanvasRestore restore = new(canvas);
@@ -89,9 +89,11 @@ internal sealed class Decoded(Seq<(SKImage Image, NodaTime.Duration Shown)> fram
 
     internal Option<SKImage> At(NodaTime.Duration now)
         => from last in _timeline.Last
-           let phase = last.End switch { { TotalNanoseconds: > 0d } period => period * (now / period % 1d), _ => NodaTime.Duration.Zero }
+           let phase = last.End * Phase(now, last.End)
            from shown in _timeline.Find(frame => frame.End > phase) | Some(last)
            select shown.Image;
+
+    internal static double Phase(NodaTime.Duration now, NodaTime.Duration period) => period > NodaTime.Duration.Zero ? (now / period) - Math.Floor(now / period) : 0d;
 
     public void Dispose() => _timeline.Iter(static frame => frame.Image.Dispose());
 }
@@ -126,8 +128,9 @@ internal sealed class Decoding {
                let wanted = ImageSource.Encoded.Oriented(read.EncodedOrigin, key.Pixels).Shown
                let raw = read.Info.WithSize(read.GetScaledDimensions(float.Min(1f, float.Max((float)wanted.Width / read.Info.Width, (float)wanted.Height / read.Info.Height)))).WithAlphaType(SKAlphaType.Premul)
                let oriented = ImageSource.Encoded.Oriented(read.EncodedOrigin, raw.Size)
-               from surface in _offscreen(raw.WithSize(oriented.Shown)).ToFin(Fault.Of(UIReason.Refused, oriented.Shown))
-               from decoded in Frames(read, raw, surface, oriented.Matrix)
+               from decoded in read.FrameCount <= 1 && read.EncodedOrigin is SKEncodedOrigin.TopLeft
+                   ? Still(read, raw)
+                   : _offscreen(raw.WithSize(oriented.Shown)).ToFin(Fault.Of(UIReason.Refused, oriented.Shown)).Bind(surface => Frames(read, raw, surface, oriented.Matrix))
                select decoded;
     }
 
@@ -165,6 +168,20 @@ internal sealed class Decoding {
 
     private static readonly SKPaint s_replace = new() { BlendMode = SKBlendMode.Src };
 
+    private static Fin<Decoded> Still(SKCodec codec, SKImageInfo raw) {
+        using SKBitmap pixels = new(raw);
+        return Read(codec, raw, pixels, SKCodecOptions.Default).Map(_ => {
+            pixels.SetImmutable();
+            return new Decoded([(SKImage.FromBitmap(pixels), NodaTime.Duration.Zero)]);
+        });
+    }
+
+    private static Fin<Unit> Read(SKCodec codec, SKImageInfo raw, SKBitmap into, SKCodecOptions options)
+        => codec.GetPixels(raw, into.GetPixels(), options) switch {
+            SKCodecResult.Success or SKCodecResult.IncompleteInput => unit,
+            var result => Fault.Of(UIReason.Unreadable, result),
+        };
+
     private static Fin<Decoded> Frames(SKCodec codec, SKImageInfo raw, SKSurface surface, SKMatrix orientation) {
         using SKSurface owned = surface;
         using SKBitmap canvas = new(raw);
@@ -180,10 +197,7 @@ internal sealed class Decoding {
                 select (step.First.Index, step.First.Timing, Based: based, Into: step.First.Restores ? restored : canvas, Seeded: step.First.Restores && based >= 0))
             .FoldM(Seq<(SKImage Image, NodaTime.Duration Shown)>(), (frames, frame) =>
                 (from seeded in Fault.Unless(!frame.Seeded || canvas.CopyTo(frame.Into), UIReason.Refused, raw.Size)
-                 from read in codec.GetPixels(raw, frame.Into.GetPixels(), new SKCodecOptions(frame.Index, frame.Based)) switch {
-                     SKCodecResult.Success or SKCodecResult.IncompleteInput => Fin.Succ(unit),
-                     var result => Fault.Of(UIReason.Unreadable, result),
-                 }
+                 from read in Read(codec, raw, frame.Into, new SKCodecOptions(frame.Index, frame.Based))
                  from shown in frame.Timing.Map(timing => codec.EncodedFormat switch {
                      SKEncodedImageFormat.Heif when codec.GetFrameInfo(frame.Index, out SKCodecFrameInfo settled) => Fin.Succ(NodaTime.Duration.FromMilliseconds(settled.Duration)),
                      SKEncodedImageFormat.Heif => Fault.Of(UIReason.Unreadable, frame.Index),

@@ -1,5 +1,4 @@
 using Taraz.Analyzers.Code;
-using Taraz.Analyzers.CodeFixes.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -7,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContinuationRule, LanguageExtCodeFix> {
+public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContinuationRule> {
     [Fact]
     public Task RewritesCallFreeBindContinuationsToMapAndKeepsContinuationsWithEffects() {
         const string Effects = """

@@ -55,9 +55,7 @@ auto visit_components(const ON_SubD& subd, std::invocable<ON_COMPONENT_INDEX> au
     });
 }
 
-constexpr auto component_key(ON_COMPONENT_INDEX index) -> std::uint64_t {
-    return (std::uint64_t{static_cast<unsigned int>(index.m_type)} << 32U) | static_cast<unsigned int>(index.m_index);
-}
+constexpr auto component_key(ON_COMPONENT_INDEX index) -> std::uint64_t { return (std::uint64_t{static_cast<unsigned int>(index.m_type)} << 32U) | static_cast<unsigned int>(index.m_index); }
 
 // --- [EDITS] ---------------------------------------------------------------------------
 
@@ -79,7 +77,9 @@ auto join_edges(std::span<const ON_SubDComponentPtr> rows,
             [&](const ON_SimpleArray<ON_SubDEdgePtr>& first, const ON_SimpleArray<ON_SubDEdgePtr>& second, ON_SubDEdgeTag tag) {
                 const auto left = first | std::views::transform(&ON_SubDEdgePtr::Edge) | std::ranges::to<ankerl::unordered_dense::set<const ON_SubDEdge*>>();
                 const bool disjoint = std::ranges::none_of(second, [&](ON_SubDEdgePtr edge) { return left.contains(edge.Edge()); });
-                return require(disjoint && std::ranges::all_of(rows, boundary_edge), Refusal::invalid).and_then([&] { return require(std::invoke(connect, first, second, tag) > 0U, Refusal::declined); });
+                return require(disjoint && std::ranges::all_of(rows, boundary_edge), Refusal::invalid).and_then([&] {
+                    return require(std::invoke(connect, first, second, tag) > 0U, Refusal::declined);
+                });
             },
             edges_of(rows.first(join.first_count)),
             edges_of(rows.subspan(join.first_count)),
@@ -148,7 +148,8 @@ constexpr Correspondence edits{
     Row{
         .encoded = rasm_rhino_subd_edit_kind_bridge,
         .decoded = +[](ON_SubD& subd, const rasm_rhino_subd_edit_parameters& params, std::span<const ON_SubDComponentPtr> rows) static -> std::expected<void, Refusal> {
-            return join_edges(rows, params.join, [&](const auto& first, const auto& second, ON_SubDEdgeTag tag) { return subd.AutoBridge(tag, first.Array(), second.Array(), first.UnsignedCount(), false); });
+            return join_edges(
+                rows, params.join, [&](const auto& first, const auto& second, ON_SubDEdgeTag tag) { return subd.AutoBridge(tag, first.Array(), second.Array(), first.UnsignedCount(), false); });
         },
     },
     Row{
@@ -224,9 +225,7 @@ constexpr Correspondence edits{
             const auto& args = params.symmetry;
             return symmetries.decode(args.kind)
                 .and_then([&](auto make) { return make(args, args.world ? ON_Symmetry::Coordinates::World : ON_Symmetry::Coordinates::Object); })
-                .and_then([&](const ON_Symmetry& symmetry) {
-                    return require(symmetry.IsSet(), Refusal::invalid).and_then([&] { return require(subd.MakeSymmetric(symmetry), Refusal::declined); });
-                });
+                .and_then([&](const ON_Symmetry& symmetry) { return require(symmetry.IsSet(), Refusal::invalid).and_then([&] { return require(subd.MakeSymmetric(symmetry), Refusal::declined); }); });
         },
     },
     Row{

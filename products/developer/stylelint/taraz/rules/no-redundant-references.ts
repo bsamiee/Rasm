@@ -17,7 +17,7 @@ const repeated = Template.table([
 
 const read = (node: ComponentValue | undefined) => (isFunctionNode(node) && Value.isCall('var')(node) ? Value.variable(node) : undefined);
 
-const isDynamic = (call: ComponentValue): boolean => Value.callee(call)?.startsWith('--') === true || Value.isCall('style')(call) || Option.isNone(read(call)?.target ?? Option.some(call));
+const isDynamic = (call: ComponentValue): boolean => Value.callee(call)?.startsWith('--') === true || Value.isCall('style')(call) || (Value.isCall('var')(call) && Option.isNone(Value.variable(call).target));
 
 const forwards = (body: AtRule, parameters: ReadonlySet<string>) => {
     const declarations = Sheet.declarations(body);

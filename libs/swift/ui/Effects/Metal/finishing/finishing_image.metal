@@ -220,8 +220,7 @@ template <typename Depth>
 template [[host_name("finishing_camera_velocity")]] [[kernel]] decltype(view_velocity<texture2d<float, access::sample>>) view_velocity<texture2d<float, access::sample>>;
 template [[host_name("finishing_camera_velocity_native")]] [[kernel]] decltype(view_velocity<depth2d<float, access::sample>>) view_velocity<depth2d<float, access::sample>>;
 
-[[kernel]] void finishing_camera_motion_max(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void finishing_camera_motion_max(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> motion [[texture(1)]],
     const constant uint& tile [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {

@@ -178,9 +178,7 @@ public struct MaterialEffect: InlineSurfaceEffect {
     {
         try RenderingError.require((channels != .surfaceProperties && channels != .normal) || !output.pixelFormat.appliesSRGBTransfer, .pixelFormat(output.pixelFormat))
         let parameters = parameters(context, output: channels, destination: output.pixelFormat)
-        let step = 15
-        let tiles = Pass.Grid.threadgroups(
-            MTLSize(width: (output.width - 1) / step + 1, height: (output.height - 1) / step + 1, depth: 1), threadsPerThreadgroup: MTLSize(width: step + 1, height: step + 1, depth: 1))
+        let tiles = Pass.Grid.threads(MTLSize(width: output.width, height: output.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         switch positions {
         case nil: try parameters.encode("finish_material_planar", output: output, into: &graph, constants: parameters.kindConstants, grid: tiles)
         case let positions? where positions.width == output.width && positions.height == output.height:

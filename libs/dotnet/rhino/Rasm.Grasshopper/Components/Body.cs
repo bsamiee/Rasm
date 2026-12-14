@@ -110,7 +110,10 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
 
     // --- [DRAWING]
 
-    protected override void DrawContent(Context context, Skin skin, Capsule capsule, Shade shade) => Session.Run(IO.lift(() => _paint(context, skin, shade, ContentBox)), unit);
+    protected override void DrawContent(Context context, Skin skin, Capsule capsule, Shade shade) => Session.Run(() => {
+        _paint(context, skin, shade, ContentBox);
+        return unit;
+    }, unit);
 
     protected override void DrawForeground(Context context, Skin skin, Capsule capsule, Shade shade) {
         ColourInputCategories(_modular, context, capsule, _component.ModularInputs);

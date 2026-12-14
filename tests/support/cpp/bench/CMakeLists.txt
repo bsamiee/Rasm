@@ -7,49 +7,59 @@ project(rasm-bench LANGUAGES CXX)
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 find_package(benchmark CONFIG REQUIRED GLOBAL)
-find_package(magic_enum CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-bench STATIC allocation_tracker.cpp barriers.cpp pmu_counters.cpp)
-target_link_libraries(rasm-bench PUBLIC benchmark::benchmark PRIVATE magic_enum::magic_enum)
+if(WIN32)
+    set(ledger_kind STATIC)
+else()
+    set(ledger_kind SHARED)
+endif()
+add_library(rasm-bench-ledger ${ledger_kind} ledger.cpp)
+target_sources(rasm-bench-ledger PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES ledger.h)
+
+add_library(rasm-bench STATIC barriers.cpp measurement.cpp runner.cpp)
+target_link_libraries(rasm-bench PUBLIC benchmark::benchmark PRIVATE rasm-bench-ledger)
+target_sources(
+    rasm-bench
+    PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES barriers.hpp deterministic_lcg.hpp host.hpp measurement.hpp oracle.hpp reading.hpp runner.hpp
+)
+
+# Inserted into the counting process alone, and left out where a sanitizer owns the allocator
+if(NOT WIN32 AND NOT "address" IN_LIST RASM_SANITIZERS AND NOT "thread" IN_LIST RASM_SANITIZERS)
+    add_library(rasm-bench-interposer SHARED)
+    target_link_libraries(rasm-bench-interposer PRIVATE rasm-bench-ledger)
+    add_dependencies(rasm-bench rasm-bench-interposer)
+    set(counting_value "$<TARGET_FILE:rasm-bench-interposer>")
+elseif(WIN32)
+    set(counting_value "1")
+endif()
 
 if(APPLE)
     enable_language(OBJCXX)
     find_library(foundation_framework Foundation NO_CACHE REQUIRED)
     find_library(iokit_framework IOKit NO_CACHE REQUIRED)
-
-    find_library(objc_library objc NO_CACHE REQUIRED)
-    add_library(rasm-bench-interposer SHARED interposer.cpp interposer_state.cpp)
-    target_link_libraries(rasm-bench-interposer PRIVATE "${objc_library}")
-    target_sources(rasm-bench-interposer PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES interposer.h)
-
-    target_sources(rasm-bench PRIVATE host.mm)
-    target_link_libraries(rasm-bench PUBLIC rasm-bench-interposer PRIVATE "${foundation_framework}" "${iokit_framework}")
+    target_sources(rasm-bench PRIVATE host_apple.mm)
+    target_link_libraries(rasm-bench PRIVATE "${foundation_framework}" "${iokit_framework}")
+    set(counting_variable DYLD_INSERT_LIBRARIES)
+    if(TARGET rasm-bench-interposer)
+        find_library(objc_library objc NO_CACHE REQUIRED)
+        target_sources(rasm-bench-interposer PRIVATE interposer_apple.cpp)
+        target_link_libraries(rasm-bench-interposer PRIVATE "${objc_library}")
+    endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(rasm-bench PRIVATE host_linux.cpp)
+    set(counting_variable LD_PRELOAD)
+    if(TARGET rasm-bench-interposer)
+        enable_language(C)
+        target_sources(rasm-bench-interposer PRIVATE interposer_linux.c)
+        set_property(SOURCE interposer_linux.c PROPERTY COMPILE_DEFINITIONS _GNU_SOURCE)
+    endif()
 else()
-    target_sources(rasm-bench PRIVATE host.cpp interposer_state.cpp)
+    target_sources(rasm-bench PRIVATE host_generic.cpp)
+    set(counting_variable RASM_BENCH_COUNTING)
 endif()
-
-target_sources(
+target_compile_definitions(
     rasm-bench
-    PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES allocation_tracker.hpp barriers.hpp deterministic_lcg.hpp host.hpp interposer.h oracle.hpp pmu_counters.hpp runner.hpp
+    PRIVATE "RASM_BENCH_COUNTING_VARIABLE=\"${counting_variable}\"" "RASM_BENCH_COUNTING_VALUE=\"${counting_value}\""
 )
-
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    enable_language(C)
-    set_property(SOURCE pmu_linux.c interposer_linux.c PROPERTY COMPILE_DEFINITIONS _DEFAULT_SOURCE)
-    if(TARGET PFM::libpfm)
-        target_compile_definitions(rasm-bench PRIVATE BENCHMARK_HAS_LIBPFM)
-    endif()
-    target_sources(rasm-bench PRIVATE pmu_linux.c PUBLIC FILE_SET HEADERS FILES pmu_linux.h)
-    if(NOT "address" IN_LIST TOOLCHAIN_SANITIZERS AND NOT "thread" IN_LIST TOOLCHAIN_SANITIZERS)
-        target_sources(rasm-bench PRIVATE interposer_linux.c)
-        foreach(
-            symbol
-            IN
-            ITEMS malloc calloc realloc aligned_alloc posix_memalign free pthread_mutex_lock
-        )
-            target_link_options(rasm-bench INTERFACE "LINKER:--wrap=${symbol}")
-        endforeach()
-    endif()
-endif()

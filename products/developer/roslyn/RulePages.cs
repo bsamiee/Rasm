@@ -7,7 +7,6 @@ namespace Taraz.Analyzers;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal static class RulePages {
-    /// <summary>Tags a rule whose findings a code fix rewrites.</summary>
     internal const string Fixed = "CodeFix";
 
     private static readonly string? s_help = typeof(RulePages).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(static data => data.Key is "Help").Value;

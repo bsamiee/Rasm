@@ -31,30 +31,25 @@ const HELP: &str = "decode the document into a struct deriving `serde::Deseriali
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    documents: FxHashMap<DefId, Document>,
-    methods: FxHashMap<DefId, Document>,
-}
-
-lint!(Pass; UNTYPED_JSON_ACCESS: "JSON documents accessed by variant or fixed key as an untyped `serde_json::Value` or `Map` outside test targets");
+lint!(|tcx, _| {
+    let documents = if cargo_test_target(tcx) { FxHashMap::default() } else { resolve(tcx, PathNS::Type, &[("serde_json::Value", Document::Value), ("serde_json::Map", Document::Map)]) };
+    let built = paths(tcx, PathNS::Value, &["serde_json::Map::insert", "serde_json::Map::entry"]);
+    let methods = documents
+        .iter()
+        .flat_map(|(&document, &kind)| {
+            tcx.inherent_impls(document)
+                .iter()
+                .flat_map(|implementation| tcx.associated_items(*implementation).in_definition_order())
+                .filter(|item| item.is_method() && !built.contains(&item.def_id))
+                .map(move |method| (method.def_id, kind))
+        })
+        .collect();
+} Pass {
+    documents: FxHashMap<DefId, Document> = documents,
+    methods: FxHashMap<DefId, Document> = methods,
+}; UNTYPED_JSON_ACCESS: "JSON documents accessed by variant or fixed key as an untyped `serde_json::Value` or `Map` outside test targets");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        let documents = if cargo_test_target(tcx) { FxHashMap::default() } else { resolve(tcx, PathNS::Type, &[("serde_json::Value", Document::Value), ("serde_json::Map", Document::Map)]) };
-        let built = paths(tcx, PathNS::Value, &["serde_json::Map::insert", "serde_json::Map::entry"]);
-        let methods = documents
-            .iter()
-            .flat_map(|(&document, &kind)| {
-                tcx.inherent_impls(document)
-                    .iter()
-                    .flat_map(|implementation| tcx.associated_items(*implementation).in_definition_order())
-                    .filter(|item| item.is_method() && !built.contains(&item.def_id))
-                    .map(move |method| (method.def_id, kind))
-            })
-            .collect();
-        Self { documents, methods }
-    }
-
     fn document(&self, ty: Ty<'_>) -> Option<Document> { ty.peel_refs().opt_def_id().and_then(|document| self.documents.get(&document)).copied() }
 
     fn keyed(&self, cx: &LateContext<'_>, source: &Expr<'_>) -> bool {

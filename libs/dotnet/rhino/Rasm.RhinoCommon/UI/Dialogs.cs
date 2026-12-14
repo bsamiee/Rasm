@@ -77,7 +77,7 @@ public static class HostDialogs {
 
     public static IO<T> ShowContextMenu<T>(Seq<Seq<(ChoiceItem<T> Item, bool Enabled, bool Checked)>> groups, System.Drawing.Point screen) where T : notnull
         => from rows in IO.lift(() => groups
-               .Map(static group => group.Map(static choice => (
+               .Map(static choices => choices.Map(static choice => (
                    Text: choice.Item.ToString(),
                    Mode: (choice.Checked ? 2 : 0) + (choice.Enabled ? 0 : 1),
                    Value: Some(choice.Item.Value))))

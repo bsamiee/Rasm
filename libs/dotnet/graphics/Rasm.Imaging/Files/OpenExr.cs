@@ -66,10 +66,9 @@ public abstract partial record ImageFile {
     public static Fin<PixelPass> Matte(PixelPass ids, Map<ushort, Vector3> colors)
         => PixelExtent.Validated(1 << 8, colors.Max.Map(static last => last.Key >> 8).IfNone(0) + 1).Map(PixelPass (size) => new PixelPass.Positional(ids, new PositionalOperation.Matte(
             new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, size, size, block => {
-                Span<Vector4> table = MemoryMarshal.Cast<float, Vector4>(block);
-                table.Clear();
-                foreach ((ushort id, Vector3 color) in colors)
-                    table[id] = new Vector4(color, 1f);
+                Vector4[] table = new Vector4[size.Width * size.Height];
+                _ = colors.Iter((id, color) => table[id] = new Vector4(color, 1f));
+                table.CopyTo(MemoryMarshal.Cast<float, Vector4>(block));
             }))))));
 
     // --- [CASES]
@@ -220,19 +219,22 @@ public abstract partial record ImageFile {
            let stride = sizes.Fold(0, static (sum, size) => sum + size)
            let blocks = Enumerable.Range(0, parsed.GetNumBlocks(part)).Select(index => parsed.GetBlockInfo(part, index))
                .Where(static block => block is { LevelX: 0, LevelY: 0 }).Select(block => (block.BlockIndex, block.Region, Bytes: checked((int)(block.Region.Width * block.Region.Height * stride)))).ToArray()
+           let largest = blocks.Aggregate(0, static (int most, (int BlockIndex, Box2i Region, int Bytes) block) => int.Max(most, block.Bytes))
            from painted in Kernels.Banded(
                blocks,
                from source in use(() => new StreamDataSource(File.OpenRead(path)))
                from reader in use(() => ExrReader.OpenSource(source, s_whole))
                from opened in IO.lift(() => Opened(reader.ParseHeader()))
-               from bytes in use(() => MemoryOwner<byte>.Allocate(blocks.Max(static block => block.Bytes)))
+               from bytes in use(() => MemoryOwner<byte>.Allocate(largest))
                select (Reader: reader, Bytes: bytes),
-               (held, block) => Opened(held.Reader.DecodeBlock(part, block.BlockIndex, held.Bytes.Span[..block.Bytes])).Map(_ =>
-                   target.Paint(block.Region, (channel, row, column, samples) => {
-                       (int offset, (int Bytes, Action<ReadOnlySpan<byte>, Span<float>> Read) storage) = sources[channel];
-                       storage.Read(held.Bytes.Span.Slice((((row * stride) + offset) * (int)block.Region.Width) + (column * storage.Bytes), samples.Length * storage.Bytes), samples);
-                   })))
+               (held, block) => Opened(held.Reader.DecodeBlock(part, block.BlockIndex, held.Bytes.Span[..block.Bytes])).Map(_ => Painted(target, block.Region, held.Bytes.Memory, sources, stride)))
            select painted;
+
+    private static Unit Painted(ExrTarget target, Box2i region, ReadOnlyMemory<byte> block, Seq<(int Offset, (int Bytes, Action<ReadOnlySpan<byte>, Span<float>> Read) Samples)> sources, int stride)
+        => target.Paint(region, (channel, row, column, samples) => {
+            (int offset, (int bytes, Action<ReadOnlySpan<byte>, Span<float>> read)) = sources[channel];
+            read(block.Span.Slice((((row * stride) + offset) * (int)region.Width) + (column * bytes), samples.Length * bytes), samples);
+        });
 
     private static (int Bytes, Action<ReadOnlySpan<byte>, Span<float>> Read) Storage(PixelType type)
         => type switch { PixelType.Half => Storage<Half>(), PixelType.Float => Storage<float>(), _ => Storage<uint>() };
@@ -253,7 +255,7 @@ public abstract partial record ImageFile {
                isComplete: true)
            let samples = PartConversion.IsLuminanceChroma(kept) ? PartConversion.LuminanceChromaToRgbaFloat(kept) : PartConversion.ToInterleavedFloat(kept)
            from target in IO.lift(ExrTarget.Of(part.Header, toSeq(samples.ChannelNames), canvas))
-           from painted in IO.lift(() => target.Paint(part.Header.DataWindow, (channel, row, column, lane) =>
+           from painted in IO.lift(() => target.Paint(part.Header.DataWindow, (int channel, int row, int column, Span<float> lane) =>
                samples.Data.Slice(((row * samples.Width) + column) * samples.Channels, lane.Length * samples.Channels).AsSpan2D(lane.Length, samples.Channels).GetColumn(channel).CopyTo(lane)))
            select painted;
 

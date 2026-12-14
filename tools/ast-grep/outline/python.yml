@@ -7,20 +7,12 @@ utils:
     declared: { inside: { kind: 'module, ERROR', stopBy: end, regex: __all__, has: { stopBy: { not: { kind: 'block, if_statement, elif_clause, else_clause, try_statement, except_clause, finally_clause' } }, matches: exports } } }
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     listed: { inside: { kind: 'module, ERROR', stopBy: end, regex: __all__, has: { stopBy: { not: { kind: 'block, if_statement, elif_clause, else_clause, try_statement, except_clause, finally_clause' } }, matches: exports, has: { kind: string_content, stopBy: end, pattern: $EXPORT } } } }
     imported: { not: { inside: { kind: import_from_statement, field: module_name } } }
     bound: { any: [{ kind: dotted_name, has: { nthChild: 1, pattern: $EXPORT } }, { kind: aliased_import, has: { field: alias, pattern: $EXPORT } }] }
@@ -30,20 +22,14 @@ rule:
     kind: 'import_statement, import_from_statement, future_import_statement'
     all:
         - not:
-              {
-                  has:
-                      {
-                          stopBy: end,
-                          any:
-                              [
-                                  { kind: ERROR },
-                                  { kind: identifier, regex: '^$' },
-                                  { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                  { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                  { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                              ],
-                      },
-              }
+              has:
+                  stopBy: end
+                  any:
+                      - { kind: ERROR }
+                      - { kind: identifier, regex: '^$' }
+                      - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                      - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                      - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - any:
               - { kind: import_statement, pattern: $LIST }
               - has: { field: module_name, pattern: $MODULE }
@@ -78,20 +64,12 @@ utils:
     listed: { inside: { kind: 'module, ERROR', stopBy: end, regex: __all__, has: { stopBy: { not: { kind: 'block, if_statement, elif_clause, else_clause, try_statement, except_clause, finally_clause' } }, matches: exports, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     hidden-name: { has: { field: left, matches: private } }
     alias-type: { any: [{ pattern: TypeAlias }, { kind: attribute, has: { field: attribute, pattern: TypeAlias } }] }
     alias-call: { kind: call, has: { field: function, any: [{ kind: identifier, regex: '^(?:NewType|TypeAliasType)$' }, { kind: attribute, has: { field: attribute, regex: '^(?:NewType|TypeAliasType)$' } }] } }
@@ -104,20 +82,14 @@ rule:
                     - any: [{ has: { field: type, has: { matches: alias-type } } }, { has: { field: right, matches: alias-call } }]
                     - has: { field: left, kind: identifier, pattern: $NAME }
         - not:
-              {
-                  has:
-                      {
-                          stopBy: end,
-                          any:
-                              [
-                                  { kind: ERROR },
-                                  { kind: identifier, regex: '^$' },
-                                  { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                  { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                  { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                              ],
-                      },
-              }
+              has:
+                  stopBy: end
+                  any:
+                      - { kind: ERROR }
+                      - { kind: identifier, regex: '^$' }
+                      - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                      - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                      - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - matches: checked
 rewriters:
     - { id: statement, rule: { kind: identifier, inside: { stopBy: end, kind: 'type_alias_statement, assignment', pattern: $STATEMENT } }, transform: { TEXT: { rewrite: { source: $STATEMENT, rewriters: [comment] } } }, fix: '$CLAUSE $GUARD: $TEXT' }
@@ -140,20 +112,12 @@ utils:
     listed: { inside: { kind: 'module, ERROR', stopBy: end, regex: __all__, has: { stopBy: { not: { kind: 'block, if_statement, elif_clause, else_clause, try_statement, except_clause, finally_clause' } }, matches: exports, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     hidden-name: { has: { field: left, matches: private } }
     variable-call: { kind: call, has: { field: function, any: [{ kind: identifier, regex: '^(?:TypeVar|ParamSpec|TypeVarTuple)$' }, { kind: attribute, has: { field: attribute, regex: '^(?:TypeVar|ParamSpec|TypeVarTuple)$' } }] } }
 rule:
@@ -162,20 +126,14 @@ rule:
         - has: { field: right, matches: variable-call }
         - has: { field: left, kind: identifier, pattern: $NAME }
         - not:
-              {
-                  has:
-                      {
-                          stopBy: end,
-                          any:
-                              [
-                                  { kind: ERROR },
-                                  { kind: identifier, regex: '^$' },
-                                  { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                  { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                  { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                              ],
-                      },
-              }
+              has:
+                  stopBy: end
+                  any:
+                      - { kind: ERROR }
+                      - { kind: identifier, regex: '^$' }
+                      - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                      - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                      - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - matches: checked
 rewriters:
     - { id: statement, rule: { kind: identifier, inside: { stopBy: end, kind: 'type_alias_statement, assignment', pattern: $STATEMENT } }, transform: { TEXT: { rewrite: { source: $STATEMENT, rewriters: [comment] } } }, fix: '$CLAUSE $GUARD: $TEXT' }
@@ -198,20 +156,12 @@ utils:
     listed: { inside: { kind: 'module, ERROR', stopBy: end, regex: __all__, has: { stopBy: { not: { kind: 'block, if_statement, elif_clause, else_clause, try_statement, except_clause, finally_clause' } }, matches: exports, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     hidden-name: { any: [{ has: { field: name, matches: private } }, { has: { field: definition, has: { field: name, matches: private } } }, { has: { field: left, matches: private } }] }
     dotted: { any: [{ kind: identifier }, { kind: attribute, not: { has: { stopBy: end, pattern: $_, not: { kind: 'identifier, attribute' } } } }] }
     scalar: { any: [{ kind: 'integer, float, true, false, none, ellipsis' }, { kind: 'string, concatenated_string', not: { has: { stopBy: end, kind: interpolation } } }, { kind: unary_operator, has: { field: argument, kind: 'integer, float' } }, { kind: 'list_splat, dictionary_splat', has: { matches: dotted } }] }
@@ -219,53 +169,33 @@ utils:
     base: { regex: '^(?:Enum|IntEnum|StrEnum|ReprEnum|Flag|IntFlag)$' }
     metaclass: { regex: '^(?:EnumType|EnumMeta)$' }
     enumeration:
-        {
-            kind: class_definition,
+        kind: class_definition
+        has:
+            field: superclasses
             has:
-                {
-                    field: superclasses,
-                    has:
-                        {
-                            any:
-                                [
-                                    { kind: identifier, matches: base },
-                                    { kind: attribute, has: { field: attribute, matches: base } },
-                                    { kind: keyword_argument, all: [{ has: { field: name, pattern: metaclass } }, { has: { field: value, any: [{ kind: identifier, matches: metaclass }, { kind: attribute, has: { field: attribute, matches: metaclass } }] } }] },
-                                ],
-                        },
-                },
-        }
+                any:
+                    - { kind: identifier, matches: base }
+                    - { kind: attribute, has: { field: attribute, matches: base } }
+                    - { kind: keyword_argument, all: [{ has: { field: name, pattern: metaclass } }, { has: { field: value, any: [{ kind: identifier, matches: metaclass }, { kind: attribute, has: { field: attribute, matches: metaclass } }] } }] }
     functional: { kind: call, has: { field: function, any: [{ kind: identifier, matches: base }, { kind: attribute, has: { field: attribute, matches: base } }] } }
 rule:
     all:
         - any:
               - { kind: class_definition, all: [{ matches: enumeration }, { has: { field: name, pattern: $NAME } }] }
               - { kind: decorated_definition, has: { field: definition, kind: class_definition, all: [{ matches: enumeration }, { has: { field: name, pattern: $NAME } }] } }
-              - {
-                    kind: assignment,
-                    all:
-                        [
-                            { has: { field: right, matches: functional } },
-                            {
-                                not:
-                                    {
-                                        has:
-                                            {
-                                                stopBy: end,
-                                                any:
-                                                    [
-                                                        { kind: ERROR },
-                                                        { kind: identifier, regex: '^$' },
-                                                        { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                        { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                        { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                                    ],
-                                            },
-                                    },
-                            },
-                            { has: { field: left, kind: identifier, pattern: $NAME } },
-                        ],
-                }
+              - kind: assignment
+                all:
+                    - { has: { field: right, matches: functional } }
+                    - not:
+                          has:
+                              stopBy: end
+                              any:
+                                  - { kind: ERROR }
+                                  - { kind: identifier, regex: '^$' }
+                                  - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                  - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                  - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
+                    - { has: { field: left, kind: identifier, pattern: $NAME } }
         - matches: checked
 rewriters:
     - { id: comment, rule: { kind: comment }, fix: '' }
@@ -312,20 +242,12 @@ utils:
     listed: { inside: { kind: 'module, ERROR', stopBy: end, regex: __all__, has: { stopBy: { not: { kind: 'block, if_statement, elif_clause, else_clause, try_statement, except_clause, finally_clause' } }, matches: exports, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     hidden-name: { any: [{ has: { field: name, matches: private } }, { has: { field: definition, has: { field: name, matches: private } } }] }
     dotted: { any: [{ kind: identifier }, { kind: attribute, not: { has: { stopBy: end, pattern: $_, not: { kind: 'identifier, attribute' } } } }] }
     scalar: { any: [{ kind: 'integer, float, true, false, none, ellipsis' }, { kind: 'string, concatenated_string', not: { has: { stopBy: end, kind: interpolation } } }, { kind: unary_operator, has: { field: argument, kind: 'integer, float' } }, { kind: 'list_splat, dictionary_splat', has: { matches: dotted } }] }
@@ -383,20 +305,12 @@ utils:
     listed: { inside: { kind: 'module, ERROR', stopBy: end, regex: __all__, has: { stopBy: { not: { kind: 'block, if_statement, elif_clause, else_clause, try_statement, except_clause, finally_clause' } }, matches: exports, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     hidden-name: { any: [{ has: { field: name, matches: private } }, { has: { field: definition, has: { field: name, matches: private } } }, { has: { field: left, matches: private } }] }
     dotted: { any: [{ kind: identifier }, { kind: attribute, not: { has: { stopBy: end, pattern: $_, not: { kind: 'identifier, attribute' } } } }] }
     scalar: { any: [{ kind: 'integer, float, true, false, none, ellipsis' }, { kind: 'string, concatenated_string', not: { has: { stopBy: end, kind: interpolation } } }, { kind: unary_operator, has: { field: argument, kind: 'integer, float' } }, { kind: 'list_splat, dictionary_splat', has: { matches: dotted } }] }
@@ -408,31 +322,19 @@ rule:
         - any:
               - { kind: class_definition, has: { field: name, pattern: $NAME } }
               - { kind: decorated_definition, has: { field: definition, kind: class_definition, has: { field: name, pattern: $NAME } } }
-              - {
-                    kind: assignment,
-                    all:
-                        [
-                            { has: { field: right, matches: functional } },
-                            {
-                                not:
-                                    {
-                                        has:
-                                            {
-                                                stopBy: end,
-                                                any:
-                                                    [
-                                                        { kind: ERROR },
-                                                        { kind: identifier, regex: '^$' },
-                                                        { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                        { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                        { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                                    ],
-                                            },
-                                    },
-                            },
-                            { has: { field: left, kind: identifier, pattern: $NAME } },
-                        ],
-                }
+              - kind: assignment
+                all:
+                    - { has: { field: right, matches: functional } }
+                    - not:
+                          has:
+                              stopBy: end
+                              any:
+                                  - { kind: ERROR }
+                                  - { kind: identifier, regex: '^$' }
+                                  - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                  - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                  - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
+                    - { has: { field: left, kind: identifier, pattern: $NAME } }
         - matches: checked
 rewriters:
     - { id: comment, rule: { kind: comment }, fix: '' }
@@ -479,112 +381,62 @@ utils:
     listed: { inside: { kind: 'module, ERROR', stopBy: end, regex: __all__, has: { stopBy: { not: { kind: 'block, if_statement, elif_clause, else_clause, try_statement, except_clause, finally_clause' } }, matches: exports, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     hidden-name: { any: [{ has: { field: name, matches: private } }, { has: { field: definition, has: { field: name, matches: private } } }, { has: { field: left, matches: private } }] }
     dotted: { any: [{ kind: identifier }, { kind: attribute, not: { has: { stopBy: end, pattern: $_, not: { kind: 'identifier, attribute' } } } }] }
     scalar: { any: [{ kind: 'integer, float, true, false, none, ellipsis' }, { kind: 'string, concatenated_string', not: { has: { stopBy: end, kind: interpolation } } }, { kind: unary_operator, has: { field: argument, kind: 'integer, float' } }, { kind: 'list_splat, dictionary_splat', has: { matches: dotted } }] }
     literal: { any: [{ matches: dotted }, { matches: scalar }, { kind: 'list, tuple, set', not: { has: { pattern: $_, not: { matches: dotted } } } }] }
     leaf:
-        {
-            kind: function_definition,
-            all:
-                [
-                    {
-                        not:
-                            {
-                                has:
-                                    {
-                                        stopBy: end,
-                                        any:
-                                            [
-                                                { kind: 'function_definition, class_definition, type_alias_statement, ERROR' },
-                                                { kind: identifier, regex: '^$' },
-                                                { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                            ],
-                                    },
-                            },
-                    },
-                    { has: { field: name, pattern: $NAME } },
-                ],
-        }
+        kind: function_definition
+        all:
+            - not:
+                  has:
+                      stopBy: end
+                      any:
+                          - { kind: 'function_definition, class_definition, type_alias_statement, ERROR' }
+                          - { kind: identifier, regex: '^$' }
+                          - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                          - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                          - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
+            - { has: { field: name, pattern: $NAME } }
 rule:
     all:
         - any:
               - { kind: function_definition, matches: leaf }
-              - {
-                    kind: decorated_definition,
-                    all:
-                        [
-                            { has: { field: definition, matches: leaf } },
-                            {
-                                not:
-                                    {
-                                        has:
-                                            {
-                                                any:
-                                                    [
-                                                        { kind: ERROR },
-                                                        {
-                                                            kind: decorator,
-                                                            has:
-                                                                {
-                                                                    stopBy: end,
-                                                                    any:
-                                                                        [
-                                                                            { kind: ERROR },
-                                                                            { kind: identifier, regex: '^$' },
-                                                                            { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                                            { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                                            { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                                                        ],
-                                                                },
-                                                        },
-                                                    ],
-                                            },
-                                    },
-                            },
-                        ],
-                }
-              - {
-                    kind: assignment,
-                    all:
-                        [
-                            { has: { field: right, kind: lambda } },
-                            {
-                                not:
-                                    {
-                                        has:
-                                            {
-                                                stopBy: end,
-                                                any:
-                                                    [
-                                                        { kind: ERROR },
-                                                        { kind: identifier, regex: '^$' },
-                                                        { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                        { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                        { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                                    ],
-                                            },
-                                    },
-                            },
-                            { has: { field: left, kind: identifier, pattern: $NAME } },
-                        ],
-                }
+              - kind: decorated_definition
+                all:
+                    - { has: { field: definition, matches: leaf } }
+                    - not:
+                          has:
+                              any:
+                                  - { kind: ERROR }
+                                  - kind: decorator
+                                    has:
+                                        stopBy: end
+                                        any:
+                                            - { kind: ERROR }
+                                            - { kind: identifier, regex: '^$' }
+                                            - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                            - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                            - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
+              - kind: assignment
+                all:
+                    - { has: { field: right, kind: lambda } }
+                    - not:
+                          has:
+                              stopBy: end
+                              any:
+                                  - { kind: ERROR }
+                                  - { kind: identifier, regex: '^$' }
+                                  - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                  - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                  - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
+                    - { has: { field: left, kind: identifier, pattern: $NAME } }
         - matches: checked
 rewriters:
     - { id: comment, rule: { kind: comment }, fix: '' }
@@ -638,20 +490,12 @@ utils:
     listed: { inside: { kind: 'module, ERROR', stopBy: end, regex: __all__, has: { stopBy: { not: { kind: 'block, if_statement, elif_clause, else_clause, try_statement, except_clause, finally_clause' } }, matches: exports, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     hidden-name: { any: [{ has: { field: name, matches: private } }, { has: { field: definition, has: { field: name, matches: private } } }] }
     dotted: { any: [{ kind: identifier }, { kind: attribute, not: { has: { stopBy: end, pattern: $_, not: { kind: 'identifier, attribute' } } } }] }
     scalar: { any: [{ kind: 'integer, float, true, false, none, ellipsis' }, { kind: 'string, concatenated_string', not: { has: { stopBy: end, kind: interpolation } } }, { kind: unary_operator, has: { field: argument, kind: 'integer, float' } }, { kind: 'list_splat, dictionary_splat', has: { matches: dotted } }] }
@@ -711,20 +555,12 @@ utils:
     listed: { inside: { kind: 'module, ERROR', stopBy: end, regex: __all__, has: { stopBy: { not: { kind: 'block, if_statement, elif_clause, else_clause, try_statement, except_clause, finally_clause' } }, matches: exports, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     capitals: { regex: '^_*[^\p{Ll}\p{Nd}_][^\p{Ll}]*$' }
     target: { inside: { kind: assignment, field: left, stopBy: { not: { kind: 'pattern_list, tuple_pattern, list_pattern, list_splat_pattern' } } } }
     hidden-name: { any: [{ kind: identifier, matches: private }, { has: { field: left, matches: private } }] }
@@ -738,20 +574,14 @@ rule:
                     - has: { field: left, kind: identifier, pattern: $NAME }
               - { kind: identifier, all: [{ matches: capitals }, { matches: target }, { pattern: $NAME }] }
         - not:
-              {
-                  has:
-                      {
-                          stopBy: end,
-                          any:
-                              [
-                                  { kind: ERROR },
-                                  { kind: identifier, regex: '^$' },
-                                  { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                  { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                  { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                              ],
-                      },
-              }
+              has:
+                  stopBy: end
+                  any:
+                      - { kind: ERROR }
+                      - { kind: identifier, regex: '^$' }
+                      - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                      - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                      - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - matches: checked
 rewriters:
     - { id: typed, rule: { kind: identifier, inside: { kind: assignment, field: left, has: { field: type, pattern: $TYPE } } }, fix: '$CLAUSE $GUARD: $NAME: $TYPE' }
@@ -775,20 +605,12 @@ utils:
     listed: { inside: { kind: 'module, ERROR', stopBy: end, regex: __all__, has: { stopBy: { not: { kind: 'block, if_statement, elif_clause, else_clause, try_statement, except_clause, finally_clause' } }, matches: exports, has: { kind: string_content, stopBy: end, pattern: $NAME } } } }
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     target: { inside: { kind: 'assignment, for_statement', field: left, stopBy: { not: { kind: 'pattern_list, tuple_pattern, list_pattern, list_splat_pattern' } } } }
     hidden-name: { any: [{ kind: identifier, matches: private }, { has: { field: left, matches: private } }, { has: { field: name, matches: private } }] }
 rule:
@@ -814,20 +636,14 @@ rule:
                                     - { kind: 'tuple, list, parenthesized_expression, list_splat', inside: { kind: as_pattern_target, stopBy: { not: { kind: 'as_pattern_target, tuple, list, parenthesized_expression, list_splat' } }, inside: { kind: as_pattern, inside: { kind: with_item } } } }
                     - pattern: $NAME
         - not:
-              {
-                  has:
-                      {
-                          stopBy: end,
-                          any:
-                              [
-                                  { kind: ERROR },
-                                  { kind: identifier, regex: '^$' },
-                                  { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                  { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                  { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                              ],
-                      },
-              }
+              has:
+                  stopBy: end
+                  any:
+                      - { kind: ERROR }
+                      - { kind: identifier, regex: '^$' }
+                      - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                      - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                      - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - matches: checked
 rewriters:
     - { id: typed, rule: { kind: identifier, inside: { kind: assignment, field: left, has: { field: type, pattern: $TYPE } } }, fix: '$CLAUSE $GUARD: $NAME: $TYPE' }
@@ -847,30 +663,18 @@ role: item
 symbolType: 'null'
 utils:
     opening:
-        {
-            nthChild:
-                {
-                    position: 1,
-                    ofRule:
-                        {
-                            not:
-                                {
-                                    any:
-                                        [
-                                            { kind: 'class_definition, decorated_definition, function_definition, import_statement, import_from_statement, future_import_statement, type_alias_statement, assignment, named_expression, for_statement, with_statement, match_statement, ERROR' },
-                                            { kind: expression_statement, has: { kind: 'assignment, named_expression' } },
-                                        ],
-                                },
-                        },
-                },
-        }
+        nthChild:
+            position: 1
+            ofRule:
+                not:
+                    any:
+                        - { kind: 'class_definition, decorated_definition, function_definition, import_statement, import_from_statement, future_import_statement, type_alias_statement, assignment, named_expression, for_statement, with_statement, match_statement, ERROR' }
+                        - { kind: expression_statement, has: { kind: 'assignment, named_expression' } }
 rule:
     any:
         - { kind: ERROR, not: { has: { stopBy: end, kind: 'class_definition, decorated_definition, function_definition, import_statement, import_from_statement, future_import_statement, type_alias_statement, assignment, named_expression, for_statement, with_statement, match_statement' } } }
-        - {
-              kind: 'identifier, comment, integer, float, true, false, none, ellipsis, string_start, keyword_separator, positional_separator, import_prefix, wildcard_import, line_continuation, pass_statement, break_statement, continue_statement',
-              all: [{ inside: { kind: ERROR, stopBy: { kind: 'ERROR, block, module' } } }, { matches: opening }, { inside: { kind: ERROR, stopBy: { any: [{ kind: ERROR }, { not: { matches: opening } }] } } }],
-          }
+        - kind: 'identifier, comment, integer, float, true, false, none, ellipsis, string_start, keyword_separator, positional_separator, import_prefix, wildcard_import, line_continuation, pass_statement, break_statement, continue_statement'
+          all: [{ inside: { kind: ERROR, stopBy: { kind: 'ERROR, block, module' } } }, { matches: opening }, { inside: { kind: ERROR, stopBy: { any: [{ kind: ERROR }, { not: { matches: opening } }] } } }]
         - { kind: identifier, regex: '^$', not: { inside: { kind: ERROR, stopBy: end } } }
         - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', all: [{ not: { regex: '\)$' } }, { not: { inside: { kind: ERROR, stopBy: end } } }, { not: { has: { stopBy: end, kind: ERROR } } }] }
         - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', all: [{ not: { regex: '\]$' } }, { not: { inside: { kind: ERROR, stopBy: end } } }, { not: { has: { stopBy: end, kind: ERROR } } }] }
@@ -888,20 +692,12 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 utils:
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     alias-type: { any: [{ pattern: TypeAlias }, { kind: attribute, has: { field: attribute, pattern: TypeAlias } }] }
     alias-call: { kind: call, has: { field: function, any: [{ kind: identifier, regex: '^(?:NewType|TypeAliasType)$' }, { kind: attribute, has: { field: attribute, regex: '^(?:NewType|TypeAliasType)$' } }] } }
     scope: { inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, any: [{ inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $OWNER } }, { kind: 'class_definition, function_definition' }] } }
@@ -916,20 +712,14 @@ rule:
                     - any: [{ has: { field: type, has: { matches: alias-type } } }, { has: { field: right, matches: alias-call } }]
                     - has: { field: left, kind: identifier, pattern: $NAME }
         - not:
-              {
-                  has:
-                      {
-                          stopBy: end,
-                          any:
-                              [
-                                  { kind: ERROR },
-                                  { kind: identifier, regex: '^$' },
-                                  { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                  { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                  { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                              ],
-                      },
-              }
+              has:
+                  stopBy: end
+                  any:
+                      - { kind: ERROR }
+                      - { kind: identifier, regex: '^$' }
+                      - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                      - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                      - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - matches: scope
         - matches: checked
 rewriters:
@@ -937,18 +727,11 @@ rewriters:
     - { id: comment, rule: { kind: comment }, fix: '' }
     - id: lineage
       rule:
-          {
-              kind: identifier,
-              pattern: $SELF,
-              any:
-                  [
-                      {
-                          inside:
-                              { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } },
-                      },
-                      { kind: identifier },
-                  ],
-          }
+          kind: identifier
+          pattern: $SELF
+          any:
+              - inside: { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } }
+              - { kind: identifier }
       transform: { ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } } }
       fix: $ABOVE$SELF.
 transform:
@@ -968,39 +751,23 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 utils:
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     base: { regex: '^(?:Enum|IntEnum|StrEnum|ReprEnum|Flag|IntFlag)$' }
     metaclass: { regex: '^(?:EnumType|EnumMeta)$' }
     enumeration:
-        {
-            kind: class_definition,
+        kind: class_definition
+        has:
+            field: superclasses
             has:
-                {
-                    field: superclasses,
-                    has:
-                        {
-                            any:
-                                [
-                                    { kind: identifier, matches: base },
-                                    { kind: attribute, has: { field: attribute, matches: base } },
-                                    { kind: keyword_argument, all: [{ has: { field: name, pattern: metaclass } }, { has: { field: value, any: [{ kind: identifier, matches: metaclass }, { kind: attribute, has: { field: attribute, matches: metaclass } }] } }] },
-                                ],
-                        },
-                },
-        }
+                any:
+                    - { kind: identifier, matches: base }
+                    - { kind: attribute, has: { field: attribute, matches: base } }
+                    - { kind: keyword_argument, all: [{ has: { field: name, pattern: metaclass } }, { has: { field: value, any: [{ kind: identifier, matches: metaclass }, { kind: attribute, has: { field: attribute, matches: metaclass } }] } }] }
     target: { inside: { kind: assignment, field: left, stopBy: { not: { kind: 'pattern_list, tuple_pattern, list_pattern, list_splat_pattern' } } } }
     hidden: { inside: { kind: 'class_definition, function_definition', stopBy: end, has: { field: name, matches: private } } }
     scope: { inside: { kind: class_definition, stopBy: { kind: 'class_definition, function_definition' }, matches: enumeration, any: [{ inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $OWNER } }, { kind: class_definition }] } }
@@ -1014,37 +781,24 @@ rule:
                     - has: { field: left, kind: identifier, pattern: $NAME }
               - { kind: identifier, all: [{ matches: target }, { matches: scope }, { pattern: $NAME }] }
         - not:
-              {
-                  has:
-                      {
-                          stopBy: end,
-                          any:
-                              [
-                                  { kind: ERROR },
-                                  { kind: identifier, regex: '^$' },
-                                  { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                  { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                  { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                              ],
-                      },
-              }
+              has:
+                  stopBy: end
+                  any:
+                      - { kind: ERROR }
+                      - { kind: identifier, regex: '^$' }
+                      - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                      - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                      - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - matches: checked
 rewriters:
     - { id: bare, rule: { kind: identifier }, fix: '$CLAUSE $GUARD: $NAME' }
     - id: lineage
       rule:
-          {
-              kind: identifier,
-              pattern: $SELF,
-              any:
-                  [
-                      {
-                          inside:
-                              { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } },
-                      },
-                      { kind: identifier },
-                  ],
-          }
+          kind: identifier
+          pattern: $SELF
+          any:
+              - inside: { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } }
+              - { kind: identifier }
       transform: { ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } } }
       fix: $ABOVE$SELF.
 transform:
@@ -1066,20 +820,12 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 utils:
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     dotted: { any: [{ kind: identifier }, { kind: attribute, not: { has: { stopBy: end, pattern: $_, not: { kind: 'identifier, attribute' } } } }] }
     scalar: { any: [{ kind: 'integer, float, true, false, none, ellipsis' }, { kind: 'string, concatenated_string', not: { has: { stopBy: end, kind: interpolation } } }, { kind: unary_operator, has: { field: argument, kind: 'integer, float' } }, { kind: 'list_splat, dictionary_splat', has: { matches: dotted } }] }
     literal: { any: [{ matches: dotted }, { matches: scalar }, { kind: 'list, tuple, set', not: { has: { pattern: $_, not: { matches: dotted } } } }] }
@@ -1088,88 +834,52 @@ utils:
     receiver: { kind: attribute, has: { field: object, regex: '^self$' } }
     named: { has: { field: name, pattern: $NAME, regex: '^__(?:init|new|post_init|del)__$' } }
     leaf:
-        {
-            kind: function_definition,
-            all:
-                [
-                    { matches: named },
-                    {
-                        not:
-                            {
-                                has:
-                                    {
-                                        stopBy: end,
-                                        any:
-                                            [
-                                                { kind: 'function_definition, class_definition, type_alias_statement, ERROR' },
-                                                { kind: identifier, regex: '^$' },
-                                                { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                                { kind: assignment, has: { field: left, any: [{ matches: receiver }, { kind: 'pattern_list, tuple_pattern, list_pattern', has: { stopBy: end, matches: receiver } }] } },
-                                            ],
-                                    },
-                            },
-                    },
-                ],
-        }
+        kind: function_definition
+        all:
+            - { matches: named }
+            - not:
+                  has:
+                      stopBy: end
+                      any:
+                          - { kind: 'function_definition, class_definition, type_alias_statement, ERROR' }
+                          - { kind: identifier, regex: '^$' }
+                          - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                          - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                          - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
+                          - { kind: assignment, has: { field: left, any: [{ matches: receiver }, { kind: 'pattern_list, tuple_pattern, list_pattern', has: { stopBy: end, matches: receiver } }] } }
 rule:
     all:
         - any:
               - { kind: function_definition, all: [{ matches: leaf }, { matches: scope }] }
-              - {
-                    kind: decorated_definition,
-                    all:
-                        [
-                            { has: { field: definition, matches: leaf } },
-                            { matches: scope },
-                            {
-                                not:
-                                    {
-                                        has:
-                                            {
-                                                any:
-                                                    [
-                                                        { kind: ERROR },
-                                                        {
-                                                            kind: decorator,
-                                                            has:
-                                                                {
-                                                                    stopBy: end,
-                                                                    any:
-                                                                        [
-                                                                            { kind: ERROR },
-                                                                            { kind: identifier, regex: '^$' },
-                                                                            { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                                            { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                                            { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                                                        ],
-                                                                },
-                                                        },
-                                                    ],
-                                            },
-                                    },
-                            },
-                        ],
-                }
+              - kind: decorated_definition
+                all:
+                    - { has: { field: definition, matches: leaf } }
+                    - { matches: scope }
+                    - not:
+                          has:
+                              any:
+                                  - { kind: ERROR }
+                                  - kind: decorator
+                                    has:
+                                        stopBy: end
+                                        any:
+                                            - { kind: ERROR }
+                                            - { kind: identifier, regex: '^$' }
+                                            - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                            - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                            - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
               - kind: parameters
                 all:
                     - inside: { kind: function_definition, field: parameters, all: [{ matches: named }, { matches: scope }] }
                     - not:
-                          {
-                              has:
-                                  {
-                                      stopBy: end,
-                                      any:
-                                          [
-                                              { kind: ERROR },
-                                              { kind: identifier, regex: '^$' },
-                                              { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                              { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                              { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                          ],
-                                  },
-                          }
+                          has:
+                              stopBy: end
+                              any:
+                                  - { kind: ERROR }
+                                  - { kind: identifier, regex: '^$' }
+                                  - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                  - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                  - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - matches: checked
 rewriters:
     - { id: comment, rule: { kind: comment }, fix: '' }
@@ -1204,18 +914,11 @@ rewriters:
     - { id: typed, rule: { kind: typed_default_parameter, all: [{ has: { field: name, pattern: $PARAMETER } }, { has: { field: type, pattern: $TYPE } }] }, fix: '$PARAMETER: $TYPE = …' }
     - id: lineage
       rule:
-          {
-              kind: identifier,
-              pattern: $SELF,
-              any:
-                  [
-                      {
-                          inside:
-                              { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } },
-                      },
-                      { kind: identifier },
-                  ],
-          }
+          kind: identifier
+          pattern: $SELF
+          any:
+              - inside: { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } }
+              - { kind: identifier }
       transform: { ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } } }
       fix: $ABOVE$SELF.
 transform:
@@ -1235,108 +938,64 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 utils:
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     dotted: { any: [{ kind: identifier }, { kind: attribute, not: { has: { stopBy: end, pattern: $_, not: { kind: 'identifier, attribute' } } } }] }
     scalar: { any: [{ kind: 'integer, float, true, false, none, ellipsis' }, { kind: 'string, concatenated_string', not: { has: { stopBy: end, kind: interpolation } } }, { kind: unary_operator, has: { field: argument, kind: 'integer, float' } }, { kind: 'list_splat, dictionary_splat', has: { matches: dotted } }] }
     literal: { any: [{ matches: dotted }, { matches: scalar }, { kind: 'list, tuple, set', not: { has: { pattern: $_, not: { matches: dotted } } } }] }
     leaf:
-        {
-            kind: function_definition,
-            all:
-                [
-                    {
-                        not:
-                            {
-                                has:
-                                    {
-                                        stopBy: end,
-                                        any:
-                                            [
-                                                { kind: 'function_definition, class_definition, type_alias_statement, ERROR' },
-                                                { kind: identifier, regex: '^$' },
-                                                { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                            ],
-                                    },
-                            },
-                    },
-                    { has: { field: name, pattern: $NAME } },
-                ],
-        }
+        kind: function_definition
+        all:
+            - not:
+                  has:
+                      stopBy: end
+                      any:
+                          - { kind: 'function_definition, class_definition, type_alias_statement, ERROR' }
+                          - { kind: identifier, regex: '^$' }
+                          - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                          - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                          - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
+            - { has: { field: name, pattern: $NAME } }
     scope: { inside: { kind: class_definition, stopBy: { kind: 'class_definition, function_definition' }, any: [{ inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $OWNER } }, { kind: class_definition }] } }
     hidden: { inside: { kind: 'class_definition, function_definition', stopBy: end, has: { field: name, matches: private } } }
     accessor: { kind: decorated_definition, has: { kind: decorator, has: { any: [{ kind: identifier, regex: '^(?:cached_)?property$' }, { kind: attribute, has: { field: attribute, regex: '^(?:(?:cached_)?property|getter|setter|deleter)$' } }] } } }
 rule:
     all:
         - any:
-              - {
-                    kind: decorated_definition,
-                    all:
-                        [
-                            { matches: accessor },
-                            { has: { field: definition, matches: leaf } },
-                            { matches: scope },
-                            {
-                                not:
-                                    {
-                                        has:
-                                            {
-                                                any:
-                                                    [
-                                                        { kind: ERROR },
-                                                        {
-                                                            kind: decorator,
-                                                            has:
-                                                                {
-                                                                    stopBy: end,
-                                                                    any:
-                                                                        [
-                                                                            { kind: ERROR },
-                                                                            { kind: identifier, regex: '^$' },
-                                                                            { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                                            { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                                            { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                                                        ],
-                                                                },
-                                                        },
-                                                    ],
-                                            },
-                                    },
-                            },
-                        ],
-                }
+              - kind: decorated_definition
+                all:
+                    - { matches: accessor }
+                    - { has: { field: definition, matches: leaf } }
+                    - { matches: scope }
+                    - not:
+                          has:
+                              any:
+                                  - { kind: ERROR }
+                                  - kind: decorator
+                                    has:
+                                        stopBy: end
+                                        any:
+                                            - { kind: ERROR }
+                                            - { kind: identifier, regex: '^$' }
+                                            - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                            - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                            - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
               - kind: parameters
                 all:
                     - inside: { kind: function_definition, field: parameters, all: [{ inside: { kind: decorated_definition, matches: accessor } }, { matches: scope }, { has: { field: name, pattern: $NAME } }] }
                     - not:
-                          {
-                              has:
-                                  {
-                                      stopBy: end,
-                                      any:
-                                          [
-                                              { kind: ERROR },
-                                              { kind: identifier, regex: '^$' },
-                                              { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                              { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                              { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                          ],
-                                  },
-                          }
+                          has:
+                              stopBy: end
+                              any:
+                                  - { kind: ERROR }
+                                  - { kind: identifier, regex: '^$' }
+                                  - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                  - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                  - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - matches: checked
 rewriters:
     - { id: comment, rule: { kind: comment }, fix: '' }
@@ -1371,18 +1030,11 @@ rewriters:
     - { id: typed, rule: { kind: typed_default_parameter, all: [{ has: { field: name, pattern: $PARAMETER } }, { has: { field: type, pattern: $TYPE } }] }, fix: '$PARAMETER: $TYPE = …' }
     - id: lineage
       rule:
-          {
-              kind: identifier,
-              pattern: $SELF,
-              any:
-                  [
-                      {
-                          inside:
-                              { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } },
-                      },
-                      { kind: identifier },
-                  ],
-          }
+          kind: identifier
+          pattern: $SELF
+          any:
+              - inside: { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } }
+              - { kind: identifier }
       transform: { ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } } }
       fix: $ABOVE$SELF.
 transform:
@@ -1402,126 +1054,76 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 utils:
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     dotted: { any: [{ kind: identifier }, { kind: attribute, not: { has: { stopBy: end, pattern: $_, not: { kind: 'identifier, attribute' } } } }] }
     scalar: { any: [{ kind: 'integer, float, true, false, none, ellipsis' }, { kind: 'string, concatenated_string', not: { has: { stopBy: end, kind: interpolation } } }, { kind: unary_operator, has: { field: argument, kind: 'integer, float' } }, { kind: 'list_splat, dictionary_splat', has: { matches: dotted } }] }
     literal: { any: [{ matches: dotted }, { matches: scalar }, { kind: 'list, tuple, set', not: { has: { pattern: $_, not: { matches: dotted } } } }] }
     scope: { inside: { kind: class_definition, stopBy: { kind: 'class_definition, function_definition' }, any: [{ inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $OWNER } }, { kind: class_definition }] } }
     hidden: { inside: { kind: 'class_definition, function_definition', stopBy: end, has: { field: name, matches: private } } }
     leaf:
-        {
-            kind: function_definition,
-            all:
-                [
-                    {
-                        not:
-                            {
-                                has:
-                                    {
-                                        stopBy: end,
-                                        any:
-                                            [
-                                                { kind: 'function_definition, class_definition, type_alias_statement, ERROR' },
-                                                { kind: identifier, regex: '^$' },
-                                                { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                            ],
-                                    },
-                            },
-                    },
-                    { has: { field: name, pattern: $NAME, not: { regex: '^__(?:init|new|post_init|del)__$' } } },
-                ],
-        }
+        kind: function_definition
+        all:
+            - not:
+                  has:
+                      stopBy: end
+                      any:
+                          - { kind: 'function_definition, class_definition, type_alias_statement, ERROR' }
+                          - { kind: identifier, regex: '^$' }
+                          - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                          - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                          - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
+            - { has: { field: name, pattern: $NAME, not: { regex: '^__(?:init|new|post_init|del)__$' } } }
 rule:
     all:
         - any:
               - { kind: function_definition, all: [{ matches: leaf }, { matches: scope }] }
-              - {
-                    kind: decorated_definition,
-                    all:
-                        [
-                            { has: { field: definition, matches: leaf } },
-                            { matches: scope },
-                            {
-                                not:
-                                    {
-                                        has:
-                                            {
-                                                any:
-                                                    [
-                                                        { kind: ERROR },
-                                                        {
-                                                            kind: decorator,
-                                                            has:
-                                                                {
-                                                                    stopBy: end,
-                                                                    any:
-                                                                        [
-                                                                            { kind: ERROR },
-                                                                            { kind: identifier, regex: '^$' },
-                                                                            { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                                            { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                                            { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                                                        ],
-                                                                },
-                                                        },
-                                                    ],
-                                            },
-                                    },
-                            },
-                        ],
-                }
+              - kind: decorated_definition
+                all:
+                    - { has: { field: definition, matches: leaf } }
+                    - { matches: scope }
+                    - not:
+                          has:
+                              any:
+                                  - { kind: ERROR }
+                                  - kind: decorator
+                                    has:
+                                        stopBy: end
+                                        any:
+                                            - { kind: ERROR }
+                                            - { kind: identifier, regex: '^$' }
+                                            - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                            - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                            - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
               - kind: parameters
                 all:
                     - inside: { kind: function_definition, field: parameters, all: [{ matches: scope }, { has: { field: name, pattern: $NAME } }] }
                     - not:
-                          {
-                              has:
-                                  {
-                                      stopBy: end,
-                                      any:
-                                          [
-                                              { kind: ERROR },
-                                              { kind: identifier, regex: '^$' },
-                                              { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                              { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                              { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                          ],
-                                  },
-                          }
+                          has:
+                              stopBy: end
+                              any:
+                                  - { kind: ERROR }
+                                  - { kind: identifier, regex: '^$' }
+                                  - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                  - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                  - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
               - kind: assignment
                 all:
                     - has: { field: right, kind: lambda }
                     - matches: scope
                     - not:
-                          {
-                              has:
-                                  {
-                                      stopBy: end,
-                                      any:
-                                          [
-                                              { kind: ERROR },
-                                              { kind: identifier, regex: '^$' },
-                                              { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                              { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                              { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                          ],
-                                  },
-                          }
+                          has:
+                              stopBy: end
+                              any:
+                                  - { kind: ERROR }
+                                  - { kind: identifier, regex: '^$' }
+                                  - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                  - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                  - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
                     - has: { field: left, kind: identifier, pattern: $NAME }
         - matches: checked
 rewriters:
@@ -1560,18 +1162,11 @@ rewriters:
     - { id: thunk, rule: { kind: lambda, inside: { kind: assignment, field: right } }, fix: 'lambda:' }
     - id: lineage
       rule:
-          {
-              kind: identifier,
-              pattern: $SELF,
-              any:
-                  [
-                      {
-                          inside:
-                              { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } },
-                      },
-                      { kind: identifier },
-                  ],
-          }
+          kind: identifier
+          pattern: $SELF
+          any:
+              - inside: { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } }
+              - { kind: identifier }
       transform: { ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } } }
       fix: $ABOVE$SELF.
 transform:
@@ -1591,107 +1186,63 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 utils:
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     dotted: { any: [{ kind: identifier }, { kind: attribute, not: { has: { stopBy: end, pattern: $_, not: { kind: 'identifier, attribute' } } } }] }
     scalar: { any: [{ kind: 'integer, float, true, false, none, ellipsis' }, { kind: 'string, concatenated_string', not: { has: { stopBy: end, kind: interpolation } } }, { kind: unary_operator, has: { field: argument, kind: 'integer, float' } }, { kind: 'list_splat, dictionary_splat', has: { matches: dotted } }] }
     literal: { any: [{ matches: dotted }, { matches: scalar }, { kind: 'list, tuple, set', not: { has: { pattern: $_, not: { matches: dotted } } } }] }
     leaf:
-        {
-            kind: function_definition,
-            all:
-                [
-                    {
-                        not:
-                            {
-                                has:
-                                    {
-                                        stopBy: end,
-                                        any:
-                                            [
-                                                { kind: 'function_definition, class_definition, type_alias_statement, ERROR' },
-                                                { kind: identifier, regex: '^$' },
-                                                { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                            ],
-                                    },
-                            },
-                    },
-                    { has: { field: name, pattern: $NAME } },
-                ],
-        }
+        kind: function_definition
+        all:
+            - not:
+                  has:
+                      stopBy: end
+                      any:
+                          - { kind: 'function_definition, class_definition, type_alias_statement, ERROR' }
+                          - { kind: identifier, regex: '^$' }
+                          - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                          - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                          - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
+            - { has: { field: name, pattern: $NAME } }
     hidden: { inside: { kind: 'class_definition, function_definition', stopBy: end, has: { field: name, matches: private } } }
     scope: { inside: { kind: function_definition, stopBy: { kind: 'class_definition, function_definition' }, any: [{ inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $OWNER } }, { kind: function_definition }] } }
 rule:
     all:
         - any:
               - { kind: function_definition, all: [{ matches: leaf }, { matches: scope }] }
-              - {
-                    kind: decorated_definition,
-                    all:
-                        [
-                            { has: { field: definition, matches: leaf } },
-                            { matches: scope },
-                            {
-                                not:
-                                    {
-                                        has:
-                                            {
-                                                any:
-                                                    [
-                                                        { kind: ERROR },
-                                                        {
-                                                            kind: decorator,
-                                                            has:
-                                                                {
-                                                                    stopBy: end,
-                                                                    any:
-                                                                        [
-                                                                            { kind: ERROR },
-                                                                            { kind: identifier, regex: '^$' },
-                                                                            { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                                                            { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                                                            { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                                                        ],
-                                                                },
-                                                        },
-                                                    ],
-                                            },
-                                    },
-                            },
-                        ],
-                }
+              - kind: decorated_definition
+                all:
+                    - { has: { field: definition, matches: leaf } }
+                    - { matches: scope }
+                    - not:
+                          has:
+                              any:
+                                  - { kind: ERROR }
+                                  - kind: decorator
+                                    has:
+                                        stopBy: end
+                                        any:
+                                            - { kind: ERROR }
+                                            - { kind: identifier, regex: '^$' }
+                                            - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                            - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                            - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
               - kind: parameters
                 all:
                     - inside: { kind: function_definition, field: parameters, all: [{ matches: scope }, { has: { field: name, pattern: $NAME } }] }
                     - not:
-                          {
-                              has:
-                                  {
-                                      stopBy: end,
-                                      any:
-                                          [
-                                              { kind: ERROR },
-                                              { kind: identifier, regex: '^$' },
-                                              { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                              { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                              { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                                          ],
-                                  },
-                          }
+                          has:
+                              stopBy: end
+                              any:
+                                  - { kind: ERROR }
+                                  - { kind: identifier, regex: '^$' }
+                                  - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                                  - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                                  - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - matches: checked
 rewriters:
     - { id: comment, rule: { kind: comment }, fix: '' }
@@ -1726,18 +1277,11 @@ rewriters:
     - { id: typed, rule: { kind: typed_default_parameter, all: [{ has: { field: name, pattern: $PARAMETER } }, { has: { field: type, pattern: $TYPE } }] }, fix: '$PARAMETER: $TYPE = …' }
     - id: lineage
       rule:
-          {
-              kind: identifier,
-              pattern: $SELF,
-              any:
-                  [
-                      {
-                          inside:
-                              { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } },
-                      },
-                      { kind: identifier },
-                  ],
-          }
+          kind: identifier
+          pattern: $SELF
+          any:
+              - inside: { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } }
+              - { kind: identifier }
       transform: { ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } } }
       fix: $ABOVE$SELF.
 transform:
@@ -1757,20 +1301,12 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 utils:
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     capitals: { regex: '^_*[^\p{Ll}\p{Nd}_][^\p{Ll}]*$' }
     target: { inside: { kind: assignment, field: left, stopBy: { not: { kind: 'pattern_list, tuple_pattern, list_pattern, list_splat_pattern' } } } }
     scope: { inside: { kind: class_definition, stopBy: { kind: 'class_definition, function_definition' }, any: [{ inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $OWNER } }, { kind: class_definition }] } }
@@ -1786,20 +1322,14 @@ rule:
                     - has: { field: left, kind: identifier, pattern: $NAME }
               - { kind: identifier, all: [{ matches: capitals }, { matches: target }, { matches: scope }, { pattern: $NAME }] }
         - not:
-              {
-                  has:
-                      {
-                          stopBy: end,
-                          any:
-                              [
-                                  { kind: ERROR },
-                                  { kind: identifier, regex: '^$' },
-                                  { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                  { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                  { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                              ],
-                      },
-              }
+              has:
+                  stopBy: end
+                  any:
+                      - { kind: ERROR }
+                      - { kind: identifier, regex: '^$' }
+                      - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                      - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                      - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - matches: checked
 rewriters:
     - { id: typed, rule: { kind: identifier, inside: { kind: assignment, field: left, has: { field: type, pattern: $TYPE } } }, fix: '$CLAUSE $GUARD: $NAME: $TYPE' }
@@ -1807,18 +1337,11 @@ rewriters:
     - { id: bare, rule: { kind: identifier }, fix: '$CLAUSE $GUARD: $NAME' }
     - id: lineage
       rule:
-          {
-              kind: identifier,
-              pattern: $SELF,
-              any:
-                  [
-                      {
-                          inside:
-                              { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } },
-                      },
-                      { kind: identifier },
-                  ],
-          }
+          kind: identifier
+          pattern: $SELF
+          any:
+              - inside: { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } }
+              - { kind: identifier }
       transform: { ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } } }
       fix: $ABOVE$SELF.
 transform:
@@ -1838,20 +1361,12 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 utils:
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     target: { inside: { kind: 'assignment, for_statement', field: left, stopBy: { not: { kind: 'pattern_list, tuple_pattern, list_pattern, list_splat_pattern' } } } }
     scope: { inside: { kind: class_definition, stopBy: { kind: 'class_definition, function_definition' }, any: [{ inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $OWNER } }, { kind: class_definition }] } }
     hidden: { inside: { kind: 'class_definition, function_definition', stopBy: end, has: { field: name, matches: private } } }
@@ -1870,16 +1385,12 @@ rule:
                     - not: { has: { field: right, kind: assignment } }
                     - matches: constructed
                     - has: { field: left, matches: instance }
-              - {
-                    kind: attribute,
-                    all:
-                        [
-                            { any: [{ inside: { kind: 'pattern_list, tuple_pattern, list_pattern, list_splat_pattern' } }, { inside: { kind: assignment, field: left, has: { field: right, kind: assignment } } }] },
-                            { inside: { kind: assignment, field: left, stopBy: { not: { kind: 'pattern_list, tuple_pattern, list_pattern, list_splat_pattern' } } } },
-                            { matches: constructed },
-                            { matches: instance },
-                        ],
-                }
+              - kind: attribute
+                all:
+                    - { any: [{ inside: { kind: 'pattern_list, tuple_pattern, list_pattern, list_splat_pattern' } }, { inside: { kind: assignment, field: left, has: { field: right, kind: assignment } } }] }
+                    - { inside: { kind: assignment, field: left, stopBy: { not: { kind: 'pattern_list, tuple_pattern, list_pattern, list_splat_pattern' } } } }
+                    - { matches: constructed }
+                    - { matches: instance }
               - kind: named_expression
                 all: [{ not: { inside: { kind: lambda, stopBy: end } } }, { matches: scope }, { has: { field: name, pattern: $NAME } }]
               - kind: identifier
@@ -1897,20 +1408,14 @@ rule:
                     - matches: scope
                     - pattern: $NAME
         - not:
-              {
-                  has:
-                      {
-                          stopBy: end,
-                          any:
-                              [
-                                  { kind: ERROR },
-                                  { kind: identifier, regex: '^$' },
-                                  { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                  { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                  { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                              ],
-                      },
-              }
+              has:
+                  stopBy: end
+                  any:
+                      - { kind: ERROR }
+                      - { kind: identifier, regex: '^$' }
+                      - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                      - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                      - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - matches: checked
 rewriters:
     - { id: typed, rule: { kind: identifier, inside: { kind: assignment, field: left, has: { field: type, pattern: $TYPE } } }, fix: '$CLAUSE $GUARD: $NAME: $TYPE' }
@@ -1918,18 +1423,11 @@ rewriters:
     - { id: bare, rule: { kind: identifier }, fix: '$CLAUSE $GUARD: $NAME' }
     - id: lineage
       rule:
-          {
-              kind: identifier,
-              pattern: $SELF,
-              any:
-                  [
-                      {
-                          inside:
-                              { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } },
-                      },
-                      { kind: identifier },
-                  ],
-          }
+          kind: identifier
+          pattern: $SELF
+          any:
+              - inside: { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } }
+              - { kind: identifier }
       transform: { ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } } }
       fix: $ABOVE$SELF.
     - { id: owned-typed, rule: { kind: identifier, inside: { kind: attribute, field: attribute, inside: { kind: assignment, field: left, has: { field: type, pattern: $TYPE } } } }, fix: '$CLAUSE $GUARD: self.$NAME: $TYPE' }
@@ -1951,42 +1449,26 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 utils:
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     dotted: { any: [{ kind: identifier }, { kind: attribute, not: { has: { stopBy: end, pattern: $_, not: { kind: 'identifier, attribute' } } } }] }
     scalar: { any: [{ kind: 'integer, float, true, false, none, ellipsis' }, { kind: 'string, concatenated_string', not: { has: { stopBy: end, kind: interpolation } } }, { kind: unary_operator, has: { field: argument, kind: 'integer, float' } }, { kind: 'list_splat, dictionary_splat', has: { matches: dotted } }] }
     literal: { any: [{ matches: dotted }, { matches: scalar }, { kind: 'list, tuple, set', not: { has: { pattern: $_, not: { matches: dotted } } } }] }
     base: { regex: '^(?:Enum|IntEnum|StrEnum|ReprEnum|Flag|IntFlag)$' }
     metaclass: { regex: '^(?:EnumType|EnumMeta)$' }
     enumeration:
-        {
-            kind: class_definition,
+        kind: class_definition
+        has:
+            field: superclasses
             has:
-                {
-                    field: superclasses,
-                    has:
-                        {
-                            any:
-                                [
-                                    { kind: identifier, matches: base },
-                                    { kind: attribute, has: { field: attribute, matches: base } },
-                                    { kind: keyword_argument, all: [{ has: { field: name, pattern: metaclass } }, { has: { field: value, any: [{ kind: identifier, matches: metaclass }, { kind: attribute, has: { field: attribute, matches: metaclass } }] } }] },
-                                ],
-                        },
-                },
-        }
+                any:
+                    - { kind: identifier, matches: base }
+                    - { kind: attribute, has: { field: attribute, matches: base } }
+                    - { kind: keyword_argument, all: [{ has: { field: name, pattern: metaclass } }, { has: { field: value, any: [{ kind: identifier, matches: metaclass }, { kind: attribute, has: { field: attribute, matches: metaclass } }] } }] }
     scope: { inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, any: [{ inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $OWNER } }, { kind: 'class_definition, function_definition' }] } }
     hidden: { inside: { kind: 'class_definition, function_definition', stopBy: end, has: { field: name, matches: private } } }
 rule:
@@ -2023,18 +1505,11 @@ rewriters:
       fix: '$CLAUSE $GUARD: $DECORATEDclass $NAME$GENERIC$BASES:'
     - id: lineage
       rule:
-          {
-              kind: identifier,
-              pattern: $SELF,
-              any:
-                  [
-                      {
-                          inside:
-                              { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } },
-                      },
-                      { kind: identifier },
-                  ],
-          }
+          kind: identifier
+          pattern: $SELF
+          any:
+              - inside: { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } }
+              - { kind: identifier }
       transform: { ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } } }
       fix: $ABOVE$SELF.
 transform:
@@ -2054,20 +1529,12 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 utils:
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     dotted: { any: [{ kind: identifier }, { kind: attribute, not: { has: { stopBy: end, pattern: $_, not: { kind: 'identifier, attribute' } } } }] }
     scalar: { any: [{ kind: 'integer, float, true, false, none, ellipsis' }, { kind: 'string, concatenated_string', not: { has: { stopBy: end, kind: interpolation } } }, { kind: unary_operator, has: { field: argument, kind: 'integer, float' } }, { kind: 'list_splat, dictionary_splat', has: { matches: dotted } }] }
     literal: { any: [{ matches: dotted }, { matches: scalar }, { kind: 'list, tuple, set', not: { has: { pattern: $_, not: { matches: dotted } } } }] }
@@ -2110,18 +1577,11 @@ rewriters:
       fix: '$CLAUSE $GUARD: $DECORATEDclass $NAME$GENERIC$BASES:'
     - id: lineage
       rule:
-          {
-              kind: identifier,
-              pattern: $SELF,
-              any:
-                  [
-                      {
-                          inside:
-                              { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } },
-                      },
-                      { kind: identifier },
-                  ],
-          }
+          kind: identifier
+          pattern: $SELF
+          any:
+              - inside: { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } }
+              - { kind: identifier }
       transform: { ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } } }
       fix: $ABOVE$SELF.
 transform:
@@ -2141,20 +1601,12 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 utils:
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     dotted: { any: [{ kind: identifier }, { kind: attribute, not: { has: { stopBy: end, pattern: $_, not: { kind: 'identifier, attribute' } } } }] }
     scalar: { any: [{ kind: 'integer, float, true, false, none, ellipsis' }, { kind: 'string, concatenated_string', not: { has: { stopBy: end, kind: interpolation } } }, { kind: unary_operator, has: { field: argument, kind: 'integer, float' } }, { kind: 'list_splat, dictionary_splat', has: { matches: dotted } }] }
     literal: { any: [{ matches: dotted }, { matches: scalar }, { kind: 'list, tuple, set', not: { has: { pattern: $_, not: { matches: dotted } } } }] }
@@ -2194,18 +1646,11 @@ rewriters:
       fix: '$CLAUSE $GUARD: $DECORATEDclass $NAME$GENERIC$BASES:'
     - id: lineage
       rule:
-          {
-              kind: identifier,
-              pattern: $SELF,
-              any:
-                  [
-                      {
-                          inside:
-                              { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } },
-                      },
-                      { kind: identifier },
-                  ],
-          }
+          kind: identifier
+          pattern: $SELF
+          any:
+              - inside: { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } }
+              - { kind: identifier }
       transform: { ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } } }
       fix: $ABOVE$SELF.
 transform:
@@ -2225,40 +1670,26 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 utils:
     private: { regex: '^_(?:$|[^_]|_.*[^_]_?$)' }
     checked:
-        {
-            any:
-                [
-                    {
-                        inside:
-                            {
-                                kind: block,
-                                stopBy: { kind: block },
-                                any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }],
-                            },
-                    },
-                    { not: { kind: ERROR } },
-                ],
-        }
+        any:
+            - inside:
+                  kind: block
+                  stopBy: { kind: block }
+                  any: [{ inside: { kind: 'if_statement, elif_clause', field: consequence, all: [{ has: { regex: '^(?:el)?if$', pattern: $$CLAUSE } }, { has: { field: condition, pattern: $GUARD } }] } }, { inside: { kind: else_clause, field: body, has: { regex: '^else$', pattern: $$CLAUSE } } }]
+            - { not: { kind: ERROR } }
     scope: { inside: { kind: class_definition, stopBy: { kind: 'class_definition, function_definition' }, any: [{ inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $OWNER } }, { kind: class_definition }] } }
     hidden: { inside: { kind: 'class_definition, function_definition', stopBy: end, has: { field: name, matches: private } } }
 rule:
     kind: 'import_statement, import_from_statement, future_import_statement'
     all:
         - not:
-              {
-                  has:
-                      {
-                          stopBy: end,
-                          any:
-                              [
-                                  { kind: ERROR },
-                                  { kind: identifier, regex: '^$' },
-                                  { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } },
-                                  { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } },
-                                  { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } },
-                              ],
-                      },
-              }
+              has:
+                  stopBy: end
+                  any:
+                      - { kind: ERROR }
+                      - { kind: identifier, regex: '^$' }
+                      - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', not: { regex: '\)$' } }
+                      - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', not: { regex: '\]$' } }
+                      - { kind: 'set, dictionary, set_comprehension, dictionary_comprehension, dict_pattern, interpolation', not: { regex: '\}$' } }
         - matches: scope
         - any:
               - { kind: import_statement, pattern: $LIST }
@@ -2272,18 +1703,11 @@ rewriters:
     - { id: prefix, rule: { kind: import_prefix, pattern: $PREFIX }, fix: $PREFIX }
     - id: lineage
       rule:
-          {
-              kind: identifier,
-              pattern: $SELF,
-              any:
-                  [
-                      {
-                          inside:
-                              { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } },
-                      },
-                      { kind: identifier },
-                  ],
-          }
+          kind: identifier
+          pattern: $SELF
+          any:
+              - inside: { kind: 'class_definition, function_definition', field: name, inside: { kind: 'class_definition, function_definition', stopBy: { kind: 'class_definition, function_definition' }, inside: { kind: 'class_definition, function_definition', stopBy: end }, has: { field: name, pattern: $UP } } }
+              - { kind: identifier }
       transform: { ABOVE: { rewrite: { source: $UP, rewriters: [lineage], joinBy: '' } } }
       fix: $ABOVE$SELF.
 transform:
@@ -2304,30 +1728,18 @@ parentRuleIds: [python-class, python-interface, python-enum, python-function-own
 symbolType: 'null'
 utils:
     opening:
-        {
-            nthChild:
-                {
-                    position: 1,
-                    ofRule:
-                        {
-                            not:
-                                {
-                                    any:
-                                        [
-                                            { kind: 'class_definition, decorated_definition, function_definition, import_statement, import_from_statement, future_import_statement, type_alias_statement, assignment, named_expression, for_statement, with_statement, match_statement, ERROR' },
-                                            { kind: expression_statement, has: { kind: 'assignment, named_expression' } },
-                                        ],
-                                },
-                        },
-                },
-        }
+        nthChild:
+            position: 1
+            ofRule:
+                not:
+                    any:
+                        - { kind: 'class_definition, decorated_definition, function_definition, import_statement, import_from_statement, future_import_statement, type_alias_statement, assignment, named_expression, for_statement, with_statement, match_statement, ERROR' }
+                        - { kind: expression_statement, has: { kind: 'assignment, named_expression' } }
 rule:
     any:
         - { kind: ERROR, not: { has: { stopBy: end, kind: 'class_definition, decorated_definition, function_definition, import_statement, import_from_statement, future_import_statement, type_alias_statement, assignment, named_expression, for_statement, with_statement, match_statement' } } }
-        - {
-              kind: 'identifier, comment, integer, float, true, false, none, ellipsis, string_start, keyword_separator, positional_separator, import_prefix, wildcard_import, line_continuation, pass_statement, break_statement, continue_statement',
-              all: [{ inside: { kind: ERROR, stopBy: { kind: 'ERROR, block, module' } } }, { matches: opening }, { inside: { kind: ERROR, stopBy: { any: [{ kind: ERROR }, { not: { matches: opening } }] } } }],
-          }
+        - kind: 'identifier, comment, integer, float, true, false, none, ellipsis, string_start, keyword_separator, positional_separator, import_prefix, wildcard_import, line_continuation, pass_statement, break_statement, continue_statement'
+          all: [{ inside: { kind: ERROR, stopBy: { kind: 'ERROR, block, module' } } }, { matches: opening }, { inside: { kind: ERROR, stopBy: { any: [{ kind: ERROR }, { not: { matches: opening } }] } } }]
         - { kind: identifier, regex: '^$', not: { inside: { kind: ERROR, stopBy: end } } }
         - { kind: 'argument_list, parameters, parenthesized_expression, tuple, generator_expression, parenthesized_list_splat, tuple_pattern, class_pattern', all: [{ not: { regex: '\)$' } }, { not: { inside: { kind: ERROR, stopBy: end } } }, { not: { has: { stopBy: end, kind: ERROR } } }] }
         - { kind: 'type_parameter, subscript, list, list_comprehension, list_pattern', all: [{ not: { regex: '\]$' } }, { not: { inside: { kind: ERROR, stopBy: end } } }, { not: { has: { stopBy: end, kind: ERROR } } }] }

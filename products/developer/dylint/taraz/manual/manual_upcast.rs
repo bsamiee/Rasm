@@ -15,15 +15,9 @@ use crate::{Gate, Shared, emit, expanded_externally, exported, parameter, pointe
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    dynamic: Gate,
-}
-
-lint!(Pass; MANUAL_UPCAST: "trait methods returning `self` as an object of a supertrait or of `Any`");
-
-impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared) -> Self { Self { dynamic: Gate::language(tcx, shared.msrv, sym::trait_upcasting) } }
-}
+lint!(|tcx, shared| Pass {
+    dynamic: Gate = Gate::language(tcx, shared.msrv, sym::trait_upcasting),
+}; MANUAL_UPCAST: "trait methods returning `self` as an object of a supertrait or of `Any`");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

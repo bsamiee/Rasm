@@ -1,10 +1,9 @@
-#include "rhino/interactive/hosts/state.hpp"
-
 #include <magic_enum/magic_enum_switch.hpp>
 
 #include <expected>
 
 #include "rhino/core/decoding.hpp"
+#include "rhino/interactive/hosts/state.hpp"
 
 namespace rasm::rhino::hosts {
 

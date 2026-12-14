@@ -1,6 +1,5 @@
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.Code;
-using Taraz.Analyzers.CodeFixes.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -8,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Declarations.SingleReader;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ChainTests : CSharpCodeFixVerifier<SingleReaderRule, SingleReaderCodeFix> {
+public sealed class ChainTests : CSharpCodeFixVerifier<SingleReaderRule> {
 
     // --- [CYCLES]
 
@@ -88,7 +87,7 @@ public sealed class ChainTests : CSharpCodeFixVerifier<SingleReaderRule, SingleR
 
     [Fact]
     public Task InlinesSingleReaderMethodsAcrossEveryDocumentAndProject() {
-        CSharpCodeFixTest<SingleReaderRule, SingleReaderCodeFix> test = new();
+        CSharpCodeFixTest<SingleReaderRule> test = new();
         Seq<(ProjectState Before, ProjectState After)> projects = [
             (test.TestState, test.FixedState),
             (test.TestState.AdditionalProjects["Other"], test.FixedState.AdditionalProjects["Other"]),
