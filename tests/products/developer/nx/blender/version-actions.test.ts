@@ -24,14 +24,7 @@ const RENDER = (version: string, extra = '') => `# Marks points\nschema_version 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const inferred = Effect.fnUntraced(function* (workspace: Workspace, text: string) {
-    const graph = yield* Effect.promise(() =>
-        workspace
-            .write({
-                'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }',
-                [FILE]: text,
-            })
-            .graph(blender),
-    );
+    const graph = yield* Effect.promise(() => workspace.write({ 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', [FILE]: text }).graph(blender));
     const tree = new FsTree(workspace.root, false);
     const actions = yield* Effect.promise(() => Workspace.versionActions(BlenderVersionActions, { tree, graph, project: PROJECT, release: readNxJson(workspace.root).release }));
     return { actions, tree };
@@ -103,7 +96,7 @@ describe('@rasm/nx-blender/version-actions', () => {
         workspace.write({ 'out/not-a-zip.zip': 'plain text bytes' });
 
         await expect(actions.readCurrentVersionFromRegistry(tree, { file: join(workspace.root, 'out/marker_tools-1.2.3.zip') })).rejects.toThrow(/marker_tools-1\.2\.3\.zip\/blender_manifest\.toml: undecodable/u);
-        await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/not-a-zip.zip' })).rejects.toThrow(/unexpected signature/u);
+        await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/not-a-zip.zip' })).rejects.toThrow(/out\/not-a-zip\.zip: /u);
     });
 
     test('integrates with @rasm/nx:release-publish to skip published archives, upload unpublished ones, and gate on HEAD tags and credentials', async ({ workspace, store, log }) => {
@@ -113,11 +106,7 @@ describe('@rasm/nx-blender/version-actions', () => {
         workspace
             .install(import.meta.resolve('@rasm/nx-blender/package.json'))
             .install(import.meta.resolve('@rasm/nx/package.json'))
-            .write({
-                '.gitignore': 'node_modules\n.bin\n.artifacts\n*.zip\n*.log\n',
-                'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
-                [FILE]: RENDER('1.2.3', 'platforms = ["linux-x64", "macos-arm64"]\n'),
-            });
+            .write({ '.gitignore': 'node_modules\n.bin\n.artifacts\n*.zip\n*.log\n', 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', [FILE]: RENDER('1.2.3', 'platforms = ["linux-x64", "macos-arm64"]\n') });
         await workspace.zip('.artifacts/blender/marker_tools/marker_tools-1.2.3-linux_x64.zip', { 'blender_manifest.toml': RENDER('1.2.3', 'platforms = ["linux-x64"]\n') });
         await workspace.zip('.artifacts/blender/marker_tools/marker_tools-1.2.3-macos_arm64.zip', { 'blender_manifest.toml': RENDER('1.2.3', 'platforms = ["macos-arm64"]\n') });
         const graph = await workspace.graph(blender, { outputPath: '.artifacts/blender/{projectName}' });

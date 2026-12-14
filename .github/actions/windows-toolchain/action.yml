@@ -6,9 +6,12 @@ description: Set up the workspace JavaScript and native SDKs on the Win64 runner
 # --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
-    env:
-        description: Native SDK slice (ci-rust or ci-dotnet)
-        required: true
+    rust:
+        description: Provision Rust test runner and SQLite/pkg-config native bindings
+        default: 'false'
+    dotnet:
+        description: Provision .NET SDKs, ClangSharp generator, and icon tools
+        default: 'false'
     versions:
         description: Flake outputs windows-toolchain and windows-ci as one JSON object
         required: true
@@ -18,39 +21,47 @@ inputs:
 runs:
     using: composite
     steps:
+        - id: sdk
+          name: Expand SDK version lists
+          if: ${{ inputs.dotnet == 'true' }}
+          shell: pwsh
+          env:
+              VERSIONS: ${{ inputs.versions }}
+          run: Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value (@('dotnet<<END') + ($env:VERSIONS | ConvertFrom-Json).dotnet + @('END'))
         - name: Set up Node.js
-          uses: actions/setup-node@v7.2.0
+          uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
           with:
               node-version: ${{ fromJSON(inputs.versions).node }}
         - name: Set up pnpm
-          uses: pnpm/action-setup@v6.1.1
+          uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
           with:
               version: ${{ fromJSON(inputs.versions).pnpm }}
         - name: Set up uv
-          uses: astral-sh/setup-uv@v10.4.2
+          uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
           with:
               version: ${{ fromJSON(inputs.versions).uv }}
               enable-cache: false
         - name: Set up MSVC and Windows SDK
-          uses: TheMrMilchmann/setup-msvc-dev@v4.1.1
+          uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4.1.1
           with:
               arch: x64
         - name: Install the Rust test runner
-          if: ${{ inputs.env == 'ci-rust' }}
-          uses: taiki-e/install-action@v2.91.1
+          if: ${{ inputs.rust == 'true' }}
+          uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
           with:
               tool: cargo-nextest@${{ fromJSON(inputs.versions)['cargo-nextest'] }}
               fallback: none
         - name: Set up .NET SDKs
-          if: ${{ inputs.env == 'ci-dotnet' }}
-          uses: actions/setup-dotnet@v6.1.0
+          if: ${{ inputs.dotnet == 'true' }}
+          uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
           with:
-              dotnet-version: ${{ join(fromJSON(inputs.versions).dotnet, fromJSON('"\n"')) }}
+              dotnet-version: ${{ steps.sdk.outputs.dotnet }}
               check-latest: false
               skip-lts-prepass: true
         - name: Install native SDKs and workspace packages
           shell: pwsh
           env:
-              SDK: ${{ inputs.env }}
+              USE_RUST: ${{ inputs.rust }}
+              USE_DOTNET: ${{ inputs.dotnet }}
               VERSIONS: ${{ inputs.versions }}
-          run: '& "$env:GITHUB_ACTION_PATH/install.ps1" -Sdk $env:SDK -Versions ($env:VERSIONS | ConvertFrom-Json)'
+          run: '& "$env:GITHUB_ACTION_PATH/install.ps1" -Rust:($env:USE_RUST -eq "true") -Dotnet:($env:USE_DOTNET -eq "true") -Versions ($env:VERSIONS | ConvertFrom-Json)'

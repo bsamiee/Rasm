@@ -22,6 +22,10 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - Inferred targets hold one configuration on every machine of a platform, as Nx hashes every target of a project into each of its tasks
 - Changed files matching a `createNodes` glob reconfigure their owner (`rasm` if unowned); deleted or renamed matches select every task
 - `NxWorkspace.readTsconfigEmit` of `@rasm/nx/workspace` walks `extends` and local `references` for every plugin reading TypeScript emit
+- Graph plugins parse project metadata in pure TypeScript where possible (`@rasm/nx-typescript` `Tsconfig`, `@rasm/nx-rust` `CargoConfig`, `@rasm/nx-swift` `XcodeProject`, `@rasm/nx-rhino` MSBuild XML) to avoid spawning language toolchains during graph construction
+- `@rasm/nx-metal` infers macOS Metal static analysis (`check--metal`) and shader benchmarks from `metal.cfg` and `Package.swift` manifests
+- `@rasm/nx-rhino` infers Rhino `.rhp`/`.gha` packaging and Yak publishing directly from `.csproj` XML and `Directory.Build.props` without spawning MSBuild
+- `@rasm/benchmark` (`libs/typescript/developer/benchmark`) provides shared benchmark suites, paired `--base-ref` ABBA gating, baselines, and ledger records consumed by ecosystem plugins and `tests/benchmarks/`
 - `@rasm/nx-typescript` infers Worker binding types from `cloudflare.config.*` through the Cloudflare SDK
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
 - .NET builds pass only switches with no property form (`-check`, `-mt`, `-bl`), a failed task keeps `<ArtifactsPath>/logs/<task>.binlog`
@@ -31,8 +35,8 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - `targetDefaults` rows accept `filter.projects` (`tag:release`, `tag:docker`) and merge into inferred targets without creating missing ones
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
-- `dependsOn` entries naming projects that lack the target fail conformance, and Nx skips a self or `^<target>` entry its project or dependency lacks
-- Conformance rules under `tools/conformance/<rule>/rule.ts` run once `nx.json` `conformance.rules` lists them
+- `dependsOn` entries naming projects that lack the target, or self/`^<target>` entries naming nonexistent workspace targets, fail conformance; Nx skips a self or `^<target>` entry only when its project or dependency omits a target that exists elsewhere
+- Conformance rules under `tools/conformance/<rule>/rule.ts` load directly via Node's native TypeScript type stripping once `nx.json` `conformance.rules` lists them, refuse invalid task/cache combinations (`continuous: true` with `cache: true` or `parallelism: false`, cached `build`/`pack` without outputs, unaligned `catalog:` groups, broken plugin executor/generator schemas), and apply safe deterministic fixes (`exports` ordering, redundant `tsconfig` fields, leaf clean/noop `inputs: []`) via `nx conformance` fix generators
 
 ## [02]-[HASHING]
 
@@ -64,7 +68,8 @@ How `nx affected` reaches tasks:
 ## [04]-[EXECUTION]
 
 Task scheduling:
-- Nx runs without its daemon, as `daemon.log` grows unrotated, and loads plugins in its own process (flake `NX_ISOLATE_PLUGINS=false`)
+- Nx enables its daemon locally (`useDaemonProcess: true`) with `.config/patches/pnpm/nx@*.patch` truncating `daemon.log` in place at 1 MiB, disables it in CI (`NX_DAEMON=false`), and loads plugins in-process (`NX_ISOLATE_PLUGINS=false`)
+- On macOS, the patched Nx local cache restores plain task outputs via APFS `COPYFILE_FICLONE` rather than byte copies
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
 - Nx finishes each batch before dispatching other tasks, restores cache hits per batch wave, and records results before the next wave
@@ -81,7 +86,7 @@ Task scheduling:
 
 Remote cache clients and machine-sharing inputs:
 - Nx reads `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, which Forge sets on workstations
-- CI reads the server from an Actions variable Pulumi sets from Forge's inventory, with a read-write token on `main` pushes, read-only elsewhere
+- CI reads the server from an Actions variable Pulumi sets from Forge's inventory, with a read-write token on `main` pushes and `NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY=true` elsewhere
 - .NET, Vitest, and Playwright targets omit `CI` from inputs because builds normalize paths, forbid `.only`, and disable snapshot writes everywhere
 - Vitest, Playwright `pack`, Cargo (`rustc -vV`), and Python targets hash platform, keeping Linux, macOS, and Windows caches isolated
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings

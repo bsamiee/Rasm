@@ -22,7 +22,7 @@ const regctl = (listing: string, { recorded = '/dev/null', before = '' } = {}) =
 
 const test = it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
-    .extend('rooted', { auto: true }, ({ workspace }) => workspace.write({ 'package.json': '{ "name": "root", "workspaces": ["stack"] }' }))
+    .extend('rooted', { auto: true }, ({ workspace }) => workspace.write({ 'nx.json': '{}', 'package.json': '{ "name": "root", "workspaces": ["stack"] }' }))
     .extend('upgraded', ({ workspace }) => (task: Parameters<typeof workspace.context>[0], overrides: { readonly dryRun?: boolean } = {}) => {
         const {
             commands: [step],

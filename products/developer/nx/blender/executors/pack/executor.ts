@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { hash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
@@ -23,23 +23,14 @@ const decodeLocked = Schema.decodeUnknownEffect(
     Schema.Struct({
         'requires-python': Schema.String.check(Schema.isPattern(/^==\d+\.\d+\.\*$/u, { expected: 'single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in' })),
         packages: Schema.Array(
-            Schema.Struct({
-                name: Schema.String,
-                version: Schema.optionalKey(Schema.String),
-                directory: Schema.optionalKey(Schema.Struct({ path: Schema.String })),
-                wheels: Schema.Struct({ url: Schema.String, hashes: Schema.Struct({ sha256: Schema.String }) }).pipe(Schema.Array, Schema.optionalKey),
-            }),
+            Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String), directory: Schema.optionalKey(Schema.Struct({ path: Schema.String })), wheels: Schema.Struct({ url: Schema.String, hashes: Schema.Struct({ sha256: Schema.String }) }).pipe(Schema.Array, Schema.optionalKey) }),
         ),
     }),
 );
-
 const VendoredProject = Schema.decodeUnknownEffect(
-    Schema.Struct({
-        name: Schema.NonEmptyString,
-        version: Schema.NonEmptyString,
-        imports: Schema.NonEmptyArray(Schema.NonEmptyString),
-        namespaces: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-    }).pipe(Schema.encodeKeys({ imports: 'import-names', namespaces: 'import-namespaces' })),
+    Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString, imports: Schema.NonEmptyArray(Schema.NonEmptyString), namespaces: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }).pipe(
+        Schema.encodeKeys({ imports: 'import-names', namespaces: 'import-namespaces' }),
+    ),
 );
 const WheelTag = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Tag: ', Schema.String]));
 const VendoredWheels = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String, imports: Schema.Array(Schema.String), namespaces: Schema.Array(Schema.String), wheel: Schema.String }))));
@@ -71,9 +62,8 @@ const pack = executor(
         workspace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root' })),
         wheelStore: Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory caching downloaded third-party wheels by SHA-256' }),
         platform: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Pack only this platform, one the owning uv.lock requires or the manifest declares, into its own subdirectory' })),
-    }).annotate({
-        description: 'Builds Blender extension archives from blender_manifest.toml via blender_ext.py, vendoring local workspace wheels and resolving per-platform registry wheels through uv',
-    }),
+        builderIdentity: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Graph-stamped SHA-256 digest of blender_ext.py for cache keying' })),
+    }).annotate({ description: 'Builds Blender extension archives from blender_manifest.toml via blender_ext.py, vendoring local workspace wheels and resolving per-platform registry wheels through uv' }),
     function* ({ outputPath, workspace, wheelStore, platform, __unparsed__ }, { files, project, projectGraph, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const owner = path.join(root, workspace ?? project.data.root);
@@ -86,7 +76,7 @@ const pack = executor(
         const declared = yield* NxWorkspace.decode(Manifest, manifest, Manifest.decoding)(text);
         const python = yield* Effect.flatMap(NxWorkspace.read(path.join(root, pyprojectFile)), (found) =>
             found.pipe(
-                Option.map((content) => Effect.all({ table: NxWorkspace.decode(Pyproject.schema, pyprojectFile)(content), lock: NxWorkspace.decodeFile(Manifest.Lock, lockFile, { parse: Toml.parse }) })),
+                Option.map((content) => Effect.all({ table: NxWorkspace.decode(Pyproject, pyprojectFile, { parse: Toml.parse })(content), lock: NxWorkspace.decodeFile(Manifest.Lock, lockFile, { parse: Toml.parse }) })),
                 Effect.transposeOption,
             ),
         );
@@ -132,7 +122,7 @@ const pack = executor(
                     ),
                     Effect.fnUntraced(function* ({ name, local }) {
                         const memberFile = path.resolve(owner, local, Pyproject.file);
-                        const { project: localProject } = yield* NxWorkspace.decodeFile(Pyproject.schema, memberFile);
+                        const { project: localProject } = yield* NxWorkspace.decodeFile(Pyproject, memberFile, { parse: Toml.parse });
                         const vendoredProject = yield* VendoredProject(localProject).pipe(
                             Effect.filterOrFail(({ name: distribution }) => distributionName(distribution) === name),
                             Effect.mapError(NxError.from({ _tag: 'Missing', expected: `name ${name}, version, and declared import names` }, memberFile)),
@@ -191,14 +181,7 @@ const pack = executor(
                     chosen,
                     Effect.fnUntraced(function* ({ url, sha256, file }) {
                         const cached = path.join(store, `${sha256}.whl`);
-                        const intact =
-                            (yield* fs.exists(cached)) &&
-                            (yield* fs.stream(cached).pipe(
-                                Stream.runFold(
-                                    () => createHash('sha256'),
-                                    (hash, bytes) => hash.update(bytes),
-                                ),
-                            )).digest('hex') === sha256;
+                        const intact = (yield* fs.exists(cached)) && hash('sha256', yield* fs.readFile(cached), 'hex') === sha256;
                         yield* intact
                             ? Effect.void
                             : fs.makeTempDirectoryScoped({ directory: store }).pipe(
@@ -220,8 +203,8 @@ const pack = executor(
             ...Option.match(bundled.interpreter, { onNone: () => ({}), onSome: (interpreter) => ({ env: { UV_PYTHON: interpreter } }) }),
         });
         const built = new Set(yield* Effect.filterOrFail(fs.glob(archivePattern, { root: delivery }), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'completed Blender extension archives' }, manifest)));
-        yield* Effect.forEach(built, (file) => fs.rename(path.join(delivery, file), path.join(output, file)), { discard: true });
-        yield* Effect.forEach(Array.difference(yield* fs.glob(archivePattern, { root: output }), built), (file) => fs.remove(path.join(output, file)), { discard: true });
+        const stale = Array.difference(yield* fs.glob(archivePattern, { root: output }), built);
+        yield* install([...[...built].map((file) => [path.join(delivery, file), path.join(output, file)] as const), ...stale.map((file) => [undefined, path.join(output, file)] as const)]);
     },
 );
 

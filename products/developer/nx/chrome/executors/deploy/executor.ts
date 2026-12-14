@@ -3,21 +3,17 @@ import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
+import { DevTools } from '@rasm/web-extension/devtools.node';
+import { Listing } from '@rasm/web-extension/listing';
+import { Manifest } from '@rasm/web-extension/manifest';
+import { readManifest } from '@rasm/web-extension/manifest.node';
+import { WebStore } from '@rasm/web-extension/web-store';
 import { Array, Cause, Console, Effect, Equal, FileSystem, Formatter, Function, Match, Option, Pull, Record, Schema, String } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
-import { DevTools } from '#/devtools';
-import { Listing } from '#/listing';
-import { Manifest } from '#/manifest';
-import { WebStore } from '#/web-store';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const IMAGES = {
-    'Store icon': { drop: 'Store icon', many: false },
-    Screenshot: { drop: 'Global screenshots', many: true },
-    'Small promo tile': { drop: 'Small promo tile', many: false },
-    'Marquee promo tile': { drop: 'Marquee promo tile', many: false },
-} as const;
+const IMAGES = { 'Store icon': { drop: 'Store icon', many: false }, Screenshot: { drop: 'Global screenshots', many: true }, 'Small promo tile': { drop: 'Small promo tile', many: false }, 'Marquee promo tile': { drop: 'Marquee promo tile', many: false } } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,19 +21,20 @@ const isListingDatum = Schema.is(Listing.fields.data.value);
 
 const pixels = Effect.fnUntraced(function* <E, R>(bytes: Effect.Effect<ArrayBuffer | Uint8Array, E, R>, source: string) {
     const [{ default: sharp }, held] = yield* Effect.all([Effect.tryPromise({ try: () => import('sharp'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load sharp image decoder') }), bytes]);
-    return yield* Effect.tryPromise({
-        try: () => sharp(held).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
-        catch: (cause) => new Cause.UnknownError(cause, `sharp decodes no image from ${source}`),
-    });
+    return yield* Effect.tryPromise({ try: () => sharp(held).ensureAlpha().raw().toBuffer({ resolveWithObject: true }), catch: (cause) => new Cause.UnknownError(cause, `sharp decodes no image from ${source}`) });
+});
+
+const resolveUrls = Effect.fnUntraced(function* (cwd: string) {
+    const privacy = String.trim((yield* run(['gh', 'browse', '--no-browser', 'PRIVACY.md'], { cwd })).stdout);
+    const homepage = new URL('.', privacy).href.replace(/\/$/u, '');
+    const repository = privacy.split(/\/(?:tree|blob)\//u, 1)[0] ?? homepage;
+    return { repository, homepage, privacy };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const deploy = executor(
-    Schema.Struct({
-        dryRun: executor.dryRun,
-        outputsOf: Schema.String.annotate({ description: 'Target whose dependency outputs on disk the run reads in place of its own, so a preview runs no build' }).pipe(Schema.optionalKey),
-    }).annotate({
+    Schema.Struct({ dryRun: executor.dryRun, outputsOf: Schema.String.annotate({ description: 'Target whose dependency outputs on disk the run reads in place of its own, so a preview runs no build' }).pipe(Schema.optionalKey) }).annotate({
         description: 'Brings the Chrome Web Store item of a packed extension to what store.json, PRIVACY.md, and store images state',
     }),
     function* ({ dryRun, outputsOf }, { files, outputs, project, root, targetName = 'deploy' }) {
@@ -46,7 +43,7 @@ const deploy = executor(
         const projectDir = join(root, project.data.root);
         const storeFile = join(projectDir, Listing.file);
         const archives = yield* Effect.filterMapEffect(written.filter(ZipArchive.isFinished), (archive) =>
-            Manifest.read(archive).pipe(
+            readManifest(archive).pipe(
                 Effect.map((manifest) => ({ archive, manifest })),
                 Effect.result,
             ),
@@ -58,17 +55,7 @@ const deploy = executor(
                     const declared = yield* fs.readFileString(storeFile);
                     const listing = yield* NxWorkspace.decode(Listing.Json, storeFile, Listing.decoding)(declared);
                     const mark = yield* Effect.fromOption(Record.get(manifest.icons, '128'), () => new Cause.NoSuchElementError(`${archive} names no 128 icon, the store icon`));
-                    const [{ repository, homepage, privacy }, stage] = yield* Effect.all(
-                        [
-                            Effect.all(
-                                Record.map({ repository: [], homepage: ['.'], privacy: ['PRIVACY.md'] }, (path: readonly string[]) => Effect.map(run(['gh', 'browse', '--no-browser', ...path], { cwd: projectDir }), ({ stdout }) => String.trim(stdout))),
-                                { concurrency: 'unbounded' },
-                            ),
-                            fs.makeTempDirectoryScoped(),
-                            DevTools.connect,
-                        ],
-                        { concurrency: 'unbounded' },
-                    );
+                    const [{ repository, homepage, privacy }, stage] = yield* Effect.all([resolveUrls(projectDir), fs.makeTempDirectoryScoped(), DevTools.connect], { concurrency: 'unbounded' });
                     const icon = join(stage, 'store-icon.png');
                     yield* Effect.all([Effect.flatMap(HttpClient.get(privacy), HttpClientResponse.filterStatusOk), Effect.flatMap(ZipArchive.read(archive, mark), (bytes) => fs.writeFile(icon, bytes))], { concurrency: 'unbounded' });
                     const page = yield* DevTools.open(WebStore.dashboard);
@@ -97,10 +84,7 @@ const deploy = executor(
                             Match.value(role).pipe(
                                 Match.when('checkbox', () => (checked === (!isListingDatum(name) || listing.data.includes(name)) ? [] : [{ said: `${checked ? 'clear' : 'check'} "${name}"`, apply: page.press('checkbox', name) }])),
                                 Match.when(Match.is('textbox', 'combobox'), (kind) =>
-                                    Option.match(Record.get(fields, name), {
-                                        onNone: Array.empty,
-                                        onSome: (want) => (want === value ? [] : [{ said: `set ${kind} "${name}" to ${Formatter.formatJson(want)}`, apply: kind === 'textbox' ? page.fill(name, want) : page.choose(name, want) }]),
-                                    }),
+                                    Option.match(Record.get(fields, name), { onNone: Array.empty, onSome: (want) => (want === value ? [] : [{ said: `set ${kind} "${name}" to ${Formatter.formatJson(want)}`, apply: kind === 'textbox' ? page.fill(name, want) : page.choose(name, want) }]) }),
                                 ),
                                 Match.orElse(() => []),
                             ),

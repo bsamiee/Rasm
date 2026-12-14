@@ -1,9 +1,8 @@
 import { existsSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
-import { join } from 'node:path';
 import plugin from '@rasm/nx-playwright';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Predicate, Record, Schema } from 'effect';
-import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { Predicate, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { PlaywrightFixture } from '#/fixtures';
 
@@ -54,56 +53,42 @@ describe('inferred Playwright targets across graph passes', () => {
         expect(readFileSync(counter, 'utf-8')).toBe('x');
     });
 
-    it('loads the config and writes its cache once while edits reach neither a file it loads nor the test files its projects list, and again after either does', async ({ workspace, onTestFinished }) => {
+    it('keeps warm cache across unrelated fixtures, docs, and sibling configs, reloading when matched pack files or config imports change', async ({ workspace, onTestFinished }) => {
         const counter = `${workspace.root}.loads`;
-        const cache = join(workspaceDataDirectoryForWorkspace(workspace.root), 'rasm-nx-playwright.hash');
+        const cache = NxWorkspace.dataDirectory(workspace.root, 'rasm-nx-playwright.hash');
         onTestFinished(() => rmSync(counter, { force: true }));
         const loads = () => (existsSync(counter) ? readFileSync(counter, 'utf-8').length : 0);
-        await workspace.write({ 'tools/pw/base.js': 'module.exports = {};\n', 'apps/e2e/smoke.spec.js': 'module.exports = {};\n', 'apps/e2e/playwright.config.js': `require('node:fs').appendFileSync(${encodeJson(counter)}, 'x');\nrequire('../../tools/pw/base.js');\nmodule.exports = {};\n` }).graph(plugin);
+        const options = { outputPath: '.artifacts/playwright/{projectName}' };
+        await workspace
+            .write({
+                'tools/pw/base.js': 'module.exports = {};\n',
+                'apps/e2e/smoke.spec.js': 'module.exports = {};\n',
+                'apps/e2e/playwright.config.js': `require('node:fs').appendFileSync(${encodeJson(counter)}, 'x');\nrequire('../../tools/pw/base.js');\nmodule.exports = { projects: [{ name: 'suite', testMatch: '**/*.spec.js' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n`,
+            })
+            .graph(plugin, options);
         utimesSync(cache, 0, 0);
 
-        await workspace.write({ 'docs/guide.md': '# Guide\n\nMore.\n', 'apps/e2e/smoke.spec.js': 'module.exports = { changed: true };\n' }).graph(plugin);
+        await workspace.write({ 'docs/guide.md': '# Guide\n\nMore.\n', 'apps/e2e/smoke.spec.js': 'module.exports = { changed: true };\n', 'apps/e2e/fixtures.js': 'module.exports = {};\n', 'apps/e2e/notes.md': '# notes\n' }).graph(plugin, options);
         const reused = { loads: loads(), rewritten: statSync(cache).mtimeMs !== 0 };
-        await workspace.write({ 'apps/e2e/added.spec.js': 'module.exports = {};\n' }).graph(plugin);
+        await workspace.write({ 'apps/other/package.json': '{"name":"other"}', 'apps/other/playwright.config.js': 'module.exports = {};\n' }).graph(plugin, options);
+        const afterSibling = loads();
+        await workspace.write({ 'apps/e2e/added.media.js': 'module.exports = {};\n' }).graph(plugin, options);
         const listed = loads();
-        await workspace.write({ 'tools/pw/base.js': 'module.exports = { changed: true };\n' }).graph(plugin);
+        await workspace.write({ 'tools/pw/base.js': 'module.exports = { changed: true };\n' }).graph(plugin, options);
 
-        expect({ reused, listed, imported: loads() }).toStrictEqual({ reused: { loads: 1, rewritten: false }, listed: 2, imported: 3 });
+        expect({ reused, afterSibling, listed, imported: loads() }).toStrictEqual({ reused: { loads: 1, rewritten: false }, afterSibling: 1, listed: 2, imported: 3 });
     });
 
-    it.for([
-        {
-            joins: 'a new package and config',
-            before: {},
-            after: { 'apps/alpha/package.json': '{"name":"alpha"}', 'apps/alpha/playwright.config.js': 'module.exports = {};\n' },
-        },
-        {
-            joins: 'a project.json for a config already on disk',
-            before: { 'apps/alpha/playwright.config.js': 'module.exports = {};\n' },
-            after: { 'apps/alpha/project.json': '{"name":"alpha"}' },
-        },
-        {
-            joins: 'a workspace glob covering a package and config already on disk',
-            before: { 'package.json': '{"name":"repo","workspaces":["apps/zeta"]}', 'apps/alpha/package.json': '{"name":"alpha"}', 'apps/alpha/playwright.config.js': 'module.exports = {};\n' },
-            after: { 'package.json': '{"name":"repo","workspaces":["apps/*"]}' },
-        },
-    ])('transfers clean cache ownership to the earlier config after $joins', async ({ before, after }, { workspace }) => {
-        const first = await workspace
+    it('gives each Playwright project its own clean cache target without cross-config coupling', async ({ workspace }) => {
+        const graph = await workspace
             .write({
+                'apps/alpha/package.json': '{"name":"alpha"}',
+                'apps/alpha/playwright.config.js': 'module.exports = {};\n',
                 'apps/zeta/package.json': '{"name":"zeta"}',
                 'apps/zeta/playwright.config.js': 'module.exports = {};\n',
-                ...before,
             })
             .graph(plugin);
-        const second = await workspace.write(after).graph(plugin);
 
-        expect(first.nodes['alpha']).toBeUndefined();
-        expect(
-            [first, second].map(({ nodes }) =>
-                Record.values(nodes)
-                    .filter(({ data }) => data.targets?.['clean']?.configurations?.['cache'] !== undefined)
-                    .map(({ name }) => name),
-            ),
-        ).toStrictEqual([['zeta'], ['alpha']]);
+        expect([graph.nodes['alpha']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined, graph.nodes['zeta']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined]).toStrictEqual([true, true]);
     });
 });

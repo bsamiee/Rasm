@@ -4,7 +4,7 @@ import { mkdtempDisposableSync } from 'node:fs';
 import { Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readySignal } from '@rasm/nx/ready-signal';
+import { readySignal } from '@rasm/vite/ready-signal';
 import { createLogger, createServer } from 'vite';
 import { describe, expect, it, vi } from 'vitest';
 

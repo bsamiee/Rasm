@@ -28,6 +28,6 @@ describe('inference under Windows path separators', () => {
             })
             .graph(plugin, { outputPath: '.artifacts/npm/{projectName}' });
 
-        expect([graph.nodes['lib']?.data.targets?.['build']?.inputs?.includes('{workspaceRoot}/libs/shared/units.ts'), 'pack' in (graph.nodes['lib']?.data.targets ?? {}), Workspace.unportable(graph)]).toStrictEqual([true, true, []]);
+        expect([graph.nodes['lib']?.data.targets?.['build']?.inputs?.includes('{workspaceRoot}/libs/shared/*.ts'), 'pack' in (graph.nodes['lib']?.data.targets ?? {}), Workspace.unportable(graph)]).toStrictEqual([true, true, []]);
     });
 });

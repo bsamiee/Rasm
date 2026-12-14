@@ -105,4 +105,27 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
         Assert.Equal(("fixture-own", true), (own.Name, own.Versioned));
         Assert.Equal(("Inherited", false), (inherited.Name, inherited.Versioned));
     }
+
+    // --- [INCREMENTAL_AND_ENV]
+
+    [Fact]
+    public void FiltersVariablesToBuildAffectingSubsetExcludingUninitializedSdkProperties() {
+        Assert.DoesNotContain("AccelerateBuildsInVisualStudio", analyzed.Report.Variables, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("AfterMicrosoftNetSdkProps", analyzed.Report.Variables, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("PATH", analyzed.Report.Variables, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("HOME", analyzed.Report.Variables, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task EvaluatesOnlyRequestedProjectAndTransitiveProjectReferences() {
+        using TempWorkspace workspace = new();
+        workspace
+            .Write("apps/App/App.csproj", TempWorkspace.Project("""<ItemGroup><ProjectReference Include="../../libs/Core/Core.csproj" /></ItemGroup>"""))
+            .Write("libs/Core/Core.csproj", TempWorkspace.Project())
+            .Write("libs/Unrelated/Unrelated.csproj", TempWorkspace.Project());
+
+        Report report = await workspace.AnalyzeAsync(["apps/App/App.csproj"], TestContext.Current.CancellationToken);
+
+        Assert.Equal(["apps/App/App.csproj", "libs/Core/Core.csproj"], report.Nodes.Select(static node => node.File).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+    }
 }

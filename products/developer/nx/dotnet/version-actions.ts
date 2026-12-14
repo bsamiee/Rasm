@@ -1,9 +1,8 @@
-import { basename } from 'node:path';
+import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Effect, flow, Function, Match, Option, Predicate, Result, Schema, SemVer, Stream, String, Struct } from 'effect';
+import { Array, Cause, Effect, Function, Match, Option, Result, Schema, SemVer, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
-import { HttpClient, HttpClientResponse } from 'effect/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,30 +15,10 @@ class ManifestOptions extends Schema.Opaque<ManifestOptions>()(
     Schema.Struct({
         manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         releases: Schema.Array(Schema.Struct({ shipped: Schema.NonEmptyString, unshipped: Schema.NonEmptyString })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        yak: Schema.optionalKey(
-            Schema.Struct({
-                ...Struct.Record(['name', 'source'], Schema.optionalKey(Schema.NonEmptyString)),
-            }),
-        ),
     }),
 ) {}
 
-const YakVersions = Schema.Array(
-    Schema.Struct({
-        version: Schema.String,
-        distributions: Schema.Array(Schema.Struct({ filename: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-    }),
-);
-
 const decodeSearch = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ searchResult: Schema.Array(Schema.Struct({ packages: Schema.Array(Schema.Struct({ version: Schema.String })) })) })));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const latestSemver = (versions: readonly string[], logText: string) =>
-    Array.match(Array.filterMap(versions, SemVer.parse), {
-        onEmpty: () => null,
-        onNonEmpty: (found) => ({ currentVersion: SemVer.format(Array.max(found, SemVer.Order)), logText }),
-    });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -86,36 +65,17 @@ const DotnetVersionActions: versionActions['Class'] = versionActions({
     }),
 })({
     readVersion: ({ manifest: [, version] }) => Effect.succeed(version),
-    readRegistry: ({ actions, tree, options: { yak } }, { file }) => {
-        const archive = Option.liftPredicate(file, Predicate.isString).pipe(Option.filter(String.isNonEmpty));
-        const url = `${(yak?.source ?? 'https://yak.rhino3d.com').replace(/(?<!\/)\/+$/u, '')}/versions/${encodeURIComponent(yak?.name ?? actions.projectGraphNode.name)}`;
+    readRegistry: ({ actions, tree }) => {
         const search = ['dotnet', 'package', 'search', actions.projectGraphNode.name, '--exact-match', '--prerelease', '--format', 'json'] as const;
-        return yak !== undefined || Option.exists(archive, String.endsWith('.yak'))
-            ? HttpClient.get(url).pipe(
-                  Effect.flatMap(HttpClientResponse.matchStatus({ 404: () => Effect.succeed([]), orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(HttpClientResponse.schemaBodyJson(YakVersions))) })),
-                  Effect.map((listed) =>
-                      archive.pipe(
-                          Option.map((path) => basename(path.replaceAll('\\', '/'))),
-                          Option.match({
-                              onNone: () => latestSemver(Array.map(listed, Struct.get('version')), url),
-                              onSome: (name) =>
-                                  Array.findFirst(listed, ({ distributions }) => distributions.some(({ filename }) => filename.toLowerCase() === name.toLowerCase())).pipe(
-                                      Option.map(({ version }) => ({ currentVersion: version, logText: `${url} (${name})` })),
-                                      Option.getOrNull,
-                                  ),
-                          }),
-                      ),
-                  ),
-              )
-            : run(search, { cwd: tree.root }).pipe(
-                  Effect.flatMap(({ stdout }) => decodeSearch(stdout)),
-                  Effect.map(({ searchResult }) =>
-                      latestSemver(
-                          searchResult.flatMap(({ packages }) => Array.map(packages, Struct.get('version'))),
-                          search.join(' '),
-                      ),
-                  ),
-              );
+        return run(search, { cwd: tree.root }).pipe(
+            Effect.flatMap(({ stdout }) => decodeSearch(stdout)),
+            Effect.map(({ searchResult }) =>
+                Release.latestSemver(
+                    searchResult.flatMap(({ packages }) => Array.map(packages, Struct.get('version'))),
+                    search.join(' '),
+                ),
+            ),
+        );
     },
     writeVersion: ({ manifest: [before, , after] }, version) => Effect.succeed(`${before}${version}${after}`),
     updateVersion: Effect.fnUntraced(function* ({ tree, options: { releases } }, newVersion) {

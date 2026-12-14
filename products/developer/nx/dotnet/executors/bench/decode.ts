@@ -1,7 +1,6 @@
 import { arch, platform } from 'node:process';
-import { Suite } from '@rasm/nx/benchmark/suite';
-import { NxError } from '@rasm/nx/errors';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { BenchmarkError } from '@rasm/benchmark/errors';
+import { Suite } from '@rasm/benchmark/suite';
 import { Array, Effect, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -69,21 +68,21 @@ const Companion = Schema.fromJsonString(
 const decodeBdnFullJson = (
     reports: readonly { readonly file: string; readonly text: string; readonly framework?: string; readonly companions?: readonly { readonly file: string; readonly text: string }[] }[],
     options: { readonly ecosystem: string; readonly suiteName: string; readonly includeJob?: boolean; readonly required?: readonly string[] },
-): Effect.Effect<Suite, NxError> =>
+): Effect.Effect<Suite, BenchmarkError> =>
     Effect.forEach(
         reports,
         Effect.fnUntraced(function* ({ file, text, framework, companions = [] }) {
-            const { HostEnvironmentInfo: host, Benchmarks } = yield* NxWorkspace.decode(Report, file)(text);
-            yield* !host.HasAttachedDebugger && host.Configuration === 'RELEASE' ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet requires an optimized assembly run without an attached debugger' }, file));
-            const readings = (yield* Effect.forEach(companions, (companion) => NxWorkspace.decode(Companion, companion.file)(companion.text))).flatMap(Record.toEntries);
+            const { HostEnvironmentInfo: host, Benchmarks } = yield* BenchmarkError.decode(Report, file)(text);
+            yield* !host.HasAttachedDebugger && host.Configuration === 'RELEASE' ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet requires an optimized assembly run without an attached debugger' }, file));
+            const readings = (yield* Effect.forEach(companions, (companion) => BenchmarkError.decode(Companion, companion.file)(companion.text))).flatMap(Record.toEntries);
             const byCase = Map.groupBy(readings, ([name]) => name);
             const names = new Set(Benchmarks.map(Struct.get('FullName')));
             const unmatched = byCase
                 .keys()
                 .filter((name) => !names.has(name))
                 .toArray();
-            yield* Array.isArrayNonEmpty(unmatched) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Iteration files have no corresponding benchmark in the Full JSON report', findings: unmatched }, file)) : Effect.void;
-            yield* byCase.size === 0 || names.size === Benchmarks.length ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Iteration files cannot distinguish multiple jobs with the same benchmark name' }, file));
+            yield* Array.isArrayNonEmpty(unmatched) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Iteration files have no corresponding benchmark in the Full JSON report', findings: unmatched }, file)) : Effect.void;
+            yield* byCase.size === 0 || names.size === Benchmarks.length ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Iteration files cannot distinguish multiple jobs with the same benchmark name' }, file));
             const benchmarks = yield* Effect.forEach(
                 Benchmarks,
                 Effect.fnUntraced(function* ({ FullName, DisplayInfo, Statistics, Measurements, Memory, Metrics }) {
@@ -101,7 +100,7 @@ const decodeBdnFullJson = (
                         ...series.flatMap(([metric, samples]) => (samples.length === rows.length ? [] : [`${metric}: got ${samples.length}, expected ${rows.length} actual workload samples`])),
                         ...(invalid ? ['Actual workload measurements contain duplicate indices or invalid operations or nanoseconds'] : []),
                     ];
-                    yield* findings.length === 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: `${name}: ${findings.join('. ')}` }, file));
+                    yield* findings.length === 0 ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${name}: ${findings.join('. ')}` }, file));
                     const wall = rows.map(({ Nanoseconds, Operations }) => Nanoseconds / Operations);
                     const rounds = (samples: Array.NonEmptyReadonlyArray<number>) => {
                         const grouped = launches.map((launch) => Array.map(launch, ([index]) => Array.getUnsafe(samples, index)));
@@ -133,11 +132,11 @@ const decodeBdnFullJson = (
                         .filter(([metric, same]) => same.length > 1 || metric === 'wall_ns' || metric === 'throughput')
                         .map(([metric]) => metric)
                         .toArray();
-                    yield* repeated.length === 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: `${name}: BenchmarkDotNet metric ids repeat: ${repeated.join(', ')}` }, file));
+                    yield* repeated.length === 0 ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${name}: BenchmarkDotNet metric ids repeat: ${repeated.join(', ')}` }, file));
                     const present = new Set(entries.map(([metric]) => metric));
                     const required = [...(options.required ?? []), ...(present.has('cycles') || present.has('instructions') ? ['cycles', 'instructions'] : [])];
                     const missing = required.filter((metric) => !present.has(metric));
-                    yield* Array.isArrayNonEmpty(missing) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: `${name}: incomplete diagnoser readings`, findings: missing }, file)) : Effect.void;
+                    yield* Array.isArrayNonEmpty(missing) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${name}: incomplete diagnoser readings`, findings: missing }, file)) : Effect.void;
                     return Array.isArrayNonEmpty(wall) && Statistics !== null
                         ? {
                               name,
@@ -150,18 +149,14 @@ const decodeBdnFullJson = (
                         : { name, metrics: {}, error: 'BenchmarkDotNet produced no successful Actual Workload measurements' };
                 }),
             );
-            return {
-                host,
-                benchmarks,
-                shares: readings.flatMap(([, reading]) => Array.fromNullishOr(reading.host.p_core_ratio)),
-            };
+            return { host, benchmarks, shares: readings.flatMap(([, reading]) => Array.fromNullishOr(reading.host.p_core_ratio)) };
         }),
     ).pipe(
         Effect.flatMap((decoded) => {
             const host = decoded[0]?.host;
             const versions = [host?.RuntimeVersion, host?.BenchmarkDotNetVersion, host?.DotNetCliVersion];
             const shares = decoded.flatMap(Struct.get('shares'));
-            return NxWorkspace.decode(
+            return BenchmarkError.decode(
                 Suite,
                 options.suiteName,
             )({

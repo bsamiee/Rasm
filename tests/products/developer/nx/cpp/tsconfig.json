@@ -12,6 +12,9 @@
             "path": "../../../../../products/developer/nx/cpp"
         },
         {
+            "path": "../../../../../libs/typescript/developer/benchmark"
+        },
+        {
             "path": "../../../../../libs/typescript/developer/nx"
         }
     ]

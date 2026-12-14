@@ -2,15 +2,14 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { basename, join } from 'node:path';
 import { execPath } from 'node:process';
-import { BenchGate } from '@rasm/nx/benchmark/gate';
-import { Policy } from '@rasm/nx/benchmark/policy';
-import { Ratchet } from '@rasm/nx/benchmark/ratchet';
-import { Sample } from '@rasm/nx/benchmark/sample';
-import { Suite } from '@rasm/nx/benchmark/suite';
-import { NxError } from '@rasm/nx/errors';
+import { BenchGate } from '@rasm/benchmark/gate';
+import { Policy } from '@rasm/benchmark/policy';
+import { Ratchet } from '@rasm/benchmark/ratchet';
+import { Sample } from '@rasm/benchmark/sample';
+import { Suite } from '@rasm/benchmark/suite';
 import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Array, Effect, Formatter, Number, Option, Order, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, MutableRef, Number, Option, Order, Record, Schema, Stream, Struct } from 'effect';
 import { Csv } from 'effect/encoding';
 import { describe, expect } from 'vitest';
 
@@ -24,10 +23,6 @@ const { it } = Workspace;
 
 const MICRO_POLICY = new Policy({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1 });
 const HOST_POLICY = new Policy({ alpha: 0.05, minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.01, allocToleranceBytes: 64 });
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const BudgetFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Finite));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -272,52 +267,7 @@ describe(Suite, () => {
 });
 
 describe(Ratchet, () => {
-    it('accepts tightened directory files on detached HEAD, ignores nested subdirectories, atomically rolls back loosened files and orphans, and allows overrides under force', async ({ workspace }) => {
-        const directory = 'budgets';
-        const name = 'café-bench.budget.json';
-        const guarded = (files: Record.ReadonlyRecord<string, string>, force = false) =>
-            Runtime(
-                new Ratchet({ root: workspace.root, force }).guardDirectory({
-                    directory: join(workspace.root, directory),
-                    suffix: '.budget.json',
-                    decode: (text, origin) => Schema.decodeEffect(BudgetFile)(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [origin] }, origin))),
-                    validate: ({ committed, prior, updated }) =>
-                        Record.toEntries({ ...prior, ...committed }).flatMap(([file, baseline]) =>
-                            UndefinedOr.match(updated[file], {
-                                onUndefined: () => [`${file}: removed`],
-                                onDefined: (candidate) =>
-                                    Record.toEntries(baseline).flatMap(([metric, limit]) =>
-                                        UndefinedOr.match(candidate[metric], {
-                                            onUndefined: () => [`${file} (${metric}): removed`],
-                                            onDefined: (next) => ((Suite.inferPolarity(metric) === 'higher' ? next < limit : next > limit) ? [`${file} (${metric}): loosened`] : []),
-                                        }),
-                                    ),
-                            }),
-                        ),
-                    update: Effect.sync(() => workspace.write(Record.mapKeys(files, (file) => `${directory}/${file}`))),
-                }),
-            );
-        const held = () =>
-            Record.fromIterableWith(
-                readdirSync(join(workspace.root, directory)).filter((entry) => entry.endsWith('.budget.json')),
-                (file) => [file, readFileSync(join(workspace.root, directory, file), 'utf-8')],
-            );
-        const initial = Formatter.formatJson({ wallClock: 100, peakGBps: 200 });
-        const tightened = Formatter.formatJson({ wallClock: 90, peakGBps: 220 });
-        const loosened = Formatter.formatJson({ wallClock: 150, peakGBps: 150 });
-        const git = workspace.write({ [`${directory}/${name}`]: initial, [`${directory}/nested/ignored.budget.json`]: initial }).committed();
-        git('checkout', '--quiet', '--detach', 'HEAD');
-        await guarded({ [name]: tightened });
-
-        await expect(guarded({ [name]: loosened, 'orphan.budget.json': '{}' })).rejects.toThrow(/floor-guard rejected loosened/u);
-
-        const rolledBack = held();
-        await guarded({ [name]: loosened }, true);
-
-        expect({ rolledBack, forced: held() }).toStrictEqual({ rolledBack: { [name]: tightened }, forced: { [name]: loosened } });
-    });
-
-    it('keeps prior count samples within tolerance and rejects a loosened baseline without replacing it', async ({ workspace }) => {
+    it('keeps prior count samples within tolerance, rejects a loosened baseline without replacing it, and allows overrides under force', async ({ workspace }) => {
         const baseline = 'baselines/cpp/mixed.json';
         const path = join(workspace.root, baseline);
         const ratchet = new Ratchet({ root: workspace.root, policy: HOST_POLICY });
@@ -328,6 +278,10 @@ describe(Ratchet, () => {
         await expect(Runtime(ratchet.updateSuite(path, storedCounts(1300, 1200)))).rejects.toThrow(/floor-guard rejected loosened/u);
         await expect(Runtime(Suite.read(path))).resolves.toStrictEqual(Option.some(storedCounts(800, 1000)));
         expect(updated.retained).toStrictEqual(['hot [alloc_bytes]', 'hot [live_bytes]']);
+
+        await Runtime(new Ratchet({ root: workspace.root, force: true, policy: HOST_POLICY }).updateSuite(path, storedCounts(1300, 1200)));
+
+        await expect(Runtime(Suite.read(path))).resolves.toStrictEqual(Option.some(storedCounts(1300, 1200)));
     });
 });
 
@@ -408,5 +362,25 @@ describe('benchmark gate', () => {
         await expect(Runtime(opened)).rejects.toThrow(pattern);
 
         expect(existsSync(join(workspace.root, 'baselines'))).toBe(false);
+    });
+
+    it('alternates base and head in ABBA order in BenchGate.paired and evaluates paired rounds through gate.paired', async ({ workspace }) => {
+        const order = MutableRef.make<readonly string[]>([]);
+        const roundOf = (side: 'base' | 'head', value: number) => (pair: number) =>
+            Effect.sync(() => {
+                MutableRef.update(order, Array.append(`${side}:${pair}`));
+                return timing([[value + pair]]);
+            });
+        const paired = await Runtime(BenchGate.paired({ base: roundOf('base', 100), head: roundOf('head', 100), required: 4, baseCommit: 'abc1234' }));
+
+        expect(MutableRef.get(order)).toStrictEqual(['base:0', 'head:0', 'head:1', 'base:1', 'base:2', 'head:2', 'head:3', 'base:3']);
+        expect(paired.base.host?.commit).toBe('abc1234');
+        expect(paired.base.benchmarks[0]?.metrics['wall_ns']?.rounds).toStrictEqual([[100], [101], [102], [103]]);
+
+        const runPaired = (headValue: number) =>
+            Runtime(BenchGate.open({ root: workspace.root, ecosystem: 'cpp', suite: 'unit', alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 1 }).pipe(Effect.flatMap((gate) => gate.paired({ base: () => Effect.succeed(timing([[1000]])), head: () => Effect.succeed(timing([[headValue]])), baseCommit: 'abc1234' }))));
+
+        await expect(runPaired(1000)).resolves.toBeUndefined();
+        await expect(runPaired(1200)).rejects.toThrow(/regressed:median-regression/u);
     });
 });

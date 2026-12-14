@@ -1,6 +1,5 @@
 import plugin from '@rasm/nx-vite';
 import { clean } from '@rasm/nx/executors/clean/executor';
-import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -88,14 +87,12 @@ describe('projects the Vite targets join', () => {
         }).toStrictEqual({ targets, type, technologies: ['vite'], tags: [] });
     });
 
-    it('infers a library server under Vite default NODE_ENV when imported module reads it', async ({ workspace }) => {
+    it('infers a library server under Vite default NODE_ENV when a config function branches on mode', async ({ workspace }) => {
         vi.stubEnv('NODE_ENV', undefined);
         const graph = await workspace
             .write({
                 'apps/web/package.json': '{"name":"web","type":"module"}',
-                'apps/web/vite.config.ts': `import { mode } from 'fixture-environment';\n\nexport default { build: { ${LIB} }, server: mode === 'development' ? { port: 4312 } : undefined };\n`,
-                'node_modules/fixture-environment/package.json': '{"name":"fixture-environment","type":"module","exports":"./index.js"}',
-                'node_modules/fixture-environment/index.js': 'export const mode = process.env.NODE_ENV;\n',
+                'apps/web/vite.config.ts': `export default ({ mode }) => ({ build: { ${LIB} }, server: mode === 'development' ? { port: 4312 } : undefined });\n`,
             })
             .graph(plugin);
 
@@ -127,7 +124,7 @@ describe('projects the Vite targets join', () => {
             })
             .graph(plugin);
         const before = workspace.files('node_modules', 'tmp');
-        await workspace.execute(runCommands, { graph, project: 'web', target: 'build' });
+        await workspace.run({ graph, project: 'web', target: 'build' });
         const built = workspace.files('node_modules', 'tmp').difference(before);
         await workspace.execute(clean, { graph, project: 'web', target: 'clean' });
 
@@ -155,7 +152,7 @@ describe('projects the Vite targets join', () => {
         });
     });
 
-    it('builds through one vite build command whether the project also holds an emitting or a noEmit tsconfig.json', async ({ workspace }) => {
+    it('splits build--vite with an nx:noop build aggregator on emitting tsconfigs and emits build directly on noEmit tsconfigs', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'apps/hybrid/project.json': '{"name":"hybrid"}',
@@ -171,12 +168,27 @@ describe('projects the Vite targets join', () => {
 
         expect(
             Record.map({ hybrid: graph.nodes['hybrid']?.data.targets ?? {}, checked: graph.nodes['checked']?.data.targets ?? {} }, (targets) => {
-                const build: unknown = targets['build']?.options;
-                return { names: Record.keys(targets).toSorted(), build, previewDependsOn: targets['preview']?.dependsOn };
+                const viteBuild: unknown = targets['build--vite']?.options ?? targets['build']?.options;
+                return {
+                    names: Record.keys(targets).toSorted(),
+                    buildExecutor: targets['build']?.executor,
+                    viteBuild,
+                    previewDependsOn: targets['preview']?.dependsOn,
+                };
             }),
         ).toStrictEqual({
-            hybrid: { names: ['build', 'clean', 'preview', 'serve'], build: { commands: [{ command: ['npx', 'vite', 'build', '--configLoader', 'native'], cwd: 'apps/hybrid' }] }, previewDependsOn: ['codegen', '^codegen', 'build'] },
-            checked: { names: ['build', 'clean', 'preview', 'serve'], build: { commands: [{ command: ['npx', 'vite', 'build', '--configLoader', 'native'], cwd: 'apps/checked' }] }, previewDependsOn: ['codegen', '^codegen', 'build'] },
+            hybrid: {
+                names: ['build', 'build--vite', 'clean', 'preview', 'serve'],
+                buildExecutor: 'nx:noop',
+                viteBuild: { command: 'vite build --configLoader native', cwd: 'apps/hybrid' },
+                previewDependsOn: ['codegen', '^codegen', 'build'],
+            },
+            checked: {
+                names: ['build', 'clean', 'preview', 'serve'],
+                buildExecutor: 'nx:run-commands',
+                viteBuild: { command: 'vite build --configLoader native', cwd: 'apps/checked' },
+                previewDependsOn: ['codegen', '^codegen', 'build'],
+            },
         });
     });
 });

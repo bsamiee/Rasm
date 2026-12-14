@@ -1,26 +1,25 @@
-import { dirname, join, posix, relative, resolve } from 'node:path';
+import { dirname, posix, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, normalizePath, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { isCI, quoteShellArg } from '@nx/devkit/internal';
+import { isCI } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Config, Duration, Effect, FileSystem, Match, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Duration, Effect, FileSystem, Option, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const PLATFORMS: Record.ReadonlyRecord<string, NodeJS.Platform> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
-const YAK_PLATFORMS: Record.ReadonlyRecord<string, 'mac' | 'win'> = { darwin: 'mac', win32: 'win' };
-const YAK_EXTENSIONS: ReadonlySet<string> = new Set(['.rhp', '.gha']);
 const ENVIRONMENT = { DOTNET_EnableDiagnostics_IPC: '0' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
-        ...Struct.Record(['formatTempDir', 'yakOutputPath', 'yakSource', 'benchOutputPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
-        ...Record.map({ yakCredential: 'YAK_TOKEN', nugetCredential: 'NUGET_API_KEY' }, (fallback) => Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z_]\w*$/u)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
+        ...Struct.Record(['formatTempDir', 'benchOutputPath'], Schema.optionalKey(Schema.NonEmptyString)),
+        ...Plugin.benchOptions,
+        nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z_]\w*$/u)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))),
     }),
 ) {}
 
@@ -28,7 +27,7 @@ const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schem
 
 class Node extends Schema.Opaque<Node>()(
     Schema.Struct({
-        ...Struct.Record(['file', 'name', 'language', 'platform', 'assetsFile', 'testResults', 'targetExt', 'artifacts'], Schema.String),
+        ...Struct.Record(['file', 'name', 'language', 'platform', 'assetsFile', 'testResults', 'artifacts'], Schema.String),
         ...Struct.Record(['test', 'packable', 'publishable', 'versioned'], Schema.Boolean),
         enforceCodeStyle: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
         ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'bases', 'locks', 'restored', 'platforms', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
@@ -69,7 +68,7 @@ const plugin = Plugin({
     technology: 'dotnet',
     versionActions: true,
     dependencies: true,
-    nodes: Effect.fnUntraced(function* (_missed, context) {
+    nodes: Effect.fnUntraced(function* (missed, context) {
         const { options, workspaceRoot } = context;
         const [fs, { default: which }, { run }, { CommandLine }, { Analyzer }, { bench }] = yield* Effect.all(
             [FileSystem.FileSystem, Effect.promise(() => import('which')), Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('effect/process')), Effect.promise(() => import('#/analyzer')), Effect.promise(() => import('#/executors/bench/executor'))],
@@ -95,7 +94,7 @@ const plugin = Plugin({
                 onFailure: (reason) => {
                     const error = new Cause.UnknownError(reason, `no MSBuild project: ${reason}`);
                     return (
-                        context.configFiles.some((file) => PROJECTS.includes(posix.extname(file).toLowerCase()))
+                        missed.some((file) => PROJECTS.includes(posix.extname(file).toLowerCase()))
                             ? Config.option(Config.Boolean('NX_DOTNET_REQUIRE_PROJECT_GRAPH')).pipe(
                                   Effect.flatMap(
                                       Option.match({
@@ -105,7 +104,7 @@ const plugin = Plugin({
                                   ),
                               )
                             : Effect.void
-                    ).pipe(Effect.as(Record.fromIterableWith(context.configFiles, (file) => [file, () => ({ sources: [escapeGlob(file), escapeGlob(context.relativize(Analyzer.packaged))], executables: ['dotnet'], environment: ['NX_DOTNET_REQUIRE_PROJECT_GRAPH'] })])));
+                    ).pipe(Effect.as(Record.fromIterableWith(missed, (file) => [file, () => ({ sources: [escapeGlob(file), escapeGlob(context.relativize(Analyzer.packaged))], executables: ['dotnet'], environment: ['NX_DOTNET_REQUIRE_PROJECT_GRAPH'] })])));
                 },
                 onSuccess: Effect.fnUntraced(function* (host) {
                     const folder = context.relativize(dirname(Analyzer.project));
@@ -116,7 +115,7 @@ const plugin = Plugin({
                     const { stdout } = yield* run(argv, {
                         cwd: workspaceRoot,
                         env: ENVIRONMENT,
-                        stdin: Stream.encodeText(Stream.make(context.configFiles.join('\n'))),
+                        stdin: Stream.encodeText(Stream.make(missed.join('\n'))),
                         within: limit,
                     }).pipe(Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`)));
                     const report = yield* decodeReport(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(analyzer)} report unreadable: ${error.message}`)));
@@ -134,8 +133,7 @@ const plugin = Plugin({
                     const foreign = new Set(located.filter(({ platforms }) => Option.exists(platforms, (supported) => !supported.includes(platform))).map(Struct.get('root')));
                     const nodes = located.map((node) => ({
                         ...node,
-                        yak: node.publishable && YAK_EXTENSIONS.has(node.targetExt),
-                        released: node.versioned && (node.packable || node.publishable),
+                        released: node.versioned && node.packable,
                         inputs: track(node.inputs),
                         testInputs: track(node.testInputs),
                         references: node.references.filter(({ linked, root }) => linked || !foreign.has(root)),
@@ -144,14 +142,14 @@ const plugin = Plugin({
                     }));
                     const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
                     const names = Record.fromIterableWith(nodes, (node) => [node.name, node.root] as const);
+                    const configByName = new Map(context.configFiles.filter((file) => PROJECTS.includes(posix.extname(file).toLowerCase())).map((file) => [posix.parse(file).name, posix.dirname(file)] as const));
                     const edges = nodes.flatMap((node) => Array.flatMapNullishOr(node.references, ({ root }) => roots[root]).map((target) => [node, target] as const));
                     const references = Reach(nodes, edges);
                     const unreleased = Reach(
                         nodes,
                         edges.filter(([, target]) => !target.released),
                     );
-                    const dist = context.relativize(dirname(Analyzer.packaged));
-                    const replay = [...(contained ? [NxWorkspace.fileset(folder, Analyzer.sources)] : []), ...(!editable && NxWorkspace.isContained(dist) ? [{ fileset: NxWorkspace.fileset(dist, '*.{dll,json}'), includeIgnored: true }] : [])];
+                    const missedSet = new Set(missed);
                     const absent = probed.filter((at) => !tracked.has(at));
                     const stamps = {
                         installed: [
@@ -165,8 +163,9 @@ const plugin = Plugin({
                         executables: ['dotnet'],
                         environment: Array.dedupe(['DOTNET_ROOT', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH', ...report.variables]),
                     };
-                    const stamped = (atRoot: string, files: readonly string[]) => ({
+                    const stamped = (atRoot: string, files: readonly string[], extraEnv: readonly string[] = []) => ({
                         ...stamps,
+                        environment: Array.dedupe([...stamps.environment, ...extraEnv]),
                         sources: Array.dedupe([
                             ...NxWorkspace.ancestorsOrSelf(atRoot).map((at) => posix.join(escapeGlob(at), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}')),
                             ...[...files, ...absent.filter((at) => NxWorkspace.isContained(posix.relative(atRoot, at)) || NxWorkspace.ancestorsOrSelf(atRoot).includes(posix.dirname(at)))].map(escapeGlob),
@@ -182,7 +181,6 @@ const plugin = Plugin({
                             const root = posix.dirname(file);
                             const solution = posix.basename(file);
                             const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => NxWorkspace.fileset(at));
-                            const move = ['dotnet', normalizePath(relative(join(workspaceRoot, root), analyzer)), 'upgrade', solution] as const;
                             return {
                                 projects: {
                                     [root]: {
@@ -201,9 +199,15 @@ const plugin = Plugin({
                                                 },
                                             },
                                             context.upgrade({
-                                                options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: ENVIRONMENT }, { apply: ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] }] },
+                                                options: {
+                                                    cwd: root,
+                                                    commands: [
+                                                        { apply: ['dotnet', 'package', 'update', '--project', solution], preview: ['dotnet', 'package', 'list', '--project', solution, '--outdated', '--include-prerelease'], env: ENVIRONMENT },
+                                                        { apply: ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] },
+                                                    ],
+                                                },
                                                 inputs: Array.dedupe([...declared, ...upgrade.map((at) => NxWorkspace.fileset(at))]),
-                                                description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then updates lock files`,
+                                                description: `Updates package versions of ${solution} via dotnet package update, then refreshes lock files`,
                                             }),
                                         ],
                                     },
@@ -211,277 +215,235 @@ const plugin = Plugin({
                                 ...stamped(root, [file, ...members, ...inputs, ...upgrade]),
                             };
                         }),
-                        ...Record.fromIterableWith(nodes, (node) => [
-                            node.file,
-                            () => {
-                                const closure = references.reach([node]);
-                                const releases = Array.flatMapNullishOr(unreleased.reach([node]), Struct.get('releases'));
-                                const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
-                                const build = node.publishable ? 'publish' : 'build';
-                                const hosted = node.testHost !== null;
-                                const runtimeHost = node.testHost ?? node.benchHost;
-                                const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (uses) => uses.every((reference) => !reference.linked && reference.namedOutput)));
-                                const buildName = context.targetName('build');
-                                const packName = context.targetName('pack');
-                                const buildDependencies = [`^${buildName}`];
-                                const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [
-                                    ...rows,
-                                    ...[...(node.root === '.' ? [] : node.bases), ...(node.test ? [node.testResults] : [])]
-                                        .values()
-                                        .map((at) => posix.relative(node.root, at))
-                                        .filter((at) => at !== '' && NxWorkspace.isContained(at))
-                                        .map((at) => `!${posix.join('{projectRoot}', escapeGlob(at), '**')}`),
-                                    { runtime: 'dotnet --version' },
-                                    ...Array.dedupe(node.environment).map((name) => ({ env: name })),
-                                    ...Array.dedupe(node.runtime)
-                                        .values()
-                                        .filter((runtime) => runtime !== 'dotnet --version')
-                                        .map((runtime) => ({ runtime })),
-                                    ...Array.dedupe(files).map((input) => NxWorkspace.fileset(input)),
-                                ];
-                                const configure = (settings: (mode: Node['evaluated']) => object) => ({
-                                    options: settings(node.evaluated),
-                                    configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), settings(mode)] as const),
-                                });
-                                const compile = (owned: string, command: (mode: Node['evaluated']) => object): TargetConfiguration => ({
-                                    executor: context.executor('build'),
-                                    ...configure((mode) => ({ project: node.file, artifacts: node.artifacts, ...command(mode) })),
-                                    cache: true,
-                                    inputs: readInputs([...inputs, ...Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped])], owned, '^default', context.platformInput, ...replay),
-                                });
-                                const referenced = closure.filter((other) => other !== node).map(Struct.get('name'));
-                                const selections = node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework] as const) : [[] as const];
-                                const cleanPatterns = Array.dedupe([...node.bases, ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
-                                const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
-                                const known = new Set([...ownImports, ...node.locks]);
-                                const listings = Array.dedupe([...closure.flatMap((each) => [...each.inputs, ...each.testInputs]).filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
-                                const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
-                                const archive = Match.value(node).pipe(
-                                    Match.when({ yak: true }, () => ({
-                                        marked: { technology: 'yak' },
-                                        extension: 'yak',
-                                        pack: {
-                                            executor: context.executor('yak-pack'),
-                                            ...configure((mode) => {
-                                                const outputPath = UndefinedOr.map(options.yakOutputPath, (at) => context.resolveOutput(at, node.root, node.name)) ?? (mode.packed || node.root);
-                                                return {
-                                                    source: mode.published[0] ?? mode.outputs[0] ?? node.root,
-                                                    outputPath,
-                                                    platform: node.platforms.pipe(
-                                                        Option.map(Array.flatMapNullishOr((os) => YAK_PLATFORMS[os])),
-                                                        Option.filter(Predicate.isTupleOf(1)),
-                                                        Option.map(Array.headNonEmpty),
-                                                        Option.getOrElse(() => 'any'),
-                                                    ),
-                                                    outputs: [posix.join(escapeGlob(outputPath), '*.yak')],
-                                                };
-                                            }),
-                                            cache: true,
-                                            inputs: readInputs(inputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, { runtime: 'yak version' }),
-                                        },
-                                        described: `${node.name} into a Rhino Yak archive`,
-                                        installs: [
-                                            {
-                                                verb: 'install',
-                                                technology: 'yak',
-                                                target: {
-                                                    executor: context.executor('yak-install'),
-                                                    options: { name: node.name },
-                                                    configurations: configure(() => ({})).configurations,
-                                                    dependsOn: [packName],
-                                                    inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
-                                                    metadata: { description: `Installs ${node.name} into Rhino through yak install` },
+                        ...Record.fromIterableWith(
+                            nodes.filter(({ file }) => missedSet.has(file)),
+                            (node) => [
+                                node.file,
+                                () => {
+                                    const closure = references.reach([node]);
+                                    const releases = Array.flatMapNullishOr(unreleased.reach([node]), Struct.get('releases'));
+                                    const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
+                                    const build = node.publishable ? 'publish' : 'build';
+                                    const hosted = node.testHost !== null;
+                                    const runtimeHost = node.testHost ?? node.benchHost;
+                                    const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (uses) => uses.every((reference) => !reference.linked && reference.namedOutput)));
+                                    const buildName = context.targetName('build');
+                                    const packName = context.targetName('pack');
+                                    const buildDependencies = [`^${buildName}`];
+                                    const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [
+                                        ...rows,
+                                        ...[...(node.root === '.' ? [] : node.bases), ...(node.test ? [node.testResults] : [])]
+                                            .values()
+                                            .map((at) => posix.relative(node.root, at))
+                                            .filter((at) => at !== '' && NxWorkspace.isContained(at))
+                                            .map((at) => `!${posix.join('{projectRoot}', escapeGlob(at), '**')}`),
+                                        { runtime: 'dotnet --version' },
+                                        ...Array.dedupe(node.environment).map((name) => ({ env: name })),
+                                        ...Array.dedupe(node.runtime)
+                                            .values()
+                                            .filter((runtime) => runtime !== 'dotnet --version')
+                                            .map((runtime) => ({ runtime })),
+                                        ...Array.dedupe(files).map((input) => NxWorkspace.fileset(input)),
+                                    ];
+                                    const configure = (settings: (mode: Node['evaluated']) => object) => ({
+                                        options: settings(node.evaluated),
+                                        configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), settings(mode)] as const),
+                                    });
+                                    const compile = (owned: readonly string[], command: (mode: Node['evaluated']) => object): TargetConfiguration => ({
+                                        executor: context.executor('build'),
+                                        ...configure((mode) => ({ project: node.file, artifacts: node.artifacts, ...command(mode) })),
+                                        cache: true,
+                                        inputs: readInputs([...inputs, ...Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped])], ...owned, '^default', context.platformInput),
+                                    });
+                                    const referenced = closure.filter((other) => other !== node).map(Struct.get('name'));
+                                    const selections = node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework] as const) : [[] as const];
+                                    const cleanPatterns = Array.dedupe([...node.bases, ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
+                                    const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
+                                    const known = new Set([...ownImports, ...node.locks]);
+                                    const listings = Array.dedupe([...closure.flatMap((each) => [...each.inputs, ...each.testInputs]).filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
+                                    const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
+                                    const solution = (configuration: string) => {
+                                        const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
+                                        return modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const);
+                                    };
+                                    const compilation = compile(['default'], ({ configuration, outputs, published, documents }) => ({
+                                        command: [build, '--configuration', configuration],
+                                        outputs: [...outputs.map(escapeGlob), ...published.map(escapeGlob), ...documents],
+                                        solution: solution(configuration),
+                                    }));
+                                    const formatInputs = readInputs(inputs, 'default', ...(referenced.length > 0 ? [{ input: 'default', projects: referenced }] : []));
+                                    const formatDirectory = UndefinedOr.map(options.formatTempDir, (directory) => ({ directories: [directory], env: { TMPDIR: directory } }));
+                                    const check = node.enforceCodeStyle
+                                        ? Array.match(node.checks, {
+                                              onEmpty: () => ({ executor: 'nx:noop', inputs: compilation.inputs, metadata: { description: `Reports compiler, analyzer and style diagnostics through the build of ${node.name}` } }),
+                                              onNonEmpty: (checks) => ({
+                                                  ...compile(['default'], ({ configuration }) => ({
+                                                      command: ['build', '--configuration', configuration, '--no-dependencies', `-p:BatchTargets=${checks.join('%3B')}`],
+                                                      solution: solution(configuration),
+                                                  })),
+                                                  metadata: { description: `Runs ${checks.join(', ')} on ${node.name}` },
+                                              }),
+                                          })
+                                        : {
+                                              executor: context.nxExecutor('run'),
+                                              cache: true,
+                                              inputs: [...formatInputs, context.platformInput],
+                                              options: {
+                                                  commands: [
+                                                      ...selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', 'style', '--verify-no-changes', node.file, ...selection]),
+                                                      ...node.checks.map((target): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-t:${target}`]),
+                                                  ],
+                                                  ...formatDirectory,
+                                              },
+                                              metadata: { description: `Reports IDE code style diagnostics of ${node.name} via dotnet format style` },
+                                          };
+                                    return {
+                                        projects: {
+                                            [node.root]: {
+                                                name: node.name,
+                                                projectType: node.projectType,
+                                                metadata: {
+                                                    technologies: ['dotnet', node.language],
+                                                    platforms: Option.getOrUndefined(node.platforms),
+                                                    ...(runtimeHost !== null && { host: runtimeHost }),
+                                                    ...(compilerDependencies.length > 0 && { compilerDependencies }),
                                                 },
-                                            },
-                                        ],
-                                        push: `${options.yakCredential === 'YAK_TOKEN' ? '' : `YAK_TOKEN="$${options.yakCredential}" `}yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`,
-                                        credential: options.yakCredential,
-                                        published: `Publishes ${node.name} .yak archives to the Rhino Yak server`,
-                                    })),
-                                    Match.when({ packable: true }, () => ({
-                                        marked: {},
-                                        extension: 'nupkg',
-                                        pack: compile('{projectRoot}/**/*', ({ configuration, packed }) => ({ command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(escapeGlob(packed || node.root), '*.nupkg')] })),
-                                        described: `${node.name} into a NuGet package`,
-                                        installs: [],
-                                        push: `dotnet nuget push {args.file} --skip-duplicate --api-key "$${options.nugetCredential}"`,
-                                        credential: options.nugetCredential,
-                                        published: `Publishes ${node.name} NuGet packages`,
-                                    })),
-                                    Match.orElse(() => undefined),
-                                );
-                                const solution = (configuration: string) => {
-                                    const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
-                                    return modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const);
-                                };
-                                const compilation = compile('default', ({ configuration, outputs, published, documents }) => ({
-                                    command: [build, '--configuration', configuration],
-                                    outputs: [...outputs.map(escapeGlob), ...published.map(escapeGlob), ...documents],
-                                    solution: solution(configuration),
-                                }));
-                                const formatInputs = readInputs(inputs, 'default', ...(referenced.length > 0 ? [{ input: 'default', projects: referenced }] : []));
-                                const formatDirectory = UndefinedOr.map(options.formatTempDir, (directory) => ({ directories: [directory], env: { TMPDIR: directory } }));
-                                const check = node.enforceCodeStyle
-                                    ? Array.match(node.checks, {
-                                          onEmpty: () => ({ executor: 'nx:noop', inputs: compilation.inputs, metadata: { description: `Reports compiler, analyzer and style diagnostics through the build of ${node.name}` } }),
-                                          onNonEmpty: (checks) => ({
-                                              ...compile('default', ({ configuration }) => ({
-                                                  command: ['build', '--configuration', configuration, '--no-dependencies', `-p:BatchTargets=${checks.join('%3B')}`],
-                                                  solution: solution(configuration),
-                                              })),
-                                              metadata: { description: `Runs ${checks.join(', ')} on ${node.name}` },
-                                          }),
-                                      })
-                                    : {
-                                          executor: context.nxExecutor('run'),
-                                          cache: true,
-                                          inputs: [...formatInputs, context.platformInput, ...replay],
-                                          options: {
-                                              commands: [
-                                                  ...selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', 'style', '--verify-no-changes', node.file, ...selection]),
-                                                  ...node.checks.map((target): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-t:${target}`]),
-                                              ],
-                                              ...formatDirectory,
-                                          },
-                                          metadata: { description: `Reports IDE code style diagnostics of ${node.name} via dotnet format style` },
-                                      };
-                                return {
-                                    projects: {
-                                        [node.root]: {
-                                            name: node.name,
-                                            projectType: node.projectType,
-                                            metadata: {
-                                                technologies: ['dotnet', node.language, ...(node.yak ? ['yak'] : [])],
-                                                platforms: Option.getOrUndefined(node.platforms),
-                                                ...(runtimeHost !== null && { host: runtimeHost }),
-                                                ...(compilerDependencies.length > 0 && { compilerDependencies }),
-                                            },
-                                            ...Array.match(node.benchmarks, { onEmpty: Record.empty, onNonEmpty: () => ({ tags: [node.benchHost === null ? 'bench:headless' : 'bench:host'] }) }),
-                                            ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),
-                                            ...(node.released && {
-                                                release: {
-                                                    version: {
-                                                        versionActionsOptions: {
-                                                            manifests: node.versioned ? [posix.basename(node.file)] : [],
-                                                            releases,
-                                                            ...(node.yak && { yak: { ...(options.yakSource !== undefined && { source: options.yakSource }) } }),
-                                                        },
-                                                    },
-                                                },
-                                            }),
-                                            targets: [
-                                                {
-                                                    verb: 'build',
-                                                    target: {
-                                                        ...compilation,
-                                                        dependsOn: buildDependencies,
-                                                        metadata: { description: `Runs dotnet ${build} on ${node.name}` },
-                                                    },
-                                                },
-                                                {
-                                                    verb: 'check',
-                                                    merge: true,
-                                                    target: { ...check, dependsOn: [buildName] },
-                                                },
-                                                {
-                                                    verb: 'fix',
-                                                    merge: true,
-                                                    target: {
-                                                        executor: context.nxExecutor('run'),
-                                                        options: {
-                                                            commands: [['style'], ['analyzers', '--no-restore'], ['whitespace', '--no-restore']].flatMap((stated) => selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', ...stated, node.file, ...selection])),
-                                                            ...formatDirectory,
-                                                        },
-                                                        parallelism: false,
-                                                        dependsOn: buildDependencies,
-                                                        inputs: formatInputs,
-                                                        metadata: { description: `Applies style and analyzer fixes to ${node.name}, then formats whitespace` },
-                                                    },
-                                                },
-                                                ...(node.test
-                                                    ? [
-                                                          {
-                                                              verb: hosted ? 'test-host' : 'test',
-                                                              target: {
-                                                                  executor: context.executor('test'),
-                                                                  ...configure(({ configuration, testFrameworks }) => ({
-                                                                      project: node.file,
-                                                                      configuration,
-                                                                      resultsDirectory: node.testResults,
-                                                                      frameworks: testFrameworks,
-                                                                      ...(String.isNonEmpty(node.assetsFile) && { assetsFile: node.assetsFile }),
-                                                                  })),
-                                                                  dependsOn: [buildName, ...(node.testPackages.length > 0 ? [{ projects: [...node.testPackages], target: packName }] : [])],
-                                                                  cache: !hosted,
-                                                                  parallelism: !hosted,
-                                                                  inputs: readInputs(node.testInputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, { env: 'DOTNET_TEST_RUNNER' }),
-                                                                  outputs: [],
-                                                                  metadata: { description: `Runs ${hosted ? `${node.testHost} host ` : ''}tests of ${node.name}` },
-                                                              },
-                                                          },
-                                                      ]
-                                                    : []),
-                                                ...Array.match(node.benchmarks, {
-                                                    onEmpty: () => [],
-                                                    onNonEmpty: (benchmarks) => {
-                                                        const configured = ({ configuration, arguments: words, suite }: Node['benchmarks'][number]) => ({
-                                                            configuration,
-                                                            frameworks: Array.dedupe(benchmarks.filter((each) => each.configuration === configuration).map(Struct.get('framework'))),
-                                                            arguments: words,
-                                                            suite: [node.name, suite].filter(String.isNonEmpty).join('.'),
-                                                        });
-                                                        return [
-                                                            {
-                                                                verb: 'bench',
-                                                                target: {
-                                                                    executor: context.executor('bench'),
-                                                                    options: {
-                                                                        project: node.file,
-                                                                        ...configured(Array.findFirst(benchmarks, ({ configuration }) => configuration === node.evaluated.configuration).pipe(Option.getOrElse(() => Array.headNonEmpty(benchmarks)))),
-                                                                        outputDir: context.resolveOutput(options.benchOutputPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),
-                                                                        ...NxWorkspace.benchmarkPaths(node, context),
-                                                                        ...(node.benchHost !== null && { benchHost: node.benchHost }),
-                                                                    },
-                                                                    configurations: {
-                                                                        update: { updateBaseline: true },
-                                                                        paired: { paired: true },
-                                                                        ...Record.map(Record.remove(bench.runnable(node.benchHost ?? undefined).profiles, 'default'), (_, profile) => ({ profile })),
-                                                                        ...Record.fromIterableWith(benchmarks, (benchmark) => [benchmark.configuration.toLowerCase(), configured(benchmark)] as const),
-                                                                    },
-                                                                    cache: false,
-                                                                    parallelism: false,
-                                                                    dependsOn: buildDependencies,
-                                                                    inputs: readInputs(inputs, 'default', '^default', context.platformInput, ...replay),
-                                                                    metadata: { description: `Runs BenchmarkDotNet benchmarks of ${node.name} gated by @rasm/nx/benchmark` },
-                                                                },
+                                                ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),
+                                                ...(node.released && {
+                                                    release: {
+                                                        version: {
+                                                            versionActionsOptions: {
+                                                                manifests: [posix.basename(node.file)],
+                                                                releases,
                                                             },
-                                                        ];
+                                                        },
                                                     },
                                                 }),
-                                                ...Array.fromNullishOr(archive).flatMap(({ marked, extension, pack, described, installs, push, credential, published }) => [
-                                                    { verb: 'pack', ...marked, release: node.released, target: { ...pack, dependsOn: [buildName], metadata: { description: `Packs ${described}` } } },
-                                                    ...installs,
-                                                    ...(node.released ? [context.publish({ ...marked, dependsOn: [packName], files: [`**/[!.]*.${extension}`], options: { commands: [push], credentials: [credential] }, description: published })] : []),
-                                                ]),
-                                            ],
+                                                targets: [
+                                                    {
+                                                        verb: 'build',
+                                                        target: {
+                                                            ...compilation,
+                                                            dependsOn: buildDependencies,
+                                                            metadata: { description: `Runs dotnet ${build} on ${node.name}` },
+                                                        },
+                                                    },
+                                                    {
+                                                        verb: 'check',
+                                                        merge: true,
+                                                        target: { ...check, dependsOn: [buildName] },
+                                                    },
+                                                    {
+                                                        verb: 'fix',
+                                                        merge: true,
+                                                        target: {
+                                                            executor: context.nxExecutor('run'),
+                                                            options: {
+                                                                commands: [['style'], ['analyzers', '--no-restore'], ['whitespace', '--no-restore']].flatMap((stated) => selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', ...stated, node.file, ...selection])),
+                                                                ...formatDirectory,
+                                                            },
+                                                            parallelism: false,
+                                                            dependsOn: buildDependencies,
+                                                            inputs: formatInputs,
+                                                            metadata: { description: `Applies style and analyzer fixes to ${node.name}, then formats whitespace` },
+                                                        },
+                                                    },
+                                                    ...(node.test
+                                                        ? [
+                                                              {
+                                                                  verb: hosted ? 'test-host' : 'test',
+                                                                  target: {
+                                                                      executor: context.executor('test'),
+                                                                      ...configure(({ configuration, testFrameworks }) => ({
+                                                                          project: node.file,
+                                                                          configuration,
+                                                                          resultsDirectory: node.testResults,
+                                                                          frameworks: testFrameworks,
+                                                                          ...(String.isNonEmpty(node.assetsFile) && { assetsFile: node.assetsFile }),
+                                                                      })),
+                                                                      dependsOn: [buildName, ...(node.testPackages.length > 0 ? [{ projects: [...node.testPackages], target: packName }] : [])],
+                                                                      cache: !hosted,
+                                                                      parallelism: !hosted,
+                                                                      inputs: readInputs(node.testInputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, { env: 'DOTNET_TEST_RUNNER' }),
+                                                                      outputs: [],
+                                                                      metadata: { description: `Runs ${hosted ? `${node.testHost} host ` : ''}tests of ${node.name}` },
+                                                                  },
+                                                              },
+                                                          ]
+                                                        : []),
+                                                    ...Array.match(node.benchmarks, {
+                                                        onEmpty: () => [],
+                                                        onNonEmpty: (benchmarks) => {
+                                                            const configured = ({ configuration, arguments: words, suite }: Node['benchmarks'][number]) => ({
+                                                                configuration,
+                                                                frameworks: Array.dedupe(benchmarks.filter((each) => each.configuration === configuration).map(Struct.get('framework'))),
+                                                                arguments: words,
+                                                                suite: [node.name, suite].filter(String.isNonEmpty).join('.'),
+                                                            });
+                                                            const row = Plugin.bench(context, {
+                                                                root: node.root,
+                                                                name: node.name,
+                                                                dependsOn: buildDependencies,
+                                                                inputs: readInputs(inputs, 'default', '^default', context.platformInput),
+                                                                options: {
+                                                                    project: node.file,
+                                                                    ...configured(Array.findFirst(benchmarks, ({ configuration }) => configuration === node.evaluated.configuration).pipe(Option.getOrElse(() => Array.headNonEmpty(benchmarks)))),
+                                                                    outputDir: context.resolveOutput(options.benchOutputPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),
+                                                                    ...(node.benchHost !== null && { benchHost: node.benchHost }),
+                                                                },
+                                                                configurations: {
+                                                                    paired: { paired: true },
+                                                                    ...Record.map(Record.remove(bench.runnable(node.benchHost ?? undefined).profiles, 'default'), (_, profile) => ({ profile })),
+                                                                    ...Record.fromIterableWith(benchmarks, (benchmark) => [benchmark.configuration.toLowerCase(), configured(benchmark)] as const),
+                                                                },
+                                                                description: `Runs BenchmarkDotNet benchmarks of ${node.name} gated by @rasm/benchmark`,
+                                                            });
+                                                            return [{ ...row, target: { ...row.target, cache: false } }];
+                                                        },
+                                                    }),
+                                                    ...(node.packable
+                                                        ? [
+                                                              {
+                                                                  verb: 'pack',
+                                                                  release: node.released,
+                                                                  target: {
+                                                                      ...compile(['default', '{projectRoot}/README.md'], ({ configuration, packed }) => ({ command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(escapeGlob(packed || node.root), '*.nupkg')] })),
+                                                                      dependsOn: [buildName],
+                                                                      metadata: { description: `Packs ${node.name} into a NuGet package` },
+                                                                  },
+                                                              },
+                                                              ...(node.released
+                                                                  ? [
+                                                                        context.publish({
+                                                                            dependsOn: [packName],
+                                                                            files: ['**/[!.]*.nupkg'],
+                                                                            options: { commands: [`dotnet nuget push {args.file} --skip-duplicate --api-key "$${options.nugetCredential}"`], credentials: [options.nugetCredential] },
+                                                                            description: `Publishes ${node.name} NuGet packages`,
+                                                                        }),
+                                                                    ]
+                                                                  : []),
+                                                          ]
+                                                        : []),
+                                                ],
+                                            },
                                         },
-                                    },
-                                    externalNodes: Record.fromIterableWith(node.packages, (reference): readonly [string, ProjectGraphExternalNode] => [
-                                        formatExternalName(reference),
-                                        { type: 'nuget', name: formatExternalName(reference), data: { version: reference.version, packageName: reference.id, hash: reference.hash } },
-                                    ]),
-                                    edges: [
-                                        ...node.references.map((reference): RawProjectGraphDependency => ({ source: node.root, target: reference.root, ...(reference.declared === node.file && reference.linked ? { type: DependencyType.static, sourceFile: node.file } : { type: DependencyType.implicit }) })),
-                                        ...node.implicit.map((name): RawProjectGraphDependency => ({ source: node.root, target: names[name] ?? name, type: DependencyType.implicit })),
-                                        ...node.packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: node.root, target: formatExternalName(reference), type: DependencyType.implicit })),
-                                        ...node.packages.flatMap((reference) => Array.flatMapNullishOr(reference.dependencies, (id) => locked.get(id.toLowerCase())).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
-                                    ],
-                                    ...stamped(node.root, [node.file, ...ownImports, ...node.locks, ...closure.map(Struct.get('file'))]),
-                                    ...(listings.length > 0 && { listings }),
-                                    installed: Array.dedupe([...stamps.installed, ...node.restored.map((at) => resolve(workspaceRoot, at))]),
-                                };
-                            },
-                        ]),
+                                        externalNodes: Record.fromIterableWith(node.packages, (reference): readonly [string, ProjectGraphExternalNode] => [
+                                            formatExternalName(reference),
+                                            { type: 'nuget', name: formatExternalName(reference), data: { version: reference.version, packageName: reference.id, hash: reference.hash } },
+                                        ]),
+                                        edges: [
+                                            ...node.references.map((reference): RawProjectGraphDependency => ({ source: node.root, target: reference.root, ...(reference.declared === node.file && reference.linked ? { type: DependencyType.static, sourceFile: node.file } : { type: DependencyType.implicit }) })),
+                                            ...node.implicit.map((name): RawProjectGraphDependency => ({ source: node.root, target: names[name] ?? configByName.get(name) ?? name, type: DependencyType.implicit })),
+                                            ...node.packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: node.root, target: formatExternalName(reference), type: DependencyType.implicit })),
+                                            ...node.packages.flatMap((reference) => Array.flatMapNullishOr(reference.dependencies, (id) => locked.get(id.toLowerCase())).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
+                                        ],
+                                        ...stamped(node.root, [node.file, ...ownImports, ...node.locks, ...closure.map(Struct.get('file'))], node.environment),
+                                        ...(listings.length > 0 && { listings }),
+                                        installed: Array.dedupe([...stamps.installed, ...node.restored.map((at) => resolve(workspaceRoot, at))]),
+                                    };
+                                },
+                            ],
+                        ),
                     };
                 }),
             }),

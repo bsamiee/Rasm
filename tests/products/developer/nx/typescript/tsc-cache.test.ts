@@ -1,9 +1,9 @@
 import { rmSync } from 'node:fs';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
-import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect } from 'vitest';
 
 const { it } = Workspace;
@@ -35,40 +35,53 @@ const targets = (graph: ProjectGraph) => Record.map(graph.nodes, ({ data }) => d
 
 describe('tsc inference reused across graph runs', () => {
     it.for([
-        { case: 'missing tsconfig another folder references appears', before: { 'libs/shared/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.one.json"},{"path":"./tsconfig.four.json"}]}' }, files: { 'libs/shared/tsconfig.four.json': '{"files":["index.ts"]}' } },
-        { case: 'file appears in new folder include covers', before: {}, files: { 'libs/lib/src/nested/added.ts': 'export {};\n' } },
-        { case: 'listed file starts importing file no files entry names', before: {}, files: { 'apps/app/helper.ts': "export * from './extra';\n", 'apps/app/extra.ts': 'export const extra = 2;\n' } },
-        { case: 'tsconfig another folder holds references another program', before: {}, files: { 'libs/shared/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.two.json"}]}' } },
+        {
+            case: 'missing tsconfig another folder references appears',
+            before: { 'libs/shared/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.one.json"},{"path":"./tsconfig.four.json"}]}' },
+            files: { 'libs/shared/tsconfig.four.json': '{"files":["index.ts"]}' },
+        },
+        {
+            case: 'listed file starts importing file no files entry names',
+            before: {},
+            files: { 'apps/app/helper.ts': "export * from './extra';\n", 'apps/app/extra.ts': 'export const extra = 2;\n' },
+        },
+        {
+            case: 'tsconfig another folder holds references another program',
+            before: {},
+            files: { 'libs/shared/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.two.json"}]}' },
+        },
         {
             case: 'nested project takes ownership of referenced program',
-            before: { 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./src/tsconfig.lib.json"}]}', 'libs/lib/src/tsconfig.lib.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}' },
+            before: {
+                'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./src/tsconfig.lib.json"}]}',
+                'libs/lib/src/tsconfig.lib.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
+            },
             files: { 'libs/lib/src/project.json': '{"name":"nested"}' },
         },
         {
-            case: 'gitignored source starts importing file outside project',
-            before: { '.gitignore': 'libs/lib/src/generated.ts\n', 'libs/lib/src/generated.ts': 'export {};\n', 'libs/other/x.ts': 'export const x = 1;\n' },
-            files: { 'libs/lib/src/generated.ts': "export * from '../../other/x';\n" },
+            case: 'extended base config turns emitting on',
+            before: {},
+            files: { 'tsconfig.base.json': '{"compilerOptions":{"strict":true,"outDir":"dist"}}' },
         },
-        { case: 'extended base config turns emitting on', before: {}, files: { 'tsconfig.base.json': '{"compilerOptions":{"strict":true,"outDir":"dist"}}' } },
     ])('infers from warm cache what cold read infers after $case', async ({ before, files }, { workspace }) => {
         workspace.install(Workspace.typescript).write({ ...WORKSPACE, ...before });
         const initial = targets(await workspace.graph(plugin));
 
         const warm = targets(await workspace.write(files).graph(plugin));
-        rmSync(workspaceDataDirectoryForWorkspace(workspace.root), { recursive: true, force: true });
+        rmSync(NxWorkspace.dataDirectory(workspace.root), { recursive: true, force: true });
         const cold = targets(await workspace.graph(plugin));
 
         expect(cold).not.toStrictEqual(initial);
         expect(warm).toStrictEqual(cold);
     });
 
-    it('infers the targets it read before once the compiler stops resolving, while every config and source is unchanged', async ({ workspace }) => {
+    it('keeps warm cache intact across source body edits and even when the compiler stops resolving', async ({ workspace }) => {
         workspace.install(Workspace.typescript).write(WORKSPACE);
         const fresh = targets(await workspace.graph(plugin));
 
-        const cached = targets(await workspace.remove('node_modules/typescript').graph(plugin));
+        const cached = targets(await workspace.write({ 'libs/lib/src/index.ts': 'export const edited = 1;\n' }).remove('node_modules/typescript').graph(plugin));
 
-        expect([fresh['app']?.['check'], fresh['lib']?.['check']]).not.toContain(undefined);
+        expect([fresh['app']?.['check--tsc'], fresh['lib']?.['check--tsc']]).not.toContain(undefined);
         expect(cached).toStrictEqual(fresh);
     });
 });

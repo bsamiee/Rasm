@@ -12,9 +12,7 @@ const runCommands = executor(
         env: executor.env.annotate({ description: 'Default environment variables applied to every command' }),
         parallel: executor.defaulted(Schema.Boolean, false, 'Runs every entry concurrently and fails with each failure once all finish when true, or serially up to the first failure when false'),
         dryRun: executor.dryRun.annotate({ description: 'Prints commands without running them, default from NX_DRY_RUN' }),
-    }).annotate({
-        description: 'Runs mergeable lists of commands and executor steps with per-command cwd and env',
-    }),
+    }).annotate({ description: 'Runs mergeable lists of commands and executor steps with per-command cwd and env' }),
     function* ({ commands, directories, parallel, ...options }, context) {
         const fs = yield* FileSystem.FileSystem;
         const perform = (entry: (typeof commands)[number]) => executor.Step.perform(entry, { ...options, root: context.root, context });

@@ -3,10 +3,7 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "dryRun": {
-            "type": "boolean",
-            "description": "Default from NX_DRY_RUN"
-        },
+        "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
         "commands": {
             "type": "array",
             "minItems": 1,
@@ -17,63 +14,16 @@
                         {
                             "type": "object",
                             "properties": {
-                                "apply": {
-                                    "type": "array",
-                                    "minItems": 1,
-                                    "items": [
-                                        {
-                                            "type": "string"
-                                        }
-                                    ],
-                                    "additionalItems": {
-                                        "type": "string"
-                                    }
-                                },
-                                "preview": {
-                                    "type": "array",
-                                    "minItems": 1,
-                                    "items": [
-                                        {
-                                            "type": "string"
-                                        }
-                                    ],
-                                    "additionalItems": {
-                                        "type": "string"
-                                    }
-                                },
-                                "env": {
-                                    "type": "object",
-                                    "additionalProperties": {
-                                        "type": "string"
-                                    }
-                                },
-                                "cwd": {
-                                    "type": "string"
-                                },
-                                "forwardAllArgs": {
-                                    "type": "boolean"
-                                }
+                                "apply": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
+                                "preview": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
+                                "env": { "type": "object", "additionalProperties": { "type": "string" } },
+                                "cwd": { "type": "string" },
+                                "forwardAllArgs": { "type": "boolean" }
                             },
                             "required": ["apply"],
                             "additionalProperties": true
                         },
-                        {
-                            "type": "object",
-                            "properties": {
-                                "executor": {
-                                    "type": "string",
-                                    "minLength": 1
-                                },
-                                "options": {
-                                    "type": "object"
-                                },
-                                "forwardAllArgs": {
-                                    "type": "boolean"
-                                }
-                            },
-                            "required": ["executor"],
-                            "additionalProperties": true
-                        }
+                        { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" } }, "required": ["executor"], "additionalProperties": true }
                     ]
                 }
             ],
@@ -82,82 +32,21 @@
                     {
                         "type": "object",
                         "properties": {
-                            "apply": {
-                                "type": "array",
-                                "minItems": 1,
-                                "items": [
-                                    {
-                                        "type": "string"
-                                    }
-                                ],
-                                "additionalItems": {
-                                    "type": "string"
-                                }
-                            },
-                            "preview": {
-                                "type": "array",
-                                "minItems": 1,
-                                "items": [
-                                    {
-                                        "type": "string"
-                                    }
-                                ],
-                                "additionalItems": {
-                                    "type": "string"
-                                }
-                            },
-                            "env": {
-                                "type": "object",
-                                "additionalProperties": {
-                                    "type": "string"
-                                }
-                            },
-                            "cwd": {
-                                "type": "string"
-                            },
-                            "forwardAllArgs": {
-                                "type": "boolean"
-                            }
+                            "apply": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
+                            "preview": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
+                            "env": { "type": "object", "additionalProperties": { "type": "string" } },
+                            "cwd": { "type": "string" },
+                            "forwardAllArgs": { "type": "boolean" }
                         },
                         "required": ["apply"],
                         "additionalProperties": true
                     },
-                    {
-                        "type": "object",
-                        "properties": {
-                            "executor": {
-                                "type": "string",
-                                "minLength": 1
-                            },
-                            "options": {
-                                "type": "object"
-                            },
-                            "forwardAllArgs": {
-                                "type": "boolean"
-                            }
-                        },
-                        "required": ["executor"],
-                        "additionalProperties": true
-                    }
+                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" } }, "required": ["executor"], "additionalProperties": true }
                 ]
             }
         },
-        "cwd": {
-            "type": "string",
-            "description": "Folder the commands run in, relative to the workspace root",
-            "default": "."
-        },
-        "__unparsed__": {
-            "type": "array",
-            "$default": {
-                "$source": "unparsed"
-            },
-            "hidden": true,
-            "x-priority": "internal",
-            "items": {
-                "type": "string"
-            }
-        }
+        "cwd": { "type": "string", "description": "Folder the commands run in, relative to the workspace root", "default": "." },
+        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["commands"],
     "additionalProperties": true,

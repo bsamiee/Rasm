@@ -3,7 +3,7 @@ import { symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Record, Schema } from 'effect';
+import { Predicate, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
 import { uv } from '#/uv';
@@ -198,14 +198,15 @@ describe('python task hashing', () => {
         expect(after).not.toBe(before);
     });
 
-    test('hashes PEP 561 markers and editable links for their consumers', async ({ workspace }) => {
+    test('hashes PEP 561 markers and editable links in-process without runtime link scripts', async ({ workspace }) => {
         uv.lock(workspace, {
             ...uv.workspace(['mypy']),
             ...uv.application,
             ...WORDS,
             'proj/library/pyproject.toml': `${uv.library['proj/library/pyproject.toml']}\n[tool.hatch.build]\ndev-mode-dirs = ["../../editable paths"]\n`,
-            'sources/first/__init__.py': '',
-            'sources/second/__init__.py': '',
+            'sources/first/__init__.py': 'VALUE = 1\n',
+            'sources/first/README.md': '# first\n',
+            'sources/second/__init__.py': 'VALUE = 2\n',
             'editable paths/.gitkeep': '',
         });
         const link = join(workspace.root, 'editable paths/library');
@@ -213,20 +214,39 @@ describe('python task hashing', () => {
         const graph = await workspace.graph(python);
         const hashes = (held: typeof graph) => Promise.all(['library', 'application', 'words'].map((project) => workspace.hashed({ graph: held, project, target: 'check' })));
         const before = await hashes(graph);
+        const inputs = graph.nodes['library']?.data.targets?.['check']?.inputs ?? [];
 
-        expect(graph.nodes['library']?.data.targets?.['check']?.inputs).toContain('{workspaceRoot}/editable paths/**/*');
+        expect(inputs).toContain('{workspaceRoot}/editable paths/**/*');
+        expect(inputs).toContain('!{workspaceRoot}/editable paths/**/*.md');
+        expect(inputs).toContain('{workspaceRoot}/sources/first/**/*');
+        expect(inputs).toContain('!{workspaceRoot}/sources/first/**/*.md');
+        expect(inputs.some((input) => Predicate.hasProperty(input, 'runtime') && Predicate.isString(input.runtime) && input.runtime.includes('links'))).toBe(false);
 
         symlinkSync(join(workspace.root, 'sources/second'), join(workspace.root, 'sources/first/nested'), 'junction');
         const nested = await hashes(await workspace.graph(python));
 
         expect(nested).toStrictEqual(before);
 
+        await workspace.write({ 'sources/first/README.md': '# updated\n' }).graph(python);
+        const afterReadme = await hashes(graph);
+
+        expect(afterReadme).toStrictEqual(before);
+
+        await workspace.write({ 'sources/first/__init__.py': 'VALUE = 3\n' }).graph(python);
+        const editedSource = await hashes(graph);
+
+        expect(editedSource.map((hash, index) => hash !== before[index])).toStrictEqual([true, true, false]);
+
         unlinkSync(link);
         symlinkSync(join(workspace.root, 'sources/second'), link, 'junction');
-        const relinked = await hashes(graph);
+        const relinkedGraph = await workspace.write({ 'editable paths/.relinked': '' }).graph(python);
+        const relinkedInputs = relinkedGraph.nodes['library']?.data.targets?.['check']?.inputs ?? [];
+        const relinked = await hashes(relinkedGraph);
         const marked = await hashes(await workspace.write({ 'proj/library/src/library/py.typed': '' }).graph(python));
 
-        expect(relinked.map((hash, index) => hash !== before[index])).toStrictEqual([true, true, false]);
+        expect(relinkedInputs).toContain('{workspaceRoot}/sources/second/**/*');
+        expect(relinkedInputs).not.toContain('{workspaceRoot}/sources/first/**/*');
+        expect(relinked.map((hash, index) => hash !== editedSource[index])).toStrictEqual([true, true, false]);
         expect(marked[0]).not.toBe(relinked[0]);
     });
 

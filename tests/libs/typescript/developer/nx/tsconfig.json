@@ -9,7 +9,13 @@
             "path": "../../../../support/typescript"
         },
         {
+            "path": "../../../../../libs/typescript/developer/benchmark"
+        },
+        {
             "path": "../../../../../libs/typescript/developer/nx"
+        },
+        {
+            "path": "../../../../../libs/typescript/developer/vite"
         }
     ]
 }

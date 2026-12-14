@@ -16,6 +16,16 @@
                 "type": "string"
             },
             "description": "Package name prefix of each folder, the package folder's own name following it"
+        },
+        "alignedGroups": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "array",
+                "items": {
+                    "type": "string"
+                }
+            },
+            "description": "Named catalog package groups (package names or globs) whose entries in pnpm-workspace.yaml must share one version"
         }
     },
     "required": ["libraries", "names"],

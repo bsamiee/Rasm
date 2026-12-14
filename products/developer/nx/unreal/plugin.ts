@@ -4,7 +4,7 @@ import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Data, Effect, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
-import type { Engine } from '#/engine';
+import { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,6 +17,7 @@ type Descriptor = Data.TaggedEnum<{
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DESCRIPTOR_GLOB = '**/*.{uproject,uplugin}';
+const PLUGIN_GLOB = '**/*.uplugin';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -37,8 +38,7 @@ const plugin = Plugin({
     technology: 'unreal',
     versionActions: true,
     dependencies: true,
-    nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, configFiles, options, executor, targetName, input, resolveOutput, platformInput }) {
-        const { Engine } = yield* Effect.promise(() => import('#/engine'));
+    nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, configFiles, options, executor, targetName, input, isProject, readProjectName, glob, resolveOutput, platformInput }) {
         const descriptors = Array.getSomes(
             yield* Effect.forEach(
                 Array.sort(configFiles, Order.String),
@@ -50,7 +50,23 @@ const plugin = Plugin({
                 { concurrency: 'unbounded' },
             ),
         );
-        const uses = Array.cartesianWith(descriptors.filter(Descriptor.$is('Plugin')), descriptors, (used, user) => ({
+        const plugins = descriptors.filter(Descriptor.$is('Plugin'));
+        const nestedByRoot = Record.fromEntries(
+            yield* Effect.forEach(
+                plugins,
+                ({ root }) => {
+                    const pattern = posix.join(escapeGlob(root), '**/{project,package}.json');
+                    return glob([pattern]).pipe(
+                        Effect.map(([found = []]) => {
+                            const manifests = found.filter((at) => posix.dirname(at) !== root && isProject(posix.dirname(at))).toSorted();
+                            return [root, { pattern, manifests, roots: Array.dedupe(manifests.map(posix.dirname)).toSorted() }] as const;
+                        }),
+                    );
+                },
+                { concurrency: 'unbounded' },
+            ),
+        );
+        const uses = Array.cartesianWith(plugins, descriptors, (used, user) => ({
             used,
             user,
             contained: Descriptor.$is('Project')(user) && folders(user.manifest).some((folder) => NxWorkspace.isContained(posix.relative(posix.join(user.root, folder), used.root))) && !user.manifest.Plugins.some(({ name, enabled }) => !enabled && name === used.name),
@@ -83,7 +99,8 @@ const plugin = Plugin({
                         const output = resolved === '.' ? posix.join(root, 'Saved') : resolved;
                         const sourceInput = input(root);
                         const released = String.isNonEmpty(manifest.VersionName ?? '');
-                        const inputs = [sourceInput, `^${sourceInput}`, platformInput, ...Descriptor.$match(descriptor, { Project: () => [], Plugin: () => [NxWorkspace.fileset(root, '**/*')] })];
+                        const nested = nestedByRoot[root];
+                        const inputs = [sourceInput, `^${sourceInput}`, platformInput, ...(nested?.roots.map((at) => ({ input: input(at), projects: readProjectName(at) })) ?? [])];
                         const cached = { cache: true, inputs, ...(installs.length > 0 && { dependsOn: [{ projects: installs, target: install }] }) };
                         const editor = { descriptor: file, hosts: loaders.map(Struct.get('file')), ...(digests.length > 0 && { engineIdentity: digests.join(':') }) };
                         const packaging = { ...editor, dependencies: Array.dedupe(dependencies.filter(({ referenced }) => referenced).map(({ used }) => used.file)).toSorted() };
@@ -92,7 +109,9 @@ const plugin = Plugin({
                             Project: () => ({
                                 platforms: supported,
                                 hostTypes: Array.empty<string>(),
-                                edges: [],
+                                edges: Array.empty<RawProjectGraphDependency>(),
+                                sources: [escapeGlob(file), PLUGIN_GLOB],
+                                listings: [PLUGIN_GLOB],
                                 targets: [
                                     row('build', `Runs build of ${base} through UnrealBuildTool`, {
                                         ...cached,
@@ -117,21 +136,17 @@ const plugin = Plugin({
                                         ]),
                                         options: { ...editor, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: folders(manifest) },
                                     }),
-                                    row('check', `Runs check of ${base} through UnrealBuildTool -StaticAnalyzer=Default`, {
-                                        ...cached,
-                                        options: { ...editor, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] },
-                                    }),
+                                    row('check', `Runs check of ${base} through UnrealBuildTool -StaticAnalyzer=Default`, { ...cached, options: { ...editor, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } }),
                                 ],
                             }),
                             Plugin: () => ({
-                                platforms: Array.match(manifest.Modules, {
-                                    onEmpty: () => supported,
-                                    onNonEmpty: (modules) => Array.dedupe(modules.flatMap(({ PlatformAllowList, PlatformDenyList }) => Engine.platforms(PlatformAllowList, PlatformDenyList))).toSorted(),
-                                }),
+                                platforms: Array.match(manifest.Modules, { onEmpty: () => supported, onNonEmpty: (modules) => Array.dedupe(modules.flatMap(({ PlatformAllowList, PlatformDenyList }) => Engine.platforms(PlatformAllowList, PlatformDenyList))).toSorted() }),
                                 hostTypes: Array.dedupe(manifest.Modules.flatMap(({ Type }) => Array.fromNullishOr(Type))).toSorted(),
                                 edges: Array.dedupe(Record.values(manifest.nx.packages).map(Struct.get('project')))
                                     .toSorted()
                                     .map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })),
+                                sources: Array.dedupe([DESCRIPTOR_GLOB, ...(nested?.manifests.map(escapeGlob) ?? [])]),
+                                listings: nested === undefined ? [] : [nested.pattern],
                                 targets: [
                                     row('build', `Runs build of ${base} through AutomationTool BuildPlugin -StrictIncludes`, {
                                         ...cached,
@@ -143,11 +158,7 @@ const plugin = Plugin({
                                         ],
                                         options: { ...packaging, package: posix.join(output, 'package') },
                                     }),
-                                    row('check', `Checks ${base} through ${build} and Fab store rules`, {
-                                        ...cached,
-                                        dependsOn: [build],
-                                        options: { ...packaging, builds: posix.join(output, 'package'), checkFab: true },
-                                    }),
+                                    row('check', `Checks ${base} through ${build} and Fab store rules`, { ...cached, dependsOn: [build], options: { ...packaging, builds: posix.join(output, 'package'), checkFab: true } }),
                                     row('test', `Runs test of ${base} through UnrealEditor-Cmd Automation RunTests`, {
                                         ...cached,
                                         inputs: [...inputs, ...loaders.map((loader) => ({ input: input(loader.root), projects: loader.name }))],
@@ -169,7 +180,7 @@ const plugin = Plugin({
                                         onNonEmpty: () =>
                                             row('install', `Installs ${base} into the Plugins folder of each enabling Unreal project`, {
                                                 dependsOn: [build, ...builds],
-                                                inputs: ['default', '^default'],
+                                                inputs: [{ dependentTasksOutputFiles: '**/*' }],
                                                 options: { descriptor: file, hosts: editor.hosts, users: users.map(Struct.get('file')), builds: posix.join(output, 'package') },
                                             }),
                                     }),
@@ -187,7 +198,8 @@ const plugin = Plugin({
                                     ...(Array.isReadonlyArrayNonEmpty(loaders) && { targets: facts.targets }),
                                 },
                             },
-                            sources: [DESCRIPTOR_GLOB],
+                            sources: facts.sources,
+                            listings: facts.listings,
                             installed: Array.dedupe(loaders.flatMap(({ probe }) => probe.stampFiles)).toSorted(),
                             environment: Engine.environment,
                             edges: facts.edges,

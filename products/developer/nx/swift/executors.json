@@ -5,11 +5,6 @@
             "schema": "./executors/bench/schema.json",
             "description": "Measures Swift Release benchmarks in isolated process rounds and gates count and paired timing regressions"
         },
-        "codegen": {
-            "implementation": "./dist/executors/codegen/executor#codegen",
-            "schema": "./executors/codegen/schema.json",
-            "description": "Replaces each Icon Composer document with the one IconComposer builds from the mark master of the project"
-        },
         "install": {
             "implementation": "./dist/executors/install/executor#install",
             "schema": "./executors/install/schema.json",

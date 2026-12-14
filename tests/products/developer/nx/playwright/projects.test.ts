@@ -1,6 +1,6 @@
 import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Record, Struct, UndefinedOr } from 'effect';
+import { Record, UndefinedOr } from 'effect';
 import { describe, expect } from 'vitest';
 import { PlaywrightFixture } from '#/fixtures';
 
@@ -122,7 +122,7 @@ describe('projects test joins', () => {
         });
     });
 
-    it('runs playwright test as a command of one mergeable test whether or not a sibling vitest.config.* or vitest dependency exists', async ({ workspace }) => {
+    it('emits native nx:run-commands as test--playwright under an nx:noop test aggregate when co-located with Vitest, and standalone test otherwise', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'apps/with-config/package.json': '{"name":"with-config"}',
@@ -135,22 +135,39 @@ describe('projects test joins', () => {
             })
             .graph(plugin);
 
-        const planned = (project: string) => ({
-            names: Record.keys(graph.nodes[project]?.data.targets ?? {})
-                .filter((name) => name !== 'nx-release-publish')
-                .toSorted(),
-            ...UndefinedOr.map(graph.nodes[project]?.data.targets?.['test'], Struct.pick(['executor', 'options'])),
-        });
-        const merged = (root: string) => ({
-            names: ['clean', 'test'],
-            executor: '@rasm/nx:run',
-            options: { commands: [{ command: ['npx', 'playwright', 'test', '--forbid-only'], cwd: root }] },
-        });
+        const planned = (project: string) => {
+            const targets = graph.nodes[project]?.data.targets ?? {};
+            return {
+                names: Record.keys(targets)
+                    .filter((name) => name !== 'nx-release-publish')
+                    .toSorted(),
+                test: UndefinedOr.map(targets['test'], ({ executor, options }: { readonly executor?: string; readonly options?: unknown }) => ({ executor, ...(options !== undefined && { options }) })),
+                playwright: UndefinedOr.map(targets['test--playwright'], ({ executor, options }: { readonly executor?: string; readonly options?: unknown }) => ({ executor, ...(options !== undefined && { options }) })),
+            };
+        };
 
         expect({ withConfig: planned('with-config'), withDep: planned('with-dep'), solo: planned('solo') }).toStrictEqual({
-            withConfig: merged('apps/with-config'),
-            withDep: merged('apps/with-dep'),
-            solo: merged('apps/solo'),
+            withConfig: {
+                names: ['clean', 'test', 'test--playwright'],
+                test: { executor: 'nx:noop' },
+                playwright: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/with-config' } },
+            },
+            withDep: {
+                names: ['clean', 'test'],
+                test: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/with-dep' } },
+                playwright: undefined,
+            },
+            solo: {
+                names: ['clean', 'test'],
+                test: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/solo' } },
+                playwright: undefined,
+            },
         });
+
+        const withRootVitest = await workspace.write({ 'vitest.config.ts': 'export default {};\n' }).graph(plugin);
+
+        expect(withRootVitest.nodes['with-dep']?.data.targets?.['test--playwright']).toMatchObject({ executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/with-dep' } });
+        expect(withRootVitest.nodes['with-dep']?.data.targets?.['test']).toMatchObject({ executor: 'nx:noop', dependsOn: [{ target: 'test--*', params: 'forward' }] });
+        expect(withRootVitest.nodes['solo']?.data.targets?.['test']).toMatchObject({ executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/solo' } });
     });
 });

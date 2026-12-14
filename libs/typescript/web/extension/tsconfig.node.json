@@ -1,6 +1,7 @@
 {
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": {
+        "lib": ["esnext", "dom"],
         "types": ["node"]
     },
     "include": ["**/*.node.ts"],
@@ -13,6 +14,9 @@
         },
         {
             "path": "../../graphics/iconography"
+        },
+        {
+            "path": "../../system/process"
         },
         {
             "path": "../../developer/vite"

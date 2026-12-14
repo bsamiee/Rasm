@@ -1,23 +1,16 @@
 import { homedir } from 'node:os';
 import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
+import { getOutputs } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
 import { Array, Config, Console, Effect, FileSystem, Function, Glob, Option, Order, Path, PathFilter, Record, Result, Schema, String } from 'effect';
 import { expandOutputs } from 'nx/src/native';
-import { getOutputs } from 'nx/src/tasks-runner/utils';
 import { executor } from '#/executor';
 import { NxWorkspace } from '#/workspace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const FolderEntry = Schema.Struct({
-    variable: Schema.String,
-    directory: Schema.optionalKey(Schema.String),
-    home: Schema.optionalKey(Schema.String),
-});
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
+const FolderEntry = Schema.Struct({ variable: Schema.String, directory: Schema.optionalKey(Schema.String), home: Schema.optionalKey(Schema.String) });
 const parentDirs = (at: string) => NxWorkspace.ancestors(at).filter((dir) => dir !== '.');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -33,9 +26,7 @@ const clean = executor(
         cacheFolders: executor.defaulted(Schema.Array(FolderEntry), [], 'Additional folders emptied when cache is true'),
         cachePatterns: executor.defaulted(Schema.Array(Schema.String), [], 'Additional globs removed when cache is true'),
         dryRun: executor.dryRun.annotate({ description: 'Prints planned commands and removals without modifying files, default from NX_DRY_RUN' }),
-    }).annotate({
-        description: 'Runs clean commands up to the first failure, then removes declared outputs of every target of the project and glob matches except tracked files, and empties configured folders',
-    }),
+    }).annotate({ description: 'Runs clean commands up to the first failure, then removes declared outputs of every target of the project and glob matches except tracked files, and empties configured folders' }),
     function* ({ commands, cwd, folders, patterns, cache, cacheCommands, cacheFolders, cachePatterns, dryRun, __unparsed__ }, { project, projectGraph, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const activePatterns = cache ? [...patterns, ...cachePatterns] : patterns;
@@ -44,32 +35,20 @@ const clean = executor(
             .filter(([, { outputs }]) => outputs !== undefined && outputs.length > 0)
             .map(([target, config]) => {
                 const declared = Array.dedupe([undefined, ...Record.keys(config.configurations ?? {})].flatMap((configuration) => getOutputs(projectGraph.nodes, { project: project.name, target, ...(configuration !== undefined && { configuration }) }, {})));
-                return { positive: declared.filter((output) => !output.startsWith('!')), negated: declared.filter((output) => output.startsWith('!')) };
+                return { positive: declared.filter((o) => !o.startsWith('!')), negated: declared.filter((o) => o.startsWith('!')) };
             });
         const covering = [...Array.dedupe(targetOutputs.flatMap(({ positive }) => positive)), ...activePatterns].map((glob) => Glob.make(`${glob}{,/**}`, { dot: true }));
-        const indexed = yield* Array.isReadonlyArrayNonEmpty(covering)
-            ? Effect.asSome(
-                  run(['git', 'rev-parse', '--is-inside-work-tree'], { cwd: root }).pipe(
-                      Effect.as(true),
-                      Effect.catchTag('ExitError', () => Effect.succeed(false)),
-                      Effect.flatMap((inside) => (inside ? run(['git', 'ls-files', '-z'], { cwd: root }).pipe(Effect.map(({ stdout }) => stdout.split('\0'))) : Effect.succeed(Array.empty<string>()))),
-                  ),
-              )
-            : Effect.succeedNone;
-        const tracked = Option.getOrElse(indexed, Array.empty).filter((at) => String.isNonEmpty(at) && covering.some((glob) => Glob.match(glob, at)));
+        const gitFiles = run(['git', 'ls-files', '-z'], { cwd: root }).pipe(
+            Effect.map(({ stdout }) => stdout.split('\0')),
+            Effect.catchTag('ExitError', () => Effect.succeed(Array.empty<string>())),
+        );
+        const tracked = (yield* Array.isReadonlyArrayNonEmpty(covering) ? gitFiles : Effect.succeed(Array.empty<string>())).filter((at) => String.isNonEmpty(at) && covering.some((glob) => Glob.match(glob, at)));
         yield* Effect.forEach(tracked, (at) => Console.log(`kept: ${at}, tracked`), { discard: true });
         const held = new Set(tracked.flatMap((at) => [at, ...parentDirs(at)]));
-        const matched = Array.dedupe([...targetOutputs.flatMap(({ positive, negated }) => positive.flatMap((output) => expandOutputs(root, [output, ...negated]))), ...activePatterns.flatMap((pattern) => expandOutputs(root, [pattern]))]);
+        const matched = Array.dedupe([...targetOutputs.flatMap(({ positive, negated }) => positive.flatMap((o) => expandOutputs(root, [o, ...negated]))), ...activePatterns.flatMap((p) => expandOutputs(root, [p]))]);
         const removed = Array.dedupe(matched.flatMap((at) => (held.has(at) ? expandOutputs(root, [posix.join(escapeGlob(at), '**')]) : [at])).filter((at) => !held.has(at)));
         const named = yield* Effect.forEach(cache ? [...folders, ...cacheFolders] : folders, ({ variable, directory = '.', home }) =>
-            Config.option(Config.NonEmptyString(variable)).pipe(
-                Config.map(
-                    Option.match({
-                        onSome: (base) => path.resolveWithin(base, directory),
-                        onNone: () => Option.flatMap(Option.fromUndefinedOr(home), (relative) => path.resolveWithin(homedir(), relative)),
-                    }),
-                ),
-            ),
+            Config.option(Config.NonEmptyString(variable)).pipe(Config.map(Option.match({ onSome: (base) => path.resolveWithin(base, directory), onNone: () => Option.flatMap(Option.fromUndefinedOr(home), (rel) => path.resolveWithin(homedir(), rel)) }))),
         );
         const owned = new Set([
             NxWorkspace.dataDirectory(root),
@@ -78,16 +57,11 @@ const clean = executor(
                 .map(({ data }) => path.resolve(root, data.root)),
         ]);
         const ownedAncestors = new Set(Array.fromIterable(owned).flatMap(NxWorkspace.ancestorsOrSelf));
-        const [emptied, unread] = yield* Effect.partition(Array.dedupe(Array.getSomes(named)), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry)))), { concurrency: 'unbounded' });
-        const cached = emptied.flat().filter((entry) => !ownedAncestors.has(entry) && NxWorkspace.ancestors(entry).every((ancestor) => !owned.has(ancestor)));
+        const [emptied, unread] = yield* Effect.partition(Array.dedupe(Array.getSomes(named)), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((e) => path.join(folder, e)))), { concurrency: 'unbounded' });
+        const cached = emptied.flat().filter((e) => !ownedAncestors.has(e) && NxWorkspace.ancestors(e).every((a) => !owned.has(a)));
         const [, unremoved] = yield* Effect.partition([...removed, ...cached], (at) => (dryRun ? Console.log(`would remove: ${at}`) : Effect.andThen(fs.remove(path.resolve(root, at), { recursive: true, force: true }), Console.log(`removed: ${at}`))), { concurrency: 'unbounded' });
         const projectDir = path.resolve(root, project.data.root);
-        const parents = dryRun
-            ? []
-            : Array.dedupe(removed.flatMap(parentDirs)).filter((at) => {
-                  const resolved = path.resolve(root, at);
-                  return resolved !== projectDir && Option.isSome(path.resolveWithin(projectDir, path.relative(projectDir, resolved)));
-              });
+        const parents = dryRun ? [] : Array.dedupe(removed.flatMap(parentDirs)).filter((at) => path.resolve(root, at) !== projectDir && Option.isSome(path.resolveWithin(projectDir, path.relative(projectDir, path.resolve(root, at)))));
         const [, unpruned] = yield* Effect.partition(Array.sort(parents, Order.flip(Order.String)), (parent) =>
             Effect.when(fs.remove(path.join(root, parent), { recursive: true }).pipe(Effect.andThen(Console.log(`removed: ${parent}, empty`))), Effect.map(fs.readDirectory(path.join(root, parent)), Array.isReadonlyArrayEmpty)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)),
         );

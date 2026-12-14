@@ -1,14 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { dirname, join, matchesGlob } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
-import { readJsonFile } from '@nx/devkit';
-import type { PackageJson } from '@nx/devkit/internal';
 import type { Theme } from '@rasm/web-ui/theme';
 import { type DSNode, fork } from 'css-tree';
-import { Array, Match, Result, String } from 'effect';
+import { Array, Match, Option, Result, Schema, String } from 'effect';
 import type { Config } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
 import taraz from 'stylelint-taraz';
@@ -20,6 +18,19 @@ const VENDOR_PREFIX = /^-(?!-)/u;
 const TOP = dirname(import.meta.dirname);
 const DEFAULT_THEME_FILE = fileURLToPath(import.meta.resolve('@rasm/web-ui/theme'));
 const IGNORE_FILES = [join(TOP, 'docs/research/**'), join(TOP, '**/dist/**'), join(TOP, 'tests/benchmarks/typescript/stylelint/fixtures/**')];
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Manifest = Schema.fromJsonString(
+    Schema.Struct({
+        name: Schema.optionalKey(Schema.String),
+        dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        devDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        peerDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    }),
+);
+const decodeManifest = Schema.decodeOption(Manifest);
+const EMPTY_MANIFEST: typeof Manifest.Type = {};
 
 // --- [GRAMMAR] -------------------------------------------------------------------------
 
@@ -49,7 +60,13 @@ const colorFunctions = grammar('color-function')
 // --- [SHEETS] --------------------------------------------------------------------------
 
 const manifestOf = (file: string) => findPackageJSON(pathToFileURL(file)) ?? file;
-const uiPackage = readJsonFile<PackageJson>(manifestOf(DEFAULT_THEME_FILE)).name;
+const readManifest = (file: string) =>
+    Result.try(() => readFileSync(file, 'utf-8')).pipe(
+        Result.getSuccess,
+        Option.flatMap(decodeManifest),
+        Option.getOrElse(() => EMPTY_MANIFEST),
+    );
+const uiPackage = readManifest(manifestOf(DEFAULT_THEME_FILE)).name ?? '';
 const themeAt = <M>(file: string, pick: (module: M) => Theme) => themeReference(file, (target) => import(pathToFileURL(target).href).then((module: M) => Result.getOrThrow(pick(module).toCss())));
 const defaultTheme = themeAt(DEFAULT_THEME_FILE, (module: { readonly Theme: typeof Theme }) => module.Theme.default);
 
@@ -61,8 +78,8 @@ const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '-
 
 const overrides = [...Map.groupBy(sheets, manifestOf)].flatMap(([owner, files]) => {
     const config = join(dirname(owner), 'theme.config.ts');
-    const { name, dependencies, devDependencies, peerDependencies } = owner === files[0] ? {} : readJsonFile<Partial<PackageJson>>(owner);
-    const usesUi = name === uiPackage || [dependencies, devDependencies, peerDependencies].some((deps) => deps !== undefined && Object.hasOwn(deps, uiPackage));
+    const { name, dependencies, devDependencies, peerDependencies } = owner === files[0] ? EMPTY_MANIFEST : readManifest(owner);
+    const usesUi = uiPackage !== '' && (name === uiPackage || [dependencies, devDependencies, peerDependencies].some((deps) => deps !== undefined && Object.hasOwn(deps, uiPackage)));
     const defaults = usesUi ? [defaultTheme] : [];
     const themes = existsSync(config) ? [themeAt(config, (module: { readonly default: Theme }) => module.default)] : defaults;
     return files.map((file) => ({ files: file, referenceFiles: [...files.filter((peer) => peer !== file), ...themes] }));

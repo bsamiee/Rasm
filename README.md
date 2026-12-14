@@ -100,7 +100,7 @@ nix develop
 ```
 
 - Forge-managed shells use `flakenv` for directory activation. Run `flakenv allow` if prompted
-- Harnesses run `flakenv exec -- <command>`, and the shared terminal plugin activates Claude Code sessions through `flakenv hook claude`
+- Harnesses run `flakenv exec -- <command>`
 - `devEnvs.routes` in `flake.nix` sends Blender lock members to shell `blender` and every other path to `default`
 - `nix run .#<shell>-setup` prepares another shell (`blender`), and `dev-setup <step>` inside a shell reruns one setup step
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources

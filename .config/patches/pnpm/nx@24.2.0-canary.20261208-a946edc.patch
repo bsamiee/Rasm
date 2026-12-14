@@ -1,55 +1,30 @@
-diff --git a/dist/src/command-line/affected/affected.js b/dist/src/command-line/affected/affected.js
-index 500fd87839c55379a7b61c1f77be1b36cbf7cee0..c0ffab1e784ff9665daf7302d60f08a7d5377971 100644
---- a/dist/src/command-line/affected/affected.js
-+++ b/dist/src/command-line/affected/affected.js
-@@ -39,6 +39,7 @@ async function affected(command, args, extraTargetDependencies = {}, extraOption
-         ].filter((requirement) => !!requirement)));
+diff --git a/dist/src/daemon/logger.js b/dist/src/daemon/logger.js
+--- a/dist/src/daemon/logger.js
++++ b/dist/src/daemon/logger.js
+@@ -16,11 +16,23 @@
+ const versions_1 = require("../utils/versions");
+ const client_socket_context_1 = require("./server/client-socket-context");
+ const tmp_dir_1 = require("./tmp-dir");
++const MAX_DAEMON_LOG_BYTES = 1024 * 1024;
++function capDaemonLog() {
++    try {
++        if (((0, fs_1.statSync)(tmp_dir_1.DAEMON_OUTPUT_LOG_FILE, { throwIfNoEntry: false })?.size ?? 0) >= MAX_DAEMON_LOG_BYTES) {
++            (0, fs_1.truncateSync)(tmp_dir_1.DAEMON_OUTPUT_LOG_FILE, 0);
++        }
++    }
++    catch {
++        // Ignore stat/truncate errors
++    }
++}
+ class DaemonLogger {
+     constructor(source) {
+         this.source = source;
      }
-     // Outside the try so errors reach handleErrors, as they did from inside runCommand.
-+    const affectedFiles = useTasks || !nxArgs.all ? (await (0, command_line_utils_1.parseFiles)(nxArgs)).files : undefined;
-     let projectGraph;
-     let taskSelection;
-     let projects = [];
-@@ -47,7 +48,7 @@ async function affected(command, args, extraTargetDependencies = {}, extraOption
-         ({ projectGraph, taskSelection, explanation } = await (0, affected_tasks_1.computeAffectedTasks)({
-             nxJson,
-             targets,
--            touchedFiles: (0, file_utils_1.calculateFileChanges)((await (0, command_line_utils_1.parseFiles)(nxArgs)).files, nxArgs),
-+            touchedFiles: (0, file_utils_1.calculateFileChanges)(affectedFiles, nxArgs),
-             fileChangeArgs: {
-                 base: nxArgs.base,
-                 head: nxArgs.head,
-@@ -76,7 +77,7 @@ async function affected(command, args, extraTargetDependencies = {}, extraOption
-     }
-     else {
-         projectGraph = await (0, project_graph_1.createProjectGraphAsync)({ exitOnError: true });
--        projects = await getAffectedGraphNodes(nxArgs, projectGraph);
-+        projects = await getAffectedGraphNodes(nxArgs, projectGraph, affectedFiles);
-         if (command === 'affected' && !nxArgs.graph) {
-             taskSelection = (0, run_command_1.selectTasksForProjects)(projectGraph, projectsWithTarget(projects, nxArgs), nxArgs, overrides, extraTargetDependencies, extraOptions.excludeTaskDependencies);
-             taskSelection.ultracacheSkippedTaskIds = [];
-@@ -108,7 +109,7 @@ async function affected(command, args, extraTargetDependencies = {}, extraOption
-                     if (!taskSelection) {
-                         throw new Error('No tasks were selected to run.');
-                     }
--                    const status = await (0, run_command_1.runCommand)(taskSelection, projectGraph, { nxJson }, nxArgs, overrides, null, extraTargetDependencies, extraOptions);
-+                    const status = await (0, run_command_1.runCommand)(taskSelection, projectGraph, { nxJson, affectedFiles }, nxArgs, overrides, null, extraTargetDependencies, extraOptions);
-                     await output_1.output.drain();
-                     process.exit(status);
-                 }
-@@ -122,10 +123,10 @@ async function affected(command, args, extraTargetDependencies = {}, extraOption
-         process.exit(1);
-     }
- }
--async function getAffectedGraphNodes(nxArgs, projectGraph) {
-+async function getAffectedGraphNodes(nxArgs, projectGraph, affectedFiles) {
-     let affectedGraph = nxArgs.all
-         ? projectGraph
--        : await (0, affected_project_graph_1.filterAffected)(projectGraph, (0, file_utils_1.calculateFileChanges)((await (0, command_line_utils_1.parseFiles)(nxArgs)).files, nxArgs));
-+        : await (0, affected_project_graph_1.filterAffected)(projectGraph, (0, file_utils_1.calculateFileChanges)(affectedFiles ?? (await (0, command_line_utils_1.parseFiles)(nxArgs)).files, nxArgs));
-     if (nxArgs.exclude) {
-         const excludedProjects = new Set((0, find_matching_projects_1.findMatchingProjects)(nxArgs.exclude, affectedGraph.nodes));
-         return Object.entries(affectedGraph.nodes)
+     log(...s) {
++        capDaemonLog();
+         const message = this.formatLogMessage(s
+             .map((val) => {
+             if (typeof val === 'string') {
 diff --git a/dist/src/plugins/js/index.js b/dist/src/plugins/js/index.js
 index 1b4124003d..4e71421b42 100644
 --- a/dist/src/plugins/js/index.js
@@ -335,19 +310,6 @@ index 8f84a33264..dc2c8e5456 100644
                  (0, node_fs_1.renameSync)(tmpFileMapPath, exports.nxFileMap);
              }
              if ((0, is_on_daemon_1.isOnDaemon)()) {
-diff --git a/dist/src/project-graph/plugins/public-api.d.ts b/dist/src/project-graph/plugins/public-api.d.ts
-index 9014799cfb98f624d9d2b04891c3c9d876c64916..ac9b205b75d18ee5c47da2d6c9460a0a84a21242 100644
---- a/dist/src/project-graph/plugins/public-api.d.ts
-+++ b/dist/src/project-graph/plugins/public-api.d.ts
-@@ -119,6 +119,8 @@ export type PreTasksExecutionContext = {
-     readonly workspaceRoot: string;
-     readonly nxJsonConfiguration: NxJsonConfiguration;
-     readonly argv: string[];
-+    /** The file set used for affected selection, including piped paths. */
-+    readonly affectedFiles?: readonly string[];
- };
- export type PostTasksExecutionContext = {
-     readonly id: string;
 diff --git a/dist/src/tasks-runner/cache.js b/dist/src/tasks-runner/cache.js
 index f394d9d8d1..b3a7657e1a 100644
 --- a/dist/src/tasks-runner/cache.js
@@ -495,23 +457,7 @@ index 767d7221afe12ec5c957e0650c1b02ceb1b14973..92c6b9d77cc619aec03194f045d1d366
      '',
      'For more information, refer to the docs: https://nx.dev/concepts/sync-generators',
  ];
-@@ -352,13 +350,14 @@ function runValidations(projectGraph, taskGraph, nxArgs) {
-     }
-     return taskGraph;
- }
--async function runCommand(taskSelection, currentProjectGraph, { nxJson }, nxArgs, overrides, initiatingProject, extraTargetDependencies, extraOptions) {
-+async function runCommand(taskSelection, currentProjectGraph, { nxJson, affectedFiles }, nxArgs, overrides, initiatingProject, extraTargetDependencies, extraOptions) {
-     const status = await (0, handle_errors_1.handleErrors)(process.env.NX_VERBOSE_LOGGING === 'true', async () => {
-         const id = (0, native_1.hashArray)([...process.argv, Date.now().toString()]);
-         await (0, tasks_execution_hooks_1.runPreTasksExecution)({
-             id,
-             workspaceRoot: workspace_root_1.workspaceRoot,
-             nxJsonConfiguration: nxJson,
-+            affectedFiles,
-             argv: process.argv,
-         });
-         const startTime = Date.now();
-@@ -482,9 +481,10 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(projectGraph, nxJson, nxArgs,
+@@ -482,9 +480,10 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(projectGraph, nxJson, nxArgs,
      const failedSyncGeneratorsFixMessageLines = (0, sync_generators_1.getFailedSyncGeneratorsFixMessageLines)(results, nxArgs.verbose ?? false);
      const outOfSyncTitle = 'The workspace is out of sync';
      const resultBodyLines = (0, sync_generators_1.getSyncGeneratorSuccessResultsMessageLines)(results);
@@ -525,7 +471,7 @@ index 767d7221afe12ec5c957e0650c1b02ceb1b14973..92c6b9d77cc619aec03194f045d1d366
          if (areAllResultsFailures) {
              output_1.output.error({
                  title: `The workspace is probably out of sync because ${failedGeneratorsCount === 1
-@@ -662,6 +662,9 @@ async function confirmRunningTasksWithSyncFailures() {
+@@ -662,6 +661,9 @@ async function confirmRunningTasksWithSyncFailures() {
                  { value: 'no', label: `No, don't run the tasks` },
              ],
              onCancel: () => process.exit(1),

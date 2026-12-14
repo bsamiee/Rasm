@@ -1,131 +1,121 @@
-import { dirname, join } from 'node:path';
+import { dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, Effect, FileSystem, Option, Schema, String, Struct } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Option, Record, Schema, String, Struct } from 'effect';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 import { runSanitized } from '#/run-sanitized';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const DEFAULT_SOURCE_DIRS = ['Sources', 'Source', 'src', 'srcs'] as const;
+const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plugin: 'Plugins' };
+const FIXED_MODULE_TYPES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 'PluginTarget' | 'BinaryTarget'> = { system: 'SystemLibraryTarget', plugin: 'PluginTarget', binary: 'BinaryTarget' };
+const C_FAMILY_EXTENSIONS = new Set(['.c', '.m', '.mm', '.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Strings = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 const SettingValue = Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey);
+const DependencyTuple = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.Unknown]), [Schema.Unknown]);
 const Setting = Schema.Struct({
     tool: Schema.String,
-    condition: Schema.optionalKey(Schema.Struct({ config: Schema.optionalKey(Schema.String), platformNames: Strings })),
+    condition: Schema.Struct({ config: Schema.optionalKey(Schema.String), platformNames: Strings }).pipe(Schema.optionalKey),
     kind: Schema.Struct({ ...Struct.Record(['define', 'headerSearchPath', 'linkedFramework'], SettingValue), unsafeFlags: Schema.Struct({ value: Strings }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey) }),
 });
 const Dumped = Schema.Struct({
+    name: Schema.String,
+    platforms: Schema.Array(Schema.Struct({ platformName: Schema.String, version: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
     products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
     dependencies: Schema.Array(
         Schema.Struct({
             fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
+            sourceControl: Schema.Struct({
+                location: Schema.Struct({ remote: Schema.Struct({ urlString: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }),
+                requirement: Schema.Struct({ range: Schema.Struct({ lowerBound: Schema.SemVerFromString, upperBound: Schema.SemVerFromString }).pipe(Schema.Array, Schema.optionalKey) }).pipe(Schema.optionalKey),
+            }).pipe(Schema.Array, Schema.optionalKey),
         }),
     ),
     targets: Schema.Array(
         Schema.Struct({
             name: Schema.String,
+            type: Schema.String,
             path: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
             exclude: Strings,
-            publicHeadersPath: Schema.optionalKey(Schema.String),
+            publicHeadersPath: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
+            resources: Schema.Array(Schema.Struct({ path: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
             settings: Schema.Array(Setting),
-            dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })),
-            pluginUsages: Schema.Struct({
-                plugin: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])),
-            }).pipe(Schema.Array, Schema.NullOr, Schema.withDecodingDefaultKey(Effect.succeed(null))),
+            dependencies: Schema.Array(Schema.Struct({ byName: Schema.optionalKey(DependencyTuple), target: Schema.optionalKey(DependencyTuple), product: Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown]).pipe(Schema.optionalKey) })),
+            pluginUsages: Schema.Struct({ plugin: Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown]).pipe(Schema.optionalKey) }).pipe(Schema.Array, Schema.NullOr, Schema.withDecodingDefaultKey(Effect.succeed(null))),
         }),
     ),
 }).pipe(Schema.fromJsonString);
 const decodeDumped = Schema.decodeEffect(Dumped);
 const decodeTargetInfo = Schema.decodeEffect(Schema.Struct({ compilerVersion: Schema.NonEmptyString }).pipe(Schema.fromJsonString));
 
-class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
-    Schema.Struct({
-        described: Schema.Struct({
-            name: Schema.String,
-            platforms: Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-            dependencies: Schema.Array(
-                Schema.Struct({
-                    url: Schema.optionalKey(Schema.String),
-                    requirement: Schema.optionalKey(Schema.Struct({ range: Schema.Struct({ lower_bound: Schema.SemVerFromString, upper_bound: Schema.SemVerFromString }).pipe(Schema.Array, Schema.optionalKey) })),
-                }),
-            ),
-            targets: Schema.Array(
-                Schema.Struct({
-                    name: Schema.String,
-                    type: Schema.String,
-                    module_type: Schema.String,
-                    path: Schema.String,
-                    sources: Strings,
-                    target_dependencies: Strings,
-                    product_dependencies: Strings,
-                    resources: Schema.Array(Schema.Struct({ path: Schema.String })).pipe(Schema.optionalKey),
-                }),
-            ),
-            products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
-        }).pipe(Schema.fromJsonString),
-        dumped: Dumped,
-    }),
-) {
-    // --- [READING]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    static readonly scratch = Config.NonEmptyString('CACHE_DIR').pipe(
-        Config.withDefault('.cache'),
-        Config.map((root) => (folder: string) => join(root, 'swiftpm', folder, '.build')),
+const resolveTargetPath = Effect.fnUntraced(function* (workspaceRoot: string, folder: string, target: { readonly name: string; readonly type: string; readonly path?: string | null }, singleRegular: boolean) {
+    const fs = yield* FileSystem.FileSystem;
+    const special = SPECIAL_DIRS[target.type];
+    const candidates: Array.NonEmptyReadonlyArray<string> = special === undefined ? [`Sources/${target.name}`, ...DEFAULT_SOURCE_DIRS.slice(1).map((dir) => `${dir}/${target.name}`), ...(singleRegular ? DEFAULT_SOURCE_DIRS : [])] : [`${special}/${target.name}`, special];
+    return target.path ?? (yield* Effect.findFirst(candidates, (candidate) => fs.exists(resolve(workspaceRoot, folder, candidate))).pipe(Effect.map(Option.getOrElse(() => candidates[0]))));
+});
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const scratch = Config.NonEmptyString('CACHE_DIR').pipe(
+    Config.withDefault('.cache'),
+    Config.map((root) => (folder: string) => join(root, 'swiftpm', folder, '.build')),
+);
+
+const toolchain = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const [developer, swift, selected, compilerVersion, toolchains, externalToolchains] = yield* Effect.all(
+        [
+            Effect.firstSuccessOf([Config.option(Config.NonEmptyString('DEVELOPER_DIR')).pipe(Effect.flatMap(Effect.fromOption)), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())]).pipe(Effect.tap(fs.access), Effect.option),
+            Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.option),
+            Effect.map(runSanitized(['xcrun', '--sdk', 'macosx', '--find', 'swift']), ({ stdout }) => stdout.trim()).pipe(
+                Effect.filterOrFail(String.isNonEmpty, () => new Cause.NoSuchElementError('xcrun returned empty swift path')),
+                Effect.tap(fs.access),
+                Effect.option,
+            ),
+            runSanitized(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']).pipe(
+                Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout)),
+                Effect.map(Struct.get('compilerVersion')),
+                Effect.option,
+            ),
+            Config.option(Config.NonEmptyString('TOOLCHAINS')),
+            Config.option(Config.NonEmptyString('EXTERNAL_TOOLCHAINS_DIR')),
+        ],
+        { concurrency: 'unbounded' },
     );
+    const installed = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => Array.dedupe([join(dev, '..', 'version.plist'), bin, ...Option.toArray(selected)]) });
+    return {
+        developer,
+        installed,
+        buildCaching: Option.exists(compilerVersion, (raw) => {
+            const [major = 0, minor = 0] = raw.split('.').map(Number);
+            return major > 6 || (major === 6 && minor >= 2);
+        }),
+        stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ['TOOLCHAINS', Option.getOrNull(toolchains)], ['EXTERNAL_TOOLCHAINS_DIR', Option.getOrNull(externalToolchains)]]),
+    };
+});
 
-    static readonly products = (scratch: string, configuration: 'Debug' | 'Release') => join(scratch, 'out', 'Products', configuration);
-
-    static readonly traited = (scratch: string, traits: readonly string[]) =>
-        Array.match(traits, {
-            onEmpty: () => ({ scratch, flags: Array.empty<string>() }),
-            onNonEmpty: (enabled) => ({ scratch: `${scratch}-${enabled.join('-')}`, flags: ['--traits', enabled.join(',')] }),
-        });
-
-    static readonly buildCacheArgs = (enabled: boolean, casPath: string) => (enabled ? (['--enable-build-caching', '--build-cache-path', casPath, '--build-cache-size-limit', '4G', '--enable-build-cache-prefix-mapping'] as const) : ([] as const));
-
-    static readonly toolchain = Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const [developer, swift, selected, compilerVersion, buildCaching, toolchains, externalToolchains] = yield* Effect.all(
+const SwiftPackage = {
+    scratch,
+    products: (scratchDir: string, configuration: 'Debug' | 'Release') => join(scratchDir, 'out', 'Products', configuration),
+    traited: (scratchDir: string, traits: readonly string[]) => Array.match(traits, { onEmpty: () => ({ scratch: scratchDir, flags: Array.empty<string>() }), onNonEmpty: (enabled) => ({ scratch: `${scratchDir}-${enabled.join('-')}`, flags: ['--traits', enabled.join(',')] }) }),
+    buildCacheArgs: (enabled: boolean, casPath: string) => (enabled ? (['--enable-build-caching', '--build-cache-path', casPath, '--build-cache-size-limit', '4G', '--enable-build-cache-prefix-mapping'] as const) : ([] as const)),
+    toolchain,
+    open: Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
+        const [{ developer, installed, buildCaching, stamp }, scratchFor, sources] = yield* Effect.all(
             [
-                Effect.firstSuccessOf([Config.option(Config.NonEmptyString('DEVELOPER_DIR')).pipe(Effect.flatMap(Effect.fromOption)), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())]).pipe(Effect.tap(fs.access), Effect.option),
-                Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.option),
-                Effect.map(runSanitized(['xcrun', '--sdk', 'macosx', '--find', 'swift']), ({ stdout }) => stdout.trim()).pipe(
-                    Effect.filterOrFail(String.isNonEmpty, () => new Cause.NoSuchElementError('xcrun returned empty swift path')),
-                    Effect.tap(fs.access),
-                    Effect.option,
-                ),
-                runSanitized(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']).pipe(
-                    Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout)),
-                    Effect.map(Struct.get('compilerVersion')),
-                    Effect.option,
-                ),
-                runSanitized(['swift', 'build', '--help']).pipe(
-                    Effect.map(({ stdout }) => stdout.includes('--enable-build-caching')),
-                    Effect.orElseSucceed(() => false),
-                ),
-                Config.option(Config.NonEmptyString('TOOLCHAINS')),
-                Config.option(Config.NonEmptyString('EXTERNAL_TOOLCHAINS_DIR')),
-            ],
-            { concurrency: 'unbounded' },
-        );
-        const installed = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => Array.dedupe([join(dev, '..', 'version.plist'), bin, ...Option.toArray(selected)]) });
-        return {
-            developer,
-            installed,
-            buildCaching,
-            stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ['TOOLCHAINS', Option.getOrNull(toolchains)], ['EXTERNAL_TOOLCHAINS_DIR', Option.getOrNull(externalToolchains)]]),
-        };
-    });
-
-    static readonly open = Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
-        const [{ developer, installed, buildCaching, stamp }, scratch, sources] = yield* Effect.all(
-            [
-                SwiftPackage.toolchain,
-                SwiftPackage.scratch,
+                toolchain,
+                scratch,
                 Effect.tryPromise({
                     try: () =>
                         hashMultiGlobWithWorkspaceContext(
@@ -138,41 +128,79 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
             { concurrency: 'unbounded' },
         );
         const sourceHashes = new Map(Array.zip(manifests, sources));
-        const stampOf = (file: string) => hashObject([sourceHashes.get(file) ?? '', stamp]);
-        const cache = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-packages', schema: SwiftPackage });
         const dumps = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-manifests', schema: Schema.String });
-        const invoke = (file: string, command: string, ...argv: readonly string[]) => Effect.map(run(['swift', command, '--package-path', dirname(file), '--scratch-path', scratch(dirname(file)), '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot }), Struct.get('stdout'));
-        const dump = (file: string) => dumps.read({ file }, stampOf(file), invoke(file, 'package', 'dump-package'));
+        const dump = (file: string) =>
+            dumps.read({ file }, hashObject([sourceHashes.get(file) ?? '', stamp]), Effect.map(run(['swift', 'package', '--package-path', dirname(file), '--scratch-path', scratchFor(dirname(file)), '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot }), Struct.get('stdout')));
         return {
             developer,
             installed,
             buildCaching,
-            read: Effect.fnUntraced(function* (file: string) {
-                const dumped = yield* dump(file);
-                const { targets } = yield* decodeDumped(dumped);
-                const folder = dirname(file);
-                const roots = Array.dedupe(targets.flatMap(({ path }) => (path === undefined || path === null ? ['Sources', 'Source', 'src', 'srcs', 'Tests', 'Plugins'] : [path])));
-                const listings = roots.map((at) => join(escapeGlob(join(folder, at)), '**/*'));
-                const inventory = yield* Effect.tryPromise({
-                    try: () => multiGlobWithWorkspaceContext(workspaceRoot, listings),
-                    catch: (cause) => new Cause.UnknownError(cause, 'Failed to list Swift package members'),
-                });
-                const decoded = yield* cache.read(
-                    { file },
-                    hashObject([
-                        stampOf(file),
-                        Array.dedupe(inventory.flat())
-                            .filter((entry) => !entry.endsWith('/Info.plist') && !entry.endsWith('.entitlements'))
-                            .toSorted(),
-                    ]),
-                    Effect.map(invoke(file, 'package', 'describe', '--type', 'json'), (described) => ({ described, dumped })),
-                );
-                return { decoded, listings };
-            }),
             dump,
+            read: Effect.fnUntraced(function* (file: string) {
+                const dumped = yield* decodeDumped(yield* dump(file));
+                const folder = dirname(file);
+                const singleRegular = dumped.targets.filter(({ type }) => type === 'regular' || type === 'executable').length === 1;
+                const resolvedTargets = yield* Effect.forEach(dumped.targets, (target) => Effect.map(resolveTargetPath(workspaceRoot, folder, target, singleRegular), (path) => ({ ...target, path })));
+                const targetDirs = resolvedTargets.map(({ path }) => NxWorkspace.normalizeRoot(posix.join(folder, path)));
+                const globOf = (dir: string) => (dir === '.' ? '**/*' : posix.join(escapeGlob(dir), '**/*'));
+                const listings = Array.dedupe(targetDirs).map(globOf);
+                const fileGroups = listings.length > 0 ? yield* Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(workspaceRoot, targetDirs.map(globOf)), catch: (cause) => new Cause.UnknownError(cause, 'Failed to list Swift package sources') }) : [];
+                const targetNames = new Set(resolvedTargets.map(Struct.get('name')));
+                const explicitExecutables = new Set(dumped.products.filter(({ type }) => 'executable' in type).flatMap(Struct.get('targets')));
+                const products: readonly { readonly name: string; readonly targets: readonly string[]; readonly type: Readonly<Record<string, unknown>> }[] = [
+                    ...dumped.products,
+                    ...resolvedTargets.filter(({ type, name }) => type === 'executable' && !explicitExecutables.has(name)).map(({ name }) => ({ name, targets: [name], type: { executable: null } })),
+                ];
+                const targets = resolvedTargets.map((target, index) => {
+                    const targetDir = targetDirs[index] ?? posix.join(folder, target.path);
+                    const excluded = target.exclude.map((entry) => posix.join(targetDir, entry));
+                    const found = (fileGroups[index] ?? [])
+                        .filter((entry) => !excluded.some((skip) => entry === skip || entry.startsWith(`${skip}/`)))
+                        .map((entry) => relative(targetDir, entry))
+                        .toSorted();
+                    const isClang = !found.some((e) => extname(e) === '.swift') && found.some((e) => C_FAMILY_EXTENSIONS.has(extname(e)));
+                    const moduleType = Record.get(FIXED_MODULE_TYPES, target.type).pipe(Option.getOrElse(() => (isClang ? ('ClangTarget' as const) : ('SwiftTarget' as const))));
+                    const targetDependencies = Array.dedupe(target.dependencies.flatMap(({ byName, target: dep }) => Array.fromNullishOr(byName?.[0] ?? dep?.[0]).filter((name) => targetNames.has(name))));
+                    const productDependencies: readonly { readonly used: string; readonly owner: string | null }[] = target.dependencies.flatMap(({ product, byName }) => [
+                        ...Array.fromNullishOr(product).map(([used, owner]) => ({ used, owner })),
+                        ...Array.fromNullishOr(byName?.[0])
+                            .filter((name) => !targetNames.has(name))
+                            .map((used) => ({ used, owner: null })),
+                    ]);
+                    return {
+                        name: target.name,
+                        type: target.type,
+                        moduleType,
+                        path: target.path,
+                        sources: found,
+                        exclude: target.exclude,
+                        publicHeadersPath: target.publicHeadersPath ?? undefined,
+                        settings: target.settings,
+                        pluginUsages: target.pluginUsages ?? [],
+                        targetDependencies,
+                        productDependencies,
+                        resources: target.resources.map(({ path }) => posix.join(targetDir, path)),
+                    };
+                });
+                return {
+                    decoded: {
+                        name: dumped.name,
+                        platforms: dumped.platforms.map(({ platformName, version }) => ({ name: platformName, version })),
+                        cLanguageStandard: dumped.cLanguageStandard ?? undefined,
+                        cxxLanguageStandard: dumped.cxxLanguageStandard ?? undefined,
+                        products,
+                        targets,
+                        remoteDependencies: dumped.dependencies.flatMap(({ sourceControl = [] }) => sourceControl.flatMap(({ location: { remote = [] }, requirement }) => remote.map(({ urlString }) => ({ url: urlString, ranges: requirement?.range ?? [] })))),
+                        localDependencies: dumped.dependencies.flatMap(({ fileSystem = [] }) => fileSystem.map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }))),
+                    },
+                    listings,
+                };
+            }),
         };
-    });
-}
+    }),
+} as const;
+
+type SwiftPackage = Effect.Success<ReturnType<Effect.Success<ReturnType<typeof SwiftPackage.open>>['read']>>['decoded'];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

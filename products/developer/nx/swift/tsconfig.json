@@ -11,7 +11,7 @@
             "path": "../../../../libs/typescript/developer/nx"
         },
         {
-            "path": "../../../../libs/typescript/graphics/iconography"
+            "path": "../../../../libs/typescript/developer/benchmark"
         },
         {
             "path": "../../../../libs/typescript/macos/darwin"

@@ -3,7 +3,7 @@
     "neverConnectToCloud": true,
     "defaultBase": "origin/main",
     "maxCacheSize": "20GB",
-    "useDaemonProcess": false,
+    "useDaemonProcess": true,
     "analytics": false,
     "plugins": [
         "@rasm/nx-workspace",
@@ -11,15 +11,20 @@
             "plugin": "@rasm/nx-python",
             "options": {
                 "typeCheckFiles": { "libs/python/blender": ["tests/support/python/testing/ocio.py"] },
+                "hostedManifests": ["blender_manifest.toml"],
                 "outputPath": ".artifacts/uv/{projectName}",
                 "environmentPath": ".cache/uv/envs",
-                "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}"
+                "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}",
+                "baselinesPath": "tests/benchmarks/baselines",
+                "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
             }
         },
         {
             "plugin": "@rasm/nx-blender",
             "options": {
                 "outputPath": ".artifacts/blender/{projectName}",
+                "baselinesPath": "tests/benchmarks/baselines",
+                "ledgerPath": "tests/benchmarks/ledger/decision.tsv",
                 "testSupport": "tests/support/python/blender_host",
                 "suites": {
                     "tests/benchmarks/python/blender/darkroom": { "manifest": "products/apps/blender/darkroom/blender_manifest.toml", "ui": true },
@@ -32,22 +37,50 @@
             "plugin": "@rasm/nx-swift",
             "options": {
                 "outputPath": ".artifacts/swift/{projectName}",
-                "targetInputs": { "libs/cpp/graphics/denoising": [".config/cmake/digest.cmake"] },
-                "metalConfig": ".config/metal.cfg",
-                "metalIncludes": ["libs/cpp"],
-                "metalHeaders": ["{libs/cpp/graphics/{effects,imaging,shading,vector},tests/libs/cpp/graphics,tests/support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"],
-                "metalChecks": ["**/*.metal"]
+                "baselinesPath": "tests/benchmarks/baselines",
+                "ledgerPath": "tests/benchmarks/ledger/decision.tsv",
+                "targetInputs": { "libs/cpp/graphics/denoising": [".config/cmake/digest.cmake"] }
             }
         },
-        "@rasm/nx-rust",
+        {
+            "plugin": "@rasm/nx-metal",
+            "options": {
+                "includes": ["libs/cpp"],
+                "headers": ["{libs/cpp/graphics/{effects,imaging,shading,vector},tests/libs/cpp/graphics,tests/support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"],
+                "checks": ["**/*.metal"],
+                "baselinesPath": "tests/benchmarks/baselines",
+                "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
+            }
+        },
+        {
+            "plugin": "@rasm/nx-rust",
+            "options": {
+                "baselinesPath": "tests/benchmarks/baselines",
+                "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
+            }
+        },
         {
             "plugin": "@rasm/nx-cpp",
             "options": {
                 "outputPath": ".artifacts/cmake/projects/{projectName}",
+                "baselinesPath": "tests/benchmarks/baselines",
+                "ledgerPath": "tests/benchmarks/ledger/decision.tsv",
                 "hostPackages": { "rhino_sdk_cpp": "rhino" }
             }
         },
-        "@rasm/nx-dotnet",
+        {
+            "plugin": "@rasm/nx-dotnet",
+            "options": {
+                "baselinesPath": "tests/benchmarks/baselines",
+                "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
+            }
+        },
+        {
+            "plugin": "@rasm/nx-rhino",
+            "options": {
+                "outputPath": ".artifacts/dotnet/package/{projectName}/{version}"
+            }
+        },
         {
             "plugin": "@rasm/nx-chrome",
             "options": {
@@ -95,7 +128,9 @@
             "plugin": "@rasm/nx-vitest",
             "include": ["**/vitest.config.*"],
             "options": {
-                "outputPath": ".artifacts/vitest/{projectName}"
+                "outputPath": ".artifacts/vitest/{projectName}",
+                "baselinesPath": "tests/benchmarks/baselines",
+                "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
             }
         },
         {
@@ -113,12 +148,13 @@
         }
     },
     "namedInputs": {
+        "sharedGlobals": [],
         "default": ["{projectRoot}/**/*", "!{projectRoot}/**/*.md"],
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],
         "test": ["default", "!{projectRoot}/**/*.bench.*"],
         "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
         "version": [{ "json": "{projectRoot}/package.json", "fields": ["version"] }],
-        "platform": [{ "runtime": "node -p process.platform+process.arch" }],
+        "platform": [{ "runtime": "uname -sm" }, { "env": "PROCESSOR_ARCHITECTURE" }],
         "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --sdk macosx --show-sdk-build-version" }]
     },
     "targetDefaults": {
@@ -140,12 +176,6 @@
                 "filter": { "projects": ["rasm"] },
                 "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }]
             }
-        ],
-        "{test,install}": [
-            {
-                "filter": { "projects": ["tag:docker"] },
-                "dependsOn": ["...", { "projects": ["docker"], "target": "serve" }]
-            }
         ]
     },
     "sync": {
@@ -159,9 +189,11 @@
         },
         "projectsRelationship": "independent",
         "releaseTag": { "strictPreid": false },
+        "conventionalCommits": { "useCommitScope": false },
         "version": {
             "conventionalCommits": true,
             "fallbackCurrentVersionResolver": "disk",
+            "applyPreidToDependents": true,
             "releaseBoundaryCheck": "error"
         },
         "changelog": {
@@ -179,8 +211,20 @@
     "conformance": {
         "outputPath": false,
         "rules": [
-            { "rule": "./tools/conformance/workspace/rule.ts" },
-            { "rule": "./tools/conformance/typescript/rule.ts", "options": { "libraries": ["libs/typescript"], "names": { "libs/typescript/web": "@rasm/web-" } } },
+            { "rule": "./tools/conformance/workspace/rule.ts", "options": { "allowedTags": ["release", "npm:public", "npm:private", "bench:headless", "bench:host"] } },
+            {
+                "rule": "./tools/conformance/typescript/rule.ts",
+                "options": {
+                    "libraries": ["libs/typescript"],
+                    "names": { "libs/typescript/web": "@rasm/web-" },
+                    "alignedGroups": {
+                        "effect": ["effect", "@effect/platform-*", "@effect/chat-*", "@effect/sql-*", "@effect/ui-*", "@effect/opentelemetry", "@effect/vitest"],
+                        "nx": ["nx", "@nx/*"],
+                        "oxlint": ["oxlint", "@oxlint/*"],
+                        "vitest": ["vitest", "@vitest/*"]
+                    }
+                }
+            },
             { "rule": "./tools/conformance/targets/rule.ts" },
             { "rule": "./tools/conformance/tasks/rule.ts" },
             {

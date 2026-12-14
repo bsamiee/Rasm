@@ -2,10 +2,11 @@ import { resolve } from 'node:path';
 import { joinPathFragments } from '@nx/devkit';
 import { versionActions } from '@rasm/nx/version-actions';
 import { NxWorkspace } from '@rasm/nx/workspace';
+import { Listing } from '@rasm/web-extension/listing';
+import { Manifest } from '@rasm/web-extension/manifest';
+import { readManifest } from '@rasm/web-extension/manifest.node';
+import { WebStore } from '@rasm/web-extension/web-store';
 import { Cause, Effect, Option, Pull, Schema, SemVer, Struct } from 'effect';
-import { Listing } from '#/listing';
-import { Manifest } from '#/manifest';
-import { WebStore } from '#/web-store';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -14,11 +15,7 @@ const isVersionCore = Schema.is(Manifest.fields.version);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ChromeVersionActions: versionActions['Class'] = versionActions({
-    manifests: [Manifest.file],
-    options: WebStore.Names,
-    decode: ({ text, file }) => NxWorkspace.decode(Manifest.Json, file)(text),
-})({
+const ChromeVersionActions: versionActions['Class'] = versionActions({ manifests: [Manifest.file], options: WebStore.Names, decode: ({ text, file }) => NxWorkspace.decode(Manifest.Json, file)(text) })({
     readVersion: ({ manifest }) => Effect.succeed(manifest.display),
     writeVersion: Effect.fnUntraced(function* ({ text, file, manifest }, next) {
         const semver = yield* Effect.fromResult(SemVer.parse(next)).pipe(
@@ -42,10 +39,7 @@ const ChromeVersionActions: versionActions['Class'] = versionActions({
                 WebStore.connect(options),
                 Effect.fromOption(() => Cause.Done(`${options.credential} or ${options.publisher} not set`)),
             );
-            const local = yield* Option.match(decodeReleased(metadata), {
-                onSome: ({ file }) => Effect.asSome(Manifest.read(resolve(tree.root, file))),
-                onNone: () => read().pipe(Effect.map(Struct.get('manifest')), Effect.option),
-            });
+            const local = yield* Option.match(decodeReleased(metadata), { onSome: ({ file }) => Effect.asSome(readManifest(resolve(tree.root, file))), onNone: () => read().pipe(Effect.map(Struct.get('manifest')), Effect.option) });
             const status = yield* store.status(item);
             return {
                 currentVersion: local.pipe(

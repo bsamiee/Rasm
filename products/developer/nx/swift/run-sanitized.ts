@@ -1,15 +1,13 @@
-import { mkdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { cwd, env } from 'node:process';
 import { run } from '@rasm/process/child/run';
-import { Config, Effect, Function, Match, Option, Predicate, Record } from 'effect';
+import { Config, Effect, FileSystem, Function, Match, Option, Predicate, Record } from 'effect';
 import type { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STRIPPED_VARIABLES = new Set(['LERNA_PACKAGE_NAME', 'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT']);
-const SHARED_HOST_VARIABLES = ['NX_TASK_TARGET_PROJECT', 'CLAUDECODE', 'CODEX_CI', 'ANTIGRAVITY_AGENT'] as const;
+const STRIPPED_VARIABLES = new Set(['LERNA_PACKAGE_NAME', 'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT', 'CLAUDECODE', 'CODEX_CI', 'ANTIGRAVITY_AGENT']);
 const CAS_PREFIX = 'COMPILATION_CACHE_CAS_PATH=';
 const XCODE_JOB_ACTIONS = new Set(['build', 'build-for-testing', 'analyze', 'archive', 'test']);
 const SWIFT_JOB_ACTIONS = new Set(['build', 'test']);
@@ -25,11 +23,12 @@ const sanitizedEnv = Effect.fnUntraced(function* (overrides?: ChildProcess.Comma
     return { ...cleared, GIT_CONFIG_COUNT: `${count + 1}`, [`GIT_CONFIG_KEY_${count}`]: 'status.branch', [`GIT_CONFIG_VALUE_${count}`]: 'false', ...overrides };
 });
 
-const jobLimit = () => {
-    const cores = availableParallelism();
-    const shared = SHARED_HOST_VARIABLES.some((name) => Boolean(env[name]));
-    return String(Math.max(2, shared ? Math.floor(cores / 2) : cores - 2));
-};
+const jobLimit = Config.option(Config.NonEmptyString('NX_TASK_TARGET_PROJECT')).pipe(
+    Effect.map((insideTask) => {
+        const cores = availableParallelism();
+        return String(Math.max(2, Option.isSome(insideTask) ? Math.floor(cores / 2) : cores - 2));
+    }),
+);
 
 const flagTarget = (argv: readonly CommandLine.Word[], base: string, ...flags: readonly string[]) =>
     flags.reduce<Option.Option<string>>(
@@ -48,6 +47,7 @@ const flagTarget = (argv: readonly CommandLine.Word[], base: string, ...flags: r
 
 const runSanitized = Object.assign(
     Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions) {
+        const fs = yield* FileSystem.FileSystem;
         const base = options?.cwd ?? cwd();
         const [program, action, ...rest] =
             basename(argv[0]) === 'xcodebuild'
@@ -61,11 +61,12 @@ const runSanitized = Object.assign(
                 : argv;
         const normalized: readonly [program: string, ...args: readonly CommandLine.Word[]] = action === undefined ? [program] : [program, action, ...rest];
         const isHelp = rest.some((word) => word === '--help' || word === '-h' || word === '-help');
+        const jobs = yield* jobLimit;
         const resolved: readonly [program: string, ...args: readonly CommandLine.Word[]] =
             Predicate.isString(action) && !isHelp
                 ? Match.value(basename(program)).pipe(
-                      Match.when('xcodebuild', () => (XCODE_JOB_ACTIONS.has(action) && !rest.some((word) => word === '-jobs') ? ([program, action, '-jobs', jobLimit(), ...rest] as const) : normalized)),
-                      Match.when('swift', () => (SWIFT_JOB_ACTIONS.has(action) && !rest.some((word) => word === '--jobs' || word === '-j' || (Predicate.isString(word) && word.startsWith('--jobs='))) ? ([program, action, '--jobs', jobLimit(), ...rest] as const) : normalized)),
+                      Match.when('xcodebuild', () => (XCODE_JOB_ACTIONS.has(action) && !rest.some((word) => word === '-jobs') ? ([program, action, '-jobs', jobs, ...rest] as const) : normalized)),
+                      Match.when('swift', () => (SWIFT_JOB_ACTIONS.has(action) && !rest.some((word) => word === '--jobs' || word === '-j' || (Predicate.isString(word) && word.startsWith('--jobs='))) ? ([program, action, '--jobs', jobs, ...rest] as const) : normalized)),
                       Match.orElse(() => normalized),
                   )
                 : normalized;
@@ -76,11 +77,7 @@ const runSanitized = Object.assign(
         );
         const command = yield* Option.match(lockFile, {
             onNone: () => Effect.succeed(resolved),
-            onSome: (file) =>
-                Effect.sync(() => {
-                    mkdirSync(dirname(file), { recursive: true });
-                    return ['/usr/bin/lockf', '-k', file, ...resolved] as const;
-                }),
+            onSome: (file) => fs.makeDirectory(dirname(file), { recursive: true }).pipe(Effect.as(['/usr/bin/lockf', '-k', file, ...resolved] as const)),
         });
         return yield* run(command, { ...options, env: yield* sanitizedEnv(options?.env) });
     }),

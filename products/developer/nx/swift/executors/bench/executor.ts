@@ -1,16 +1,14 @@
 import { basename, join, resolve } from 'node:path';
-import { arch, platform } from 'node:process';
-import { BenchGate } from '@rasm/nx/benchmark/gate';
-import { Suite } from '@rasm/nx/benchmark/suite';
+import { BenchmarkError } from '@rasm/benchmark/errors';
+import { BenchGate } from '@rasm/benchmark/gate';
+import { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { spawn } from '@rasm/process/child/spawn';
-import { Array, Cause, Config, Console, Effect, FileSystem, Function, Iterable, Match, Number, Option, Record, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, Function, Iterable, Match, Number, Option, Record, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
-import { shaderCode } from '#/executors/bench/shader-code';
-import { Metal } from '#/metal';
 import { runSanitized } from '#/run-sanitized';
 import { SwiftPackage } from '#/swift-package';
 
@@ -46,33 +44,20 @@ const REQUIRED = Record.map(MODES, (_, mode) => Record.values(METRICS).flatMap((
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Displays = Schema.fromJsonString(Schema.Struct({ SPDisplaysDataType: Schema.NonEmptyArray(Schema.Struct({ sppci_model: Schema.NonEmptyString, sppci_cores: Schema.NonEmptyString })) }));
-const ExportName = Schema.Struct({ target: Schema.NonEmptyString, name: Schema.NonEmptyString, metric: Schema.NonEmptyString });
-const decodeDisplays = Schema.decodeEffect(Displays);
-const decodeExportName = Schema.decodeUnknownEffect(ExportName);
+const decodeDisplays = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ SPDisplaysDataType: Schema.NonEmptyArray(Schema.Struct({ sppci_model: Schema.NonEmptyString, sppci_cores: Schema.NonEmptyString })) })));
+const decodeExportName = Schema.decodeUnknownEffect(Schema.Struct({ target: Schema.NonEmptyString, name: Schema.NonEmptyString, metric: Schema.NonEmptyString }));
 const decodeValues = Schema.decodeUnknownEffect(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const gpuIdentity = run(['system_profiler', 'SPDisplaysDataType', '-json']).pipe(
     Effect.flatMap(({ stdout }) => decodeDisplays(stdout)),
-    Effect.mapBoth({
-        onSuccess: ({ SPDisplaysDataType: [{ sppci_model, sppci_cores }] }) => `${String.toLowerCase(sppci_model).replaceAll(/[^a-z0-9]+/gu, '-')}-${sppci_cores}-core`,
-        onFailure: NxError.from({ _tag: 'Unavailable' }, 'GPU model and core count'),
-    }),
+    Effect.mapBoth({ onSuccess: ({ SPDisplaysDataType: [{ sppci_model, sppci_cores }] }) => `${String.toLowerCase(sppci_model).replaceAll(/[^a-z0-9]+/gu, '-')}-${sppci_cores}-core`, onFailure: NxError.from({ _tag: 'Unavailable' }, 'GPU model and core count') }),
 );
 
-const instrumentation = Effect.forEach(['MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION', 'MTL_CAPTURE_ENABLED', 'MTL_HUD_ENABLED'], (name) =>
-    Config.String(name).pipe(
-        Config.option,
-        Effect.map((value) =>
-            value.pipe(
-                Option.filter((held) => held !== '' && held !== '0'),
-                Option.map((held) => `${name}=${held}`),
-            ),
-        ),
-    ),
-).pipe(Effect.map(Array.getSomes));
+const instrumentation = Effect.forEach(['MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION', 'MTL_CAPTURE_ENABLED', 'MTL_HUD_ENABLED'] as const, (name) => Config.String(name).pipe(Config.option, Effect.map(Option.filter((v) => v !== '' && v !== '0')), Effect.map(Option.map((v) => `${name}=${v}`)))).pipe(
+    Effect.map(Array.getSomes),
+);
 
 const decodeExport = Effect.fnUntraced(
     function* (folder: string, file: string) {
@@ -81,15 +66,18 @@ const decodeExport = Effect.fnUntraced(
         const [header = '', ...lines] = (yield* fs.readFileString(join(folder, file))).split('\n');
         const label = UNIT_LABEL.exec(header)?.groups?.['label'];
         const native = METRICS[metric];
-        const inferred = UNITS[METRIC_SUFFIX.exec(metric)?.groups?.['suffix'] ?? ''] ?? (label === 'ns' ? label : undefined);
-        const unit = native === undefined ? inferred : native.unit;
+        const unit = native === undefined ? (UNITS[METRIC_SUFFIX.exec(metric)?.groups?.['suffix'] ?? ''] ?? (label === 'ns' ? label : undefined)) : native.unit;
         const unscaled = native?.unit === 'ns' ? label === 'ns' : label === undefined || (label === '#' && unit === undefined) || (label === 'ns' && unit === 'ns');
         yield* unscaled && header.length > 0 ? Effect.void : Effect.fail(new Cause.UnknownError(header, 'Expected an unscaled histogram sample header'));
-        const samples = yield* decodeValues(lines.filter(String.isNonEmpty));
         const canonical = native?.name ?? metric;
-        return { target, name, metric: canonical, series: { samples, polarity: Suite.inferPolarity(canonical), budget: native?.budget ?? (unit === 'bytes' ? ('ceiling' as const) : ('latency' as const)), sampling: 'sampled' as const, ...(unit !== undefined && { unit }) } };
+        return {
+            target,
+            name,
+            metric: canonical,
+            series: { samples: yield* decodeValues(lines.filter(String.isNonEmpty)), polarity: Suite.inferPolarity(canonical), budget: native?.budget ?? (unit === 'bytes' ? ('ceiling' as const) : ('latency' as const)), sampling: 'sampled' as const, ...(unit !== undefined && { unit }) },
+        };
     },
-    (effect, folder, file) => Effect.mapError(effect, NxError.from({ _tag: 'Undecodable', files: [join(folder, file)] }, file)),
+    (effect, folder, file) => Effect.mapError(effect, BenchmarkError.from({ _tag: 'Undecodable', files: [join(folder, file)] }, file)),
 );
 
 const decodeRun = Effect.fnUntraced(function* ({ mode, folder, output }: { readonly mode: keyof typeof MODES; readonly folder: string; readonly output: readonly string[] }) {
@@ -99,65 +87,63 @@ const decodeRun = Effect.fnUntraced(function* ({ mode, folder, output }: { reado
         Option.getOrElse(Array.empty<string>),
         Array.map((line) => `${line.replace(FAILED_ENTRY, (_, target: string, name: string) => `${target}/${name.replaceAll(/[ /]/gu, '_')}`)}: failed in ${label} run`),
     );
-    yield* Array.match([...output.filter((line) => EXPORT_FAILURE.test(line)), ...failed], {
-        onEmpty: () => Effect.void,
-        onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, label)),
-    });
+    yield* Array.match([...output.filter((line) => EXPORT_FAILURE.test(line)), ...failed], { onEmpty: () => Effect.void, onNonEmpty: (findings) => Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, label)) });
     const files = (yield* NxWorkspace.list(folder)).filter((file) => EXPORT_NAME.exec(file)?.groups?.['metric'] !== 'throughput').toSorted();
-    const rows = yield* Effect.forEach(files, (file) => decodeExport(folder, file));
-    return { mode, label, folder, rows };
+    return { mode, label, folder, rows: yield* Effect.forEach(files, (file) => decodeExport(folder, file)) };
 });
 
 const decodeRuns = Effect.fnUntraced(function* (runs: readonly Effect.Success<ReturnType<typeof decodeRun>>[]) {
-    const targets = Array.groupBy(
-        runs.flatMap(({ rows, mode, label }) => rows.map((row) => ({ ...row, mode, label }))),
-        Struct.get('target'),
+    const targets = Record.toEntries(
+        Array.groupBy(
+            runs.flatMap(({ rows, mode, label }) => rows.map((row) => ({ ...row, mode, label }))),
+            Struct.get('target'),
+        ),
     );
-    const suites = yield* Array.match(Record.toEntries(targets), {
-        onEmpty: () => Effect.fail(NxError.of({ _tag: 'Missing', expected: 'histogramSamples exports', searched: runs.map(Struct.get('folder')) }, 'swift benchmark run')),
+    const suites = yield* Array.match(targets, {
+        onEmpty: () => Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: 'histogramSamples exports', searched: runs.map(Struct.get('folder')) }, 'swift benchmark run')),
         onNonEmpty: (grouped) =>
-            Effect.forEach(grouped, ([target, entries]) => {
-                const benchmarks = Record.collect(Array.groupBy(entries, Struct.get('name')), (name, rows) => {
-                    const metrics = Array.groupBy(rows, Struct.get('metric'));
-                    const byRound = Array.groupBy(rows, Struct.get('label'));
-                    const byMode = Record.map(
-                        Array.groupBy(rows, ({ mode }): string => mode),
-                        (series) => Array.dedupe(series.map(Struct.get('metric'))),
-                    );
-                    const faults = [
-                        ...runs.flatMap(({ mode, label }) => {
-                            const observed = byRound[label] ?? [];
-                            const present = new Set(observed.map(Struct.get('metric')));
-                            return [
-                                ...Array.union(REQUIRED[mode], byMode[mode] ?? [])
-                                    .filter((metric) => !present.has(metric))
-                                    .map((metric) => `${metric} missing from ${label} export`),
-                                ...(present.size === observed.length ? [] : [`metric repeated within ${label} export`]),
-                                ...(mode === 'smoke' && observed.some(({ series }) => series.samples.length !== 1) ? [`${label} must record one measured iteration`] : []),
-                            ];
-                        }),
-                        ...Record.collect(metrics, (metric, [first, ...rest]) => [...(rest.some(({ mode }) => mode !== first.mode) ? [`${metric} measured in more than one mode`] : []), ...(rest.some(({ series }) => series.unit !== first.series.unit) ? [`${metric} unit changed between exports`] : [])]).flat(),
-                    ];
-                    return {
-                        name,
-                        metrics: Record.map(metrics, (measured) => {
-                            const rounds = Array.map(measured, ({ series }) => series.samples);
-                            return { ...measured[0].series, samples: Array.flatten(rounds), ...(rounds.length > 1 && { rounds }) };
-                        }),
-                        ...(faults.length > 0 && { error: faults.join('; ') }),
-                    };
-                });
-                return NxWorkspace.decode(Suite, target)({ ecosystem: 'swift', suite: target, benchmarks });
-            }),
+            Effect.forEach(grouped, ([target, entries]) =>
+                BenchmarkError.decode(
+                    Suite,
+                    target,
+                )({
+                    ecosystem: 'swift',
+                    suite: target,
+                    benchmarks: Record.collect(Array.groupBy(entries, Struct.get('name')), (name, rows) => {
+                        const metrics = Array.groupBy(rows, Struct.get('metric'));
+                        const byRound = Array.groupBy(rows, Struct.get('label'));
+                        const byMode = Record.map(
+                            Array.groupBy(rows, ({ mode }): string => mode),
+                            (series) => Array.dedupe(series.map(Struct.get('metric'))),
+                        );
+                        const faults = [
+                            ...runs.flatMap(({ mode, label }) => {
+                                const observed = byRound[label] ?? [];
+                                const present = new Set(observed.map(Struct.get('metric')));
+                                return [
+                                    ...Array.union(REQUIRED[mode], byMode[mode] ?? [])
+                                        .filter((metric) => !present.has(metric))
+                                        .map((metric) => `${metric} missing from ${label} export`),
+                                    ...(present.size === observed.length ? [] : [`metric repeated within ${label} export`]),
+                                    ...(mode === 'smoke' && observed.some(({ series }) => series.samples.length !== 1) ? [`${label} must record one measured iteration`] : []),
+                                ];
+                            }),
+                            ...Record.collect(metrics, (metric, [first, ...rest]) => [...(rest.some(({ mode }) => mode !== first.mode) ? [`${metric} measured in more than one mode`] : []), ...(rest.some(({ series }) => series.unit !== first.series.unit) ? [`${metric} unit changed between exports`] : [])]).flat(),
+                        ];
+                        return {
+                            name,
+                            metrics: Record.map(metrics, (measured) => {
+                                const rounds = Array.map(measured, ({ series }) => series.samples);
+                                return { ...measured[0].series, samples: Array.flatten(rounds), ...(rounds.length > 1 && { rounds }) };
+                            }),
+                            ...(faults.length > 0 && { error: faults.join('; ') }),
+                        };
+                    }),
+                }),
+            ),
     });
-    yield* Array.match(
-        suites.flatMap((suite) => suite.erroredEntries().map(({ benchmark, message }) => `${suite.suite}/${benchmark}: ${message}`)),
-        {
-            onEmpty: () => Effect.void,
-            onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, 'swift benchmark run')),
-        },
-    );
-    return suites;
+    const findings = suites.flatMap((suite) => suite.erroredEntries().map(({ benchmark, message }) => `${suite.suite}/${benchmark}: ${message}`));
+    return Array.isReadonlyArrayNonEmpty(findings) ? yield* BenchmarkError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, 'swift benchmark run') : suites;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -185,13 +171,11 @@ const bench = Object.assign(
                 const handle = yield* spawn(argv, { cwd: directory, env: yield* runSanitized.env({ BENCHMARK_MODE: environment }), stdin: 'inherit' });
                 const lines = (stream: typeof handle.stdout, echo: (line: string) => Effect.Effect<void>) => stream.pipe(Stream.decodeText, Stream.splitLines, Stream.tap(echo), Stream.runCollect);
                 const [output, errors, code] = yield* Effect.all([lines(handle.stdout, Console.log), lines(handle.stderr, Console.error), handle.exitCode], { concurrency: 'unbounded' });
-                yield* Array.match(
-                    errors.flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason'])),
-                    {
-                        onEmpty: () => (code === 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: `swift package benchmark exited ${code} in ${environment} mode` }, project.name))),
-                        onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: `${environment} benchmark run refused by its host`, findings }, project.name)),
-                    },
-                );
+                const refusals = errors.flatMap((line) => Array.fromNullishOr(REFUSAL.exec(line)?.groups?.['reason']));
+                yield* Array.match(refusals, {
+                    onNonEmpty: (findings) => Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${environment} benchmark run refused by its host`, findings }, project.name)),
+                    onEmpty: () => (code === 0 ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `swift package benchmark exited ${code} in ${environment} mode` }, project.name))),
+                });
                 return output;
             }, Effect.scoped);
             const head = { cwd, scratch };
@@ -203,8 +187,8 @@ const bench = Object.assign(
             };
             const record = (selected: keyof typeof MODES, folder: string, at = head) =>
                 invoke(selected, [...EXPORT_FLAGS, '--path', folder], at).pipe(
-                    Effect.flatMap((output) =>
-                        output.pipe(
+                    Effect.flatMap((out) =>
+                        out.pipe(
                             Option.map((lines) => decodeRun({ mode: selected, folder, output: lines })),
                             Effect.transposeOption,
                         ),
@@ -213,7 +197,7 @@ const bench = Object.assign(
             return yield* Match.value(mode).pipe(
                 Match.when('executable', () =>
                     Effect.fromNullishOr(executable).pipe(
-                        Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
+                        Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
                         Effect.flatMap((companion) => {
                             const argv = ['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', '-c', 'release', companion, ...words] as const;
                             return dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : Effect.asVoid(runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }));
@@ -222,15 +206,10 @@ const bench = Object.assign(
                 ),
                 Match.when(Match.is('bench', 'paired'), (measured) =>
                     Effect.gen(function* () {
-                        yield* measured === 'paired' && Array.isReadonlyArrayNonEmpty(words) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'paired benchmarking requires a complete suite', findings: words }, project.name)) : Effect.void;
-                        yield* Effect.flatMap(
-                            instrumentation,
-                            Array.match({
-                                onEmpty: () => Effect.void,
-                                onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Metal validation, capture, or HUD variables distort a measured run', findings }, project.name)),
-                            }),
-                        );
-                        const gpu = !dryRun && project.data.metadata?.['host'] === Metal.host ? yield* gpuIdentity : undefined;
+                        yield* measured === 'paired' && Array.isReadonlyArrayNonEmpty(words) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'paired benchmarking requires a complete suite', findings: words }, project.name)) : Effect.void;
+                        const activeInst = yield* instrumentation;
+                        yield* Array.isReadonlyArrayNonEmpty(activeInst) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Metal validation, capture, or HUD variables distort a measured run', findings: activeInst }, project.name)) : Effect.void;
+                        const gpu = !dryRun && project.data.metadata?.['host'] === 'metal' ? yield* gpuIdentity : undefined;
                         const toolchain = dryRun ? undefined : yield* runSanitized(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
                         const host = { gpu, toolchain };
                         const opened = yield* gate(project.name, host);
@@ -242,34 +221,28 @@ const bench = Object.assign(
                                 Effect.gen(function* () {
                                     const { sha, tree } = yield* BenchGate.base({ root, ref: baseRef });
                                     const base = { cwd: join(tree, packagePath), scratch: join(tree, '.cache', packagePath, basename(scratch)) };
-                                    const pair = (index: number) => {
-                                        const previous = record('timed', join(folder, `base-${index + 1}`), base);
-                                        const current = record('timed', join(folder, `head-${index + 1}`));
-                                        return index % 2 === 0 ? Effect.all({ previous, current }) : Effect.all({ current, previous });
-                                    };
-                                    const first = yield* pair(0);
-                                    const [previous, previews] = yield* Effect.all([first.previous.pipe(Option.toArray, decodeRuns), first.current.pipe(Option.toArray, decodeRuns)]);
-                                    const baselineNames = previous.map(Struct.get('suite'));
-                                    const candidateNames = previews.map(Struct.get('suite'));
-                                    yield* Array.match([...Array.difference(baselineNames, candidateNames).map((suite) => `target disappeared from the candidate run: ${suite}`), ...Array.difference(candidateNames, baselineNames).map((suite) => `target missing from the merge base: ${suite}`)], {
-                                        onEmpty: () => Effect.void,
-                                        onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Swift timing targets differ', findings }, project.name)),
-                                    });
-                                    const count = Array.max([1, ...previews.map((suite) => opened.required(suite, 'paired'))], Number.Order);
-                                    const pairs = [first, ...(yield* Effect.forEach(Array.makeBy(count, Function.identity).slice(1), pair))];
-                                    const measuredSuites = (side: keyof typeof first) => decodeRuns(Array.filterMap(pairs, (entry) => Result.fromOption(entry[side], Function.constVoid)));
-                                    const [baselines, candidates] = yield* Effect.all([measuredSuites('previous'), measuredSuites('current')]);
-                                    yield* Effect.forEach(
-                                        candidates,
-                                        (suite) =>
-                                            Effect.gen(function* () {
-                                                const baseline = yield* Effect.fromOption(
-                                                    Array.findFirst(baselines, ({ suite: name }) => name === suite.suite),
-                                                    () => NxError.of({ _tag: 'Missing', expected: 'Swift timing baseline in merge base' }, suite.suite),
-                                                );
-                                                const comparison = suite.suite === project.name ? opened : yield* gate(suite.suite, host);
-                                                return yield* comparison.compare(new Suite({ ...baseline, host: { platform, arch, ...baseline.host, commit: sha } }), suite);
+                                    const seen = { base: new Map<number, readonly string[]>(), head: new Map<number, readonly string[]>() };
+                                    const capture = (side: 'base' | 'head', index: number, at: typeof head) =>
+                                        record('timed', join(folder, `${side}-${index + 1}`), at).pipe(
+                                            Effect.flatMap((recorded) => recorded.pipe(Option.toArray, decodeRuns)),
+                                            Effect.flatMap((suites) => {
+                                                const names = suites.map(Struct.get('suite'));
+                                                seen[side].set(index, names);
+                                                const other = seen[side === 'head' ? 'base' : 'head'].get(index) ?? names;
+                                                const [baseNames, headNames] = side === 'base' ? [names, other] : [other, names];
+                                                const findings = [...Array.difference(baseNames, headNames).map((s) => `target disappeared from the candidate run: ${s}`), ...Array.difference(headNames, baseNames).map((s) => `target missing from the merge base: ${s}`)];
+                                                const sole = suites.length === 1 ? suites[0] : undefined;
+                                                return Array.isReadonlyArrayNonEmpty(findings)
+                                                    ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Swift timing targets differ', findings }, project.name))
+                                                    : Effect.succeed(sole ?? new Suite({ ecosystem: 'swift', suite: project.name, benchmarks: suites.flatMap((s) => s.benchmarks.map((e) => ({ ...e, name: `${s.suite}/${e.name}` }))) }));
                                             }),
+                                        );
+                                    const { base: mergedBase, head: mergedHead } = yield* BenchGate.paired({ base: (i) => capture('base', i, base), head: (i) => capture('head', i, head), required: (round) => opened.required(round, 'paired'), baseCommit: sha });
+                                    const suiteNames = Array.dedupe(seen.head.get(0) ?? []);
+                                    const split = (merged: Suite, name: string) => new Suite({ ...merged, suite: name, benchmarks: merged.benchmarks.flatMap((e) => (e.name.startsWith(`${name}/`) ? [{ ...e, name: e.name.slice(name.length + 1) }] : [])) });
+                                    yield* Effect.forEach(
+                                        suiteNames.length <= 1 ? [mergedHead.suite] : suiteNames,
+                                        (name) => Effect.flatMap(name === project.name ? Effect.succeed(opened) : gate(name, host), (c) => c.compare(suiteNames.length <= 1 ? mergedBase : split(mergedBase, name), suiteNames.length <= 1 ? mergedHead : split(mergedHead, name))),
                                         { discard: true },
                                     );
                                 }),
@@ -285,13 +258,10 @@ const bench = Object.assign(
                                     const stored = gating.baselinesDir !== undefined;
                                     const previews = stored && Array.isReadonlyArrayNonEmpty(first) ? yield* decodeRuns(first) : [];
                                     const rest = stored
-                                        ? yield* Effect.forEach(Array.makeBy(Array.max([1, ...previews.map((suite) => opened.required(suite, 'stored'))], Number.Order), Function.identity).slice(1), counts)
+                                        ? yield* Effect.forEach(Array.makeBy(Array.max([1, ...previews.map((s) => opened.required(s, 'stored'))], Number.Order), Function.identity).slice(1), counts)
                                         : [Array.getSomes(yield* Effect.forEach(Array.makeBy(rounds, Number.increment), (round) => record('timed', join(folder, `timed-${round}`))))];
                                     const runs = [...first, ...rest.flat()];
-                                    const shaders = dryRun || gpu === undefined ? [] : yield* shaderCode(SwiftPackage.products(scratch, 'Release'));
-                                    yield* Array.isReadonlyArrayNonEmpty(runs)
-                                        ? decodeRuns(runs).pipe(Effect.flatMap((suites) => Effect.forEach([...suites, ...shaders], (suite) => Effect.flatMap(suite.suite === project.name ? Effect.succeed(opened) : gate(suite.suite, host), (comparison) => comparison.check(suite)), { discard: true })))
-                                        : Effect.void;
+                                    yield* Array.isReadonlyArrayNonEmpty(runs) ? decodeRuns(runs).pipe(Effect.flatMap((suites) => Effect.forEach(suites, (s) => Effect.flatMap(s.suite === project.name ? Effect.succeed(opened) : gate(s.suite, host), (c) => c.check(s)), { discard: true }))) : Effect.void;
                                 }),
                             ),
                         );

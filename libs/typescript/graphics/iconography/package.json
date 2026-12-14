@@ -27,6 +27,7 @@
         "./errors": "./errors.ts",
         "./icon": "./icon.ts",
         "./platforms/apple": "./platforms/apple.ts",
+        "./platforms/apple.node": "./platforms/apple.node.ts",
         "./platforms/chrome": "./platforms/chrome.ts",
         "./platforms/web": "./platforms/web.ts",
         "./rendition/frame": "./rendition/frame.ts",

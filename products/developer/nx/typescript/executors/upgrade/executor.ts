@@ -6,7 +6,6 @@ import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
 import { Array, Boolean, Cache, Cause, Console, DateTime, Effect, FileSystem, Filter, HashSet, Match, Option, Order, pipe, Predicate, Record, Result, Schema, SemVer, String, Struct, UndefinedOr } from 'effect';
 import npa from 'npm-package-arg';
-import { getGitRepositoryStatus } from 'nx/src/utils/git-utils';
 import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
 import { packageRegistryView, parseRegistryViewJson } from 'nx/src/utils/package-manager';
 import { CST, Parser } from 'yaml';
@@ -139,7 +138,16 @@ const upgrade = executor(
                 files,
             ),
         );
-        const tracked = getGitRepositoryStatus(root) === 'not-git' ? '' : (yield* run(['git', 'ls-files', '-z', '--', `:(glob)**/${getLockFileName('npm')}`], { cwd: root })).stdout;
+        const tracked = yield* fs.exists(join(root, '.git')).pipe(
+            Effect.flatMap((hasGit) =>
+                hasGit
+                    ? run(['git', 'ls-files', '-z', '--', `:(glob)**/${getLockFileName('npm')}`], { cwd: root }).pipe(
+                          Effect.map(Struct.get('stdout')),
+                          Effect.catchTag('ExitError', () => Effect.succeed('')),
+                      )
+                    : Effect.succeed(''),
+            ),
+        );
         const foreign = yield* present(
             tracked
                 .split('\0')

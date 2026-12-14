@@ -1,0 +1,36 @@
+{
+    "name": "@rasm/nx-rhino",
+    "version": "0.1.0",
+    "description": "Standalone Nx plugin for Rhino plug-in Yak packaging, installation, host targets, and Yak registry versioning",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "executors.json",
+        "executors/*/schema.json"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        ".": "./plugin.ts",
+        "./executors.json": "./executors.json",
+        "./executors/*/executor": "./executors/*/executor.ts",
+        "./version-actions": "./version-actions.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "effect": "catalog:"
+    },
+    "devDependencies": {
+        "@nx/devkit": "catalog:",
+        "@types/node": "catalog:"
+    },
+    "peerDependencies": {
+        "@nx/devkit": "catalog:peers"
+    },
+    "executors": "./executors.json"
+}

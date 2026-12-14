@@ -520,6 +520,24 @@
         },
         {
             "path": "./tests/benchmarks/typescript/varaq"
+        },
+        {
+            "path": "./libs/typescript/developer/benchmark"
+        },
+        {
+            "path": "./products/developer/nx/metal"
+        },
+        {
+            "path": "./products/developer/nx/rhino"
+        },
+        {
+            "path": "./tests/products/developer/nx/metal"
+        },
+        {
+            "path": "./tests/products/developer/nx/rhino"
+        },
+        {
+            "path": "./tests/tools/clang-tidy"
         }
     ]
 }

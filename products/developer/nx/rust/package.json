@@ -22,6 +22,7 @@
     },
     "dependencies": {
         "@decimalturn/toml-patch": "catalog:",
+        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:"

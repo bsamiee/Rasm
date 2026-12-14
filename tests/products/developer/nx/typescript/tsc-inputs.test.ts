@@ -12,7 +12,12 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LIB = { 'package.json': '{"name":"root","workspaces":["libs/*"]}', 'package-lock.json': '', 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/decoy.ts': 'export {};\n' };
+const LIB = {
+    'package.json': '{"name":"root","workspaces":["libs/*"]}',
+    'package-lock.json': '',
+    'libs/lib/package.json': '{"name":"lib"}',
+    'libs/lib/decoy.ts': 'export {};\n',
+};
 const LAYERED = {
     '.gitignore': 'dist\n',
     'package.json': '{"name":"root","workspaces":["libs/*"]}',
@@ -46,7 +51,12 @@ const OXLINT = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const compiled = (workspace: Workspace, folder: string, ...args: readonly string[]) => {
-    const { status, stdout, stderr, error } = spawnSync(...workspace.spawned(join(workspace.root, 'node_modules/.bin/tsc'), [...args, '--pretty', 'false'], { cwd: join(workspace.root, folder), encoding: 'utf-8' }));
+    const { status, stdout, stderr, error } = spawnSync(
+        ...workspace.spawned(join(workspace.root, 'node_modules/.bin/tsc'), [...args, '--pretty', 'false'], {
+            cwd: join(workspace.root, folder),
+            encoding: 'utf-8',
+        }),
+    );
     assert(status !== null, error?.message ?? stderr);
     return { status, stdout, stderr };
 };
@@ -65,22 +75,36 @@ const graphed = async (workspace: Workspace): Promise<ProjectGraph> => ({ ...(aw
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('check hashes the files tsc reads', () => {
+describe('check--tsc hashes the files tsc reads', () => {
     it.for([
         {
             case: 'include and exclude globs select the files',
             programs: ['tsconfig.json'],
             configs: ['libs/lib/tsconfig.json'],
             unread: ['libs/lib/src/index.spec.ts'],
-            files: { 'libs/lib/tsconfig.json': '{"include":["src/**/*.ts"],"exclude":["src/**/*.spec.ts"],"compilerOptions":{"noEmit":true}}', 'libs/lib/src/index.ts': 'export {};', 'libs/lib/src/index.spec.ts': 'export {};' },
+            files: {
+                'libs/lib/tsconfig.json': '{"include":["src/**/*.ts"],"exclude":["src/**/*.spec.ts"],"compilerOptions":{"noEmit":true}}',
+                'libs/lib/src/index.ts': 'export {};',
+                'libs/lib/src/index.spec.ts': 'export {};',
+            },
         },
-        { case: 'include of parent folder reaches files of another folder', programs: ['tsconfig.json'], configs: ['libs/lib/tsconfig.json'], unread: [], files: { 'libs/lib/tsconfig.json': '{"include":["../shared"],"compilerOptions":{"noEmit":true}}', 'libs/shared/units.ts': 'export {};' } },
+        {
+            case: 'include of parent folder reaches files of another folder',
+            programs: ['tsconfig.json'],
+            configs: ['libs/lib/tsconfig.json'],
+            unread: [],
+            files: { 'libs/lib/tsconfig.json': '{"include":["../shared"],"compilerOptions":{"noEmit":true}}', 'libs/shared/units.ts': 'export {};' },
+        },
         {
             case: 'listed file imports file no files entry names',
             programs: ['tsconfig.json'],
             configs: ['libs/lib/tsconfig.json'],
             unread: [],
-            files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"module":"preserve"}}', 'libs/lib/index.ts': "export * from './helper';", 'libs/lib/helper.ts': 'export const helper = 1;' },
+            files: {
+                'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"module":"preserve"}}',
+                'libs/lib/index.ts': "export * from './helper';",
+                'libs/lib/helper.ts': 'export const helper = 1;',
+            },
         },
         {
             case: 'solution tsconfig references programs beside it',
@@ -116,7 +140,7 @@ describe('check hashes the files tsc reads', () => {
         const graph = await graphed(workspace);
 
         const read = programs.flatMap((program) => listed(workspace, 'libs/lib', program));
-        const plan = await workspace.planned({ graph, project: 'lib', target: 'check' });
+        const plan = await workspace.planned({ graph, project: 'lib', target: 'check--tsc' });
         const hashed = new Set(plan.files);
 
         expect(read.length).toBeGreaterThan(0);
@@ -137,8 +161,8 @@ describe('check hashes the files tsc reads', () => {
         symlinkSync(outside, join(workspace.root, 'libs/lib/types/outside'), 'dir');
         const hashed = async () => {
             const graph = await graphed(workspace);
-            const { files } = await workspace.planned({ graph, project: 'lib', target: 'check' });
-            return { files, hash: await workspace.hashed({ graph, project: 'lib', target: 'check' }) };
+            const { files } = await workspace.planned({ graph, project: 'lib', target: 'check--tsc' });
+            return { files, hash: await workspace.hashed({ graph, project: 'lib', target: 'check--tsc' }) };
         };
 
         const before = await hashed();
@@ -175,17 +199,17 @@ describe('check hashes the files tsc reads', () => {
         expect(built.filter((config) => !hashed.has(config))).toStrictEqual([]);
     });
 
-    it('hashes check of project holding another project again after edit to source inside folder of project.json project nested in its own', async ({ workspace }) => {
+    it('hashes check--tsc of project holding another project again after edit to source inside folder of project.json project nested in its own', async ({ workspace }) => {
         workspace.install(Workspace.typescript).write({
             ...LIB,
             'libs/lib/tsconfig.json': '{"include":["**/*.ts"],"compilerOptions":{"noEmit":true}}',
             'libs/lib/sub/project.json': '{"name":"sub"}',
             'libs/lib/sub/index.ts': 'export const sub = 1;\n',
         });
-        const before = await workspace.hashed({ graph: await graphed(workspace), project: 'lib', target: 'check' });
+        const before = await workspace.hashed({ graph: await graphed(workspace), project: 'lib', target: 'check--tsc' });
 
         workspace.write({ 'libs/lib/sub/index.ts': 'export const changed = 2;\n' });
-        const after = await workspace.hashed({ graph: await graphed(workspace), project: 'lib', target: 'check' });
+        const after = await workspace.hashed({ graph: await graphed(workspace), project: 'lib', target: 'check--tsc' });
 
         expect(listed(workspace, 'libs/lib', 'tsconfig.json')).toContain('libs/lib/sub/index.ts');
         expect(after).not.toBe(before);
@@ -198,7 +222,7 @@ describe('check hashes the files tsc reads', () => {
         const graph = await graphed(workspace);
 
         const read = listed(workspace, 'libs/down', 'tsconfig.json');
-        const { files, depOutputs } = await workspace.planned({ graph, project: 'down', target: 'check' });
+        const { files, depOutputs } = await workspace.planned({ graph, project: 'down', target: 'check--tsc' });
 
         expect(read).toContain('libs/side/index.ts');
         expect(read.filter((file) => !files.includes(file))).toStrictEqual(['libs/up/dist/index.d.ts']);
@@ -207,12 +231,17 @@ describe('check hashes the files tsc reads', () => {
         expect(['libs/up/index.ts', 'libs/up/notes.md'].filter((file) => files.includes(file))).toStrictEqual([]);
     });
 
-    it('uses ^manifest and ^version named inputs when nx.json declares them', async ({ workspace }) => {
+    it('uses manifest, ^manifest, and ^version named inputs when nx.json declares them', async ({ workspace }) => {
         workspace.install(Workspace.typescript).write({
             ...LAYERED,
             'nx.json': Formatter.formatJson({
                 namedInputs: {
-                    manifest: [{ json: '{projectRoot}/package.json', fields: ['name', 'type', 'exports', 'imports', 'main', 'module', 'types', 'typings', 'typesVersions'] }],
+                    manifest: [
+                        {
+                            json: '{projectRoot}/package.json',
+                            fields: ['name', 'type', 'exports', 'imports', 'main', 'module', 'types', 'typings', 'typesVersions'],
+                        },
+                    ],
                     version: [{ json: '{projectRoot}/package.json', fields: ['version'] }],
                 },
             }),
@@ -220,18 +249,19 @@ describe('check hashes the files tsc reads', () => {
         });
         const graph = await graphed(workspace);
 
-        expect(graph.nodes['down']?.data.targets?.['check']?.inputs).toContain('^manifest');
+        expect(graph.nodes['down']?.data.targets?.['check--tsc']?.inputs).toContain('manifest');
+        expect(graph.nodes['down']?.data.targets?.['check--tsc']?.inputs).toContain('^manifest');
         expect(graph.nodes['down']?.data.targets?.['pack']?.inputs).toContain('^manifest');
         expect(graph.nodes['down']?.data.targets?.['pack']?.inputs).toContain('^version');
     });
 
-    it('keeps the check hash of a referencing project through an upstream body edit tsc emits identical declarations for, and changes it once the declarations change', async ({ workspace }) => {
+    it('keeps the check--tsc hash of a referencing project through an upstream body edit tsc emits identical declarations for, and changes it once the declarations change', async ({ workspace }) => {
         workspace.install(Workspace.typescript).write(LAYERED);
         const state = async (edited: Record.ReadonlyRecord<string, string>) => {
             const upstream = compiled(workspace.write(edited), 'libs/up', '-b');
             assert.strictEqual(upstream.status, 0, upstream.stderr || upstream.stdout);
             return {
-                hash: await workspace.hashed({ graph: await graphed(workspace), project: 'down', target: 'check' }),
+                hash: await workspace.hashed({ graph: await graphed(workspace), project: 'down', target: 'check--tsc' }),
                 declarations: readFileSync(join(workspace.root, 'libs/up/dist/index.d.ts'), 'utf-8'),
                 built: readFileSync(join(workspace.root, 'libs/up/dist/tsconfig.tsbuildinfo'), 'utf-8'),
                 diagnostics: compiled(workspace, 'libs/down', '-p', 'tsconfig.json'),
@@ -246,15 +276,23 @@ describe('check hashes the files tsc reads', () => {
         expect(before.diagnostics.stdout).toContain('error TS2322');
         expect(body.built).not.toBe(before.built);
         expect({ ...body, built: before.built }).toStrictEqual(before);
-        expect({ declarations: signature.declarations === body.declarations, hash: signature.hash === body.hash, diagnostics: signature.diagnostics }).toStrictEqual({ declarations: false, hash: false, diagnostics: { status: 0, stdout: '', stderr: '' } });
+        expect({
+            declarations: signature.declarations === body.declarations,
+            hash: signature.hash === body.hash,
+            diagnostics: signature.diagnostics,
+        }).toStrictEqual({ declarations: false, hash: false, diagnostics: { status: 0, stdout: '', stderr: '' } });
     });
 });
 
-describe('check hashes each configuration file and JS plugin oxlint reads', () => {
+describe('check--oxlint hashes each configuration file and scoped JS plugin oxlint reads', () => {
     it.for([
         {
             case: 'extended config names plugin file beside itself',
-            files: { '.oxlintrc.json': '{"extends":["./lint/base.json"]}', 'lint/base.json': '{"jsPlugins":["./local.mjs"]}', 'lint/local.mjs': 'export default { meta: { name: "local" }, rules: {} };\n' },
+            files: {
+                '.oxlintrc.json': '{"extends":["./lint/base.json"]}',
+                'lint/base.json': '{"jsPlugins":["./local.mjs"]}',
+                'lint/local.mjs': 'export default { meta: { name: "local" }, rules: {} };\n',
+            },
             printed: ['./local.mjs'],
             read: ['.oxlintrc.json', 'lint/base.json', 'lint/local.mjs'],
             packages: [],
@@ -274,13 +312,48 @@ describe('check hashes each configuration file and JS plugin oxlint reads', () =
             packages: ['npm:eslint-plugin-y', 'npm:eslint-plugin-z'],
         },
     ])('hashes every config file, plugin file, and plugin package oxlint --print-config resolves when $case', async ({ files, printed, read, packages }, { workspace }) => {
-        workspace.install(Workspace.typescript, import.meta.resolve('oxlint/package.json')).write({ ...LIB, ...PLUGINS, 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}', 'libs/lib/index.ts': 'export const value = 1;\n', ...files });
+        workspace.install(Workspace.typescript, import.meta.resolve('oxlint/package.json')).write({
+            ...LIB,
+            ...PLUGINS,
+            'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
+            'libs/lib/index.ts': 'export const value = 1;\n',
+            ...files,
+        });
         const graph = await workspace.graph(plugin);
 
         const resolved = spawnSync(...workspace.spawned(join(workspace.root, 'node_modules/.bin/oxlint'), ['--print-config'], { encoding: 'utf-8' }));
-        const { files: hashed, external } = await workspace.planned({ graph: { ...graph, externalNodes: { ...TYPESCRIPT, ...OXLINT } }, project: 'lib', target: 'check' });
+        const { files: hashed, external } = await workspace.planned({
+            graph: { ...graph, externalNodes: { ...TYPESCRIPT, ...OXLINT } },
+            project: 'lib',
+            target: 'check--oxlint',
+        });
 
-        expect({ status: resolved.status, unprinted: printed.filter((specifier) => !resolved.stdout.includes(`"${specifier}"`)) }).toStrictEqual({ status: 0, unprinted: [] });
-        expect({ files: read.filter((file) => !hashed.includes(file)), packages: packages.filter((name) => !external.includes(name)) }).toStrictEqual({ files: [], packages: [] });
+        expect({ status: resolved.status, unprinted: printed.filter((specifier) => !resolved.stdout.includes(`"${specifier}"`)) }).toStrictEqual({
+            status: 0,
+            unprinted: [],
+        });
+        expect({
+            files: read.filter((file) => !hashed.includes(file)),
+            packages: packages.filter((name) => !external.includes(name)),
+        }).toStrictEqual({ files: [], packages: [] });
+    });
+
+    it('omits unmatched override jsPlugins from a leaf library externalDependencies', async ({ workspace }) => {
+        workspace.install(Workspace.typescript, import.meta.resolve('oxlint/package.json')).write({
+            ...LIB,
+            ...PLUGINS,
+            '.oxlintrc.json': '{"jsPlugins":["eslint-plugin-y"],"overrides":[{"files":["**/other/**/*.ts"],"jsPlugins":["eslint-plugin-x"]}]}',
+            'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
+            'libs/lib/index.ts': 'export const value = 1;\n',
+        });
+        const graph = await workspace.graph(plugin);
+        const { external } = await workspace.planned({
+            graph: { ...graph, externalNodes: { ...TYPESCRIPT, ...OXLINT } },
+            project: 'lib',
+            target: 'check--oxlint',
+        });
+
+        expect(external).toContain('npm:eslint-plugin-y');
+        expect(external).not.toContain('npm:eslint-plugin-x');
     });
 });

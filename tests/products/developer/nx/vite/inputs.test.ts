@@ -6,7 +6,7 @@ import plugin from '@rasm/nx-vite';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record, Schema } from 'effect';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
 
@@ -38,7 +38,7 @@ it.beforeEach(({ workspace }) => {
         'node_modules/forwarded/package.json': '{"name":"forwarded","type":"module","exports":"./index.js"}',
         'node_modules/forwarded/index.js': 'export const forwarded = 1;\n',
         'apps/web/package.json': '{"name":"web","type":"module"}',
-        'apps/web/tsconfig.json': '{"extends":"../../tsconfig.shared.json"}',
+        'apps/web/tsconfig.json': '{"extends":"../../tsconfig.shared.json","compilerOptions":{"noEmit":true}}',
         'apps/web/index.html': '<!doctype html>\n',
         'apps/web/main.ts': 'export {};\n',
         'apps/web/main.spec.ts': 'export {};\n',
@@ -93,20 +93,28 @@ describe('what build hashes', () => {
     it.for([
         { case: 'variable under custom envPrefix', variable: 'PUBLIC_API', changes: true },
         { case: 'variable outside envPrefix', variable: 'API', changes: false },
-    ])('hashes again after change to $case: $changes', async ({ variable, changes }, { workspace }) => {
-        const graph = await workspace.write({ 'apps/web/vite.config.ts': "export default { envPrefix: 'PUBLIC_' };\n" }).graph(plugin);
-
-        const [before, after] = await Promise.all([hashed(workspace, graph, { variables: { [variable]: 'https://one.test' } }), hashed(workspace, graph, { variables: { [variable]: 'https://two.test' } })]);
+    ])('hashes again after change to $case via native env inputs: $changes', async ({ variable, changes }, { workspace }) => {
+        workspace.write({ 'apps/web/vite.config.ts': "export default { envPrefix: 'PUBLIC_' };\n" });
+        vi.stubEnv(variable, 'https://one.test');
+        const beforeGraph = await workspace.graph(plugin);
+        const before = await hashed(workspace, beforeGraph, { variables: { [variable]: 'https://one.test' } });
+        vi.stubEnv(variable, 'https://two.test');
+        const afterGraph = await workspace.graph(plugin);
+        const after = await hashed(workspace, afterGraph, { variables: { [variable]: 'https://two.test' } });
 
         expect(before !== after).toBe(changes);
     });
 
-    it('states its variable digest in words cmd.exe quoting accepts, which refuses a double quote or a line break', async ({ workspace }) => {
+    it('declares native env inputs for envPrefix variables with zero runtime subprocesses', async ({ workspace }) => {
+        vi.stubEnv('PUBLIC_API', 'https://one.test');
+        vi.stubEnv('VITE_MODE', 'edge');
         const graph = await workspace.write({ 'apps/web/vite.config.ts': "export default { envPrefix: ['VITE_', 'PUBLIC_'] };\n" }).graph(plugin);
+        const inputs = graph.nodes['web']?.data.targets?.['build']?.inputs ?? [];
 
-        const digests = (graph.nodes['web']?.data.targets?.['build']?.inputs ?? []).flatMap((input) => (typeof input === 'object' && 'runtime' in input ? [input.runtime] : []));
-
-        expect({ stated: digests.some((command) => command.includes('PUBLIC_')), refused: digests.filter((command) => /["\n]/u.test(command)) }).toStrictEqual({ stated: true, refused: [] });
+        expect({
+            envs: inputs.flatMap((input) => (typeof input === 'object' && 'env' in input ? [input.env] : [])),
+            runtimes: inputs.flatMap((input) => (typeof input === 'object' && 'runtime' in input ? [input.runtime] : [])),
+        }).toStrictEqual({ envs: ['PUBLIC_API', 'VITE_MODE', 'NODE_ENV'], runtimes: [] });
     });
 
     it('builds after the build of each dependency and never after its storybook build', async ({ workspace }) => {

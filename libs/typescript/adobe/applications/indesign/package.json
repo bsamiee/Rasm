@@ -11,6 +11,7 @@
         "./events": "./events.ts",
         "./inspection/inspect": "./inspection/inspect.ts",
         "./preflight": "./preflight.ts",
+        "./protocol": { "types": "./protocol.d.ts" },
         "./render": "./render.ts",
         "./requests/handlers": "./requests/handlers.ts",
         "./requests/payloads": "./requests/payloads.ts",

@@ -9,6 +9,7 @@
     },
     "exports": {
         "./notifications": "./notifications.ts",
+        "./protocol": { "types": "./protocol.d.ts" },
         "./render": "./render.ts",
         "./scripting/application": "./scripting/application.ts",
         "./scripting/declarations.node": "./scripting/declarations.node.ts",

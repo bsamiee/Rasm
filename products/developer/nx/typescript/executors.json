@@ -5,13 +5,6 @@
             "schema": "./executors/build/schema.json",
             "description": "Removes declared stale TypeScript emit globs, then compiles one or more TypeScript programs"
         },
-        "check": {
-            "implementation": "./dist/executors/check/executor#check",
-            "batchImplementation": "./dist/executors/check/executor#check",
-            "preferBatch": true,
-            "schema": "./executors/check/schema.json",
-            "description": "Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, Stylelint stylesheet checks, knip workspace checks, and jscpd duplicated code checks"
-        },
         "pack": {
             "implementation": "./dist/executors/pack/executor#pack",
             "schema": "./executors/pack/schema.json",

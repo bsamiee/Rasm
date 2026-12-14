@@ -2,9 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { arch, platform } from 'node:process';
+import { Suite } from '@rasm/benchmark/suite';
 import { runBench } from '@rasm/nx-cpp/executors/bench/executor';
 import { Report } from '@rasm/nx-cpp/executors/bench/report';
-import { Suite } from '@rasm/nx/benchmark/suite';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Formatter, Order, Record, Schema } from 'effect';
@@ -84,10 +84,12 @@ describe('bench inference', () => {
 
         const benchTarget = graph.nodes['kernel_bench']?.data.targets?.['bench'];
         const plainBench = graph.nodes['plain_app']?.data.targets?.['bench'];
+        const host: unknown = graph.nodes['kernel_bench']?.data.metadata?.['host'];
 
         expect({
             plainBench,
             tags: graph.nodes['kernel_bench']?.data.tags,
+            host,
             executor: benchTarget?.executor,
             cache: benchTarget?.cache,
             parallelism: benchTarget?.parallelism,
@@ -95,12 +97,13 @@ describe('bench inference', () => {
             configurations: Record.keys(benchTarget?.configurations ?? {}).toSorted(),
         }).toStrictEqual({
             plainBench: undefined,
-            tags: ['bench:headless'],
+            tags: [],
+            host: undefined,
             executor: '@rasm/nx-cpp:bench',
-            cache: false,
+            cache: undefined,
             parallelism: false,
             defaultConfiguration: 'release',
-            configurations: ['paired', 'release', 'release-alt', 'smoke', 'update'],
+            configurations: ['paired', 'release', 'release-alt', 'smoke', 'update', 'update-force'],
         });
 
         const release = await Workspace.targetOptions(runBench.options, { graph, project: 'kernel_bench', target: 'bench', configuration: 'release' });
@@ -133,7 +136,7 @@ describe('bench inference', () => {
         await expect(Workspace.targetOptions(runBench.options, { graph, project: 'kernel_bench', target: 'bench', configuration: 'smoke' })).resolves.toMatchObject({ smoke: true });
     });
 
-    it('tags a benchmark as hosted from its linked application SDK', async ({ workspace }) => {
+    it('records benchmark host metadata from linked host packages without unapproved tags', async ({ workspace }) => {
         const graph = await configuredGraph(
             workspace.write({
                 ...benchTree,
@@ -150,7 +153,7 @@ describe('bench inference', () => {
             { hostPackages: { rhino_sdk_cpp: 'rhino' } },
         );
 
-        expect(graph.nodes['kernel_bench']?.data.tags).toStrictEqual(['bench:host']);
+        expect([graph.nodes['kernel_bench']?.data.tags, graph.nodes['kernel_bench']?.data.metadata?.['host']]).toStrictEqual([[], 'rhino']);
     });
 
     it('omits baselinesDir and falls back to member directory bench folder when options omit outputPath and baselinesPath', async ({ workspace }) => {
@@ -308,6 +311,10 @@ describe('bench executor', () => {
         const empty = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench' }).catch((error: unknown) => error);
         vi.unstubAllEnvs();
 
-        expect([result.success, existsSync(join(workspace.root, 'build/release/benches/kernel/bench/kernel_bench.suite.json')), refused(/synthetic kernel failure/u)(errored), refused(/benchmark entries/u)(empty)]).toStrictEqual([true, true, true, true]);
+        vi.stubEnv('MTL_DEBUG_LAYER', '1');
+        const metalDiagnostic = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench' }).catch((error: unknown) => error);
+        vi.unstubAllEnvs();
+
+        expect([result.success, existsSync(join(workspace.root, 'build/release/benches/kernel/bench/kernel_bench.suite.json')), refused(/synthetic kernel failure/u)(errored), refused(/benchmark entries/u)(empty), refused(/Metal validation/u)(metalDiagnostic)]).toStrictEqual([true, true, true, true, true]);
     });
 });

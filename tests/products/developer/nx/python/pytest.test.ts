@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { Suite } from '@rasm/benchmark/suite';
 import python from '@rasm/nx-python';
 import { bench } from '@rasm/nx-python/executors/bench/executor';
-import { Suite } from '@rasm/nx/benchmark/suite';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
@@ -51,35 +52,43 @@ describe('pytest and benchmark targets', () => {
         expect(result.success).toBe(true);
     });
 
-    test('rejects a stale workspace lock before executing tests', async ({ workspace }) => {
-        const files = uv.workspace([], [], ['pytest>=8']);
-        const collected = 'pytest-collected';
+    test('keeps member tests frozen against unrelated sibling manifest and markdown edits while root check--python catches stale locks', async ({ workspace }) => {
         uv.lock(workspace, {
-            ...files,
+            ...uv.workspace([], [], ['pytest>=8']),
             ...uv.application,
             ...uv.tested,
-            'proj/library/tests/conftest.py': `from pathlib import Path\n\nPath('${collected}').touch()\n`,
+            'proj/library/README.md': '# library\n',
         });
         const graph = await workspace.graph(python);
-        const before = await workspace.hashed({ graph, project: 'library', target: 'test' });
-        const control = await workspace.run({ graph, project: 'library', target: 'test' });
+        const beforeTest = await workspace.hashed({ graph, project: 'library', target: 'test' });
+        const beforeCheck = await workspace.hashed({ graph, project: 'uv-tutorial', target: 'check--python' });
 
-        expect(control.success).toBe(true);
-        expect(control.terminalOutput).toContain('1 passed');
-
-        workspace.remove(collected);
-
+        const afterReadme = await workspace.hashed({ graph: await workspace.write({ 'proj/library/README.md': '# updated\n' }).graph(python), project: 'library', target: 'test' });
         const edited = await workspace.write({ 'proj/application/pyproject.toml': uv.application['proj/application/pyproject.toml'].replace('["library"]', '["library", "packaging"]') }).graph(python);
-        const after = await workspace.hashed({ graph: edited, project: 'library', target: 'test' });
-        const result = await workspace.run({ graph: edited, project: 'library', target: 'test' });
+        const afterSiblingTest = await workspace.hashed({ graph: edited, project: 'library', target: 'test' });
+        const afterSiblingCheck = await workspace.hashed({ graph: edited, project: 'uv-tutorial', target: 'check--python' });
+        const tested = await workspace.run({ graph: edited, project: 'library', target: 'test' });
+        const rootChecked = await workspace
+            .execute(runCommands, { graph: edited, project: 'uv-tutorial', target: 'check--python' })
+            .then(() => true)
+            .catch(() => false);
 
-        expect(after).not.toBe(before);
-        expect(result.terminalOutput).toContain('lockfile');
-        expect(result.success).toBe(false);
-        expect(existsSync(join(workspace.root, collected))).toBe(false);
+        expect({
+            readmeIgnored: afterReadme === beforeTest,
+            siblingIgnored: afterSiblingTest === beforeTest,
+            testPassed: tested.success && tested.terminalOutput.includes('1 passed'),
+            rootCheckInvalidated: afterSiblingCheck !== beforeCheck,
+            rootCheckRejectedStaleLock: !rootChecked,
+        }).toStrictEqual({
+            readmeIgnored: true,
+            siblingIgnored: true,
+            testPassed: true,
+            rootCheckInvalidated: true,
+            rootCheckRejectedStaleLock: true,
+        });
     });
 
-    test.for(['.', 'nested'])('infers uncached bench under benchmarkPath, excludes hosted blender members from pytest targets, and separates tests from benchmarks with a uv root at %s', { timeout: 120_000 }, async (folder, { workspace }) => {
+    test.for(['.', 'nested'])('infers uncached bench under benchmarkPath, excludes hostedManifests members from pytest targets, and separates tests from benchmarks with a uv root at %s', { timeout: 120_000 }, async (folder, { workspace }) => {
         const files = uv.workspace(['mypy'], [], ['pytest>=9', 'pytest-timeout']);
         uv.lock(
             workspace,
@@ -109,13 +118,13 @@ def test_bench(benchmark, bench_probe) -> None:
     benchmark.extra_info["peak_bytes"] = peak
 `,
                 'proj/hosted/pyproject.toml': '[project]\nname = "hosted"\nversion = "0.1.0"\n',
-                'proj/hosted/blender_manifest.toml': 'id = "hosted"\nversion = "0.1.0"\n',
-                'proj/hosted/case_blender.py': 'def test_blender() -> None:\n    assert True\n',
-                'proj/hosted/bench_blender.py': 'def test_blender(benchmark: object) -> None:\n    assert benchmark is not None\n',
+                'proj/hosted/host_manifest.toml': 'id = "hosted"\nversion = "0.1.0"\n',
+                'proj/hosted/case_host.py': 'def test_host() -> None:\n    assert True\n',
+                'proj/hosted/bench_host.py': 'def test_host(benchmark: object) -> None:\n    assert benchmark is not None\n',
             },
             folder,
         );
-        const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', baselinesPath: 'tests/benchmarks/baselines' });
+        const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', baselinesPath: 'tests/benchmarks/baselines', hostedManifests: ['host_manifest.toml'] });
         const benchTarget = graph.nodes['library']?.data.targets?.['bench'];
         const benchOptions = await Workspace.targetOptions(bench.options, { graph, project: 'library', target: 'bench' });
         const hostedTargets = graph.nodes['hosted']?.data.targets ?? {};
@@ -142,13 +151,13 @@ def test_bench(benchmark, bench_probe) -> None:
             artifactsWritten: [existsSync(join(workspace.root, '.artifacts/pytest-benchmark/library')), existsSync(join(workspace.root, folder, '.benchmarks'))],
         }).toStrictEqual({
             benchExecutor: '@rasm/nx-python:bench',
-            benchCache: false,
+            benchCache: undefined,
             benchParallelism: false,
-            benchConfigs: ['memory', 'smoke', 'update'],
+            benchConfigs: ['memory', 'paired', 'smoke', 'update', 'update-force'],
             benchOutputDir: '.artifacts/pytest-benchmark/library',
             benchBaselinesDir: 'tests/benchmarks/baselines',
             retainsTimeoutConfig: true,
-            benchTags: ['bench:headless', 'release'],
+            benchTags: ['release'],
             hostedRoot: 'proj/hosted',
             hostedTargets: [false, false, true],
             testPassed: true,
@@ -158,23 +167,25 @@ def test_bench(benchmark, bench_probe) -> None:
         });
     });
 
-    test('skips bare pytest for suites depending on a distribution holding a Blender manifest and retains the test runner providing the host CLI', async ({ workspace }) => {
+    test('skips bare pytest for suites depending on a distribution holding a configured hostedManifest and infers them when unconfigured', async ({ workspace }) => {
         uv.lock(workspace, {
             ...uv.workspace(['mypy'], [], ['pytest>=9']),
             'proj/host-suite/pyproject.toml': '[project]\nname = "host-suite"\nversion = "0.1.0"\ndependencies = ["host-harness"]\n\n[tool.uv.sources]\nhost-harness = { workspace = true }\n',
             'proj/host-suite/test_host.py': 'def test_host(): pass\n',
-            'proj/host-harness/pyproject.toml': `[project]\nname = "host-harness"\nversion = "0.1.0"\n[project.scripts]\nrasm-blender-pytest = "host_harness:main"\n${uv.built}`,
+            'proj/host-harness/pyproject.toml': `[project]\nname = "host-harness"\nversion = "0.1.0"\n[project.scripts]\nhost-pytest = "host_harness:main"\n${uv.built}`,
             'proj/host-harness/src/host_harness/__init__.py': 'def main(): pass\n',
-            'proj/host-harness/probe/blender_manifest.toml': 'id = "probe"\nversion = "0.1.0"\n',
+            'proj/host-harness/probe/host_manifest.toml': 'id = "probe"\nversion = "0.1.0"\n',
             'proj/host-harness/test_support.py': 'def test_support(): pass\n',
             ...uv.tested,
         });
-        const graph = await workspace.graph(python);
+        const configured = await workspace.graph(python, { hostedManifests: ['host_manifest.toml'] });
+        const unconfigured = await workspace.graph(python);
 
-        expect(graph.nodes['host-suite']?.data.targets).toHaveProperty('check');
-        expect(graph.nodes['host-suite']?.data.targets).not.toHaveProperty('test');
-        expect(graph.nodes['host-harness']?.data.targets).toHaveProperty('test');
-        expect(graph.nodes['library']?.data.targets).toHaveProperty('test');
+        expect(configured.nodes['host-suite']?.data.targets).toHaveProperty('check');
+        expect(configured.nodes['host-suite']?.data.targets).not.toHaveProperty('test');
+        expect(configured.nodes['host-harness']?.data.targets).toHaveProperty('test');
+        expect(configured.nodes['library']?.data.targets).toHaveProperty('test');
+        expect(unconfigured.nodes['host-suite']?.data.targets).toHaveProperty('test');
     });
 
     test('fails when a discovered test file collects zero cases', async ({ workspace }) => {

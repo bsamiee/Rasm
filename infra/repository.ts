@@ -1,4 +1,4 @@
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
 import { getZeroTrustOrganizationOutput, R2Bucket, R2CustomDomain, Ruleset, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
 import type { SecretsSyncGithubActionsArgs } from '@pulumi/doppler';
@@ -7,7 +7,7 @@ import { getVaultOutput, Item, type ItemArgs } from '@pulumi/onepassword';
 import { type Input, interpolate, jsonStringify, secret } from '@pulumi/pulumi';
 import { R2BucketRules } from '@rasm/web-hosting/deploy/r2-bucket-rules.node';
 import { R2Credentials } from '@rasm/web-hosting/deploy/r2-credentials.node';
-import { Array, Cause, Clock, Config, Duration, Effect, FileSystem, identity, Option, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Config, Duration, Effect, FileSystem, Option, Record, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { Federation } from '#/federation';
 import { Fleet } from '#/fleet';
@@ -29,16 +29,13 @@ const caches = {
 const Secrets = Schema.Struct(Struct.Record(['DOPPLER_IAC_TOKEN', 'GITHUB_TOKEN', 'NIX_CACHE_SIGNING_KEY'], Schema.NonEmptyString)).pipe(Config.schema);
 const Pins = Schema.Struct(Struct.Record(['PINS_APP_CLIENT_ID', 'PINS_APP_PRIVATE_KEY'], Schema.NonEmptyString));
 const decodePins = Schema.decodeUnknownPromise(Pins);
-const Integrations = Schema.Struct({ integrations: Schema.Array(Schema.Struct({ slug: Schema.NonEmptyString, name: Schema.String, type: Schema.String })) });
-const IntegrationsJson = Schema.fromJsonString(Integrations);
-const readIntegrations = HttpClientResponse.schemaBodyJson(Integrations);
-const decodeIntegrations = Schema.decodeEffect(IntegrationsJson);
-const encodeIntegrations = Schema.encodeEffect(IntegrationsJson);
+const readIntegrations = HttpClientResponse.schemaBodyJson(Schema.Struct({ integrations: Schema.Array(Schema.Struct({ slug: Schema.NonEmptyString, name: Schema.String, type: Schema.String })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const need = <A>(found: Option.Option<A>, subject: string) => Effect.fromOption(found, () => new Cause.NoSuchElementError(`${subject} is missing`));
-const setVariables = (prefix: string, repository: Input<string>, rows: Record.ReadonlyRecord<string, Input<string>>) => Record.map(rows, (value, variableName) => new github.ActionsVariable(`${prefix}-${variableName}`, { repository, variableName, value }));
+const setVariables = (prefix: string, repository: Input<string>, rows: Record.ReadonlyRecord<string, Input<string>>, aliasPrefix?: string) =>
+    Record.map(rows, (value, variableName) => new github.ActionsVariable(`${prefix}-${variableName}`, { repository, variableName, value }, aliasPrefix === undefined ? undefined : { aliases: [{ name: `${aliasPrefix}-${variableName}` }] }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -49,39 +46,16 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
         secrets,
     } = fleet;
     const { DOPPLER_IAC_TOKEN, GITHUB_TOKEN, NIX_CACHE_SIGNING_KEY } = yield* Secrets;
-    const integrationsCache = join(workspaceRoot, '.cache', 'pulumi', 'doppler-integrations.json');
-    const resolveIntegration = ({ integrations }: (typeof Integrations)['Type']) =>
-        need(
-            Array.findFirst(integrations, (entry) => entry.type === 'github-actions' && entry.name === account),
-            `Doppler GitHub integration of ${account}`,
-        );
-    const integration = yield* FileSystem.FileSystem.use((fs) =>
-        Effect.zipWith(fs.stat(integrationsCache), Clock.currentTimeMillis, ({ mtime }, now) => Option.exists(mtime, (updated) => now - updated.getTime() < Duration.toMillis(Duration.hours(24)))).pipe(
-            Effect.filterOrFail(identity, () => new Cause.NoSuchElementError('Doppler integrations cache is stale')),
-            Effect.andThen(fs.readFileString(integrationsCache)),
-            Effect.flatMap(decodeIntegrations),
-            Effect.flatMap(resolveIntegration),
-        ),
-    ).pipe(
-        Effect.catch(() =>
-            HttpClientRequest.get('https://api.doppler.com/v3/integrations').pipe(
-                HttpClientRequest.bearerToken(DOPPLER_IAC_TOKEN),
-                HttpClient.execute,
-                Effect.flatMap(HttpClientResponse.filterStatusOk),
-                Effect.flatMap(readIntegrations),
-                Effect.provide(FetchHttpClient.layer),
-                Effect.tap((payload) =>
-                    FileSystem.FileSystem.use((fs) =>
-                        Effect.gen(function* () {
-                            const directory = dirname(integrationsCache);
-                            yield* fs.makeDirectory(directory, { recursive: true });
-                            const staged = yield* fs.makeTempFileScoped({ directory, prefix: '.doppler-integrations-' });
-                            yield* fs.writeFileString(staged, yield* encodeIntegrations(payload));
-                            yield* fs.rename(staged, integrationsCache);
-                        }).pipe(Effect.scoped),
-                    ).pipe(Effect.ignore),
-                ),
-                Effect.flatMap(resolveIntegration),
+    const integration = yield* HttpClientRequest.get('https://api.doppler.com/v3/integrations').pipe(
+        HttpClientRequest.bearerToken(DOPPLER_IAC_TOKEN),
+        HttpClient.execute,
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(readIntegrations),
+        Effect.provide(FetchHttpClient.layer),
+        Effect.flatMap(({ integrations }) =>
+            need(
+                Array.findFirst(integrations, (entry) => entry.type === 'github-actions' && entry.name === account),
+                `Doppler GitHub integration of ${account}`,
             ),
         ),
     );
@@ -98,6 +72,7 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
         R2BucketRules(`${buckets[role]}-lifecycle`, bucket, rules);
         return { bucket, ...R2Credentials(`${buckets[role]}-r2`, { buckets: [bucket], access: ['Read', 'Write'], title: `${buckets[role]} R2` }) };
     });
+    const ciCacheRead = R2Credentials(`${buckets.ciCache}-read-r2`, { buckets: [stores.ciCache.bucket], access: ['Read'], title: `${buckets.ciCache} Read R2` });
     const nixCacheHost = `nix-cache.${fleet.domain}`;
     const nixCacheDomain = new R2CustomDomain(nixCacheHost, { accountId, bucketName: stores.nixCache.bucket.name, domain: nixCacheHost, enabled: true, minTls: '1.2', zoneId });
     const nixCacheRules = new Ruleset('nix-cache-rules', {
@@ -108,27 +83,30 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
         rules: [
             {
                 ref: 'nix_cache_nar',
-                description: 'Cache immutable Nix NAR archives for 30 days',
+                description: 'Cache immutable Nix NAR archives for 30 days without caching 404 responses',
                 enabled: true,
                 expression: `(http.host eq "${nixCacheHost}" and starts_with(http.request.uri.path, "/nar/"))`,
                 action: 'set_cache_settings',
                 actionParameters: {
                     cache: true,
-                    edgeTtl: { mode: 'override_origin', default: Duration.toSeconds(Duration.days(30)) },
+                    edgeTtl: {
+                        mode: 'override_origin',
+                        default: Duration.toSeconds(Duration.days(30)),
+                        statusCodeTtls: [{ statusCode: 404, value: -1 }],
+                    },
                 },
             },
             {
                 ref: 'nix_cache_metadata',
-                description: 'Cache Nix narinfo and cache info for 300s and 404 responses for 30s',
+                description: 'Cache 200 Nix narinfo and cache info for 300s without caching 404 responses',
                 enabled: true,
                 expression: `(http.host eq "${nixCacheHost}" and (ends_with(http.request.uri.path, ".narinfo") or http.request.uri.path eq "/nix-cache-info"))`,
                 action: 'set_cache_settings',
                 actionParameters: {
                     cache: true,
                     edgeTtl: {
-                        mode: 'override_origin',
-                        default: Duration.toSeconds(Duration.minutes(5)),
-                        statusCodeTtls: [{ statusCode: 404, value: Duration.toSeconds(Duration.seconds(30)) }],
+                        mode: 'bypass_by_default',
+                        statusCodeTtls: [{ statusCode: 200, value: Duration.toSeconds(Duration.minutes(5)) }],
                     },
                 },
             },
@@ -167,11 +145,12 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
         );
         const doppler = new provider.Project(project, { name: project, ...stated }, options).name;
         const configs = { dev: openConfig(project, doppler, 'dev'), ci: openConfig(project, doppler, 'ci') };
-        const repoEnvironments = isHome ? { pins: { branchPattern: 'main' }, ...environments } : environments;
-        const deployed = Record.map(repoEnvironments, (policy, environment) => {
+        const createEnvironment = (environment: string, policy: { readonly branchPattern: string } | { readonly tagPattern: string }) => {
             const { environment: created } = new github.RepositoryEnvironment(`${key}-${environment}`, { repository, environment, deploymentBranchPolicy: { protectedBranches: false, customBranchPolicies: true } });
             return new github.RepositoryEnvironmentDeploymentPolicy(`${key}-${environment}-${'tagPattern' in policy ? 'tag' : policy.branchPattern}`, { repository, environment: created, ...policy }).environment;
-        });
+        };
+        const cacheEnvironment = createEnvironment('cache', { branchPattern: 'main' });
+        const deployed = { cache: cacheEnvironment, ...Record.map(environments, (policy, environment) => createEnvironment(environment, policy)) };
         return {
             repository,
             fullName,
@@ -184,8 +163,19 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
                 Record.filter(configs, (_, slug) => config.startsWith(`${slug}_`)),
                 (environment) => new provider.Config(`${project}-${config}`, { project: doppler, environment, name: config }, { protect: true, aliases: [{ type: 'doppler:index/branchConfig:BranchConfig' }] }),
             ),
-            secrets: Record.map({ NIX_CACHE_R2_ACCESS_KEY: stores.nixCache.accessKeyId, NIX_CACHE_R2_SECRET_KEY: stores.nixCache.secretAccessKey, NIX_CACHE_SIGNING_KEY: secret(NIX_CACHE_SIGNING_KEY) }, (value, secretName) => new github.ActionsSecret(`${project}-${secretName}`, { repository, secretName, value })),
-            pins: Option.map(Record.get(deployed, 'pins'), (environment) => Record.map(Pins.fields, (_, secretName) => new github.ActionsEnvironmentSecret(`${project}-pins-${secretName}`, { repository, environment, secretName, value: secret(pins.apply(Struct.get(secretName))) }))),
+            secrets: [
+                ['cache', cacheEnvironment] as const,
+                ...Record.get(deployed, 'registry').pipe(
+                    Option.map((environment) => ['registry', environment] as const),
+                    Option.toArray,
+                ),
+            ].flatMap(([envName, environment]) =>
+                Record.collect(
+                    { NIX_CACHE_R2_ACCESS_KEY: stores.nixCache.accessKeyId, NIX_CACHE_R2_SECRET_KEY: stores.nixCache.secretAccessKey, NIX_CACHE_SIGNING_KEY: secret(NIX_CACHE_SIGNING_KEY) },
+                    (secretName, value) => new github.ActionsEnvironmentSecret(`${project}-${envName}-${secretName}`, { repository, environment, secretName, value }),
+                ),
+            ),
+            pins: Record.get(deployed, 'pins').pipe(Option.map((environment) => Record.map(Pins.fields, (_, secretName) => new github.ActionsEnvironmentSecret(`${project}-pins-${secretName}`, { repository, environment, secretName, value: secret(pins.apply(Struct.get(secretName))) })))),
             variables: setVariables(project, repository, {
                 CI_RUNNERS: jsonStringify(fleet.ciRunners),
                 ...Record.mapEntries(
@@ -196,10 +186,16 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
             }),
             alerts: new github.RepositoryVulnerabilityAlerts(`${key}-vulnerability-alerts`, { repository, enabled: false }),
             permissions: new github.WorkflowRepositoryPermissions(`${key}-workflow-permissions`, { repository, defaultWorkflowPermissions: 'read', canApprovePullRequestReviews: true }),
-            cargo: ciCache
+            ciCache: ciCache
                 ? {
-                      secrets: Record.map({ AWS_ACCESS_KEY_ID: stores.ciCache.accessKeyId, AWS_SECRET_ACCESS_KEY: stores.ciCache.secretAccessKey }, (value, secretName) => new provider.Secret(`${project}-ci-cache-${secretName}`, { project: doppler, config: configs.ci, name: secretName, value })),
-                      variables: setVariables(`${key}-cargo`, repository, { RUNS_ON_S3_BUCKET_CACHE: buckets.ciCache, RUNS_ON_S3_BUCKET_ENDPOINT: stores.ciCache.endpoint.origin, RUNS_ON_S3_FORCE_PATH_STYLE: 'true', AWS_REGION: 'auto' }),
+                      readSecrets: Record.map({ AWS_ACCESS_KEY_ID: ciCacheRead.accessKeyId, AWS_SECRET_ACCESS_KEY: ciCacheRead.secretAccessKey }, (value, secretName) => new provider.Secret(`${project}-ci-cache-${secretName}`, { project: doppler, config: configs.ci, name: secretName, value })),
+                      writeSecrets: Record.map({ AWS_ACCESS_KEY_ID: stores.ciCache.accessKeyId, AWS_SECRET_ACCESS_KEY: stores.ciCache.secretAccessKey }, (value, secretName) => new github.ActionsEnvironmentSecret(`${project}-cache-${secretName}`, { repository, environment: cacheEnvironment, secretName, value })),
+                      variables: setVariables(
+                          `${key}-ci-cache`,
+                          repository,
+                          { RUNS_ON_S3_BUCKET_CACHE: buckets.ciCache, RUNS_ON_S3_BUCKET_ENDPOINT: stores.ciCache.endpoint.origin, RUNS_ON_S3_FORCE_PATH_STYLE: 'true', AWS_REGION: 'auto' },
+                          `${key}-cargo`,
+                      ),
                   }
                 : {},
         };

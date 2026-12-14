@@ -2,9 +2,9 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join, relative } from 'node:path';
 import { arch, platform, versions } from 'node:process';
+import { Suite } from '@rasm/benchmark/suite';
 import plugin from '@rasm/nx-vitest';
 import { bench } from '@rasm/nx-vitest/executors/bench/executor';
-import { Suite } from '@rasm/nx/benchmark/suite';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Schema, Stream } from 'effect';
@@ -27,7 +27,7 @@ it.beforeEach(({ workspace }) => {
 });
 
 describe('benchmark runs', () => {
-    it('runs a real Vitest 5 benchmark file cleanly for a standalone project and tags bench:headless', async ({ workspace }) => {
+    it('runs a real Vitest 5 benchmark file cleanly for a standalone project without unapproved tags', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...ROOT,
@@ -37,25 +37,27 @@ describe('benchmark runs', () => {
             })
             .graph(plugin);
 
-        expect(graph.nodes['a']?.data.tags).toContain('bench:headless');
+        expect(graph.nodes['a']?.data.tags ?? []).toStrictEqual([]);
         expect(graph.nodes['a']?.data.targets?.['test']).toBeUndefined();
-        expect(graph.nodes['a']?.data.targets?.['bench']?.configurations).toMatchObject({ update: { updateBaseline: true }, smoke: { smoke: true } });
+        expect(graph.nodes['a']?.data.targets?.['bench']?.configurations).toMatchObject({ update: { updateBaseline: true }, 'update-force': { updateBaseline: true, forceBaselineReset: true }, smoke: { smoke: true }, paired: { paired: true } });
         await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
     });
 
-    it('infers durable baseline and ledger paths from the benchmarks folder holding a suite', async ({ workspace }) => {
+    it('resolves baseline, ledger, and host ecosystem options from plugin options and project metadata', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...ROOT,
-                'benchmarks/headless/package.json': '{"name":"headless","type":"module","nx":{"tags":["bench:headless"]}}',
+                'benchmarks/headless/package.json': '{"name":"headless","type":"module"}',
                 'benchmarks/headless/vitest.config.ts': 'export default {};',
                 'benchmarks/headless/sum.bench.ts': BENCHMARK_FILE,
-                'benchmarks/host/package.json': '{"name":"host","type":"module","nx":{"tags":["bench:host"],"metadata":{"host":"fixture"}}}',
+                'benchmarks/host/package.json': '{"name":"host","type":"module","nx":{"metadata":{"host":"fixture"}}}',
                 'benchmarks/host/vitest.config.ts': 'export default {};',
                 'benchmarks/host/sum.bench.ts': BENCHMARK_FILE,
             })
-            .graph(plugin);
+            .graph(plugin, { baselinesPath: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv' });
 
+        expect(graph.nodes['headless']?.data.tags ?? []).toStrictEqual([]);
+        expect(graph.nodes['host']?.data.tags ?? []).toStrictEqual([]);
         expect(graph.nodes['headless']?.data.targets?.['bench']?.options).toMatchObject({ baselinesDir: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv' });
         expect(graph.nodes['host']?.data.targets?.['bench']?.options).toMatchObject({ baselinesDir: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv', ecosystem: 'fixture' });
     });
@@ -136,7 +138,8 @@ describe('benchmark runs', () => {
         const baselineHost = join(workspace.root, 'baselines/adobe', [platform, arch, availableParallelism()].join('-'));
         const task = { graph, project: 'adobe-suite', target: 'bench' };
 
-        expect(graph.nodes['adobe-suite']?.data.tags).toContain('bench:host');
+        expect(graph.nodes['adobe-suite']?.data.tags ?? []).toStrictEqual([]);
+        expect(graph.nodes['adobe-suite']?.data.targets?.['bench']?.options).toMatchObject({ ecosystem: 'adobe' });
         await expect(workspace.execute(bench, { ...task, configuration: 'smoke' })).resolves.toMatchObject({ success: true });
         await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(refused(/committed count baseline, run -c update/u));
 

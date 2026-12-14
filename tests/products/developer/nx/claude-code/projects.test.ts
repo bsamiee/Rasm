@@ -31,24 +31,16 @@ describe('@rasm/nx-claude-code inference', () => {
             draftTags: graph.nodes['@rasm/draft']?.data.tags,
             draftTargets: Record.keys(graph.nodes['@rasm/draft']?.data.targets ?? {}).toSorted(),
             unportable: Workspace.unportable(graph),
-        }).toStrictEqual({
-            names: ['@rasm/delegate', '@rasm/draft', 'standalone'],
-            delegateTargets: ['attach', 'clean', 'install', 'pack'],
-            standaloneTags: ['release'],
-            draftTags: [],
-            draftTargets: ['install'],
-            unportable: [],
-        });
-        expect(graph.nodes['@rasm/delegate']?.data).toMatchObject({
-            root: 'plugins/claude/delegate',
-            tags: ['release'],
-            metadata: { technologies: ['claude-code'] },
-            release: { version: { versionActions: '@rasm/nx-claude-code/version-actions' } },
-        });
-        expect(graph.nodes['@rasm/delegate']?.data.targets?.['install']).toMatchObject({
-            executor: '@rasm/nx-claude-code:install',
-            options: { marketplace: '.claude-plugin/marketplace.json' },
-        });
+        }).toStrictEqual({ names: ['@rasm/delegate', '@rasm/draft', 'standalone'], delegateTargets: ['attach', 'check', 'clean', 'install', 'pack'], standaloneTags: ['release'], draftTags: [], draftTargets: ['check', 'install'], unportable: [] });
+        expect(graph.nodes['@rasm/delegate']?.data).toMatchObject({ root: 'plugins/claude/delegate', tags: ['release'], metadata: { technologies: ['claude-code'] }, release: { version: { versionActions: '@rasm/nx-claude-code/version-actions' } } });
+        expect(graph.nodes['@rasm/delegate']?.data.targets?.['check']).toMatchObject({ executor: '@rasm/nx:run', cache: true, options: { commands: [{ command: ['claude', 'plugin', 'validate', '--strict', 'plugins/claude/delegate'], cwd: '.' }] } });
+        expect(graph.nodes['@rasm/delegate']?.data.targets?.['install']).toMatchObject({ executor: '@rasm/nx-claude-code:install', options: { marketplace: '.claude-plugin/marketplace.json' } });
+    });
+
+    it('omits raw-source check target when a vite config bundles the plugin', async ({ workspace }) => {
+        const graph = await workspace.write({ 'plugins/claude/bundled/package.json': '{ "name": "@rasm/bundled", "private": true }', 'plugins/claude/bundled/vite.config.ts': 'export default {};\n', 'plugins/claude/bundled/.claude-plugin/plugin.json': '{ "name": "bundled", "version": "0.1.0" }' }).graph(plugin);
+
+        expect(Record.keys(graph.nodes['@rasm/bundled']?.data.targets ?? {}).toSorted()).toStrictEqual(['attach', 'clean', 'install', 'pack']);
     });
 
     it('infers install without a marketplace when no marketplace file exists and busts cache when package.json is added beside an unversioned manifest', async ({ workspace }) => {
@@ -80,9 +72,6 @@ describe('@rasm/nx-claude-code inference', () => {
             .graph(plugin, { outputPath: '{workspaceRoot}/.artifacts/claude-code/{projectName}' });
 
         expect(graph.nodes['@rasm/alpha']?.data.targets?.['pack']?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/claude-code/@rasm/alpha/alpha.zip']);
-        expect(graph.nodes['custom-beta']?.data.targets?.['pack']).toMatchObject({
-            outputs: ['{workspaceRoot}/.artifacts/claude-code/custom-beta/beta.zip'],
-            options: { outputPath: '.artifacts/claude-code/custom-beta', name: 'beta.zip' },
-        });
+        expect(graph.nodes['custom-beta']?.data.targets?.['pack']).toMatchObject({ outputs: ['{workspaceRoot}/.artifacts/claude-code/custom-beta/beta.zip'], options: { outputPath: '.artifacts/claude-code/custom-beta', name: 'beta.zip' } });
     });
 });

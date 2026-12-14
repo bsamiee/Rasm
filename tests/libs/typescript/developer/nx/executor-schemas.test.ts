@@ -2,7 +2,7 @@ import { readJson } from '@nx/devkit';
 import { FsTree, flushChanges } from '@nx/devkit/internal';
 import { generate } from '@rasm/nx/generators/executor-schemas/generator';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { combineOptionsForExecutor } from 'nx/src/utils/params';
+import { combineOptionsForExecutor } from 'nx/src/devkit-internals';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('@nx/devkit'), async (actual) => ({ ...(await actual()), formatFiles: vi.fn<() => Promise<void>>().mockResolvedValue(undefined) }));

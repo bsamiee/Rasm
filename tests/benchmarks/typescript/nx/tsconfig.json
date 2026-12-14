@@ -9,6 +9,9 @@
             "path": "../../../../libs/typescript/system/process"
         },
         {
+            "path": "../../../../libs/typescript/developer/benchmark"
+        },
+        {
             "path": "../../../../libs/typescript/developer/nx"
         },
         {

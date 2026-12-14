@@ -125,8 +125,7 @@ local macOS = platform.current.operatingSystem.name == "macOS"
 local nxPlugins = (new json.Parser {}.parse(read("../nx.json").text) as Dynamic).plugins.toList()
 local typescript =
   nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript").options
-local typescriptInputs =
-  List("**/tsconfig*.json", "**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
+local typescriptInputs = List("tsconfig.base.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
 local clangFormatConfig = "**/{.clang-format,_clang-format}"
 local checkDependsKeep = Set("pmd")
 
@@ -170,8 +169,9 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         effect = "write"
       }
     }
-    ["check-case-conflict"] = Builtins.check_case_conflict
+    ["check-case-conflict"] = (Builtins.check_case_conflict) { cache = true }
     ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
+      cache = true
       types = List("executable")
       tests =
         let (inherited = super.tests)
@@ -184,8 +184,11 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
           }
     }
     ["check-merge-conflict"] = (Builtins.check_merge_conflict) { cache = true }
-    ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
+    ["check-shebang-scripts-are-executable"] = (Builtins.check_shebang_scripts_are_executable) {
+      cache = true
+    }
     ["check-symlinks"] = (Builtins.check_symlinks) {
+      cache = true
       types = List("symlink")
       tests =
         let (inherited = super.tests)
@@ -196,6 +199,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
           }
     }
     ["destroyed-symlinks"] = (Builtins.destroyed_symlinks) {
+      cache = true
       check = new CommandSpec {
         command = new Command { argv = List("hk", "util", "destroyed-symlinks", "{{files}}") }
         effect = "read"
@@ -311,7 +315,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
           )
       }
     }
-    ["hk"] = Builtins.hk_validate
+    ["hk"] = (Builtins.hk_validate) { cache = true }
     ["jactionlint"] = (rechecked(Builtins.jactionlint, List(".github/jactionlint.yaml"))) {
       cache = true
       local jactionlint = List("jactionlint", "--strict-exit", "--ruff=ruff")
@@ -410,6 +414,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       local config = read("ryl.toml").text
       local ryl = List("ryl", "check", "--no-progress")
       types = null
+      cache = true
       glob = anyDepth(tomlStrings(config, "yaml|markdown"))
       exclude = anyDepth(tomlStrings(config, "exclude"))
       depends = "jactionlint"
@@ -470,7 +475,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
 
   ["java"] {
     local ghidraClasspath =
-      "$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path \"${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (flakenv allow)}/Ghidra\" | paste -sd: -)"
+      "$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path \"${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (flakenv sync)}/Ghidra\" | paste -sd: -)"
     ["google-java-format"] = (Builtins.google_java_format) {
       cache = true
       local formatter = List("google-java-format", "--aosp")
@@ -516,7 +521,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       local lint = "-path"
       check = new CommandSpec {
         command =
-          "javac -J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -XDcompilePolicy=simple --should-stop=ifError=FLOW -processorpath \"${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (flakenv allow)}\" \"-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless\" -Xlint:all,\(lint) -Werror -d \"${ARTIFACTS_DIR:?}/javac\" -cp \"\(ghidraClasspath)\" -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}}"
+          "javac -J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -XDcompilePolicy=simple --should-stop=ifError=FLOW -processorpath \"${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (flakenv sync)}\" \"-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless\" -Xlint:all,\(lint) -Werror -d \"${ARTIFACTS_DIR:?}/javac\" -cp \"\(ghidraClasspath)\" -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}}"
         effect = "write"
       }
       diagnostic_format = "gcc"
@@ -524,6 +529,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     ["pmd"] = new Dependent {
       local ruleset = ".config/pmd.xml"
       glob = "**/*.java"
+      cache = true
       recheck_on = List(ruleset)
       depends = "javac"
       check = new CommandSpec {
@@ -549,7 +555,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     }
     ["ty-scripts"] = new Dependent {
       glob = List("**/*.py", "**/*.py.lock")
-      recheck_on = List("pyproject.toml")
+      recheck_on = manifests
       depends = "ruff-format"
       shell = "bash -o errexit -o pipefail -c"
       check = new CommandSpec {
@@ -576,7 +582,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         tomlStrings(read("../pyproject.toml").text, "members").map((member) -> "\(member)/**")
           + List("libs/python/blender/**", "products/apps/blender/**", "tests/**/blender*/**")
       cache = true
-      recheck_on = List("pyproject.toml")
+      recheck_on = manifests
       depends = "ruff-format"
       check = new CommandSpec {
         command = new Command { argv = List("vulture", "{{files}}") }
@@ -637,7 +643,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
   // --- [CPP]
 
   ["cpp"] {
-    ["clang-format"] = (rechecked(Builtins.clang_format, List(".clang-format", clangFormatConfig))) {
+    ["clang-format"] = (rechecked(Builtins.clang_format, List(clangFormatConfig))) {
       local clangFormat = List("clang-format", "--fail-on-incomplete-format")
       glob = "**/*.{c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp}"
       batch = true
@@ -670,6 +676,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
       local definitions = List(".config/cmake", "libs/cpp/rhino/core", "tests/support/cpp")
       glob = "**/\(cmakeFiles)"
+      cache = true
       recheck_on = List("**/.gersemirc") + definitions.map((dir) -> "\(dir)/**/\(cmakeFiles)")
       local gersemi =
         #"gersemi --line-length 200 --safe --warnings-as-errors --cache-dir "${CACHE_DIR:?}/gersemi" --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE""#
@@ -881,26 +888,24 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     }
     when (macOS) {
       ["metal"] = new Dependent {
-        local swift =
-          nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-swift").options
-        local runner = "products/developer/nx/swift/metal.ts"
+        local metal =
+          nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-metal").options
+        local runner = "products/developer/nx/metal/metal.ts"
+        local config = ".config/metal.cfg"
         local manifest = "Package.swift"
-        local triggers = List(".config/hk.pkl", "nx.json")
-        dependency_sources = swift.metalChecks.toList()
+        dependency_sources = metal.checks.toList()
         glob =
-          swift.metalChecks.toList()
-            + swift.metalHeaders.toList()
-            + List("**/*.h", swift.metalConfig, manifest, runner)
-            + triggers
+          metal.checks.toList()
+            + metal.headers.toList()
+            + List("**/*.h", config, manifest, runner)
         stdin =
           "{{ files_list | join(sep='\u{0}') }}\u{0}\u{0}{{ related_files_list | join(sep='\u{0}') }}"
         check = new CommandSpec {
           command = new Command {
             argv =
-              List("node", runner, "--config=\(swift.metalConfig)", "--manifest=\(manifest)")
-                + triggers.map((path) -> "--trigger=\(path)")
-                + swift.metalIncludes.toList().map((dir) -> "--include=\(dir)")
-                + swift.metalHeaders.toList().map((pattern) -> "--header=\(pattern)")
+              List("node", runner, "--config=\(config)", "--manifest=\(manifest)")
+                + metal.includes.toList().map((dir) -> "--include=\(dir)")
+                + metal.headers.toList().map((pattern) -> "--header=\(pattern)")
           }
           effect = "read"
         }
@@ -935,35 +940,4 @@ hooks {
     fix = true
     steps = buildSteps(true)
   }
-  ["commit-msg"] {
-    steps {
-      ["conventional-commit"] {
-        shell = "bash -o errexit -o pipefail -c"
-        check = new CommandSpec {
-          command =
-            #"""
-            message="$(git stripspace --strip-comments < "{{commit_msg_file}}")"
-            subject="${message%%$'\n\n'*}"
-            body="${message#"$subject"}"
-            breaking='^[a-z]+(\([^)]+\))?!:'
-            [[ "${subject//$'\n'/ }" =~ ${breaking} || "${body}" == *'BREAKING CHANGE:'* ]] && {
-              printf '%s\n' \
-                'commit-msg: breaking marker refused' \
-                'cause: nx release turns a breaking commit into a minor bump at 0.x' \
-                'fix: omit ! before the subject colon and BREAKING CHANGE: from the body' >&2
-              exit 1
-            }
-            scopes="$(jq -er '.nodes | keys | select(length > 0) | join(",")' .nx/workspace-data/project-graph.json 2>/dev/null)" ||
-              scopes="$(nx show projects --json | jq -er 'select(length > 0) | join(",")')" || {
-                printf '%s\n' 'commit-msg: no project list, as the Nx graph does not load: run nx show projects and fix the error it prints' >&2
-                exit 1
-              }
-            exec hk util check-conventional-commit --allowed-scopes="$scopes" -- "{{commit_msg_file}}"
-            """#
-          effect = "read"
-        }
-      }
-    }
-  }
-  ["pre-commit"] { enabled = false }
 }

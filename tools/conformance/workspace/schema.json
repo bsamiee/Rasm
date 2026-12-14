@@ -9,5 +9,6 @@
             "items": { "type": "string" }
         }
     },
+    "required": ["allowedTags"],
     "additionalProperties": false
 }

@@ -3,15 +3,7 @@ import { ErrorReporter, type LogLevel, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SEVERITY = {
-    Undecodable: 'Error',
-    Missing: 'Warn',
-    Mismatch: 'Error',
-    Refused: 'Error',
-    Unsupported: 'Error',
-    Unavailable: 'Warn',
-    Ambiguous: 'Error',
-} as const satisfies Record<NxError['reason']['_tag'], LogLevel.Severity>;
+const SEVERITY = { Undecodable: 'Error', Missing: 'Warn', Mismatch: 'Error', Refused: 'Error', Unsupported: 'Error', Unavailable: 'Warn', Ambiguous: 'Error' } as const satisfies Record<NxError['reason']['_tag'], LogLevel.Severity>;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

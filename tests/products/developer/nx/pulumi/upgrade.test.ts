@@ -171,6 +171,7 @@ describe('pulumi upgrade', () => {
         const graph = await workspace
             .write({
                 ...serializeServed(RANDOM),
+                'nx.json': '{}',
                 'package.json': '{"name":"root","workspaces":["packages/*"]}',
                 'packages/infra/Pulumi.json': project('{ "random": { "source": "random", "version": "4.16.0" } }'),
                 'packages/infra/package.json': `${Formatter.formatJson({ name: 'infra', bin: './stacks.mjs', nx: { metadata: { docker: { images: { traefik: 'traefik:v3.8.0' } } } } }, { space: 4 })}\n`,
@@ -178,14 +179,18 @@ describe('pulumi upgrade', () => {
             })
             .graph({
                 createNodes: [
-                    '{nx.json,**/package.json,**/Dockerfile,**/Dockerfile.*}',
+                    '{nx.json,pnpm-lock.yaml,**/Pulumi.json,**/Dockerfile,**/Containerfile}',
                     async (files, options: undefined, context) => [
                         ...(await (pulumi.createNodes?.[1](
-                            files.filter((file) => file.endsWith('package.json')),
+                            files.filter((file) => file.endsWith('Pulumi.json')),
                             options,
                             context,
                         ) ?? [])),
-                        ...(await (docker.createNodes?.[1](files, options, context) ?? [])),
+                        ...(await (docker.createNodes?.[1](
+                            files.filter((file) => !file.endsWith('Pulumi.json')),
+                            options,
+                            context,
+                        ) ?? [])),
                     ],
                 ],
             });

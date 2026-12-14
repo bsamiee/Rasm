@@ -3,9 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { platform } from 'node:process';
+import { Suite } from '@rasm/benchmark/suite';
 import rust from '@rasm/nx-rust';
 import { bench } from '@rasm/nx-rust/executors/bench/executor';
-import { Suite } from '@rasm/nx/benchmark/suite';
 import { refused } from '@rasm/testing/nx/refused';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -30,17 +30,21 @@ const sources = {
     ].join('\n'),
     'benches/alloc.rs': [
         'fn main() {',
+        '    let args: Vec<String> = std::env::args().collect();',
+        '    let path = args.iter().position(|arg| arg == "--output").map(|index| &args[index + 1]).unwrap();',
         '    let leaked = std::env::var("FIXTURE_LEAK").unwrap_or("0".to_string());',
         '    let output = format!(r#"[{{"name":"kernel","digest":"checked","threads":"one","alloc_count":[3],"alloc_bytes":[32],"peak_bytes":[32],"curr_bytes":[{}]}}]"#, leaked);',
-        '    std::fs::write(std::env::var("RASM_BENCH_OUTPUT").unwrap(), output).unwrap();',
+        '    std::fs::write(path, output).unwrap();',
         '}',
     ].join('\n'),
     'benches/counters.rs': [
         'fn main() {',
+        '    let args: Vec<String> = std::env::args().collect();',
+        '    let path = args.iter().position(|arg| arg == "--output").map(|index| &args[index + 1]).unwrap();',
         '    let count = std::env::var("FIXTURE_INSTRUCTIONS").unwrap_or("100".to_string());',
         '    let samples = vec![count; 10].join(",");',
         '    let output = format!(r#"[{{"name":"kernel","digest":"checked","threads":"one","instructions":[{}],"cycles":[50],"phys_footprint":[1000]}}]"#, samples);',
-        '    std::fs::write(std::env::var("RASM_BENCH_OUTPUT").unwrap(), output).unwrap();',
+        '    std::fs::write(path, output).unwrap();',
         '}',
     ].join('\n'),
     'benches/paired.rs': [
@@ -77,15 +81,16 @@ describe('benchmark inference and execution', () => {
         const git = workspace.committed();
 
         expect(graph.nodes['bench_fixture']?.data).toMatchObject({
-            tags: ['bench:host'],
+            tags: [],
             metadata: { host: 'metal' },
             targets: {
                 bench: {
                     executor: '@rasm/nx-rust:bench',
-                    cache: false,
                     parallelism: false,
                     options: { baselinesDir: 'baselines', ledgerPath: 'ledger/decision.tsv', profile: 'timing' },
                     configurations: {
+                        update: { updateBaseline: true },
+                        'update-force': { updateBaseline: true, forceBaselineReset: true },
                         smoke: { profile: 'smoke' },
                         alloc: { profile: 'alloc' },
                         'update-alloc': { profile: 'alloc', updateBaseline: true },

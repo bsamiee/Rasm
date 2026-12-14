@@ -12,30 +12,6 @@
                 ]
             }
         ],
-        "PreToolUse": [
-            {
-                "matcher": "^Bash$",
-                "hooks": [
-                    {
-                        "command": "atuin hook codex",
-                        "timeout": 10,
-                        "type": "command"
-                    }
-                ]
-            }
-        ],
-        "PostToolUse": [
-            {
-                "matcher": "^Bash$",
-                "hooks": [
-                    {
-                        "command": "atuin hook codex",
-                        "timeout": 10,
-                        "type": "command"
-                    }
-                ]
-            }
-        ],
         "SessionEnd": [
             {
                 "hooks": [

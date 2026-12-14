@@ -1,0 +1,33 @@
+{
+    "name": "@rasm/test-nx-metal",
+    "private": true,
+    "description": "@rasm/nx-metal suites over Metal shader static analysis, AIR recursion checks, and plugin inference in temporary workspaces",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@nx/devkit": "catalog:",
+        "@rasm/benchmark": "workspace:*",
+        "@rasm/nx": "workspace:*",
+        "@rasm/nx-metal": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "nx": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test": {
+                "inputs": [
+                    "...",
+                    "{workspaceRoot}/.config/metal.cfg",
+                    {
+                        "runtime": "xcrun metal --version"
+                    }
+                ]
+            }
+        }
+    }
+}

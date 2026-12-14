@@ -1,10 +1,11 @@
 import { extname } from 'node:path';
+import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Effect, Formatter, Function, Option, Predicate, Schema, SemVer, Stream, String, Struct } from 'effect';
+import { Array, Cause, Effect, Formatter, Function, Option, Predicate, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { HttpClient, HttpClientResponse } from 'effect/http';
-import { Analyzer } from '#/analyzer';
+import { XcodeProject } from '#/xcode-project';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -20,35 +21,27 @@ const Options = Schema.Struct({
 });
 
 const decodeFeedMetadata = Schema.decodeUnknownOption(Schema.Struct({ feed: Schema.NonEmptyString }));
-const decodeProjectVersion = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ version: Schema.optionalKey(Schema.String), project: Schema.String })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const describeCause = (cause: unknown): string => (Error.isError(cause) ? cause.message : Formatter.format(cause));
-
 const runWithInput = (argv: Array.NonEmptyReadonlyArray<string>, input: string) => Effect.map(run(argv, { stdin: Stream.encodeText(Stream.make(input)) }), Struct.get('stdout'));
-
-const invokeVersion = (text: string, args: readonly string[]) => Effect.flatMap(Analyzer(), ({ binary }) => runWithInput([binary, 'version', ...args], text)).pipe(Effect.flatMap(decodeProjectVersion));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SwiftVersionActions = versionActions({
     options: Options,
     manifests: (_, { manifest }) => Array.fromNullishOr(manifest),
-    decode: ({ text, file }) =>
-        (extname(file) === '.plist'
-            ? Effect.map(runWithInput(['plutil', '-extract', SHORT_VERSION, 'raw', '-o', '-', '-'], text), String.trim)
-            : invokeVersion(text, []).pipe(
-                  Effect.flatMap(({ version }) => Effect.fromNullishOr(version)),
-                  Effect.mapError((cause) => (Cause.isNoSuchElementError(cause) ? new Cause.UnknownError(cause, 'no MARKETING_VERSION') : cause)),
-              )
-        ).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Cannot read the version of ${file}: ${describeCause(cause)}`))),
+    decode: ({ text, file }) => {
+        const fail = (cause: unknown) => new Cause.UnknownError(cause, `Cannot read the version of ${file}: ${describeCause(cause)}`);
+        return extname(file) === '.plist' ? runWithInput(['plutil', '-extract', SHORT_VERSION, 'raw', '-o', '-', '-'], text).pipe(Effect.mapBoth({ onSuccess: String.trim, onFailure: fail })) : XcodeProject.readVersion(text).pipe(Effect.mapError(fail));
+    },
 })({
     readVersion: ({ manifest }) => Effect.succeed(manifest),
-    writeVersion: ({ text, file }, version) =>
-        (extname(file) === '.plist' ? runWithInput(['plutil', '-replace', SHORT_VERSION, '-string', version, '-o', '-', '-'], text) : Effect.map(invokeVersion(text, ['--marketing-version', version]), Struct.get('project'))).pipe(
-            Effect.mapError((cause) => new Cause.UnknownError(cause, `Cannot update ${file}: ${describeCause(cause)}`)),
-        ),
+    writeVersion: ({ text, file }, version) => {
+        const fail = (cause: unknown) => new Cause.UnknownError(cause, `Cannot update ${file}: ${describeCause(cause)}`);
+        return extname(file) === '.plist' ? runWithInput(['plutil', '-replace', SHORT_VERSION, '-string', version, '-o', '-', '-'], text).pipe(Effect.mapError(fail)) : XcodeProject.writeVersion(text, version).pipe(Effect.mapError(fail));
+    },
     readRegistry: Effect.fnUntraced(function* ({ options }, metadata) {
         const feed = decodeFeedMetadata(metadata).pipe(
             Option.map(Struct.get('feed')),
@@ -91,12 +84,15 @@ const SwiftVersionActions = versionActions({
                 );
             return Array.take(Array.getSomes([fromElement(VERSION_ELEMENTS), fromEnclosure('sparkle:shortVersionString'), fromElement(BUILD_ELEMENTS), fromEnclosure('sparkle:version')]), 1);
         });
-        const parsed = Array.filterMap(versions, (raw) => SemVer.parse(raw));
-        const currentVersion = Array.isReadonlyArrayNonEmpty(parsed) ? Array.max(parsed, SemVer.Order).pipe(SemVer.format, Option.some) : Array.head(versions);
-        return Option.all({ feed, currentVersion }).pipe(
-            Option.map((found) => ({ currentVersion: found.currentVersion, logText: `Sparkle appcast at ${found.feed}` })),
-            Option.getOrNull,
-        );
+        return Option.match(feed, {
+            onNone: () => null,
+            onSome: (url) =>
+                Release.latestSemver(versions, `Sparkle appcast at ${url}`) ??
+                Array.head(versions).pipe(
+                    Option.map((currentVersion) => ({ currentVersion, logText: `Sparkle appcast at ${url}` })),
+                    Option.getOrNull,
+                ),
+        });
     }),
 });
 

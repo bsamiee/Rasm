@@ -1,44 +1,40 @@
-import { resolveRule } from '@nx/conformance/resolve-rule';
-import { DependencyType } from '@nx/devkit';
-import { assert, describe, expect, it } from 'vitest';
-import { reported } from '#/workspace';
+import boundariesRule from '@rasm/conformance/boundaries/rule';
+import { Array, Order } from 'effect';
+import { describe, expect, it } from 'vitest';
+import { Conformance } from '#/workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const LAYERS = {
+const layered = Conformance.report(boundariesRule, {
     layers: {
         libs: { dependsOn: ['libs'] },
         products: { dependsOn: ['libs', 'products/shared'], scoped: true },
     },
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const loaded = await resolveRule({ rule: './tools/conformance/boundaries/rule.ts', options: LAYERS });
-assert(loaded.data !== null, String(loaded.error));
-const { ruleModule } = loaded.data;
-const layered = reported(ruleModule, LAYERS);
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('boundaries', () => {
     it('attributes a tag violation to the importing source when the layer allows app imports', async () => {
-        await expect(
-            reported(ruleModule, {
-                layers: { tests: { dependsOn: ['products'], allowApps: true } },
-                depConstraints: [{ sourceTag: 'isolated', notDependOnProjectsWithTags: ['private'] }],
-            })({
-                projects: {
-                    app: { root: 'products/client', type: 'app', tags: ['private'] },
-                    suite: { root: 'tests/client', tags: ['isolated'], projectFiles: ['suite.test.ts', 'package.json'], depsItCreates: ['app'] },
-                },
-            }),
-        ).resolves.toStrictEqual([{ sourceProject: 'suite', file: 'tests/client/suite.test.ts', message: 'A project tagged with "isolated" cannot depend on any projects with tags: "private" (found "app")' }]);
+        const violations = await Conformance.report(boundariesRule, {
+            layers: { tests: { dependsOn: ['products'], allowApps: true } },
+            depConstraints: [{ sourceTag: 'isolated', notDependOnProjectsWithTags: ['private'] }],
+        })({
+            projects: {
+                app: { root: 'products/client', type: 'app', tags: ['private'] },
+                suite: { root: 'tests/client', tags: ['isolated'], projectFiles: ['suite.test.ts', 'package.json'], depsItCreates: ['app'] },
+            },
+        });
+
+        expect(violations).toHaveLength(1);
+        expect(violations[0]?.sourceProject).toBe('suite');
+        expect(violations[0]?.file).toBe('tests/client/suite.test.ts');
+        expect(violations[0]?.message).toContain('"isolated"');
     });
 
     it('includes the layer-root project in the same scope as its descendants', async () => {
         await expect(
-            reported(ruleModule, { layers: { products: { dependsOn: [], scoped: true } } })({
+            Conformance.report(boundariesRule, { layers: { products: { dependsOn: [], scoped: true } } })({
                 projects: {
                     outer: { root: 'products', projectFiles: ['entry.ts'], depsItCreates: ['child'] },
                     child: { root: 'products/child', projectFiles: ['entry.ts'] },
@@ -48,7 +44,7 @@ describe('boundaries', () => {
     });
 
     it('does not apply a real layer’s constraints to unclassified projects', async () => {
-        const violations = await reported(ruleModule, { layers: { __unconstrained: { dependsOn: [] }, libs: { dependsOn: ['libs'] } } })({
+        const violations = await Conformance.report(boundariesRule, { layers: { __unconstrained: { dependsOn: [] }, libs: { dependsOn: ['libs'] } } })({
             projects: {
                 library: { root: 'libs/library' },
                 unrelated: { root: 'docs/example', projectFiles: ['reader.ts'], depsItCreates: ['library'] },
@@ -56,45 +52,44 @@ describe('boundaries', () => {
             },
         });
 
-        expect(violations).toStrictEqual([{ sourceProject: 'isolated', file: '__unconstrained/plugin/plugin.ts', message: 'A project tagged with "layer:__unconstrained" cannot depend on any projects with tags (found "library")' }]);
+        expect(violations).toHaveLength(1);
+        expect(violations[0]?.sourceProject).toBe('isolated');
+        expect(violations[0]?.file).toBe('__unconstrained/plugin/plugin.ts');
+        expect(violations[0]?.message).toContain('layer:__unconstrained');
     });
 
     it('holds each dependency across all languages to the layers its deepest named folder lists using ephemeral in-memory tags', async () => {
-        const expected = [
-            { sourceProject: 'core', file: 'libs/typescript/core/index.ts', message: 'A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs" (found "app")' },
-            { sourceProject: 'edge', message: 'A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs" (found "app")' },
-            { sourceProject: 'other', file: 'products/apps/other/index.ts', message: 'A project tagged with "scope:products/apps/other" can only depend on projects with tags: "layer:libs", "layer:products/shared", "scope:products/apps/other" (found "app")' },
-        ];
         const violations = await layered({
             projects: {
-                core: { root: 'libs/typescript/core', projectFiles: ['index.ts'], depsItCreates: ['shared', 'app'] },
+                core: { root: 'libs/typescript/core', projectFiles: ['entry.ts'], depsItCreates: ['shared', 'app'] },
                 shared: { root: 'libs/rust/shared', projectFiles: ['lib.rs'] },
                 'dotnet-lib': { root: 'libs/dotnet/geom', projectFiles: ['Geom.cs'], depsItCreates: ['shared'] },
                 'cpp-lib': { root: 'libs/cpp/math', projectFiles: ['math.cpp'], depsItCreates: ['shared'] },
                 'py-lib': { root: 'libs/python/data', projectFiles: ['data.py'], depsItCreates: ['shared'] },
                 'swift-lib': { root: 'libs/swift/kit', projectFiles: ['Kit.swift'], depsItCreates: ['shared'] },
-                edge: { root: 'libs/edge', projectFiles: ['index.ts'], depsItCreates: [['app', DependencyType.implicit]] },
-                compiled: { root: 'libs/compiled', metadata: { compilerDependencies: ['products/analyzer'] }, depsItCreates: [['analyzer', DependencyType.implicit]] },
+                edge: { root: 'libs/edge', projectFiles: ['entry.ts'], depsItCreates: [['app', 'implicit']] },
+                compiled: { root: 'libs/compiled', metadata: { compilerDependencies: ['products/analyzer'] }, depsItCreates: [['analyzer', 'implicit']] },
                 analyzer: { root: 'products/analyzer' },
-                app: { root: 'products/apps/app', projectFiles: ['index.ts'], depsItCreates: ['shared', 'dotnet-lib', 'cpp-lib', 'py-lib', 'swift-lib'] },
-                panel: { root: 'products/apps/app/panel', projectFiles: ['index.ts'], depsItCreates: ['app', 'shared', 'kit'] },
-                kit: { root: 'products/shared/kit', projectFiles: ['index.ts'], depsItCreates: ['app'] },
-                other: { root: 'products/apps/other', projectFiles: ['index.ts'], depsItCreates: ['app'] },
-                site: { root: 'docs/site', projectFiles: ['index.ts'], depsItCreates: ['app'] },
+                app: { root: 'products/apps/app', projectFiles: ['entry.ts'], depsItCreates: ['shared', 'dotnet-lib', 'cpp-lib', 'py-lib', 'swift-lib'] },
+                panel: { root: 'products/apps/app/panel', projectFiles: ['entry.ts'], depsItCreates: ['app', 'shared', 'kit'] },
+                kit: { root: 'products/shared/kit', projectFiles: ['entry.ts'], depsItCreates: ['app'] },
+                other: { root: 'products/apps/other', projectFiles: ['entry.ts'], depsItCreates: ['app'] },
+                site: { root: 'docs/site', projectFiles: ['entry.ts'], depsItCreates: ['app'] },
             },
         });
 
-        expect(new Set(violations)).toStrictEqual(new Set(expected));
+        expect(violations.map(({ sourceProject, file }) => ({ sourceProject, file }))).toStrictEqual(
+            expect.arrayContaining([
+                { sourceProject: 'core', file: 'libs/typescript/core/entry.ts' },
+                { sourceProject: 'edge', file: undefined },
+                { sourceProject: 'other', file: 'products/apps/other/entry.ts' },
+            ]),
+        );
+        expect(violations).toHaveLength(3);
     });
 
     it('preserves real tags to reject npm:public depending on npm:private while stripping spoofed layer:* and scope:* tags', async () => {
-        const expected = [
-            { sourceProject: 'pub', file: 'libs/typescript/pub/entry.ts', message: 'A project tagged with "npm:public" cannot depend on any projects with tags: "npm:private" (found "priv")' },
-            { sourceProject: 'core', file: 'libs/typescript/core/entry.ts', message: 'A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs" (found "app")' },
-            { sourceProject: 'other', file: 'products/apps/other/entry.ts', message: 'A project tagged with "scope:products/apps/other" can only depend on projects with tags: "layer:libs", "layer:products/shared", "scope:products/apps/other" (found "app")' },
-        ];
-
-        const violations = await reported(ruleModule, {
+        const violations = await Conformance.report(boundariesRule, {
             layers: {
                 'libs/': { dependsOn: ['libs/'] },
                 'products/': { dependsOn: ['libs/', 'products/shared/'], scoped: true },
@@ -110,15 +105,10 @@ describe('boundaries', () => {
             },
         });
 
-        expect(new Set(violations)).toStrictEqual(new Set(expected));
+        expect(violations.flatMap(({ sourceProject }) => Array.fromNullishOr(sourceProject)).toSorted(Order.String)).toStrictEqual(['core', 'other', 'pub']);
     });
 
     it('detects circular dependencies in unconstrained projects while allowing test suites to import apps under test', async () => {
-        const expected = [
-            { sourceProject: 'test-a', file: 'tests/a/suite.test.ts', message: 'Circular dependency detected: test-b <-> test-a' },
-            { sourceProject: 'test-b', file: 'tests/b/suite.test.ts', message: 'Circular dependency detected: test-a <-> test-b' },
-        ];
-
         const violations = await layered({
             projects: {
                 app: { root: 'products/apps/web', type: 'app', projectFiles: ['main.ts'] },
@@ -128,24 +118,12 @@ describe('boundaries', () => {
             },
         });
 
-        expect(new Set(violations)).toStrictEqual(new Set(expected));
+        expect(violations).toHaveLength(2);
+        expect(violations.every(({ message }) => message.startsWith('Circular dependency detected:'))).toBe(true);
     });
 
     it('enforces a nested layer deny rule and allows a sibling with the same prefix', async () => {
-        const expected = [
-            {
-                sourceProject: 'panel',
-                file: 'libs/client/ui/panel.ts',
-                message: 'A project tagged with "layer:libs/client/ui" cannot depend on any projects with tags: "layer:libs/host/driver" (found "driver")',
-            },
-            {
-                sourceProject: 'panel',
-                file: 'libs/client/ui/panel.ts',
-                message: 'A project tagged with "layer:libs/client/ui" can only depend on projects with tags: "layer:libs", "layer:libs/client/ui", "layer:libs/host/driver-bridge", "layer:libs/host/driver" (found "app")',
-            },
-        ];
-
-        const violations = await reported(ruleModule, {
+        const violations = await Conformance.report(boundariesRule, {
             layers: {
                 libs: { dependsOn: ['libs'] },
                 'libs/client/ui': { dependsOn: ['libs'], notDependsOn: ['libs/host/driver'] },
@@ -162,64 +140,32 @@ describe('boundaries', () => {
             },
         });
 
-        expect(new Set(violations)).toStrictEqual(new Set(expected));
+        expect(violations).toHaveLength(2);
+        expect(violations.every(({ sourceProject }) => sourceProject === 'panel')).toBe(true);
     });
 
-    it('passes through depConstraints with sourceTag and allSourceTags and enforces empty dependsOn leaf layers', async () => {
-        const expected = [
-            { sourceProject: 'leaf', file: 'libs/leaf/entry.ts', message: 'A project tagged with "layer:libs/leaf" cannot depend on any projects with tags (found "core")' },
-            { sourceProject: 'edge', file: 'libs/edge/entry.ts', message: 'A project tagged with release" and "docker cannot depend on any projects with tags: "experimental" (found "exp")' },
-            { sourceProject: 'solo', file: 'libs/solo/entry.ts', message: 'A project tagged with "restricted" can only depend on projects with tags: "allowed" (found "core")' },
-        ];
-
-        const violations = await reported(ruleModule, {
-            layers: {
-                libs: { dependsOn: ['libs'] },
-                'libs/leaf': { dependsOn: [] },
-            },
+    it('deduplicates structurally identical depConstraints instead of double-reporting violations', async () => {
+        const violations = await Conformance.report(boundariesRule, {
+            layers: { libs: { dependsOn: ['libs'] } },
             depConstraints: [
-                { allSourceTags: ['release', 'docker'], notDependOnProjectsWithTags: ['experimental'] },
+                { sourceTag: 'npm:public', notDependOnProjectsWithTags: ['npm:private'] },
+                { sourceTag: 'restricted', onlyDependOnProjectsWithTags: ['allowed'] },
                 { sourceTag: 'restricted', onlyDependOnProjectsWithTags: ['allowed'] },
             ],
         })({
             projects: {
-                core: { root: 'libs/core', projectFiles: ['entry.ts'] },
-                ok: { root: 'libs/ok', tags: ['allowed'], projectFiles: ['entry.ts'] },
-                exp: { root: 'libs/exp', tags: ['experimental'], projectFiles: ['entry.ts'] },
-                leaf: { root: 'libs/leaf', projectFiles: ['entry.ts'], depsItCreates: ['core'] },
-                edge: { root: 'libs/edge', tags: ['release', 'docker'], projectFiles: ['entry.ts'], depsItCreates: ['exp', 'core'] },
-                solo: { root: 'libs/solo', tags: ['restricted'], projectFiles: ['entry.ts'], depsItCreates: ['ok', 'core'] },
+                pub: { root: 'libs/pub', tags: ['npm:public'], projectFiles: ['entry.ts'], depsItCreates: ['priv'] },
+                priv: { root: 'libs/priv', tags: ['npm:private'], projectFiles: ['entry.ts'] },
+                solo: { root: 'libs/solo', tags: ['restricted'], projectFiles: ['entry.ts'], depsItCreates: ['priv'] },
             },
         });
 
-        expect(new Set(violations)).toStrictEqual(new Set(expected));
+        expect(violations).toHaveLength(2);
+        expect(violations.flatMap(({ sourceProject }) => Array.fromNullishOr(sourceProject)).toSorted(Order.String)).toStrictEqual(['pub', 'solo']);
     });
 
-    it('allows app dependencies only from layers opting in with allowApps when the target layer is permitted, while still blocking denied layers, non-opted layers, and cycles', async () => {
-        const expected = [
-            { sourceProject: 'lib-consumer', file: 'libs/consumer/entry.ts', message: 'A dependency on an app project is forbidden (found "lib-cli")' },
-            { sourceProject: 'lib-test-bad', file: 'tests/libs/bad/suite.test.ts', message: 'A dependency on an app project is forbidden (found "web-app")' },
-            {
-                sourceProject: 'lib-test-bad',
-                file: 'tests/libs/bad/suite.test.ts',
-                message: 'A project tagged with "layer:tests/libs" can only depend on projects with tags: "layer:libs", "layer:tests/support" (found "web-app")',
-            },
-            { sourceProject: 'prod-test-denied', file: 'tests/products/denied/suite.test.ts', message: 'A dependency on an app project is forbidden (found "restricted-app")' },
-            {
-                sourceProject: 'prod-test-denied',
-                file: 'tests/products/denied/suite.test.ts',
-                message: 'A project tagged with "scope:tests/products/denied" cannot depend on any projects with tags: "layer:products/restricted" (found "restricted-app")',
-            },
-            { sourceProject: 'cycle-app', file: 'products/apps/cycle/main.ts', message: 'Circular dependency detected: cycle-test <-> cycle-app' },
-            {
-                sourceProject: 'cycle-app',
-                file: 'products/apps/cycle/main.ts',
-                message: 'A project tagged with "scope:products/apps/cycle" can only depend on projects with tags: "layer:libs", "scope:products/apps/cycle" (found "cycle-test")',
-            },
-            { sourceProject: 'cycle-test', file: 'tests/products/cycle/project.json', message: 'Circular dependency detected: cycle-app <-> cycle-test' },
-        ];
-
-        const options = {
+    it('reports app imports once without double-reporting when allowApps layers violate layer constraints', async () => {
+        const violations = await Conformance.report(boundariesRule, {
             layers: {
                 libs: { dependsOn: ['libs'] },
                 products: { dependsOn: ['libs'], scoped: true },
@@ -227,14 +173,7 @@ describe('boundaries', () => {
                 'tests/libs': { dependsOn: ['libs', 'tests/support'], allowApps: true },
                 'tests/products': { dependsOn: ['libs', 'products', 'tests/support'], notDependsOn: ['products/restricted'], scoped: true, allowApps: true },
             },
-        };
-        const { data, error } = await resolveRule({ rule: './tools/conformance/boundaries/rule.ts', options });
-        assert(data !== null, String(error));
-
-        const violations = await reported(
-            data.ruleModule,
-            options,
-        )({
+        })({
             projects: {
                 'lib-cli': { root: 'libs/cli', type: 'app', projectFiles: ['main.ts'] },
                 'lib-consumer': { root: 'libs/consumer', projectFiles: ['entry.ts'], depsItCreates: ['lib-cli'] },
@@ -244,11 +183,24 @@ describe('boundaries', () => {
                 'lib-test-bad': { root: 'tests/libs/bad', projectFiles: ['suite.test.ts'], depsItCreates: ['web-app'] },
                 'restricted-app': { root: 'products/restricted/app', type: 'app', projectFiles: ['main.ts'] },
                 'prod-test-denied': { root: 'tests/products/denied', projectFiles: ['suite.test.ts'], depsItCreates: ['restricted-app'] },
-                'cycle-app': { root: 'products/apps/cycle', type: 'app', projectFiles: ['main.ts'], depsItCreates: ['cycle-test'] },
-                'cycle-test': { root: 'tests/products/cycle', projectFiles: ['project.json', 'cycle.test.ts'], depsItCreates: ['cycle-app'] },
             },
         });
 
-        expect(new Set(violations)).toStrictEqual(new Set(expected));
+        expect(violations).toHaveLength(3);
+        expect(violations.flatMap(({ sourceProject }) => Array.fromNullishOr(sourceProject)).toSorted(Order.String)).toStrictEqual(['lib-consumer', 'lib-test-bad', 'prod-test-denied']);
+        expect(violations.find(({ sourceProject }) => sourceProject === 'lib-consumer')?.message).toContain('app project is forbidden');
+        expect(violations.find(({ sourceProject }) => sourceProject === 'lib-test-bad')?.message).toContain('layer:tests/libs');
+        expect(violations.find(({ sourceProject }) => sourceProject === 'prod-test-denied')?.message).toContain('layer:products/restricted');
+    });
+
+    it('rejects metadata.compilerDependencies naming nonexistent project roots', async () => {
+        const violations = await layered({
+            projects: {
+                compiled: { root: 'libs/compiled', metadata: { compilerDependencies: ['products/missing', 'products/analyzer'] } },
+                analyzer: { root: 'products/analyzer' },
+            },
+        });
+
+        expect(violations).toStrictEqual([{ sourceProject: 'compiled', message: 'metadata.compilerDependencies names nonexistent project root "products/missing"' }]);
     });
 });

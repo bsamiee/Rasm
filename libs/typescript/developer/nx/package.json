@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin SDK, executors, workers, release gating, and versioning over Effect, with a Vite plugin signaling Nx once a server listens",
+    "description": "Standalone Nx plugin SDK, executors, workers, release gating, and versioning over Effect",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -16,13 +16,6 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./benchmark/gate": "./benchmark/gate.ts",
-        "./benchmark/hyperfine": "./benchmark/hyperfine.ts",
-        "./benchmark/policy": "./benchmark/policy.ts",
-        "./benchmark/pytest": "./benchmark/pytest.ts",
-        "./benchmark/ratchet": "./benchmark/ratchet.ts",
-        "./benchmark/sample": "./benchmark/sample.ts",
-        "./benchmark/suite": "./benchmark/suite.ts",
         "./cmake-lists": "./cmake-lists.ts",
         "./delivery/install": "./delivery/install.ts",
         "./delivery/zip-archive": "./delivery/zip-archive.ts",
@@ -35,7 +28,6 @@
         "./generators/*/generator": "./generators/*/generator.ts",
         "./plugin": "./plugin.ts",
         "./reach": "./reach.ts",
-        "./ready-signal": "./ready-signal.ts",
         "./release": "./release.ts",
         "./runtime": "./runtime.ts",
         "./version-actions": "./version-actions.ts",
@@ -46,12 +38,10 @@
         "@effect/platform-node": "catalog:",
         "@rasm/errors": "workspace:*",
         "@rasm/process": "workspace:*",
-        "@stdlib/stats-padjust": "catalog:",
         "detect-indent": "catalog:",
         "detect-newline": "catalog:",
         "effect": "catalog:",
         "jsonc-parser": "catalog:",
-        "simple-statistics": "catalog:",
         "which": "catalog:"
     },
     "devDependencies": {
@@ -59,19 +49,12 @@
         "@nx/js": "catalog:",
         "@types/node": "catalog:",
         "@types/which": "catalog:",
-        "nx": "catalog:",
-        "vite": "catalog:"
+        "nx": "catalog:"
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
         "@nx/js": "catalog:peers",
-        "nx": "catalog:peers",
-        "vite": "catalog:peers"
-    },
-    "peerDependenciesMeta": {
-        "vite": {
-            "optional": true
-        }
+        "nx": "catalog:peers"
     },
     "executors": "./executors.json",
     "generators": "./generators.json"

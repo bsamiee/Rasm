@@ -186,7 +186,8 @@ describe('Pulumi programs and the packages running them', () => {
         expect(dependencies['site:install']?.map(({ id }) => id).toSorted()).toStrictEqual(['cloud-infra:install', 'site:build']);
     });
 
-    it('wires a hybrid hosted project with both emitting tsconfig.json and vite.config.* to its one build', async ({ workspace }) => {
+    it('wires a hybrid hosted project with an nx:noop build aggregator to its build and traverses transitive build outputs', async ({ workspace }) => {
+        const runtime = 'shared/runtime.json';
         const graph = await workspace
             .write({
                 ...WORKSPACES,
@@ -195,15 +196,25 @@ describe('Pulumi programs and the packages running them', () => {
                 'packages/infra/Pulumi.json': PROJECT,
                 'packages/site/package.json': Formatter.formatJson({
                     name: 'site',
-                    nx: { targets: { build: { command: 'true' } } },
+                    nx: {
+                        targets: {
+                            build: { executor: 'nx:noop', dependsOn: [{ target: 'build--*' }], inputs: ['default', { externalDependencies: [] }] },
+                            'build--vite': { command: 'true', cache: true, inputs: [`{workspaceRoot}/${runtime}`], outputs: ['{projectRoot}/dist'] },
+                        },
+                    },
                 }),
                 'packages/site/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist"}}',
                 'packages/site/vite.config.ts': 'export default {};\n',
                 'packages/site/hosting.config.ts': 'export default {};\n',
+                [runtime]: '{}',
             })
             .graph(pulumi);
+        const nxJson = readNxJson(workspace.root);
+        const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: graph, nxJson, targets: ['deploy'], touchedFiles: calculateFileChanges([runtime]) });
 
         expect(graph.nodes['site']?.data.targets?.['deploy']?.dependsOn).toContain('build');
+        expect(graph.nodes['site']?.data.targets?.['deploy']?.inputs).toContainEqual({ dependentTasksOutputFiles: '**/*', transitive: true });
+        expect([...affectedTaskIds].filter((id) => id.startsWith('site:')).toSorted()).toStrictEqual(['site:deploy']);
         expect(
             Workspace.taskGraph({ graph, projects: ['site'], targets: ['deploy'] })
                 .dependencies['site:deploy']?.map(({ id }) => id)

@@ -1,19 +1,26 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
-# Versions projects with nx release, then attaches files, publishes packages, and publishes release drafts
+# Versions projects with nx release, attaches packed archives to GitHub Releases, publishes to registries/stores/feeds, and attests provenance
 name: Release
 
-run-name: ${{ format('Release{0}{1}{2}', case(inputs.projects != '', format(' {0}', inputs.projects), ''), case(inputs.specifier != '', format(' as {0}', inputs.specifier), ''), case(inputs.dry-run, ' (dry run)', '')) }}
+run-name: ${{ format('Release{0}{1}{2}{3}', case(inputs.projects != '', format(' {0}', inputs.projects), ''), case(inputs.specifier != '', format(' as {0}', inputs.specifier), ''), case(inputs.preid != '', format(' ({0})', inputs.preid), ''), case(inputs.dry-run, ' (dry run)', '')) }}
 
 on:
     workflow_dispatch:
         inputs:
             specifier:
-                description: Exact version or semver keyword for every selected project, empty bumps each by conventional commits since its last tag
+                description: Exact version or semver keyword (e.g. patch, minor, prerelease); empty bumps by conventional commits
+                type: string
+            preid:
+                description: Prerelease identifier for alpha/beta/rc bumps (e.g. alpha)
                 type: string
             projects:
                 description: Project names or patterns in nx release --projects form, empty selects every project tagged release
                 type: string
+            first-release:
+                description: Allow releasing 0.x projects that have no prior release tag
+                type: boolean
+                default: false
             dry-run:
                 description: Preview changes and release notes without publishing
                 type: boolean
@@ -28,6 +35,7 @@ cache-mode: none
 permissions: {}
 
 env:
+    NX_DAEMON: 'false'
     NX_DISABLE_REMOTE_CACHE: 'true'
 
 defaults:
@@ -39,7 +47,7 @@ defaults:
 jobs:
     # --- [VERSION]
 
-    # Versions, tags, and creates GitHub releases, then routes each released project to its delivery job
+    # Versions, tags ({projectName}@{version}), and creates draft GitHub Releases, then routes delivery by declared target capabilities
     version:
         name: Version
         if: ${{ github.ref == 'refs/heads/main' }}
@@ -49,7 +57,7 @@ jobs:
             name: release
             deployment: false
         permissions:
-            contents: write # pushes the release commit and tags, creates GitHub releases
+            contents: write # pushes the release commit and tags, creates draft GitHub releases
         outputs:
             commit: ${{ steps.release.outputs.commit }}
             plan: ${{ steps.release.outputs.plan }}
@@ -69,12 +77,10 @@ jobs:
             - name: Select newest Xcode
               uses: $/.github/actions/apple-toolchain
             - &setup-release
-              name: Set up the release environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ff2b370652014340ace80ace091a956a270740b3 # main
+              name: Set up Nix environment
+              uses: $/.github/actions/nix-env
               timeout-minutes: *net-timeout
               with:
-                  cache-access-key: &cache-access-key ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
-                  cache-secret-key: &cache-secret-key ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   dev-shell: ci-release
             - &prepare-release
               name: Prepare the release workspace
@@ -91,6 +97,8 @@ jobs:
                   GIT_COMMITTER_EMAIL: *bot-email
                   DRY_RUN: ${{ inputs.dry-run }}
                   SPECIFIER: ${{ inputs.specifier }}
+                  PREID: ${{ inputs.preid }}
+                  FIRST_RELEASE: ${{ inputs.first-release }}
                   PROJECTS: ${{ inputs.projects }}
               run: node .github/release.ts
             - &reports
@@ -111,7 +119,7 @@ jobs:
 
     # --- [BROWSER]
 
-    # Attaches and publishes Chrome extensions
+    # Packs, attaches, and publishes browser extensions
     browser:
         name: Browser
         needs: version
@@ -135,17 +143,15 @@ jobs:
                   fetch-tags: true
                   filter: blob:none
                   persist-credentials: false
-            - name: Setup Nix environment ci-browser
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ff2b370652014340ace80ace091a956a270740b3 # main
+            - name: Set up Nix environment
+              uses: $/.github/actions/nix-env
               timeout-minutes: *net-timeout
               with:
-                  cache-access-key: *cache-access-key
-                  cache-secret-key: *cache-secret-key
                   dev-shell: ci-browser
             - name: Prepare browser release dependencies
               run: dev-setup playwright
             - &attach
-              name: Attach release files to GitHub releases
+              name: Attach packed archives to GitHub releases
               if: ${{ env.ATTACH != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -172,7 +178,7 @@ jobs:
 
     # --- [DELIVER]
 
-    # Attaches release files and publishes packages to their registries from macOS
+    # Packs, attaches release archives, and publishes packages/feeds from macOS
     deliver:
         name: Deliver
         needs: version
@@ -252,7 +258,7 @@ jobs:
                   if-no-files-found: error
                   archive: false
                   retention-days: 30
-            - name: Attach release files to GitHub releases
+            - name: Attach packed archives to GitHub releases
               if: ${{ env.ATTACH != '' || env.RETAINED_ATTACH != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -264,14 +270,14 @@ jobs:
                   [[ -z "${RETAINED_ATTACH}" ]] || nx run-many --targets=attach --configuration=release --projects="${RETAINED_ATTACH}" --excludeTaskDependencies
             - id: nuget
               name: Exchange OIDC token for NuGet API key
-              if: ${{ contains(fromJSON(needs.version.outputs.plan).deliver.publishers, 'dotnet') }}
+              if: ${{ fromJSON(needs.version.outputs.plan).deliver.oidc.nuget }}
               uses: NuGet/login@v1.2.0
               timeout-minutes: *net-timeout
               with:
                   user: ${{ github.repository_owner }}
             - id: crates
               name: Exchange OIDC token for crates.io token
-              if: ${{ contains(fromJSON(needs.version.outputs.plan).deliver.publishers, 'rust') }}
+              if: ${{ fromJSON(needs.version.outputs.plan).deliver.oidc.crates }}
               uses: rust-lang/crates-io-auth-action@v1.0.6
               timeout-minutes: *net-timeout
             - name: Publish packages and Sparkle feeds
@@ -330,8 +336,8 @@ jobs:
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'
         steps:
             - *checkout
-            - name: Setup Nix environment ci-unreal
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ff2b370652014340ace80ace091a956a270740b3 # main
+            - name: Set up Nix environment
+              uses: $/.github/actions/nix-env
               timeout-minutes: *net-timeout
               with:
                   install: skip
@@ -352,7 +358,7 @@ jobs:
 
     # --- [FINALIZE]
 
-    # Publishes the drafts nx release created once every delivery job has attached its files
+    # Attests attached assets and publishes the draft GitHub releases
     finalize:
         name: Attest and publish release drafts
         needs: [version, browser, deliver, unreal]

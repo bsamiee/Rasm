@@ -1,13 +1,12 @@
 import { posix } from 'node:path';
 import { escapeGlob, type NxJsonConfiguration, type ProjectFileMap, type ProjectGraph, type Task } from '@nx/devkit';
-import { isCacheableTask } from '@nx/devkit/internal';
-import { Array, Cause, type Data, Effect, Function, Graph, Match, Number, Option, Order, pipe, Predicate, Record, Struct } from 'effect';
-import { expandNamedInput, extractPatternsFromFileSets, filterUsingGlobPatterns, getInputs, getNamedInputs } from 'nx/src/hasher/task-hasher';
+import { filterUsingGlobPatterns, findMatchingProjects, isCacheableTask, WholeFileChange } from '@nx/devkit/internal';
+import { Reach } from '@rasm/nx/reach';
+import { Array, Cause, type Data, Effect, Function, Match, Number, Option, Order, pipe, Predicate, Record, Struct } from 'effect';
+import { expandNamedInput, extractPatternsFromFileSets, getInputs, getNamedInputs } from 'nx/src/hasher/task-hasher';
 import { createTaskPlanningContext } from 'nx/src/hasher/task-planning-context';
 import { formatAffectedReason, hydrateExplanation } from 'nx/src/project-graph/affected/affected-reasons';
 import { selectAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
-import { WholeFileChange } from 'nx/src/project-graph/file-utils';
-import { findMatchingProjects } from 'nx/src/utils/find-matching-projects';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,23 +37,17 @@ const verb = (target: string, name: string) => target === name || target.startsW
 const normalizePattern = (pattern: string, projectRoot: string) => pattern.replace('{workspaceRoot}/', '').replace('{projectRoot}', escapeGlob(projectRoot)).replace(/^\.\//u, '');
 
 const closure = (graph: ProjectGraph) => {
-    const names = Record.keys(graph.nodes);
-    const index = new Map(names.map((name, at) => [name, at] as const));
-    const indexes = (projects: readonly string[]) => projects.flatMap((project) => Option.toArray(Option.fromUndefinedOr(index.get(project))));
-    const built = Graph.fromSnapshot({
-        type: 'directed',
-        nodes: names.map((data, at) => ({ index: at, data })),
-        edges: Record.toEntries(graph.dependencies)
-            .flatMap(([project, edges]) => Array.cartesian(indexes([project]), indexes(edges.map(Struct.get('target')))))
-            .map(([source, target], at) => ({ index: at, source, target, data: undefined })),
-    });
-    return (projects: readonly string[], direction: Graph.Direction) => new Set(built.pipe(Graph.dfs({ start: indexes(projects).flatMap((at) => ({ outgoing: Graph.successors, incoming: Graph.predecessors })[direction](built, at)), direction }), Graph.values));
+    const built = Reach(
+        Record.keys(graph.nodes),
+        Record.toEntries(graph.dependencies).flatMap(([source, edges]) => edges.map(({ target }) => [source, target] as const)),
+    );
+    return (projects: readonly string[], direction: 'outgoing' | 'incoming') => new Set(built.reach(projects, direction, true));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Invalidation = {
-    select: (graph: ProjectGraph, files: ProjectFileMap, { testRoot, sharedFile }: { readonly testRoot: string; readonly sharedFile: { readonly ecosystem: keyof typeof ECOSYSTEMS; readonly project: string; readonly file: string } }): readonly Invalidation[] => {
+    select: (graph: ProjectGraph, files: ProjectFileMap, { testRoot, sharedFile }: { readonly testRoot: string; readonly sharedFile?: { readonly ecosystem: keyof typeof ECOSYSTEMS; readonly project: string; readonly file: string } | undefined }): readonly Invalidation[] => {
         const within = closure(graph);
         const isTestTree = (path: string) => path.startsWith(`${testRoot}/`);
         const projects = Record.toEntries(graph.nodes)
@@ -81,6 +74,16 @@ const Invalidation = {
         const dependents = Order.mapInput(Order.Number, ({ allowedProjects }: { readonly allowedProjects: readonly string[] }) => allowedProjects.length);
         const tsProjects = belongsTo('typescript');
         const tsTestProjects = tsProjects.filter(({ data }) => isTestTree(data.root));
+        const tsShared = tsProjects.filter(({ allowedProjects, data }) => allowedProjects.length > 1 && !isTestTree(data.root)).toSorted(Order.flip(dependents));
+        const sharedFileProbe =
+            sharedFile === undefined
+                ? selectFirst({
+                      _tag: 'SharedFile',
+                      ecosystem: 'typescript',
+                      candidates: tsShared.filter(({ project, allowedProjects }) => allowedProjects.some((other) => other !== project && !isTestTree(graph.nodes[other]?.data.root ?? ''))).slice(1),
+                      accept: (file) => ECOSYSTEMS.typescript.source.test(file) && !ECOSYSTEMS.typescript.test.test(file) && !isTestTree(file),
+                  })
+                : Array.findFirst(projects, ({ project, held, allowedProjects }) => (project === sharedFile.project && held.includes(sharedFile.file) ? Option.some({ _tag: 'SharedFile', ...sharedFile, allowedProjects } satisfies Invalidation) : Option.none()));
         return [
             ...Record.toEntries(ECOSYSTEMS).flatMap(([ecosystem, { source, test, manifest }]) => {
                 const owned = belongsTo(ecosystem);
@@ -115,7 +118,7 @@ const Invalidation = {
             ...Array.getSomes([
                 selectFirst({ _tag: 'BenchOnlyEdit', ecosystem: 'typescript', candidates: tsTestProjects, accept: (file) => isTestTree(file) && file.endsWith('.bench.ts') }),
                 selectFirst({ _tag: 'TestOnlyEdit', ecosystem: 'typescript', candidates: tsTestProjects, accept: (file) => isTestTree(file) && file.endsWith('.test.ts') }),
-                Array.findFirst(projects, ({ project, held, allowedProjects }) => (project === sharedFile.project && held.includes(sharedFile.file) ? Option.some({ _tag: 'SharedFile', ...sharedFile, allowedProjects } satisfies Invalidation) : Option.none())),
+                sharedFileProbe,
                 Array.findFirst(projects, ({ project, data, held }) =>
                     Option.map(
                         Array.findFirst(held, (file) => file === posix.join(data.root, 'README.md')),

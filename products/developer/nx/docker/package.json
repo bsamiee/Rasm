@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-docker",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin running a Docker Engine (Colima or system service), tagging packages that need one, and upgrading image and Dockerfile FROM pins",
+    "description": "Standalone Nx plugin running a Docker Engine (Colima or system service), wiring packages that need one to its serve target, and upgrading image and Dockerfile FROM pins",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",

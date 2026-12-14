@@ -180,6 +180,40 @@ describe('inferred projects', () => {
 
         expect(graph.nodes).toStrictEqual({});
     });
+
+    it('evaluates CMakePresets.json conditions and inheritance in pure TypeScript without spawning cmake', async ({ workspace }) => {
+        workspace.write({
+            ...tree,
+            'CMakePresets.json': presets(
+                { default: {}, disabled: {} },
+                {
+                    configurePresets: [
+                        { name: 'default', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}' },
+                        { name: 'disabled', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}', condition: false },
+                    ],
+                },
+            ),
+        });
+        Workspace.replacePath(join(workspace.root, '.bin'), {});
+        const graph = await workspace.graph(cpp);
+        vi.unstubAllEnvs();
+
+        expect(Record.keys(graph.nodes['Fixture']?.data.targets?.['configure']?.configurations ?? {})).toStrictEqual(['default']);
+    });
+
+    it('classifies executable host metadata from configured hostLinks patterns', async ({ workspace }) => {
+        const graph = await configuredGraph(
+            workspace.write({
+                'CMakePresets.json': presets({ default: {} }),
+                'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(HostFixture LANGUAGES CXX)\nenable_testing()\nadd_subdirectory(app)\n',
+                'app/CMakeLists.txt': 'project(gpu_app LANGUAGES CXX)\nadd_executable(gpu_app main.cpp)\ntarget_link_options(gpu_app PRIVATE -L${CMAKE_CURRENT_SOURCE_DIR}/_custom_gpu_marker)\nadd_test(NAME gpu_app COMMAND gpu_app)\n',
+                'app/main.cpp': 'int main() { return 0; }\n',
+            }),
+            { hostLinks: { _custom_gpu_marker: 'custom-gpu' } },
+        );
+
+        expect([graph.nodes['gpu_app']?.data.metadata?.['host'], 'test-host' in (graph.nodes['gpu_app']?.data.targets ?? {})]).toStrictEqual(['custom-gpu', true]);
+    });
 });
 
 describe('graph cache', () => {

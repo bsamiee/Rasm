@@ -41,6 +41,7 @@
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@playwright/test": "catalog:",
+        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@types/chrome": "catalog:",
@@ -60,6 +61,7 @@
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
         "@playwright/test": "catalog:peers",
+        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@vitest/browser-playwright": "catalog:peers",
@@ -76,6 +78,9 @@
             "optional": true
         },
         "@playwright/test": {
+            "optional": true
+        },
+        "@rasm/benchmark": {
             "optional": true
         },
         "@rasm/nx": {

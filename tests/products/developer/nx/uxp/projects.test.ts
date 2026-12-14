@@ -41,20 +41,8 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
                 targets: Record.keys(targets).toSorted(),
             })),
         ).toStrictEqual({
-            'com.example.panel': {
-                root: 'panel',
-                metadata: { technologies: ['uxp'], host: 'adobe' },
-                released: true,
-                fabricatedTags: [],
-                targets: ['attach', 'clean', 'install', 'pack', 'serve'],
-            },
-            'com.example.suite': {
-                root: 'suite',
-                metadata: { technologies: ['uxp'], host: 'adobe' },
-                released: true,
-                fabricatedTags: [],
-                targets: ['attach', 'clean', 'install', 'pack', 'serve'],
-            },
+            'com.example.panel': { root: 'panel', metadata: { technologies: ['uxp'], host: 'adobe', platforms: ['darwin', 'win32'] }, released: true, fabricatedTags: [], targets: ['attach', 'clean', 'install', 'pack', 'serve'] },
+            'com.example.suite': { root: 'suite', metadata: { technologies: ['uxp'], host: 'adobe', platforms: ['darwin', 'win32'] }, released: true, fabricatedTags: [], targets: ['attach', 'clean', 'install', 'pack', 'serve'] },
         });
         expect(
             Record.values(nxReleaseConfig?.groups ?? {})
@@ -64,13 +52,7 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
     });
 
     it('keeps the name stated by a workspace package.json beside manifest.json', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'package.json': '{ "name": "repo", "private": true, "workspaces": ["plugins/*"] }',
-                'plugins/panel/package.json': '{ "name": "@scope/panel", "private": true }',
-                'plugins/panel/manifest.json': SINGLE_HOST,
-            })
-            .graph(uxp);
+        const graph = await workspace.write({ 'package.json': '{ "name": "repo", "private": true, "workspaces": ["plugins/*"] }', 'plugins/panel/package.json': '{ "name": "@scope/panel", "private": true }', 'plugins/panel/manifest.json': SINGLE_HOST }).graph(uxp);
 
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['@scope/panel']);
         expect(graph.nodes['@scope/panel']?.data.root).toBe('plugins/panel');
@@ -87,12 +69,7 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
         { case: 'spec file edit excluded by production input', base: { 'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"], "production": ["default", "!{projectRoot}/**/*.spec.js"] } }' }, edited: { 'panel/main.spec.js': 'main();\n' }, changes: false },
         { case: 'spec file edit without production named input', base: { 'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }' }, edited: { 'panel/main.spec.js': 'main();\n' }, changes: true },
     ])('pack hash changes ($changes) on $case', async ({ base, edited, changes }, { workspace }) => {
-        const files = {
-            ...base,
-            'panel/manifest.json': SINGLE_HOST,
-            'panel/main.js': 'export const main = 1;\n',
-            'panel/main.spec.js': 'main;\n',
-        };
+        const files = { ...base, 'panel/manifest.json': SINGLE_HOST, 'panel/main.js': 'export const main = 1;\n', 'panel/main.spec.js': 'main;\n' };
         const before = await workspace.hashed({ graph: await workspace.write(files).graph(uxp), project: 'com.example.panel', target: 'pack' });
         const after = await workspace.hashed({ graph: await workspace.write(edited).graph(uxp), project: 'com.example.panel', target: 'pack' });
 

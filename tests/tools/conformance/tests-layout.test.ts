@@ -1,25 +1,16 @@
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { resolveRule } from '@nx/conformance/resolve-rule';
-import type { Record } from 'effect';
-import { assert, describe, expect, it } from 'vitest';
-import { reported } from '#/workspace';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const OPTIONS = {
-    support: { folder: 'tests/support', roots: ['cpp', 'dotnet', 'python', 'rust', 'swift', 'typescript'] },
-    benchmarks: { folder: 'tests/benchmarks', roots: ['baselines', 'cpp', 'dotnet', 'ledger', 'python', 'rust', 'swift', 'typescript'] },
-    suites: ['tests/libs', 'tests/products', 'tests/tools'],
-    python: { folder: 'tests/support/python', namespace: 'rasm' },
-};
+import testsLayoutRule from '@rasm/conformance/tests-layout/rule';
+import { describe, expect, it } from 'vitest';
+import { Conformance } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const { data, error } = await resolveRule({ rule: './tools/conformance/tests-layout/rule.ts', options: OPTIONS });
-assert(data !== null, String(error));
-const report = reported(data.ruleModule, OPTIONS);
-const checked = (files: Record.ReadonlyRecord<string, string>, setup?: (root: string) => void) => report({ projects: {}, files, ...(setup !== undefined && { setup }) });
+const report = Conformance.report(testsLayoutRule, {
+    support: { folder: 'tests/support', roots: ['cpp', 'dotnet', 'python', 'rust', 'swift', 'typescript'] },
+    benchmarks: { folder: 'tests/benchmarks', roots: ['baselines', 'cpp', 'dotnet', 'ledger', 'python', 'rust', 'shell', 'swift', 'typescript'] },
+    suites: ['tests/libs', 'tests/products', 'tests/tools'],
+    python: { folder: 'tests/support/python', namespace: 'rasm' },
+});
+const checked = (files: Record<string, string>, directories: readonly string[] = []) => report({ projects: {}, files, directories });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,7 +27,7 @@ describe('tests-layout', () => {
         ).resolves.toStrictEqual([]);
     });
 
-    it('accepts language-first harnesses and executable benchmark suites apart from unit and integration tests', async () => {
+    it('accepts language-first harnesses and executable benchmark suites including shell benchmarks', async () => {
         await expect(
             checked({
                 'tests/support/cpp/background/CMakeLists.txt': 'add_library(rasm-background STATIC background.cc)',
@@ -53,6 +44,7 @@ describe('tests-layout', () => {
                 'tests/benchmarks/python/blender/pyproject.toml': '[project]\nname = "rasm-bench-blender"\n# [build-system]',
                 'tests/benchmarks/python/blender/bench_scene.py': '',
                 'tests/benchmarks/rust/mesh/Cargo.toml': '[package]\nname = "mesh"\n[[bench]]\nname = "mesh"',
+                'tests/benchmarks/shell/commands/bench.ts': '',
                 'tests/benchmarks/swift/Geometry/Geometry.swift': '',
                 'tests/benchmarks/typescript/nx/workspace.bench.ts': '',
                 'tests/benchmarks/typescript/nx/support.ts': '',
@@ -83,11 +75,8 @@ describe('tests-layout', () => {
         ]);
     });
 
-    it('accepts absent test trees', async () => {
+    it('accepts absent test trees and ignores gitignored caches', async () => {
         await expect(checked({})).resolves.toStrictEqual([]);
-    });
-
-    it('ignores generated dependencies and caches', async () => {
         await expect(
             checked({
                 '.gitignore': 'node_modules/\n.cache/\n',
@@ -101,17 +90,13 @@ describe('tests-layout', () => {
 
     it.each([
         ['tests/support/blender', 'tests/support must contain only cpp, dotnet, python, rust, swift, typescript'],
-        ['tests/benchmarks/adobe', 'tests/benchmarks must contain only baselines, cpp, dotnet, ledger, python, rust, swift, typescript'],
+        ['tests/benchmarks/adobe', 'tests/benchmarks must contain only baselines, cpp, dotnet, ledger, python, rust, shell, swift, typescript'],
         ['tests/benchmarks/typescript/adobe/harness', 'benchmark support and harness folders belong under tests/support'],
         ['tests/benchmarks/dotnet/rhino/Support', 'benchmark support and harness folders belong under tests/support'],
         ['tests/support/python/testing/rasm_testing', 'Python support package sources belong at the project root. Declare the rasm namespace in its manifest.'],
         ['tests/support/python/testing/rasm', 'Python support package sources belong at the project root. Declare the rasm namespace in its manifest.'],
-    ])('reports forbidden folder %s once even without a project or files', async (file, message) => {
-        await expect(
-            checked({}, (root) => {
-                mkdirSync(join(root, file), { recursive: true });
-            }),
-        ).resolves.toStrictEqual([{ file, message }]);
+    ])('reports forbidden folder %s once even without files', async (file, message) => {
+        await expect(checked({}, [file])).resolves.toStrictEqual([{ file, message }]);
     });
 
     it.each([
@@ -127,7 +112,7 @@ describe('tests-layout', () => {
         ['tests/products/dotnet/Directory.Build.targets', "<Project><ItemGroup><PackageReference Version='0.16.0' Include='BenchmarkDotNet.Annotations' /></ItemGroup></Project>", 'BenchmarkDotNet package references belong under tests/benchmarks or tests/support'],
         ['tests/tools/dotnet/Tool.csproj', '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><ItemGroup><PackageReference Update="BenchmarkDotNet" /></ItemGroup></Project>', 'BenchmarkDotNet package references belong under tests/benchmarks or tests/support'],
         ['tests/tools/dotnet/Directory.Build.props', '<Project><ItemGroup><PackageReference Include="xunit; BenchmarkDotNet" /></ItemGroup></Project>', 'BenchmarkDotNet package references belong under tests/benchmarks or tests/support'],
-    ])('reports the layout violation at %s', async (file, content, message) => {
+    ])('reports layout violation at %s', async (file, content, message) => {
         await expect(checked({ [file]: content })).resolves.toStrictEqual([{ file, message }]);
     });
 
@@ -145,7 +130,7 @@ describe('tests-layout', () => {
     it.each([
         ['[project]\nimport-namespaces = ["rasm", "other"]\nimport-names = ["rasm.blender_host"]', 'Python support manifests must declare project.import-namespaces = ["rasm"]'],
         ['[project]\nimport-namespaces = ["rasm"]\nimport-names = ["rasm_blender_host"]', 'Python support manifests must declare one project.import-names entry below rasm'],
-    ])('reports each wrong Python namespace declaration: %s', async (content, message) => {
+    ])('reports wrong Python namespace declaration: %s', async (content, message) => {
         const file = 'tests/support/python/blender_host/pyproject.toml';
 
         await expect(checked({ [file]: content })).resolves.toStrictEqual([{ file, message }]);

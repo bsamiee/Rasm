@@ -5,28 +5,22 @@ import { devNull, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
 import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectConfiguration, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TargetConfiguration, type TaskGraphExecutor, type Tree } from '@nx/devkit';
-import { interpolate, readNxJsonFromDisk } from '@nx/devkit/internal';
+import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectConfiguration, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TargetConfiguration, type TaskGraphExecutor, type Tree, workspaceRoot } from '@nx/devkit';
+import { type FileMapCache, getLastValueFromAsyncIterableIterator, interpolate, readNxJsonFromDisk, resetWorkspaceContext, runCommandsExecutor, setWorkspaceRoot } from '@nx/devkit/internal';
+import { Release } from '@rasm/nx/release';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, DateTime, Duration, Effect, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Zip } from 'effect/encoding';
 import type { VersionActions } from 'nx/release';
-import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { getLastValueFromAsyncIterableIterator, LoadedNxPlugin, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
-import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
+import { formatProjectGraphError, isProjectConfigurationsError, LoadedNxPlugin, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
 import { getFilesForOutputsBatch, ReadinessProbe } from 'nx/src/native';
 import { ProjectJsonProjectsPlugin } from 'nx/src/plugins/project-json/build-nodes/project-json';
 import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build-project-graph';
-import { formatProjectGraphError, isProjectConfigurationsError } from 'nx/src/project-graph/error-types';
-import type { FileMapCache } from 'nx/src/project-graph/nx-deps-cache';
 import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { getReadyWhen } from 'nx/src/tasks-runner/readiness/ready-when';
-import { resetWorkspaceContext } from 'nx/src/utils/workspace-context';
-import workspaceRootModule, { setWorkspaceRoot } from 'nx/src/utils/workspace-root';
 import { expect, type RunnerTestCase, test, TestRunner, vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -100,11 +94,15 @@ class Workspace {
         return value;
     }
 
+    static get #workspaceRoot() {
+        return Option.match(Workspace.#scope, { onNone: () => workspaceRoot, onSome: ({ entered, origin }) => Option.match(Array.last(entered), { onNone: () => origin.workspaceRoot, onSome: (current) => current.root }) });
+    }
+
     static enter(onCleanup: (dispose: () => void) => void, shared = false) {
         const workspace = new Workspace();
         vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', undefined);
         vi.stubEnv('CACHE_DIR', join(workspace.root, '.cache'));
-        const { origin, entered } = Option.getOrElse(Workspace.#scope, () => ({ origin: { cwd: cwd(), workspaceRoot: workspaceRootModule.workspaceRoot }, entered: [] }));
+        const { origin, entered } = Option.getOrElse(Workspace.#scope, () => ({ origin: { cwd: cwd(), workspaceRoot }, entered: [] }));
         Workspace.#activate(origin, shared ? [workspace, ...entered] : [...entered, workspace]);
         onCleanup(() => workspace[Symbol.dispose]());
         return workspace;
@@ -213,7 +211,7 @@ class Workspace {
             NX_DAEMON: 'false',
             NX_TUI: 'false',
             ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')),
-            NUGET_PACKAGES: join(Option.match(Workspace.#scope, { onNone: () => workspaceRootModule.workspaceRoot, onSome: ({ origin }) => origin.workspaceRoot }), '.cache', 'nuget', 'packages'),
+            NUGET_PACKAGES: join(Option.match(Workspace.#scope, { onNone: () => workspaceRoot, onSome: ({ origin }) => origin.workspaceRoot }), '.cache', 'nuget', 'packages'),
             FORCE_COLOR: '0',
             PATH: [join(this.root, 'node_modules/.bin'), ...Option.toArray(Record.get(inherited, 'PATH'))].join(delimiter),
             ...set,
@@ -228,7 +226,7 @@ class Workspace {
     // --- [GRAPH]
 
     static outputPath(plugin: string, projectName: string) {
-        return Array.findFirst(readNxJsonFromDisk().plugins ?? [], (row) => Option.filter(Schema.decodeUnknownOption(Routed)(row), (decoded) => decoded.plugin === plugin)).pipe(Option.map(({ options }) => join(workspaceRootModule.workspaceRoot, interpolate(options.outputPath, { projectName }))));
+        return Array.findFirst(readNxJsonFromDisk().plugins ?? [], (row) => Option.filter(Schema.decodeUnknownOption(Routed)(row), (decoded) => decoded.plugin === plugin)).pipe(Option.map(({ options }) => join(Workspace.#workspaceRoot, interpolate(options.outputPath, { projectName }))));
     }
     static graphOf(projects: (ProjectConfiguration & { readonly name: string }) | Record.ReadonlyRecord<string, ProjectConfiguration>, dependencies: ProjectGraph['dependencies'] = {}): ProjectGraph {
         const entries = Match.value(projects).pipe(
@@ -269,8 +267,8 @@ class Workspace {
         return Workspace.#task(task, overrides).task.outputs;
     }
     static targetOptions<S extends Schema.Constraint>(schema: S, task: Task) {
-        const root = workspaceRootModule.workspaceRoot;
-        return Schema.decodeUnknownPromise(Schema.toEncoded(schema))(readTargetOptions(Workspace.#task(task).task.target, { root, cwd: root, isVerbose: false, projectGraph: task.graph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(task.graph), nxJsonConfiguration: readNxJson(root) }));
+        const root = Workspace.#workspaceRoot;
+        return Schema.decodeUnknownPromise(Schema.toEncoded(schema))(readTargetOptions(Workspace.#task(task).task.target, { root, cwd: root, isVerbose: false, projectGraph: task.graph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(task.graph), nxJsonConfiguration: readNxJsonFromDisk(root) }));
     }
     static unportable(graph: ProjectGraph) {
         return Record.values(graph.nodes)
@@ -305,7 +303,7 @@ class Workspace {
                 ),
             ];
             const read = yield* Effect.tryPromise({
-                try: () => retrieveProjectConfigurations({ specifiedPlugins, defaultPlugins: DEFAULT_PLUGINS }, this.root, readNxJson(this.root)),
+                try: () => retrieveProjectConfigurations({ specifiedPlugins, defaultPlugins: DEFAULT_PLUGINS }, this.root, readNxJsonFromDisk(this.root)),
                 catch: (cause) =>
                     new Cause.UnknownError(
                         cause,
@@ -352,7 +350,7 @@ class Workspace {
 
     hashed(task: Task, variables: NodeJS.ProcessEnv = env) {
         const { tasks, task: found } = Workspace.#task(task);
-        return createTaskHasher(task.graph, readNxJson(this.root))
+        return createTaskHasher(task.graph, readNxJsonFromDisk(this.root))
             .hashTask(found, tasks, variables)
             .then(({ value }) => value);
     }
@@ -375,7 +373,7 @@ class Workspace {
             projectGraph: graph,
             ...(target in (graph.nodes[project]?.data.targets ?? {}) && { taskGraph: Workspace.taskGraph({ graph, projects: [project], targets: [target], configuration }) }),
             projectsConfigurations: readProjectsConfigurationFromProjectGraph(graph),
-            nxJsonConfiguration: readNxJson(this.root),
+            nxJsonConfiguration: readNxJsonFromDisk(this.root),
         };
     }
     execute<O, R>(executor: (options: O, context: ExecutorContext) => Promise<R> | AsyncIterable<R>, task: Task, overrides: object = {}): Promise<R> {
@@ -394,9 +392,7 @@ class Workspace {
         return expect.schemaMatching(Schema.toStandardSchemaV1(Schema.Struct({ startTime: instant, endTime: instant }).check(Schema.makeFilter(({ startTime, endTime }) => startTime <= endTime || `ends at ${endTime} before it starts at ${startTime}`))));
     }
     run(task: Task) {
-        return this.execute(runCommands, task)
-            .then((ran) => ran.getResults())
-            .then(({ code, terminalOutput }) => ({ success: code === 0, terminalOutput }));
+        return this.execute(runCommandsExecutor, task);
     }
 
     // --- [RELEASE]
@@ -406,8 +402,8 @@ class Workspace {
         { tree, graph, project, release = { projects: [project], projectsRelationship: 'independent' } }: { readonly tree: Tree; readonly graph: ProjectGraph; readonly project: string; readonly release?: NxJsonConfiguration['release'] | undefined },
     ) {
         return Effect.gen(function* () {
-            const { error, nxReleaseConfig } = yield* Effect.promise(() => createNxReleaseConfig(graph, {}, release));
-            const [node, [name, group]] = yield* Effect.fromOption(Option.all([Record.get(graph.nodes, project), Record.findFirst(nxReleaseConfig?.groups ?? {}, ({ projects }) => projects.includes(project))]), () => new Cause.UnknownError(error, `${project} is no project of one release group`));
+            const nxReleaseConfig = yield* Release.config({ projectGraph: graph, nxJsonConfiguration: { release } });
+            const [node, [name, group]] = yield* Effect.fromOption(Option.all([Record.get(graph.nodes, project), Record.findFirst(nxReleaseConfig.groups, ({ projects }) => projects.includes(project))]), () => new Cause.NoSuchElementError(`${project} is no project of one release group`));
             const actions = new Actions({ ...Struct.omit(group, ['docker']), name, resolvedVersionPlans: false }, node, { ...group.version, versionActionsOptions: node.data.release?.version?.versionActionsOptions ?? group.version.versionActionsOptions, manifestRootsToUpdate: [], dockerOptions: {} });
             yield* Effect.promise(() => actions.init(tree));
             return actions;

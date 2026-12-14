@@ -4,7 +4,7 @@ import python from '@rasm/nx-python';
 import { runCommands } from '@rasm/nx/executors/run/executor';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Record } from 'effect';
+import { Record, String } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
 import { uv } from '#/uv';
@@ -29,38 +29,36 @@ const OTHER = {
     'nested/other/pyproject.toml': '[tool.uv.workspace]\nmembers = ["pkg"]\n',
     'nested/other/pkg/pyproject.toml': '[project]\nname = "pkg"\nversion = "0.1.0"\n',
 };
-const UNLOCKED = { 'proj/added/pyproject.toml': '[project]\nname = "added"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n' };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const counted = (workspace: Workspace, name: string) => {
-    const log = join(workspace.root, 'tmp', `${name}.log`);
-    Workspace.prependPath(join(workspace.root, 'tmp', name), { uv: `echo "$*" >> "${log}"\nPATH="\${PATH#*:}" exec uv "$@"` });
-    return () => (existsSync(log) ? readFileSync(log, 'utf-8').trim().split('\n') : []).filter((call) => call.includes('workspace metadata'));
+const OTHER_ADDED = {
+    'nested/other/pyproject.toml': '[tool.uv.workspace]\nmembers = ["pkg", "extra"]\n',
+    'nested/other/extra/pyproject.toml': '[project]\nname = "extra"\nversion = "0.1.0"\n',
 };
+const UNLOCKED = { 'proj/added/pyproject.toml': '[project]\nname = "added"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n' };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('uv workspace metadata', () => {
-    test('asks uv once for a lock, and not again once .python-version appears at the uv root', async ({ workspace }) => {
+describe('pure TypeScript uv.lock and pyproject analysis', () => {
+    test('builds the graph without invoking uv even when uv on PATH fails, and ignores .python-version at graph time', async ({ workspace }) => {
         uv.lock(workspace, NESTED, 'nested/proj');
-        const calls = counted(workspace, 'uv');
-        await workspace.graph(python);
+        const log = join(workspace.root, 'tmp', 'uv.log');
+        Workspace.prependPath(join(workspace.root, 'tmp', 'uv'), { uv: `echo "$*" >> "${log}"\nexit 1` });
 
+        await workspace.graph(python);
         const graph = await workspace.write({ 'nested/proj/.python-version': '3.13\n' }).graph(python);
 
-        expect([graph.nodes['library']?.data.root, calls().length]).toStrictEqual(['nested/proj/library', 1]);
+        expect([graph.nodes['library']?.data.root, existsSync(log) ? readFileSync(log, 'utf-8').trim().split('\n').filter(String.isNonEmpty) : []]).toStrictEqual(['nested/proj/library', []]);
     });
 
-    test('asks uv again through another uv binary on PATH', async ({ workspace }) => {
+    test('isolates cached locks so updating a sibling lock refreshes only the changed lock', async ({ workspace }) => {
         uv.lock(workspace, NESTED, 'nested/proj');
-        counted(workspace, 'first');
-        await workspace.graph(python);
-        const calls = counted(workspace, 'second');
+        uv.lock(workspace, OTHER, 'nested/other');
+        const first = await workspace.graph(python);
+        uv.lock(workspace, OTHER_ADDED, 'nested/other');
 
-        await workspace.graph(python);
+        const second = await workspace.graph(python);
 
-        expect(calls()).toHaveLength(1);
+        expect(Record.keys(first.nodes).toSorted()).toStrictEqual(['library', 'other', 'pkg', 'proj']);
+        expect(Record.keys(second.nodes).toSorted()).toStrictEqual(['extra', 'library', 'other', 'pkg', 'proj']);
     });
 
     test('reads the workspace again once a lock below the Nx workspace root changes', async ({ workspace }) => {
@@ -105,7 +103,7 @@ describe('uv workspace metadata', () => {
 
         const graphed = workspace.graph(python);
 
-        await expect(graphed).rejects.toSatisfy(refused(/^uv --color never workspace metadata .*exited 2: error: Failed to parse: `?pyproject\.toml/u));
+        await expect(graphed).rejects.toSatisfy(refused(/^broken\/uv\.lock: undecodable \(broken\/pyproject\.toml\)/u));
         await expect(graphed).rejects.toHaveProperty(['cause', 'partialProjectConfigurationsResult', 'projects', 'nested/proj/library', 'name'], 'library');
     });
 

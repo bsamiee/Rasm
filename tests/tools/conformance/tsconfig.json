@@ -3,5 +3,10 @@
     "compilerOptions": {
         "noEmit": true,
         "types": ["node"]
-    }
+    },
+    "references": [
+        {
+            "path": "../../../tools/conformance"
+        }
+    ]
 }

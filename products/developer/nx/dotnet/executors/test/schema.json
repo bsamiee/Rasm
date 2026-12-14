@@ -40,5 +40,5 @@
     },
     "required": ["project", "configuration", "resultsDirectory", "frameworks"],
     "additionalProperties": true,
-    "description": "Runs the project's tests, validates every TRX report, and cleans passing run directories"
+    "description": "Runs the project's tests, validates TRX outcomes, and cleans passing run directories"
 }

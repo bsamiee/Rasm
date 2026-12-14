@@ -1,9 +1,8 @@
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readJsonFile, workspaceRoot } from '@nx/devkit';
+import { type ExecutorsJson, type GeneratorsJson, readJsonFile, workspaceRoot } from '@nx/devkit';
 import { getExecutorInformation, getGeneratorInformation, type PackageJson } from '@nx/devkit/internal';
 import { Option, Order, Predicate, Record, Schema, SchemaAST, Struct } from 'effect';
-import type { ExecutorsJson, GeneratorsJson } from 'nx/src/config/misc-interfaces';
 import { describe, expect, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

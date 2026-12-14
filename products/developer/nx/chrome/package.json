@@ -23,6 +23,7 @@
     "dependencies": {
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
+        "@rasm/web-extension": "workspace:*",
         "effect": "catalog:",
         "sharp": "catalog:"
     },

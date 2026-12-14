@@ -1,34 +1,18 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-swift';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Option, Record, Schema } from 'effect';
+import { Record, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/fixtures';
 
 const { it } = Workspace;
 
-vi.mock(import('node:path'), async (actual) => {
-    const real = await actual();
-    const { fileURLToPath } = await import('node:url');
-    const analyzerRoot = real.join(real.dirname(fileURLToPath(import.meta.resolve('@rasm/nx-swift/package.json'))), 'analyzer');
-    return {
-        ...real,
-        join: (...paths) => {
-            const at = real.join(...paths);
-            const inside = real.relative(analyzerRoot, at);
-            return placed.folder === undefined || inside.startsWith('..') || real.isAbsolute(inside) ? at : real.join(placed.folder, inside);
-        },
-    };
-});
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const placed = vi.hoisted((): { folder?: string } => ({}));
-const BINARY = '.build/out/Products/Release/nx-swift-analyzer';
 const PACKAGE = `${Fixture.TOOLS}let package = Package(name: "Proj", products: [.library(name: "Lib", targets: ["Lib"])], targets: [.target(name: "Lib")])\n`;
 const PROJECT = (name: string) =>
     `{ "default-configuration": "Release", "configurations": [ "Debug", "Release" ], "localizations": { "development": "en", "supported": [ "Base" ] }, "files": [ { "kind": "group", "name": "Products", "children": [ { "path": "<PRODUCTS>/${name}.app", "id": "A10000000000000000000001", "type": "wrapper.application", "index": false } ] } ], "targets": [ { "name": "${name}", "id": "A10000000000000000000002", "product": "Products/${name}.app", "product-type": "application", "build-phases": [ "compile-sources" ] } ], "build-settings": { "PRODUCT_NAME": "$(TARGET_NAME)", "SDKROOT": "macosx" } }\n`;
@@ -67,43 +51,49 @@ const test = it
             rmSync(folder, { recursive: true, force: true });
         });
         const calls = () => (existsSync(join(folder, 'calls.log')) ? readFileSync(join(folder, 'calls.log'), 'utf-8').split('\n').filter(Boolean) : []);
-        return { shim, calls, compiles: () => calls().filter((call) => call.startsWith('build ') && !call.includes('--help') && !call.includes('--show-bin-path')), described: () => calls().filter((call) => call.startsWith('package ') && call.includes(' describe ')) };
-    })
-    .extend('warned', ({}) => vi.spyOn(console, 'warn').mockReturnValue(undefined))
-    .extend('core', ({}, { onCleanup }) => {
-        onCleanup(() => {
-            Option.toArray(Option.fromUndefinedOr(placed.folder)).forEach((folder) => rmSync(folder, { recursive: true, force: true }));
-            Reflect.deleteProperty(placed, 'folder');
-        });
-        return (folder: string, files: Readonly<Record<string, string>>) => {
-            Record.toEntries(files).forEach(([at, text]) => {
-                mkdirSync(dirname(join(folder, at)), { recursive: true });
-                writeFileSync(join(folder, at), text, { mode: 0o755 });
-            });
-            placed.folder = folder;
+        return {
+            shim,
+            calls,
+            compiles: () => calls().filter((call) => call.startsWith('build ')),
+            dumped: () => calls().filter((call) => call.startsWith('package ') && call.includes(' dump-package')),
+            described: () => calls().filter((call) => call.startsWith('package ') && call.includes(' describe ')),
         };
-    });
+    })
+    .extend('warned', ({}) => vi.spyOn(console, 'warn').mockReturnValue(undefined));
 
 describe('graph cache', () => {
-    test('describes each package once until manifest or swift toolchain changes, holding last state only', async ({ workspace, swift }) => {
+    test('dumps each package once until manifest or swift toolchain changes, never spawning describe or swift build --help', async ({ workspace, swift }) => {
         workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' });
 
         const cold = await workspace.graph(plugin);
-        const afterCold = swift.described().length;
+        const afterCold = swift.dumped().length;
         const warm = await workspace.graph(plugin);
-        const afterWarm = swift.described().length;
+        const afterWarm = swift.dumped().length;
         await workspace.write({ 'proj/Package.swift': PACKAGE.replace('"Proj"', '"Renamed"') }).graph(plugin);
-        const afterEdit = swift.described().length;
+        const afterEdit = swift.dumped().length;
         swift.shim('upgraded');
         const upgraded = await workspace.graph(plugin);
-        const afterUpgrade = swift.described().length;
+        const afterUpgrade = swift.dumped().length;
         const { entries } = Schema.decodeSync(Stored)(readFileSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'rasm-nx-swift.hash'), 'utf-8'));
 
-        expect({ afterCold, afterWarm, afterEdit, afterUpgrade, cold: Record.keys(cold.nodes).toSorted(), warm: Record.keys(warm.nodes).toSorted(), upgraded: Record.keys(upgraded.nodes).toSorted(), stored: Record.size(entries) }).toStrictEqual({
+        expect({
+            afterCold,
+            afterWarm,
+            afterEdit,
+            afterUpgrade,
+            described: swift.described().length,
+            compiles: swift.compiles().length,
+            cold: Record.keys(cold.nodes).toSorted(),
+            warm: Record.keys(warm.nodes).toSorted(),
+            upgraded: Record.keys(upgraded.nodes).toSorted(),
+            stored: Record.size(entries),
+        }).toStrictEqual({
             afterCold: 1,
             afterWarm: 1,
             afterEdit: 2,
             afterUpgrade: 3,
+            described: 0,
+            compiles: 0,
             cold: ['Lib', 'Proj'],
             warm: ['Lib', 'Proj'],
             upgraded: ['Lib', 'Renamed'],
@@ -120,42 +110,38 @@ describe('graph cache', () => {
         expect({ whole: Record.keys(whole.nodes).toSorted(), deleted: Record.keys(deleted.nodes).toSorted() }).toStrictEqual({ whole: ['Kept', 'Lib', 'Other', 'Proj'], deleted: ['Lib', 'Proj'] });
     });
 
-    test('runs the analyzer again after an edit to a setting, scheme, plist, or entitlements file the analysis reads, and describes each package once across them', async ({ workspace, swift, core }) => {
-        workspace.write({
-            'proj/Package.swift': PACKAGE,
-            'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n',
-            'proj/Configs/Base.xcconfig': 'SWIFT_VERSION = 6.0\n',
-            'Fixture.xcworkspace/contents.xcworkspacedata': '<Workspace version="1.0"/>\n',
-            'Fixture.xcworkspace/xcshareddata/xcschemes/Lib.xcscheme': SCHEME('Lib'),
+    test('updates Xcode container graph on edits to its own xcconfig and scheme without re-dumping packages or invalidating on unrelated plists', async ({ workspace, swift }) => {
+        Fixture.modular(workspace, { 'unrelated/Dummy.plist': Fixture.PLIST });
+
+        const first = await workspace.graph(plugin);
+        const dumpsAfterFirst = swift.dumped().length;
+        const second = await workspace.write({ 'unrelated/Dummy.plist': Fixture.VERSIONED }).graph(plugin);
+        const dumpsAfterUnrelated = swift.dumped().length;
+        const afterXcconfig = await workspace
+            .write({
+                'apps/Viewer/Configs/Signing.xcconfig': 'CODE_SIGN_ENTITLEMENTS = Support/$(TARGET_NAME).entitlements\nSPARKLE_FEED_URL = https:/$()/updates.example.com/Viewer/appcast.xml\n',
+                'apps/Viewer/Support/Info.plist': Fixture.FEED_PLIST,
+            })
+            .graph(plugin, { outputPath: 'dist' });
+
+        expect({
+            dumpsAfterFirst,
+            dumpsAfterUnrelated,
+            stableNodes: Record.keys(second.nodes).toSorted(),
+            firstNodes: Record.keys(first.nodes).toSorted(),
+            updatedFeed: afterXcconfig.nodes['Viewer']?.data.release?.version?.versionActionsOptions,
+            described: swift.described().length,
+        }).toStrictEqual({
+            dumpsAfterFirst: 2,
+            dumpsAfterUnrelated: 2,
+            stableNodes: Record.keys(first.nodes).toSorted(),
+            firstNodes: Record.keys(first.nodes).toSorted(),
+            updatedFeed: { manifest: 'Viewer.xcodeproj/project.xcproj', feed: 'https://updates.example.com/Viewer/appcast.xml' },
+            described: 0,
         });
-        core(`${workspace.root}-core`, { [BINARY]: `#!/bin/sh\nprintf x >> analyzed\nprintf '%s' '{"containers":[],"failures":{}}'\n` });
-
-        const edits: readonly Readonly<Record<string, string>>[] = [
-            {},
-            {},
-            { 'proj/Configs/Base.xcconfig': 'SWIFT_VERSION = 6.4\n' },
-            { 'Fixture.xcworkspace/xcshareddata/xcschemes/Lib.xcscheme': SCHEME('Other') },
-            { 'proj/Sources/Lib/Info.plist': '<plist version="1.0"><dict/></plist>\n' },
-            { 'proj/Sources/Lib/Lib.entitlements': '<plist version="1.0"><dict/></plist>\n' },
-        ];
-
-        const counts = await edits.reduce<Promise<readonly (readonly [number, number])[]>>(async (held, edit) => {
-            const before = await held;
-            await workspace.write(edit).graph(plugin);
-            return [...before, [readFileSync(join(workspace.root, 'analyzed'), 'utf-8').length, swift.described().length]];
-        }, Promise.resolve([]));
-
-        expect(counts).toStrictEqual([
-            [1, 1],
-            [1, 1],
-            [2, 1],
-            [3, 1],
-            [4, 1],
-            [5, 1],
-        ]);
     });
 
-    test('hashes into the Xcode targets of each graph the file XCODE_XCCONFIG_FILE names at that graph, describing no package again where it names another', async ({ workspace, swift }) => {
+    test('hashes into the Xcode targets of each graph the file XCODE_XCCONFIG_FILE names at that graph, dumping no package again where it names another', async ({ workspace, swift }) => {
         workspace.write({
             'Package.swift': PACKAGE,
             'Sources/Lib/Lib.swift': 'public let lib = 1\n',
@@ -178,8 +164,8 @@ describe('graph cache', () => {
             switched: configured(switched),
             cleared: configured(cleared),
             clearedHasRoot: cleared.nodes['Proj-Package']?.data.targets?.['build']?.inputs?.includes('{workspaceRoot}'),
-            described: swift.described().length,
-        }).toStrictEqual({ first: ['One.xcconfig'], switched: ['Two.xcconfig'], cleared: [], clearedHasRoot: false, described: 1 });
+            dumped: swift.dumped().length,
+        }).toStrictEqual({ first: ['One.xcconfig'], switched: ['Two.xcconfig'], cleared: [], clearedHasRoot: false, dumped: 1 });
     });
 
     test('invalidates a cached SwiftPM package node when a new workspace scheme adopts it', async ({ workspace }) => {
@@ -209,7 +195,7 @@ describe('graph cache', () => {
     });
 });
 
-describe('Xcode containers the analyzer cannot read', () => {
+describe('Xcode containers the pure TypeScript parser cannot read', () => {
     test.for([
         { case: 'undecodable project.xcproj', files: { 'Viewer.xcodeproj/project.xcproj': 'not json at all' }, refusal: /^Viewer\.xcodeproj undecodable /u },
         { case: 'project.pbxproj with no project.xcproj beside it', files: { 'Legacy.xcodeproj/project.pbxproj': '// !$*UTF8*$!\n{}\n' }, refusal: /^Legacy\.xcodeproj\/project\.pbxproj: no project\.xcproj beside it$/u },
@@ -217,21 +203,6 @@ describe('Xcode containers the analyzer cannot read', () => {
         workspace.write(files);
 
         await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(refusal));
-    });
-});
-
-describe('an analyzer built inside the workspace', () => {
-    test('infers a SwiftPM-only workspace without building or running the Xcode analyzer', async ({ workspace, swift, core }) => {
-        workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' });
-        core(join(workspace.root, 'core'), {
-            'Package.swift': `${Fixture.TOOLS}let package = Package(name: "Analyzer", targets: [.executableTarget(name: "analyzer")])\n`,
-            'Package.resolved': '{ "pins": [], "version": 3 }\n',
-            'Sources/analyzer/main.swift': 'print("analyzer")\n',
-        });
-
-        const graph = await workspace.graph(plugin);
-
-        expect([graph.nodes['Proj']?.data.root, swift.compiles(), existsSync(join(workspace.root, 'analyzed'))]).toStrictEqual(['proj', [], false]);
     });
 });
 
@@ -256,41 +227,28 @@ describe('hosts lacking a tool the plugin reads', () => {
         expect({ projects: Record.keys(graph.nodes), warnings: warned.mock.calls }).toStrictEqual({ projects: [], warnings: [['no project from other/Package.swift, proj/Package.swift: no Swift toolchain']] });
     });
 
-    test.for([
-        { case: 'is absent', files: {}, ran: false, reason: 'nx-swift-analyzer absent' },
-        {
-            case: 'reports in a form the plugin does not read',
-            files: { [BINARY]: `#!/bin/sh\ntouch analyzed\nprintf '%s' '{"containers":[{"configurations":[],"inputs":[],"path":"apps/Other/Other.xcodeproj","projects":[],"schemes":[]}],"failures":{}}'\n` },
-            ran: true,
-            reason: 'nx-swift-analyzer report unreadable: Missing key',
-        },
-    ])('keeps the Swift targets of each project, compiles nothing, and warns once where the analyzer $case', async ({ files, ran, reason }, { workspace, swift, warned, core }) => {
+    test('keeps the Swift targets of each project and warns once where xcodebuild is absent', async ({ workspace, warned }) => {
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
-        workspace.write(APPS);
-        core(`${workspace.root}-core`, files);
+        vi.stubEnv('DEVELOPER_DIR', join(workspace.root, 'Developer'));
+        workspace.write({ ...APPS, 'version.plist': '<plist/>', 'Developer/usr/bin/marker': '' });
 
         const graph = await workspace.graph(plugin);
-
         const viewer = graph.nodes['Viewer']?.data;
 
         expect({
             swiftTargets: 'build' in (viewer?.targets ?? {}),
             technologies: viewer?.metadata?.technologies,
             xcodeOnly: 'Other' in graph.nodes,
-            compiles: swift.compiles(),
-            ran: existsSync(join(workspace.root, 'analyzed')),
             warnings: warned.mock.calls,
         }).toStrictEqual({
             swiftTargets: true,
             technologies: ['swift'],
             xcodeOnly: false,
-            compiles: [],
-            ran,
-            warnings: [[expect.stringMatching(new RegExp(`^no Xcode target from ${CONTAINERS}: ${RegExp.escape(reason)}`, 'u'))]],
+            warnings: [[expect.stringMatching(new RegExp(`^no Xcode target from ${CONTAINERS}: xcodebuild absent`, 'u'))]],
         });
 
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', 'true');
 
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(new RegExp(RegExp.escape(reason), 'u')));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/xcodebuild absent/u));
     });
 });

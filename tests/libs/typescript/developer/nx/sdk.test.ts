@@ -2,8 +2,10 @@ import { chmodSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath, env } from 'node:process';
 import { pathToFileURL } from 'node:url';
+import { DependencyType } from '@nx/devkit';
 import { FsTree } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/delivery/install';
+import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { evaluate } from '@rasm/nx/evaluate';
 import { executor } from '@rasm/nx/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
@@ -12,7 +14,7 @@ import { Runtime } from '@rasm/nx/runtime';
 import { versionActions } from '@rasm/nx/version-actions';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { DateTime, Effect, Formatter, Option, Schema, SemVer, Stream } from 'effect';
+import { DateTime, Effect, Formatter, MutableRef, Option, Schema, SchemaTransformation, SemVer, Stream } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -57,6 +59,27 @@ describe('executor.batch', () => {
             'b:check': { success: true, terminalOutput: 'b:beta' },
         });
     });
+
+    it('strips declared optionalKey and dryRun flags from __unparsed__ via static schema AST inspection while keeping unknown args', async ({ workspace }) => {
+        const seen = MutableRef.make<readonly string[]>([]);
+        const probed = executor(
+            Schema.Struct({
+                dryRun: executor.dryRun,
+                outputMode: Schema.optionalKey(Schema.String),
+                strictMode: Schema.optionalKey(Schema.Boolean),
+            }),
+            function* ({ __unparsed__ }) {
+                yield* Effect.sync(() => {
+                    MutableRef.set(seen, __unparsed__);
+                });
+            },
+        );
+        const graph = await workspace.write({ 'a/project.json': '{ "name": "a", "targets": { "check": { "executor": "nx:noop" } } }' }).graph({});
+
+        await probed({ __unparsed__: ['--dry-run', '--output-mode', 'json', '--strict-mode=true', '--keep-me', 'extra'] }, workspace.context({ graph, project: 'a', target: 'check' }));
+
+        expect(MutableRef.get(seen)).toStrictEqual(['--keep-me', 'extra']);
+    });
 });
 
 describe('run executor', () => {
@@ -100,6 +123,16 @@ describe('install helper', () => {
         );
 
         expect([readFileSync(join(workspace.root, 'dest/new.txt'), 'utf-8'), readFileSync(join(workspace.root, 'dest/tool.sh'), 'utf-8'), statSync(join(workspace.root, 'dest/tool.sh')).mode & 0o777]).toStrictEqual(['fresh', '#!/bin/sh\necho v2\n', 0o755]);
+    });
+
+    it('reads zip archive members directly and fails on missing members', async ({ workspace }) => {
+        await workspace.zip('bundle.zip', { 'nested/info.txt': 'hello-zip' });
+        const archive = join(workspace.root, 'bundle.zip');
+
+        const content = await Runtime(ZipArchive.read(archive, 'nested/info.txt'));
+
+        expect(new TextDecoder().decode(content)).toBe('hello-zip');
+        await expect(Runtime(ZipArchive.read(archive, 'missing.txt'))).rejects.toThrow(/missing\.txt/u);
     });
 });
 
@@ -305,5 +338,50 @@ describe(versionActions, () => {
 
         await expect(multi.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ currentVersion: '2.0.0', manifestPath: 'pkg/second.json' });
         await expect(empty.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(/No manifest configured for pkg/u);
+    });
+
+    it('delegates omitted readDependencies to super, supports writeVersion without readVersion, and decodes versionActionsOptions once per instance', async ({ workspace }) => {
+        workspace.write({ 'pkg/manifest.json': '{ "version": "1.0.0" }\n', 'dep/manifest.json': '{ "version": "1.0.0" }\n' });
+        const tree = new FsTree(workspace.root, false);
+        const graph = {
+            nodes: {
+                pkg: { name: 'pkg', type: 'lib' as const, data: { root: 'pkg', release: { version: { versionActionsOptions: { file: 'manifest.json' } } } } },
+                dep: { name: 'dep', type: 'lib' as const, data: { root: 'dep' } },
+            },
+            dependencies: { pkg: [{ source: 'pkg', target: 'dep', type: DependencyType.static }], dep: [] },
+        };
+        const decodes = MutableRef.make(0);
+        const CountedFile = Schema.NonEmptyString.pipe(
+            Schema.decodeTo(
+                Schema.NonEmptyString,
+                SchemaTransformation.transform({
+                    decode: (value) => {
+                        MutableRef.incrementAndGet(decodes);
+                        return value;
+                    },
+                    encode: (value) => value,
+                }),
+            ),
+        );
+        const WriteOnlyActions = versionActions({
+            options: Schema.Struct({ file: Schema.optionalKey(CountedFile) }),
+            manifests: (_actions, { file = 'manifest.json' }) => [file],
+            decode: ({ text }) => Schema.decodeEffect(Manifest)(text),
+        })({
+            writeVersion: ({ text }, next) => Effect.succeed(text.replace(/"version":\s*"[^"]+"/u, `"version": "${next}"`)),
+        });
+        const actions = await Workspace.versionActions(WriteOnlyActions, { tree, graph, project: 'pkg' });
+
+        const dependencies = await actions.readDependencies(tree, graph);
+        const logs = await actions.updateProjectVersion(tree, '2.0.0');
+        const source = await actions.readCurrentVersionFromSourceManifest(tree);
+
+        expect({ dependencies, logs, source, written: tree.read('pkg/manifest.json', 'utf-8'), decodes: MutableRef.get(decodes) }).toStrictEqual({
+            dependencies: [{ source: 'pkg', target: 'dep', type: DependencyType.static }],
+            logs: ['Updated pkg/manifest.json'],
+            source: null,
+            written: '{ "version": "2.0.0" }\n',
+            decodes: 1,
+        });
     });
 });

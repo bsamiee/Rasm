@@ -12,6 +12,9 @@
             "path": "../../../../../products/developer/nx/blender"
         },
         {
+            "path": "../../../../../libs/typescript/developer/benchmark"
+        },
+        {
             "path": "../../../../../libs/typescript/developer/nx"
         }
     ]

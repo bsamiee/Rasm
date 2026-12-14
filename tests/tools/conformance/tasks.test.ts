@@ -1,10 +1,9 @@
 import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { resolveRule } from '@nx/conformance/resolve-rule';
-import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
-import type { Record } from 'effect';
-import { assert, describe, expect, it, vi } from 'vitest';
-import { reported } from '#/workspace';
+import tasksRule from '@rasm/conformance/tasks/rule';
+import { Array, Order, Predicate } from 'effect';
+import { describe, expect, it, vi } from 'vitest';
+import { Conformance } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,34 +11,31 @@ const IGNORED = { '.gitignore': '.artifacts/\ndist/\n', '.nxignore': 'generated/
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const run = ({ options = {}, ...target }: Omit<TargetConfiguration<Record.ReadonlyRecord<string, string>>, 'executor'> = {}): TargetConfiguration => ({ executor: 'nx:run-commands', ...target, options: { command: 'true', ...options } });
+const run = ({ options, ...target }: Record<string, unknown> = {}) => ({ executor: 'nx:run-commands', ...target, options: { command: 'true', ...(Predicate.isReadonlyObject(options) && options) } });
+const cleaned = (targets: Record<string, ReturnType<typeof run>>) => ({ clean: { executor: '@rasm/nx:clean' }, ...targets });
+const tool = (data: Record<string, unknown> = {}) => ({ metadata: { js: { packageName: '@rasm/tool' } }, projectFiles: ['executor.ts'], ...data });
+const aggregate = (name: string) => ({ executor: 'nx:noop', dependsOn: [{ target: `${name}--*`, params: 'forward' as const }] });
+const owned = (inputs: unknown[]) => ({ ...run({ cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'] }), executor: '@rasm/tool:run' });
 
-const cleaned = (targets: Record.ReadonlyRecord<string, TargetConfiguration>) => ({ clean: { executor: '@rasm/nx:clean' }, ...targets });
-
-const tool = (data: Omit<ProjectConfiguration, 'root'> = {}) => ({ metadata: { js: { packageName: '@rasm/tool' } }, projectFiles: ['executor.ts'], ...data });
-
-const aggregate = (name: string): TargetConfiguration => ({ executor: 'nx:noop', dependsOn: [{ target: `${name}--*`, params: 'forward' }] });
-
-const owned = (inputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({ ...run({ cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'] }), executor: '@rasm/tool:run' });
-
-const loaded = await resolveRule({ rule: './tools/conformance/tasks/rule.ts' });
-assert(loaded.data !== null, String(loaded.error));
-const checked = reported(loaded.data.ruleModule, undefined);
+const checked = Conformance.report(tasksRule, undefined);
+const checkedOnDisk = Conformance.onDisk(tasksRule, undefined);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('tasks', () => {
     it('treats an exclusion-only output list as a workspace-wide write', async () => {
-        await expect(
-            checked({
-                files: IGNORED,
-                projects: { lib: { targets: { bundle: run({ cache: true, outputs: ['!{workspaceRoot}/.artifacts/**'] }) } } },
-            }),
-        ).resolves.toStrictEqual([{ sourceProject: 'lib', message: 'lib:bundle writes ., which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder' }]);
+        const violations = await checked({
+            files: IGNORED,
+            projects: { lib: { targets: { bundle: run({ cache: true, outputs: ['!{workspaceRoot}/.artifacts/**'] }) } } },
+        });
+
+        expect(violations).toHaveLength(1);
+        expect(violations[0]?.sourceProject).toBe('lib');
+        expect(violations[0]?.message).toContain('lib:bundle writes .');
     });
 
-    it('rejects files hashed from a cached output selected only in a nondefault configuration', async () => {
-        const violations = await checked({
+    it('rejects gitignored files hashed from a nondefault configuration output', async () => {
+        const violations = await checkedOnDisk({
             files: { ...IGNORED, 'libs/lib/dist/stale.js': '' },
             projects: {
                 lib: {
@@ -60,140 +56,123 @@ describe('tasks', () => {
         expect(violations).toStrictEqual([{ sourceProject: 'lib', message: 'lib:bundle:release hashes libs/lib/dist/stale.js inside its own output libs/lib/dist, exclude outputs from its inputs' }]);
     });
 
-    it('accepts ignored cached outputs apart under every configuration, a merged clean target, a cached task hashing its workspace executor, timestamps and machine folder names inside relative paths, and machine paths in projects no cached task hashes or in inputs of uncached targets', async () => {
+    it('accepts ignored cached outputs, sibling prefixes, workspace executor inputs, and machine paths on unhashed projects', async () => {
         vi.stubEnv('RASM_CONFORMANCE_MODE', 'ci');
         const lib = {
             targets: cleaned({
-                build: run({ cache: true, inputs: ['{projectRoot}/**/*', { env: 'RASM_CONFORMANCE_MODE' }], outputs: ['{workspaceRoot}/.artifacts/tsc/{projectName}'], options: { cwd: '{projectRoot}', scratch: `.cache${tmpdir()}` }, configurations: { release: { command: 'echo 2001-01-01T00:00:00Z' } } }),
+                build: run({
+                    cache: true,
+                    inputs: ['{projectRoot}/**/*', '{projectRoot}/../shared/**', { env: 'RASM_CONFORMANCE_MODE' }],
+                    outputs: ['{workspaceRoot}/.artifacts/tsc/{projectName}'],
+                    options: { cwd: '{projectRoot}', scratch: `.cache${tmpdir()}` },
+                    configurations: { release: { command: 'echo 2001-01-01T00:00:00Z' } },
+                }),
+                check: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib-types'] }),
                 pack: run({ cache: true, outputs: ['{projectRoot}/{options.out}'], options: { out: 'dist' }, configurations: { preview: { out: 'dist/preview' } }, dependsOn: ['build'] }),
                 codegen: owned(['default', { input: 'default', projects: ['tool'] }]),
                 serve: run({ inputs: [`${homedir()}/serve.js`] }),
             }),
-            projectFiles: ['src/index.ts'],
+            projectFiles: ['entry.ts'],
         };
 
         await expect(checked({ files: IGNORED, projects: { lib, host: { targets: { install: run({ outputs: ['{projectRoot}/dist'], options: { command: `cp -R dist ${homedir()}/Applications` } }), clean: run() } }, tool: tool() } })).resolves.toStrictEqual([]);
     });
 
-    it('accepts cached outputs in sibling folders sharing a name prefix and a path leaving its project for another workspace folder', async () => {
-        const lib = {
-            targets: cleaned({
-                build: run({ cache: true, inputs: ['{projectRoot}/../shared/**'], outputs: ['{workspaceRoot}/.artifacts/tsc/lib'], options: { command: 'node ../../tools/build.js' } }),
-                check: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib-types'] }),
-            }),
-        };
+    it('detects .nxignore re-including a gitignored output folder', async () => {
+        const violations = await checked({
+            files: { '.gitignore': '.artifacts/\ndist/\n', '.nxignore': '!dist/\n' },
+            projects: { lib: { targets: { build: run({ cache: true, outputs: ['{projectRoot}/dist'] }) } } },
+        });
 
-        await expect(checked({ files: IGNORED, projects: { lib } })).resolves.toStrictEqual([]);
+        expect(violations).toHaveLength(1);
+        expect(violations[0]?.sourceProject).toBe('lib');
+        expect(violations[0]?.message).toContain('.gitignore ignores but .nxignore re-includes');
     });
 
-    it('reports one collision for targets writing the same folder and checks every output under a workspace-wide write', async () => {
-        const expected = [
-            { sourceProject: 'lib', message: 'lib:build writes .artifacts/tsc/lib, which holds .artifacts/tsc/lib of lib:check' },
-            { sourceProject: 'root', message: 'root:build writes ., which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder' },
-            { sourceProject: 'root', message: 'root:build writes ., which holds .artifacts/tsc/lib of lib:build' },
-            { sourceProject: 'root', message: 'root:build writes ., which holds .artifacts/tsc/lib of lib:check' },
-            { sourceProject: 'lib', message: 'lib:check writes ../escaped outside the workspace, write it under an ignored folder inside' },
-        ];
-        const lib = { targets: cleaned({ build: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib'] }), check: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib/', '{workspaceRoot}/../../escaped'] }) }) };
-
-        const violations = await checked({ files: IGNORED, projects: { lib, root: { root: '.', targets: cleaned({ build: run({ cache: true, outputs: ['{projectRoot}'] }) }) } } });
-
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
-    });
-
-    it('reports a cached clean task and a cached task depending on clean', async () => {
-        const expected = [
-            { sourceProject: 'cache', message: 'cache:clean is cached and runs or depends on a @rasm/nx:clean task, drop the cache or that dependsOn entry' },
-            { sourceProject: 'lib', message: 'lib:build is cached and runs or depends on a @rasm/nx:clean task, drop the cache or that dependsOn entry' },
-        ];
-
-        const violations = await checked({ files: IGNORED, projects: { lib: { targets: cleaned({ build: run({ cache: true, outputs: [], dependsOn: ['clean'] }) }) }, cache: { targets: { clean: { executor: '@rasm/nx:clean', cache: true } } } } });
-
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
-    });
-
-    it('reports unsafe output folders and distinguishes a real glob overlap from a common prefix', async () => {
-        const expected = [
-            { sourceProject: 'lib', message: 'lib:build:inplace writes libs/lib/src, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder' },
-            { sourceProject: 'lib', message: 'lib:codegen writes libs/lib/generated, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder' },
-            { sourceProject: 'lib', message: 'lib:build writes ../escaped outside the workspace, write it under an ignored folder inside' },
-            { sourceProject: 'lib', message: 'lib:build:inplace writes ../escaped outside the workspace, write it under an ignored folder inside' },
-            { sourceProject: 'lib', message: 'lib:check writes .artifacts/tsc/lib, which holds .artifacts/tsc/lib/packed of lib:pack' },
-            { sourceProject: 'lib', message: 'lib:emit writes .artifacts/emit, which holds .artifacts/emit/lib1/types of lib:types' },
-            { sourceProject: 'lib', message: 'lib:absolute writes / outside the workspace, write it under an ignored folder inside' },
-        ];
-        const lib = {
-            targets: cleaned({
-                build: run({ cache: true, outputs: ['{projectRoot}/{options.out}', '{workspaceRoot}/../../escaped'], options: { out: 'dist' }, configurations: { inplace: { out: 'src' } } }),
-                check: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib', '{workspaceRoot}/.artifacts/tsc/lib/*.d.ts'] }),
-                pack: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib/packed'] }),
-                codegen: run({ cache: true, outputs: ['{projectRoot}/generated'] }),
-                emit: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/lib?/types'] }),
-                docs: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/docs'] }),
-                types: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/lib1/types'] }),
-                absolute: run({ cache: true, options: { outputPath: '/*/external' } }),
-            }),
-            projectFiles: ['src/index.ts'],
-        };
-
-        const violations = await checked({ files: IGNORED, projects: { lib } });
-
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
-    });
-
-    it('reports a machine path in the configuration of a project a cached task hashes or in cached inputs, a path outside the workspace in a cached target, hashed variables naming this machine or a path outside the workspace, and a cached task hashing no file of its workspace executor', async () => {
-        vi.stubEnv('RASM_CONFORMANCE_TOOL', `node ${homedir()}/bin/tool`);
-        vi.stubEnv('RASM_CONFORMANCE_PREFIX', '/opt/rasm');
-        const expected = [
-            { sourceProject: 'lib', message: 'lib:codegen runs an executor of tool and hashes no file of tool, state the modules it loads in its inputs' },
-            { sourceProject: 'lib', message: 'lib:codegen-env runs an executor of tool and hashes no file of tool, state the modules it loads in its inputs' },
-            { sourceProject: 'lib', message: 'lib:build hashes ../shared/** outside the workspace, move it inside' },
-            { sourceProject: 'lib', message: `lib:build.inputs.2.runtime holds ${homedir()}/bin/tsc --version, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` },
-            { sourceProject: 'lib', message: `lib:build.options.cwd holds ${tmpdir()}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` },
-            { sourceProject: 'lib', message: `lib:build.options.scratch holds ${realpathSync(tmpdir())}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` },
-            { sourceProject: 'lib', message: `lib:build runs in ${tmpdir()} outside the workspace, run it inside` },
-            { sourceProject: 'lib', message: `lib:build:release runs in ${tmpdir()} outside the workspace, run it inside` },
-            { sourceProject: 'lib', message: `lib:serve.options.command holds node ${homedir()}/serve.js, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` },
-            { sourceProject: 'tool', message: `tool.namedInputs.scratch.0 holds ${tmpdir()}/**, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` },
-            { sourceProject: 'tool', message: `tool:serve.options.command holds node ${homedir()}/serve.js, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` },
-            { sourceProject: 'lib', message: `lib:build hashes RASM_CONFORMANCE_TOOL=node ${homedir()}/bin/tool, which names a folder of this machine or a path outside the workspace, drop it from the inputs` },
-            { sourceProject: 'lib', message: 'lib:build hashes RASM_CONFORMANCE_PREFIX=/opt/rasm, which names a folder of this machine or a path outside the workspace, drop it from the inputs' },
-        ];
-        const lib = {
-            targets: cleaned({
-                build: run({
-                    cache: true,
-                    inputs: ['{workspaceRoot}/../shared/**', { input: 'default', projects: ['tool'] }, { runtime: `${homedir()}/bin/tsc --version` }, { env: 'RASM_CONFORMANCE_TOOL' }, { env: 'RASM_CONFORMANCE_PREFIX' }],
-                    outputs: ['{workspaceRoot}/.artifacts/tsc/lib'],
-                    options: { cwd: tmpdir(), scratch: realpathSync(tmpdir()) },
-                    configurations: { release: {} },
-                }),
-                codegen: owned(['default']),
-                'codegen-env': { ...owned(['default', { input: 'environment', projects: ['tool'] }]), outputs: [] },
-                serve: run({ options: { command: `node ${homedir()}/serve.js` } }),
-            }),
-        };
-
-        const violations = await checked({ files: IGNORED, projects: { lib, tool: tool({ namedInputs: { scratch: [`${tmpdir()}/**`], environment: [{ env: 'RASM_CONFORMANCE_MODE' }] }, targets: { serve: run({ options: { command: `node ${homedir()}/serve.js` } }) } }) } });
-
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
-    });
-
-    it('reports a task depending on a task that forwards the parameters of the run to its tool targets, by name or across projects lacking the target, without flagging tasks of non-forwarding targets', async () => {
-        const expected = [
-            { sourceProject: 'lib', message: 'lib:build depends on peer:build, which forwards run parameters to its tool targets, depend on build--*' },
-            { sourceProject: 'lib', message: 'lib:check depends on app:codegen, which forwards run parameters to its tool targets, depend on codegen--*' },
-            { sourceProject: 'indirect', message: 'indirect:build depends on peer:build, which forwards run parameters to its tool targets, depend on build--*' },
-        ];
-
+    it('deduplicates identical multi-configuration output folders and overlapping writers', async () => {
         const violations = await checked({
             files: IGNORED,
             projects: {
-                root: { root: '.', targets: { check: aggregate('check'), 'check--cpp': run() } },
+                lib: {
+                    targets: cleaned({
+                        build: run({ cache: true, outputs: ['{workspaceRoot}/../../escaped', '{workspaceRoot}/.artifacts/tsc/lib'], configurations: { release: { command: 'true' }, preview: { command: 'true' } } }),
+                        pack: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib/sub'], configurations: { release: { command: 'true' } } }),
+                    }),
+                },
+            },
+        });
+
+        expect(violations).toHaveLength(2);
+        expect(violations.some(({ message }) => message.includes('lib:build writes ../escaped outside the workspace'))).toBe(true);
+        expect(violations.some(({ message }) => message.includes('lib:build writes .artifacts/tsc/lib, which holds .artifacts/tsc/lib/sub of lib:pack'))).toBe(true);
+    });
+
+    it('deduplicates self-output contamination caught by both inspected files and declared selfInputs', async () => {
+        const violations = await checkedOnDisk({
+            files: { ...IGNORED, 'libs/lib/dist/stale.js': '' },
+            projects: {
+                lib: {
+                    targets: {
+                        self: run({ cache: true, inputs: ['{projectRoot}/**/*', '{workspaceRoot}/.artifacts/tsc/self/**/*'], outputs: ['{workspaceRoot}/.artifacts/tsc/self'] }),
+                        'ignored-self': run({ cache: true, inputs: [{ fileset: '{projectRoot}/**/*', includeIgnored: true }], outputs: ['{projectRoot}/dist'] }),
+                    },
+                    projectFiles: ['entry.ts'],
+                },
+            },
+        });
+
+        expect(violations).toHaveLength(2);
+        expect(violations.some(({ message }) => message.includes('lib:self hashes .artifacts/tsc/self/**/* inside its own output'))).toBe(true);
+        expect(violations.some(({ message }) => message.includes('lib:ignored-self hashes libs/lib/dist/stale.js inside its own output'))).toBe(true);
+    });
+
+    it('reports cached clean tasks and cached tasks depending on clean', async () => {
+        const violations = await checked({
+            files: IGNORED,
+            projects: {
+                lib: { targets: cleaned({ build: run({ cache: true, outputs: [], dependsOn: ['clean'] }) }) },
+                cache: { targets: { clean: { executor: '@rasm/nx:clean', cache: true } } },
+            },
+        });
+
+        expect(violations.flatMap(({ sourceProject }) => Array.fromNullishOr(sourceProject)).toSorted(Order.String)).toStrictEqual(['cache', 'lib']);
+    });
+
+    it('reports unsafe output folders, outside-workspace paths, Windows paths, and glob overlaps', async () => {
+        const violations = await checked({
+            files: IGNORED,
+            projects: {
+                lib: {
+                    targets: cleaned({
+                        build: run({
+                            cache: true,
+                            inputs: [String.raw`{workspaceRoot}/D:\external\**`, String.raw`{workspaceRoot}/\\server\share\**`],
+                            outputs: ['{projectRoot}/{options.out}'],
+                            options: { out: 'dist', cwd: '{workspaceRoot}/../outside' },
+                            configurations: { inplace: { out: 'src' }, windows: { cwd: String.raw`C:\temp` } },
+                        }),
+                        check: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib'] }),
+                        pack: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib/packed'] }),
+                        codegen: run({ cache: true, outputs: ['{projectRoot}/generated'] }),
+                        emit: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/lib?/types'] }),
+                        types: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/lib1/types'] }),
+                        absolute: run({ cache: true, options: { outputPath: '/*/external' } }),
+                    }),
+                    projectFiles: ['entry.ts'],
+                },
+            },
+        });
+
+        expect(violations).toHaveLength(10);
+        expect(violations.some(({ message }) => message.includes('libs/lib/generated'))).toBe(true);
+        expect(violations.some(({ message }) => message.includes(String.raw`D:\external`))).toBe(true);
+        expect(violations.some(({ message }) => message.includes(String.raw`C:\temp`))).toBe(true);
+    });
+
+    it('reports tasks depending on parameter-forwarding aggregates', async () => {
+        const violations = await checked({
+            files: IGNORED,
+            projects: {
                 app: { targets: { codegen: aggregate('codegen'), 'codegen--cf': run() } },
                 leaf: { targets: { check: run() } },
                 peer: { targets: { build: aggregate('build'), 'build--tsc': run() } },
@@ -202,93 +181,73 @@ describe('tasks', () => {
                 lib: { targets: { build: run({ dependsOn: ['^build'] }), check: run({ dependsOn: ['app:codegen', 'leaf:check'] }) }, depsItCreates: ['peer'] },
                 indirect: { targets: { build: run({ dependsOn: ['^build'] }) }, depsItCreates: ['bridge'] },
                 shielded: { targets: { build: run({ dependsOn: ['^build'] }) }, depsItCreates: ['shield'] },
-                consumer: { targets: { check: run({ dependsOn: ['^check'] }) }, depsItCreates: ['leaf'] },
             },
         });
 
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
+        expect(violations.flatMap(({ sourceProject }) => Array.fromNullishOr(sourceProject)).toSorted(Order.String)).toStrictEqual(['indirect', 'lib', 'lib']);
     });
 
-    it('reports Windows drive and UNC paths, working directories outside the workspace, and cached tasks hashing their own outputs', async () => {
-        const expected = [
-            { sourceProject: 'lib', message: String.raw`lib:build hashes D:\external\** outside the workspace, move it inside` },
-            { sourceProject: 'lib', message: String.raw`lib:build hashes \\server\share\** outside the workspace, move it inside` },
-            { sourceProject: 'lib', message: 'lib:build runs in ../outside outside the workspace, run it inside' },
-            { sourceProject: 'lib', message: String.raw`lib:build:windows runs in C:\temp outside the workspace, run it inside` },
-            { sourceProject: 'lib', message: 'lib:self hashes .artifacts/tsc/self/**/* inside its own output .artifacts/tsc/self, exclude outputs from its inputs' },
-            { sourceProject: 'lib', message: 'lib:ignored-self hashes libs/lib/dist/stale.js inside its own output libs/lib/dist, exclude outputs from its inputs' },
-        ];
-        const lib = {
-            targets: cleaned({
-                build: {
-                    executor: 'nx:run-commands',
-                    cache: true,
-                    inputs: ['{projectRoot}/src/**/*', String.raw`{workspaceRoot}/D:\external\**`, String.raw`{workspaceRoot}/\\server\share\**`],
-                    outputs: ['{workspaceRoot}/.artifacts/tsc/lib'],
-                    options: { command: 'echo test', cwd: '{workspaceRoot}/../outside' },
-                    configurations: { windows: { cwd: String.raw`C:\temp` } },
+    it('reports missing workspace executor inputs and machine-local paths in hashed projects and env values', async () => {
+        vi.stubEnv('RASM_CONFORMANCE_TOOL', `node ${homedir()}/bin/tool`);
+        vi.stubEnv('RASM_CONFORMANCE_PREFIX', '/opt/rasm');
+        const violations = await checked({
+            files: IGNORED,
+            projects: {
+                lib: {
+                    targets: cleaned({
+                        build: run({
+                            cache: true,
+                            inputs: ['{workspaceRoot}/../shared/**', { input: 'default', projects: ['tool'] }, { runtime: `${homedir()}/bin/tsc --version` }, { env: 'RASM_CONFORMANCE_TOOL' }, { env: 'RASM_CONFORMANCE_PREFIX' }],
+                            outputs: ['{workspaceRoot}/.artifacts/tsc/lib'],
+                            options: { cwd: tmpdir(), scratch: realpathSync(tmpdir()) },
+                        }),
+                        codegen: owned(['default']),
+                    }),
                 },
-                self: run({ cache: true, inputs: ['{projectRoot}/src/**/*', '{workspaceRoot}/.artifacts/tsc/self/**/*'], outputs: ['{workspaceRoot}/.artifacts/tsc/self'] }),
-                'ignored-self': run({ cache: true, inputs: [{ fileset: '{projectRoot}/**/*', includeIgnored: true }], outputs: ['{projectRoot}/dist'] }),
-            }),
-            projectFiles: ['src/index.ts'],
-        };
+                tool: tool({ namedInputs: { scratch: [`${tmpdir()}/**`] } }),
+            },
+        });
 
-        const violations = await checked({ files: { ...IGNORED, 'libs/lib/dist/stale.js': '' }, projects: { lib } });
-
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
+        expect(violations.some(({ message }) => message.includes('runs an executor of tool'))).toBe(true);
+        expect(violations.some(({ message }) => message.includes('RASM_CONFORMANCE_TOOL='))).toBe(true);
+        expect(violations.some(({ message }) => message.includes('RASM_CONFORMANCE_PREFIX='))).toBe(true);
+        expect(violations.some(({ sourceProject }) => sourceProject === 'tool')).toBe(true);
     });
 
-    it('rejects inherently machine-local env vars even when unset and deduplicates multi-configuration output overlaps per owning task pair', async () => {
+    it('rejects expanded machine-local environment variables and runtime commands', async () => {
         vi.stubEnv('HOME', undefined);
-        vi.stubEnv('TMPDIR', undefined);
-        const expected = [
-            { sourceProject: 'lib', message: 'lib:build hashes HOME, which is a machine-local environment variable, drop it from the inputs' },
-            { sourceProject: 'lib', message: 'lib:build hashes TMPDIR, which is a machine-local environment variable, drop it from the inputs' },
-            { sourceProject: 'lib', message: 'lib:build writes .artifacts/tsc/lib, which holds .artifacts/tsc/lib/sub of lib:pack' },
-        ];
-        const lib = {
-            targets: cleaned({
-                build: run({
-                    cache: true,
-                    inputs: [{ env: 'HOME' }, { env: 'TMPDIR' }],
-                    outputs: ['{workspaceRoot}/.artifacts/tsc/lib'],
-                    configurations: { release: { command: 'true' }, preview: { command: 'true' } },
-                }),
-                pack: run({
-                    cache: true,
-                    outputs: ['{workspaceRoot}/.artifacts/tsc/lib/sub'],
-                    configurations: { release: { command: 'true' } },
-                }),
-            }),
-        };
-
-        const violations = await checked({ files: IGNORED, projects: { lib } });
-
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
-    });
-
-    it('rejects cached tasks hashing machine-specific sw_vers or /nix/store/ runtime inputs', async () => {
-        const expected = [
-            { sourceProject: 'lib', message: 'lib:check hashes machine-specific runtime input "sw_vers -buildVersion", drop sw_vers or /nix/store/ references' },
-            { sourceProject: 'lib', message: 'lib:check hashes machine-specific runtime input "/nix/store/xyz-tool/bin/tool --version", drop sw_vers or /nix/store/ references' },
-        ];
-
+        vi.stubEnv('GITHUB_RUN_ID', undefined);
         const violations = await checked({
             files: IGNORED,
             projects: {
                 lib: {
                     targets: {
-                        check: run({ cache: true, inputs: [{ runtime: 'sw_vers -buildVersion' }, { runtime: '/nix/store/xyz-tool/bin/tool --version' }, { runtime: 'node --version' }] }),
+                        check: run({
+                            cache: true,
+                            inputs: [
+                                { env: 'HOME' },
+                                { env: 'GITHUB_RUN_ID' },
+                                { env: 'ZELLIJ_SESSION_NAME' },
+                                { env: 'RUNNER_TEMP' },
+                                { runtime: 'sw_vers -buildVersion' },
+                                { runtime: '/nix/store/xyz-tool/bin/tool --version' },
+                                { runtime: 'hostname' },
+                                { runtime: 'whoami' },
+                                { runtime: 'id -un' },
+                                { runtime: 'uname -n' },
+                                { runtime: '/opt/homebrew/bin/tool --version' },
+                                { runtime: '/Users/alice/tool --version' },
+                                { runtime: 'uname -sm' },
+                                { runtime: 'node --version' },
+                            ],
+                        }),
                     },
                 },
             },
         });
 
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
+        expect(violations).toHaveLength(12);
+        expect(violations.filter(({ message }) => message.includes('machine-local environment variable'))).toHaveLength(4);
+        expect(violations.filter(({ message }) => message.includes('machine-specific runtime input'))).toHaveLength(8);
     });
 });

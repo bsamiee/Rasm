@@ -38,32 +38,14 @@ describe('@rasm/nx-unreal projects and metadata', () => {
             macOnlyTargets: Record.keys(graph.nodes['MacOnly']?.data.targets ?? {}).toSorted(),
             draftTargets: Record.keys(graph.nodes['Draft']?.data.targets ?? {}).toSorted(),
             nativeEdges: graph.dependencies['MacOnly']?.map(({ target }) => target).toSorted(),
-        }).toStrictEqual({
-            names: ['Draft', 'Game', 'MacOnly', 'native_lib'],
-            gameTargets: ['build', 'check', 'clean', 'typegen'],
-            macOnlyTargets: ['attach', 'build', 'check', 'clean', 'install', 'pack', 'test'],
-            draftTargets: ['build', 'check', 'clean', 'install', 'pack', 'test'],
-            nativeEdges: ['native_lib'],
-        });
-        expect(graph.nodes['Game']?.data).toMatchObject({
-            tags: [],
-            metadata: { technologies: ['unreal'], platforms: ['darwin', 'linux'], engines: ['5.6'] },
-        });
-        expect(graph.nodes['MacOnly']?.data).toMatchObject({
-            tags: ['release'],
-            metadata: { technologies: ['unreal'], platforms: ['darwin'], engines: ['5.6'], hostTypes: ['Runtime'] },
-            release: { version: { versionActions: '@rasm/nx-unreal/version-actions', versionActionsOptions: { manifest: 'MacOnly.uplugin' } } },
-        });
+        }).toStrictEqual({ names: ['Draft', 'Game', 'MacOnly', 'native_lib'], gameTargets: ['build', 'check', 'clean', 'typegen'], macOnlyTargets: ['attach', 'build', 'check', 'clean', 'install', 'pack', 'test'], draftTargets: ['build', 'check', 'clean', 'install', 'pack', 'test'], nativeEdges: ['native_lib'] });
+        expect(graph.nodes['Game']?.data).toMatchObject({ tags: [], metadata: { technologies: ['unreal'], platforms: ['darwin', 'linux'], engines: ['5.6'] } });
+        expect(graph.nodes['MacOnly']?.data).toMatchObject({ tags: ['release'], metadata: { technologies: ['unreal'], platforms: ['darwin'], engines: ['5.6'], hostTypes: ['Runtime'] }, release: { version: { versionActions: '@rasm/nx-unreal/version-actions', versionActionsOptions: { manifest: 'MacOnly.uplugin' } } } });
         expect(graph.nodes['Draft']?.data.tags).toStrictEqual([]);
     });
 
     it('infers metadata.engines from EngineAssociation and EngineVersion even when no engine is installed on disk', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "UE_5.7", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
-                'Game/Plugins/Marker/Marker.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.0.0", "EngineVersion": "5.6.0" }',
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "UE_5.7", "Plugins": [{ "Name": "Marker", "Enabled": true }] }', 'Game/Plugins/Marker/Marker.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.0.0", "EngineVersion": "5.6.0" }' }).graph(plugin);
 
         expect(graph.nodes['Game']?.data.metadata).toMatchObject({ engines: ['5.7'] });
         expect(graph.nodes['Marker']?.data.metadata).toMatchObject({ engines: ['5.6', '5.7'] });
@@ -94,7 +76,7 @@ describe('@rasm/nx-unreal projects and metadata', () => {
         const second = await workspace.write({ 'games[2]/Other/Other.uproject': '{ "FileVersion": 3, "EngineAssociation": "../../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }' }).graph(plugin);
 
         expect(first.nodes['Marker']?.data.targets?.['build']?.outputs).toStrictEqual([String.raw`{workspaceRoot}/games\[1\]/Plugins/Marker/Saved/package`]);
-        expect(first.nodes['Marker']?.data.targets?.['build']?.inputs).toContain(String.raw`{workspaceRoot}/games\[1\]/Plugins/Marker/**/*`);
+        expect(first.nodes['Marker']?.data.targets?.['build']?.inputs).not.toContain(String.raw`{workspaceRoot}/games\[1\]/Plugins/Marker/**/*`);
         expect(second.nodes['Marker']?.data.targets?.['install']?.options).toMatchObject({ users: ['games[1]/Game/Game.uproject', 'games[2]/Other/Other.uproject'] });
         await expect(workspace.graph(plugin, { outputPath: '' })).rejects.toSatisfy(refused(/outputPath/u));
         await expect(workspace.graph(plugin, { buildTargetName: '' })).rejects.toSatisfy(refused(/buildTargetName/u));
@@ -111,19 +93,11 @@ describe('@rasm/nx-unreal projects and metadata', () => {
             .write({
                 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
                 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "WinOnly", "Enabled": true }] }',
-                'Game/Plugins/WinOnly/WinOnly.uplugin': Formatter.formatJson({
-                    FileVersion: 3,
-                    Version: 1,
-                    VersionName: '',
-                    Modules: [{ Name: 'WinOnlyRuntime', Type: 'Runtime', PlatformAllowList: ['Win64'] }],
-                }),
+                'Game/Plugins/WinOnly/WinOnly.uplugin': Formatter.formatJson({ FileVersion: 3, Version: 1, VersionName: '', Modules: [{ Name: 'WinOnlyRuntime', Type: 'Runtime', PlatformAllowList: ['Win64'] }] }),
             })
             .graph(plugin, { outputPath: '{workspaceRoot}/.artifacts/unreal/{projectName}' });
 
-        expect(graph.nodes['WinOnly']?.data).toMatchObject({
-            tags: [],
-            metadata: { technologies: ['unreal'], platforms: [] },
-        });
+        expect(graph.nodes['WinOnly']?.data).toMatchObject({ tags: [], metadata: { technologies: ['unreal'], platforms: [] } });
         expect(graph.nodes['WinOnly']?.data.targets?.['attach']).toBeUndefined();
         expect(graph.nodes['WinOnly']?.data.targets?.['build']?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/unreal/WinOnly/package']);
         expect(graph.nodes['WinOnly']?.data.targets?.['build']?.options).toMatchObject({ package: '.artifacts/unreal/WinOnly/package' });

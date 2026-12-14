@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect } from 'vitest';
@@ -37,9 +36,9 @@ describe('@rasm/nx-blender task hashing', () => {
             edited: { 'libs/python/blender/uv.lock': 'version = 2\n' },
             changes: true,
         },
-        { case: 'check target reacts to uv.lock edit', project: 'marker_tools', target: 'check', base: {}, edited: { 'uv.lock': 'version = 2\n' }, changes: true },
+        { case: 'check target ignores unrelated uv.lock edit', project: 'marker_tools', target: 'check', base: {}, edited: { 'uv.lock': 'version = 2\n' }, changes: false },
+        { case: 'check target reacts to blender_manifest.toml edit', project: 'marker_tools', target: 'check', base: {}, edited: { 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.4"\n' }, changes: true },
     ])('$project:$target hash changes ($changes) on $case', async ({ project, target, base, edited, changes }, { workspace }) => {
-        Workspace.prependPath(join(workspace.root, '.bin'), { uv: 'case "$*" in *" workspace "*) PATH="${PATH#*:}" exec uv "$@" ;; esac; echo 0f1e2d' });
         const before = await workspace.hashed({ graph: await workspace.write({ ...BASE_FILES, ...base }).graph(blender), project, target });
         const after = await workspace.hashed({ graph: await workspace.write(edited).graph(blender), project, target });
 

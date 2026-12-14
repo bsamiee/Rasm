@@ -2,9 +2,9 @@ import { readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vitest';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
-import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect } from 'vitest';
 import { installVitest } from '#/installed';
 
@@ -56,19 +56,26 @@ describe('test inference reused across graph runs', () => {
         const initial = targets(await workspace.graph(plugin));
 
         const warm = targets(await workspace.write(files).graph(plugin));
-        rmSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'rasm-nx-vitest.hash'));
+        rmSync(NxWorkspace.dataDirectory(workspace.root, 'rasm-nx-vitest.hash'));
         const cold = targets(await workspace.graph(plugin));
 
         expect(cold).not.toStrictEqual(initial);
         expect(warm).toStrictEqual(cold);
     });
 
-    it('reuses the inferred targets of a root configuration while a file it never reads changes', async ({ workspace }) => {
-        await workspace.write({ ...ROOT, [LOADS]: '', 'vitest.config.ts': `${counted('.')}export default { test: { projects: ['packages/*'] } };\n`, 'packages/a/package.json': '{"name":"a","type":"module"}' }).graph(plugin);
+    it('reuses the inferred targets of a root configuration while unrelated member manifests or notes change', async ({ workspace }) => {
+        await workspace
+            .write({
+                ...LIB,
+                [LOADS]: '',
+                'vitest.config.ts': `${counted('.')}export default { test: { projects: ['packages/*'] } };\n`,
+                'packages/a/package.json': '{"name":"a","type":"module"}',
+            })
+            .graph(plugin);
 
         expect(loads(workspace.root)).toBeGreaterThan(0);
 
-        const graph = await workspace.write({ [LOADS]: '', 'packages/a/notes.md': '# a\n' }).graph(plugin);
+        const graph = await workspace.write({ [LOADS]: '', 'packages/a/notes.md': '# a\n', 'libs/lib/package.json': '{"name":"lib","type":"module","description":"edited"}' }).graph(plugin);
 
         expect([loads(workspace.root), graph.nodes['a']?.data.targets?.['test']?.options]).toStrictEqual([0, { config: 'vitest.config.ts', projects: ['a'] }]);
     });
@@ -150,12 +157,13 @@ describe('test hashes the files a run loads outside its project', () => {
                 'tools/tsconfig.json': '{"compilerOptions":{}}',
                 'shared/schema.json': '{}',
                 'suite/a.test.ts': '',
+                'suite/README.md': '# suite\n',
                 'libs/lib/vitest.config.ts': config,
             })
             .graph(plugin);
         const files = await hashed(workspace, graph, 'lib');
 
-        expect([files.includes(loaded), files.includes('tools/vitest/unused.mts')]).toStrictEqual([true, false]);
+        expect([files.includes(loaded), files.includes('tools/vitest/unused.mts'), files.includes('suite/README.md')]).toStrictEqual([true, false, false]);
     });
 
     it('hashes for configuration of root project module it imports from inside folder of another project', async ({ workspace }) => {

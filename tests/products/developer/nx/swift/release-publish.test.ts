@@ -57,7 +57,14 @@ const test = it
             .install(import.meta.resolve('@rasm/nx-swift/package.json'), import.meta.resolve('@rasm/nx/package.json'))
             .write(files)
             .committed(...tags);
-        return workspace.graph(swiftPlugin, { outputPath: 'dist' });
+        return workspace.graph(swiftPlugin, {
+            outputPath: 'dist',
+            sparkle: {
+                remote: ':s3:feeds',
+                env: { RCLONE_S3_PROVIDER: 'Cloudflare' },
+                credentials: ['SPARKLE_ED_PRIVATE_KEY', 'RCLONE_S3_ENDPOINT', 'RCLONE_S3_ACCESS_KEY_ID', 'RCLONE_S3_SECRET_ACCESS_KEY'],
+            },
+        });
     });
 
 describe('Sparkle R2 release-publish', () => {

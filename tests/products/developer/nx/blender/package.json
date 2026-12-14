@@ -6,6 +6,7 @@
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",
+        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-blender": "workspace:*",
         "@rasm/testing": "workspace:*",

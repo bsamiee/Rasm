@@ -21,7 +21,14 @@ describe('workspace root', () => {
     ])('infers artifact cleanup for a root with $case', async ({ files }, { workspace }) => {
         const graph = await workspace.write(files).graph(plugin, { cleanTargetName: 'purge' });
 
-        expect(graph.nodes['repo']?.data.targets).toMatchObject({ purge: { executor: '@rasm/nx:clean', parallelism: false, options: { folders: [{ variable: 'ARTIFACTS_DIR' }], cacheFolders: [{ variable: 'CACHE_DIR' }] }, configurations: { cache: { cache: true } } } });
+        expect(graph.nodes['repo']?.data.targets).toMatchObject({
+            purge: {
+                executor: '@rasm/nx:clean',
+                parallelism: false,
+                options: { folders: [{ variable: 'ARTIFACTS_DIR' }], cacheFolders: [{ variable: 'CACHE_DIR' }] },
+                configurations: { cache: { cache: true } },
+            },
+        });
     });
 
     it('delegates the root conformance check and tracks the workspace project owning its rule', async ({ workspace }) => {
@@ -39,6 +46,7 @@ describe('workspace root', () => {
         expect(targets?.['check']?.dependsOn).toStrictEqual([{ target: 'check--*', params: 'forward' }]);
         expect(targets?.['check--conformance']?.options).toHaveProperty('command', expect.stringMatching(/\bnx conformance:check$/u));
         expect(targets?.['check--conformance']?.inputs).toContainEqual({ input: 'default', projects: ['local-rules'] });
+        expect(targets?.['check--conformance']?.inputs).not.toContain('{workspaceRoot}/**/Cargo.toml');
     });
 
     it.for(['.github/workflows/ci.yml', 'support/bootstrap/action.yaml'])('infers the Actions update when %s appears', async (file, { workspace }) => {
@@ -47,7 +55,12 @@ describe('workspace root', () => {
 
         expect(before.nodes['repo']?.data.targets?.['upgrade']).toBeUndefined();
         expect(after.nodes['repo']?.data.targets).toMatchObject({
-            upgrade: { executor: '@rasm/nx:upgrade', metadata: { technologies: ['github-actions'] }, options: { commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] } },
+            upgrade: {
+                executor: '@rasm/nx:upgrade',
+                inputs: [],
+                metadata: { technologies: ['github-actions'] },
+                options: { commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] },
+            },
         });
     });
 });
@@ -57,7 +70,11 @@ describe('override rows', () => {
         const graph = await workspace
             .write({
                 'package.json': '{ "name": "repo", "private": true, "workspaces": ["lib"] }',
-                'lib/package.json': Formatter.formatJson({ name: 'lib', scripts: { 'check--custom': 'echo ok' }, targets: { 'check--raw': { command: 'true' } } }),
+                'lib/package.json': Formatter.formatJson({
+                    name: 'lib',
+                    scripts: { 'check--custom': 'echo ok' },
+                    targets: { 'check--raw': { command: 'true' } },
+                }),
             })
             .graph(plugin);
 

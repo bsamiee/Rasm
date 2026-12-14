@@ -1,8 +1,8 @@
 import { cloudflare } from '@cloudflare/vite-plugin';
 import { DevToolsVite } from '@effect/ui-devtools/node';
-import { readySignal } from '@rasm/nx/ready-signal';
 import { pdfViewerAssets } from '@rasm/pdf/viewer/vite.node';
 import { checks } from '@rasm/vite/checks';
+import { readySignal } from '@rasm/vite/ready-signal';
 import { assetHeaders } from '@rasm/web-hosting/vite/asset-headers.node';
 import { nodeServer } from '@rasm/web-hosting/vite/node-server.node';
 import { siteAssets } from '@rasm/web-hosting/vite/site-assets.node';

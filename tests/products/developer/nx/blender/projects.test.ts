@@ -15,34 +15,11 @@ const { it } = Workspace;
 
 const MANIFEST = (id: string, version = '1.2.3', extra = '') => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n${extra}`;
 
-const Workflow = Schema.Struct({
-    jobs: Schema.Record(
-        Schema.String,
-        Schema.Struct({
-            steps: Schema.Array(
-                Schema.Struct({
-                    run: Schema.optionalKey(Schema.String),
-                    env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-                }),
-            ),
-        }),
-    ),
-});
+const Workflow = Schema.Struct({ jobs: Schema.Record(Schema.String, Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) })) });
 
-const Published = Schema.Struct({
-    credentials: Schema.Array(Schema.String),
-    commands: Schema.Array(Schema.String),
-});
+const Published = Schema.Struct({ credentials: Schema.Array(Schema.String), commands: Schema.String.pipe(Schema.Array, Schema.Array) });
 
-const CheckOptions = Schema.Struct({
-    commands: Schema.Array(
-        Schema.Struct({
-            command: Schema.Array(Schema.String),
-            cwd: Schema.String,
-        }),
-    ),
-    parallel: Schema.Boolean,
-});
+const CheckOptions = Schema.Struct({ commands: Schema.Array(Schema.Struct({ command: Schema.Array(Schema.String), cwd: Schema.String })), parallel: Schema.Boolean });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -73,11 +50,7 @@ describe('@rasm/nx-blender project inference', () => {
                 checkParallel: check.parallel,
                 checkEndsWith: check.commands[0]?.command.slice(-2),
             },
-            marker: {
-                tags: marker?.tags,
-                metadata: marker?.metadata,
-                packDependsOn: marker?.targets?.['pack']?.dependsOn,
-            },
+            marker: { tags: marker?.tags, metadata: marker?.metadata, packDependsOn: marker?.targets?.['pack']?.dependsOn },
         }).toStrictEqual({
             darkroom: {
                 tags: ['release'],
@@ -88,18 +61,9 @@ describe('@rasm/nx-blender project inference', () => {
                 checkParallel: true,
                 checkEndsWith: ['validate', 'products/apps/blender/darkroom'],
             },
-            marker: {
-                tags: ['release'],
-                metadata: { technologies: ['blender'] },
-                packDependsOn: undefined,
-            },
+            marker: { tags: ['release'], metadata: { technologies: ['blender'] }, packDependsOn: undefined },
         });
-        expect(darkroom?.targets?.['pack']).toMatchObject({
-            executor: '@rasm/nx-blender:pack',
-            cache: true,
-            dependsOn: ['^build'],
-            options: { workspace: 'libs/python/blender' },
-        });
+        expect(darkroom?.targets?.['pack']).toMatchObject({ executor: '@rasm/nx-blender:pack', cache: true, dependsOn: ['^build'], options: { workspace: 'libs/python/blender' } });
     });
 
     it('discovers 20 glob-matched products across an external uv workspace with zero per-product config and respects exclude patterns', async ({ workspace }) => {
@@ -109,13 +73,7 @@ describe('@rasm/nx-blender project inference', () => {
                 return [[`products/apps/blender/${slug}/blender_manifest.toml`, MANIFEST(slug, '0.2.0')] as const, [`products/apps/blender/${slug}/pyproject.toml`, `[project]\nname = "pkg-${slug}"\nversion = "0.2.0"\n`] as const];
             }).flat(),
         );
-        const graph = await workspace
-            .write({
-                'libs/python/blender/uv.lock': 'version = 1\n',
-                'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*"]\nexclude = ["../../../products/apps/blender/addon_20"]\n',
-                ...products,
-            })
-            .graph(blender);
+        const graph = await workspace.write({ 'libs/python/blender/uv.lock': 'version = 1\n', 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*"]\nexclude = ["../../../products/apps/blender/addon_20"]\n', ...products }).graph(blender);
 
         expect(Record.keys(graph.nodes).filter((name) => name.startsWith('pkg-addon_'))).toHaveLength(20);
         expect(graph.nodes['pkg-addon_01']?.data.targets?.['pack']?.options).toMatchObject({ workspace: 'libs/python/blender' });
@@ -123,7 +81,7 @@ describe('@rasm/nx-blender project inference', () => {
         expect(graph.nodes['pkg-addon_20']?.data.targets?.['pack']?.options).not.toHaveProperty('workspace');
     });
 
-    it('detects probe extensions from co-located test/bench scripts, tags bench:host with metadata.host, and suppresses release, attach, install, and publish', async ({ workspace }) => {
+    it('detects probe extensions from co-located test/bench scripts, records metadata.host without unapproved tags, and suppresses release, attach, install, and publish', async ({ workspace }) => {
         workspace.write({
             'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
             'libs/python/blender/uv.lock': 'version = 1\n',
@@ -135,11 +93,7 @@ describe('@rasm/nx-blender project inference', () => {
             'tests/libs/python/blender/extension/bench_load.py': 'def test_bench(benchmark): pass\n',
         });
         const withoutSupport = await workspace.graph(blender);
-        const graph = await workspace.graph(blender, {
-            testSupport: 'tests/support/python/blender_host',
-            baselinesPath: 'tests/benchmarks/baselines',
-            suites: { 'tests/libs/python/blender/extension': { manifest: 'tests/libs/python/blender/extension/blender_manifest.toml', ui: true } },
-        });
+        const graph = await workspace.graph(blender, { testSupport: 'tests/support/python/blender_host', baselinesPath: 'tests/benchmarks/baselines', suites: { 'tests/libs/python/blender/extension': { manifest: 'tests/libs/python/blender/extension/blender_manifest.toml', ui: true } } });
 
         const probe = graph.nodes['rasm-extension-tests']?.data;
 
@@ -150,14 +104,7 @@ describe('@rasm/nx-blender project inference', () => {
             metadata: probe?.metadata,
             release: probe?.release,
             targets: Record.keys(probe?.targets ?? {}).toSorted(),
-        }).toStrictEqual({
-            withoutSupportRelease: undefined,
-            withoutSupportTargets: ['check', 'clean', 'pack'],
-            tags: ['bench:host'],
-            metadata: { technologies: ['blender'], host: 'blender' },
-            release: undefined,
-            targets: ['bench', 'check', 'clean', 'pack', 'test-host'],
-        });
+        }).toStrictEqual({ withoutSupportRelease: undefined, withoutSupportTargets: ['check', 'clean', 'pack'], tags: [], metadata: { technologies: ['blender'], host: 'blender' }, release: undefined, targets: ['bench', 'check', 'clean', 'pack', 'test-host'] });
         expect(probe?.targets?.['test-host']).toMatchObject({
             executor: '@rasm/nx-blender:test-host',
             cache: false,
@@ -168,16 +115,10 @@ describe('@rasm/nx-blender project inference', () => {
         });
         expect(probe?.targets?.['bench']).toMatchObject({
             executor: '@rasm/nx-blender:test-host',
-            cache: false,
             parallelism: false,
             dependsOn: ['pack'],
             options: { mode: 'bench', baselinesDir: 'tests/benchmarks/baselines' },
-            configurations: {
-                update: { updateBaseline: true },
-                gpu: { gpuBackend: 'auto', debugCycles: true },
-                viewport: { mode: 'viewport', gpuBackend: 'auto' },
-                smoke: { smoke: true },
-            },
+            configurations: { update: { updateBaseline: true }, 'update-force': { updateBaseline: true, forceBaselineReset: true }, gpu: { gpuBackend: 'auto', debugCycles: true }, viewport: { mode: 'viewport', gpuBackend: 'auto' }, smoke: { smoke: true } },
         });
     });
 
@@ -211,13 +152,7 @@ describe('@rasm/nx-blender project inference', () => {
         const mirrored = graph.nodes['rasm-darkroom-tests']?.data;
         const explicit = graph.nodes['darkroom-tests']?.data;
 
-        expect({
-            implicitDependencies: mirrored?.implicitDependencies,
-            tags: mirrored?.tags,
-            metadata: mirrored?.metadata,
-            targets: Record.keys(mirrored?.targets ?? {}).toSorted(),
-            dependsOn: mirrored?.targets?.['test-host']?.dependsOn,
-        }).toStrictEqual({
+        expect({ implicitDependencies: mirrored?.implicitDependencies, tags: mirrored?.tags, metadata: mirrored?.metadata, targets: Record.keys(mirrored?.targets ?? {}).toSorted(), dependsOn: mirrored?.targets?.['test-host']?.dependsOn }).toStrictEqual({
             implicitDependencies: ['rasm-darkroom'],
             tags: [],
             metadata: { technologies: ['blender'], host: 'blender' },
@@ -226,40 +161,16 @@ describe('@rasm/nx-blender project inference', () => {
         });
         expect(mirrored?.targets?.['test-host']?.options).toMatchObject({ mode: 'headless', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender_host' });
         expect([mirrored?.targets?.['test-host']?.configurations?.['ui'], graph.nodes['rasm-blender-bench']?.data.targets?.['bench']?.configurations?.['viewport']]).toStrictEqual([undefined, undefined]);
-        expect(explicit?.targets?.['test-host']).toMatchObject({
-            options: { mode: 'headless', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender_host' },
-            configurations: { ui: { mode: 'ui' } },
-        });
-        expect({
-            darkroom: graph.nodes['rasm-bench-darkroom']?.data.targets?.['bench'],
-            extension: graph.nodes['rasm-blender-bench']?.data.targets?.['bench'],
-            probe: graph.nodes['probe_extension']?.data.targets?.['pack'],
-        }).toMatchObject({
-            darkroom: {
-                dependsOn: [{ projects: ['directory:products/apps/blender/darkroom'], target: 'pack' }],
-                options: { mode: 'bench', suitePackage: 'rasm-bench-darkroom', workspace: 'libs/python/blender' },
-                configurations: { viewport: { mode: 'viewport', gpuBackend: 'auto' } },
-            },
-            extension: {
-                dependsOn: [{ projects: ['directory:tests/support/python/blender_host/probe_extension'], target: 'pack' }],
-                options: { mode: 'bench', suitePackage: 'rasm-blender-bench', workspace: 'libs/python/blender' },
-            },
+        expect(explicit?.targets?.['test-host']).toMatchObject({ options: { mode: 'headless', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender_host' }, configurations: { ui: { mode: 'ui' } } });
+        expect({ darkroom: graph.nodes['rasm-bench-darkroom']?.data.targets?.['bench'], extension: graph.nodes['rasm-blender-bench']?.data.targets?.['bench'], probe: graph.nodes['probe_extension']?.data.targets?.['pack'] }).toMatchObject({
+            darkroom: { dependsOn: [{ projects: ['directory:products/apps/blender/darkroom'], target: 'pack' }], options: { mode: 'bench', suitePackage: 'rasm-bench-darkroom', workspace: 'libs/python/blender' }, configurations: { viewport: { mode: 'viewport', gpuBackend: 'auto' } } },
+            extension: { dependsOn: [{ projects: ['directory:tests/support/python/blender_host/probe_extension'], target: 'pack' }], options: { mode: 'bench', suitePackage: 'rasm-blender-bench', workspace: 'libs/python/blender' } },
             probe: { options: { workspace: 'libs/python/blender' } },
         });
     });
 
     it('honors custom target name overrides and rejects an empty target name', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'tools/blender_manifest.toml': MANIFEST('marker_tools'),
-            })
-            .graph(blender, {
-                packTargetName: 'bundle',
-                checkTargetName: 'validate',
-                installTargetName: 'deploy-local',
-                cleanTargetName: 'wipe',
-                attachTargetName: 'upload-gh',
-            });
+        const graph = await workspace.write({ 'tools/blender_manifest.toml': MANIFEST('marker_tools') }).graph(blender, { packTargetName: 'bundle', checkTargetName: 'validate', installTargetName: 'deploy-local', cleanTargetName: 'wipe', attachTargetName: 'upload-gh' });
 
         expect(Record.keys(graph.nodes['marker_tools']?.data.targets ?? {}).toSorted()).toStrictEqual(['deploy-local', 'nx-release-publish', 'upload-gh', 'validate', 'wipe', 'bundle'].toSorted());
         expect(graph.nodes['marker_tools']?.data.targets?.['deploy-local']?.dependsOn).toStrictEqual(['bundle']);
@@ -268,15 +179,11 @@ describe('@rasm/nx-blender project inference', () => {
     });
 
     it('reuses cached inference on warm passes and invalidates when blender_manifest.toml changes', async ({ workspace }) => {
-        workspace.write({
-            'tools/blender_manifest.toml': MANIFEST('marker_tools', '1.0.0', 'platforms = ["macos-arm64"]\n'),
-        });
+        workspace.write({ 'tools/blender_manifest.toml': MANIFEST('marker_tools', '1.0.0', 'platforms = ["macos-arm64"]\n') });
         const cold = await workspace.graph(blender);
         const warm = await workspace.graph(blender);
 
-        workspace.write({
-            'tools/blender_manifest.toml': MANIFEST('marker_tools', '1.0.0', 'platforms = ["linux-x64"]\n'),
-        });
+        workspace.write({ 'tools/blender_manifest.toml': MANIFEST('marker_tools', '1.0.0', 'platforms = ["linux-x64"]\n') });
         const invalidated = await workspace.graph(blender);
 
         expect(warm.nodes['marker_tools']?.data.metadata).toStrictEqual(cold.nodes['marker_tools']?.data.metadata);
@@ -300,12 +207,7 @@ describe('@rasm/nx-blender project inference', () => {
                 .flatMap(({ env = {} }) => Record.keys(env)),
         );
         const graph = await workspace
-            .write({
-                'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
-                'tools/blender_manifest.toml': MANIFEST('marker_tools'),
-                'probe/blender_manifest.toml': MANIFEST('probe_tools'),
-                'probe/test_smoke.py': 'def test_smoke(): pass\n',
-            })
+            .write({ 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', 'tools/blender_manifest.toml': MANIFEST('marker_tools'), 'probe/blender_manifest.toml': MANIFEST('probe_tools'), 'probe/test_smoke.py': 'def test_smoke(): pass\n' })
             .graph(blender);
 
         const { nxReleaseConfig } = await createNxReleaseConfig(graph, await createProjectFileMapUsingProjectGraph(graph), readNxJson(workspace.root).release);
@@ -318,22 +220,18 @@ describe('@rasm/nx-blender project inference', () => {
         ).toStrictEqual(['marker_tools']);
         expect(published.credentials).toStrictEqual(['BLENDER_EXTENSIONS_TOKEN']);
         expect(published.credentials.filter((variable) => !workflowVars.has(variable))).toStrictEqual([]);
-        expect(published.commands[0]).toContain('/api/v1/extensions/marker_tools/versions/upload/');
+        expect(published.commands[0]?.join(' ')).toContain('/api/v1/extensions/marker_tools/versions/upload/');
     });
 
     it('applies custom credential and storeUrl options to nx-release-publish and versionActionsOptions', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'tools/blender_manifest.toml': MANIFEST('marker_tools'),
-            })
-            .graph(blender, { credential: 'CUSTOM_BLENDER_TOKEN', storeUrl: 'https://addons.example.test/' });
+        const graph = await workspace.write({ 'tools/blender_manifest.toml': MANIFEST('marker_tools') }).graph(blender, { credential: 'CUSTOM_BLENDER_TOKEN', storeUrl: 'https://addons.example.test/' });
 
         const node = graph.nodes['marker_tools']?.data;
         const published = Schema.decodeUnknownSync(Published)(node?.targets?.['nx-release-publish']?.options);
 
         expect(published.credentials).toStrictEqual(['CUSTOM_BLENDER_TOKEN']);
-        expect(published.commands[0]).toContain('--variable %CUSTOM_BLENDER_TOKEN');
-        expect(published.commands[0]).toContain('https://addons.example.test/api/v1/extensions/marker_tools/versions/upload/');
+        expect(published.commands[0]?.join(' ')).toContain('--variable %CUSTOM_BLENDER_TOKEN');
+        expect(published.commands[0]?.join(' ')).toContain('https://addons.example.test/api/v1/extensions/marker_tools/versions/upload/');
         expect(node?.release?.version?.versionActionsOptions).toStrictEqual({ storeUrl: 'https://addons.example.test/' });
         expect(Struct.keys(node?.targets ?? {})).toContain('attach');
     });

@@ -34,7 +34,7 @@ describe('workspace root checks', () => {
         await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin, { jscpdConfig: '.jscpd.json' })).rejects.toSatisfy(refused(/^\.jscpd\.json: undecodable/u));
     });
 
-    it('hashes the files Knip reads without requiring a generator in a source-only workspace', async ({ workspace }) => {
+    it('hashes the files Knip reads and prunes nonexistent framework config globs', async ({ workspace }) => {
         const graph = await workspace
             .install(Workspace.typescript, new URL('../package.json', import.meta.resolve('knip')).href)
             .write({
@@ -53,13 +53,14 @@ describe('workspace root checks', () => {
 
         const warnings = vi.spyOn(output, 'warn');
         const { files } = await workspace.planned({ graph, target: 'check--knip', project: 'root' });
+        const knipInputs = graph.nodes['root']?.data.targets?.['check--knip']?.inputs ?? [];
 
         expect(warnings).not.toHaveBeenCalled();
-
+        expect(knipInputs.length).toBeLessThan(20);
         expect(files.toSorted()).toStrictEqual(['.config/knip.json', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'libs/lib/tsconfig.json', 'package-lock.json', 'package.json']);
     });
 
-    it('wires root clean -c cache and mergeable root fix for unowned scripts', async ({ workspace }) => {
+    it('wires root clean -c cache and native @nx/oxlint:lint root fix for unowned scripts', async ({ workspace }) => {
         const graph = await workspace
             .install(Workspace.typescript, import.meta.resolve('oxlint/package.json'))
             .write({
@@ -73,7 +74,14 @@ describe('workspace root checks', () => {
             })
             .graph(plugin);
 
-        expect(graph.nodes['root']?.data.targets?.['clean']).toMatchObject({ executor: '@rasm/nx:clean', options: { cacheCommands: [['pnpm', 'store', 'prune']] }, configurations: { cache: { cache: true } } });
-        expect(graph.nodes['root']?.data.targets?.['fix']).toMatchObject({ executor: '@rasm/nx:run', options: { commands: [{ command: ['pnpm', 'exec', 'oxlint', '--fix', 'root.ts'], cwd: '.' }] } });
+        expect(graph.nodes['root']?.data.targets?.['clean']).toMatchObject({
+            executor: '@rasm/nx:clean',
+            options: { cacheCommands: [['pnpm', 'store', 'prune']] },
+            configurations: { cache: { cache: true } },
+        });
+        expect(graph.nodes['root']?.data.targets?.['fix']).toMatchObject({
+            executor: '@nx/oxlint:lint',
+            options: { fix: true, lintFilePatterns: ['root.ts'] },
+        });
     });
 });

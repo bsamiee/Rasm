@@ -51,10 +51,12 @@ describe('build', () => {
         };
         const included = await changed(module, 'set(CMAKE_CXX_STANDARD 23)\n');
         const compiled = await changed(header, '#define FIXTURE_RESULT 1\n');
+        const docs = await changed('common/include/README.md', '# notes\n');
         const unrelated = await changed(sibling, 'project(fixture_sibling LANGUAGES CXX)\nadd_library(fixture_sibling STATIC sibling.cpp)\ntarget_compile_definitions(fixture_sibling PRIVATE FIXTURE_SIBLING)\n');
 
         expect({ selected: included.affectedTaskIds.has('fixture_tool:build:default'), rehashed: included.value !== before }).toStrictEqual({ selected: true, rehashed: true });
         expect({ selected: compiled.affectedTaskIds.has('fixture_tool:build:default'), rehashed: compiled.value !== included.value }).toStrictEqual({ selected: true, rehashed: true });
+        expect({ selected: docs.affectedTaskIds.has('fixture_tool:build:default'), rehashed: docs.value !== compiled.value }).toStrictEqual({ selected: false, rehashed: false });
         expect(unrelated).toStrictEqual({ affectedTaskIds: new Set(['fixture_sibling:build:default']), value: compiled.value });
     });
 

@@ -35,10 +35,10 @@ describe('inferred projects', () => {
         ).toStrictEqual(packages.map(({ manifest_path }) => relative(workspace.root, dirname(manifest_path)) || '.').toSorted());
     });
 
-    test('refuses a member manifest cargo cannot parse, naming its file and line', async ({ workspace }) => {
+    test('refuses a member manifest it cannot parse, naming its file and line', async ({ workspace }) => {
         const pending = workspace.write({ ...crates, 'crates/broken/Cargo.toml': '[package\nname = ' }).graph(rust);
 
-        await expect(pending).rejects.toSatisfy(refused(/crates\/broken\/Cargo\.toml:1:\d+/u));
+        await expect(pending).rejects.toSatisfy((error) => refused(/crates\/broken\/Cargo\.toml/u)(error) && refused(/line 1/u)(error));
     });
 
     test('reads a nested Cargo workspace under the configuration layers of its own folder, as its tasks load them', async ({ workspace }) => {
@@ -102,7 +102,16 @@ describe('inferred projects', () => {
         expect(root?.targets).toMatchObject({
             'audit--rust': { executor: '@rasm/nx:run' },
             fix: { executor: '@rasm/nx:run' },
-            bump: { executor: '@rasm/nx:upgrade', options: { commands: [{ executor: '@rasm/nx-rust:upgrade', options: { cwd: '.', dylint: true } }] } },
+            bump: {
+                executor: '@rasm/nx:upgrade',
+                options: {
+                    commands: [
+                        { apply: ['cargo', 'dylint', 'upgrade', '--quiet'], cwd: '.' },
+                        { apply: ['cargo', 'upgrade', '--incompatible', 'allow'], preview: ['cargo', 'upgrade', '--incompatible', 'allow', '--dry-run'], cwd: '.' },
+                        { apply: ['cargo', 'update'], preview: ['cargo', 'update', '--dry-run'], cwd: '.' },
+                    ],
+                },
+            },
             clean: {
                 executor: '@rasm/nx:clean',
                 options: { cacheFolders: [{ variable: 'DYLINT_HOME', directory: 'drivers', home: '.dylint_drivers' }] },
@@ -182,15 +191,33 @@ describe('task hashes', () => {
 
         expect([before === after, stating.nodes['core_kit']?.data]).toStrictEqual([false, plain.nodes['core_kit']?.data]);
     });
+
+    test('hashes a crate readme declared in Cargo.toml even when default namedInputs exclude markdown, ignoring undeclared markdown', async ({ workspace }) => {
+        const base = {
+            ...crates,
+            'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*", "!{projectRoot}/**/*.md"] } }',
+            'crates/core-kit/Cargo.toml': '[package]\nname = "core-kit"\nversion = "0.1.0"\nedition = "2024"\nreadme = "README.md"\n',
+            'crates/core-kit/README.md': '# core-kit\n',
+            'crates/cli/README.md': '# cli\n',
+        };
+        const hashOf = async (project: string, edits: Record.ReadonlyRecord<string, string>) => workspace.hashed({ graph: await workspace.write(edits).graph(rust), project, target: 'build' });
+        const beforeDeclared = await hashOf('core_kit', base);
+        const beforeUndeclared = await hashOf('cli', {});
+        const afterUndeclared = await hashOf('cli', { 'crates/cli/README.md': '# cli updated\n' });
+        const afterDeclared = await hashOf('core_kit', { 'crates/core-kit/README.md': '# core-kit updated\n' });
+
+        expect([afterDeclared !== beforeDeclared, afterUndeclared === beforeUndeclared]).toStrictEqual([true, true]);
+    });
 });
 
 describe('stored readings', () => {
-    test('serves the stored reading while nothing cargo reads changes, with cargo gone from PATH', async ({ workspace }) => {
-        await workspace.write(crates).graph(rust);
+    test('infers the workspace graph purely from Cargo.toml without cargo on PATH', async ({ workspace }) => {
+        workspace.write(crates);
         Workspace.replacePath(join(workspace.root, '.bin'), {});
 
         const graph = await workspace.graph(rust);
 
+        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['cli', 'core_kit', 'root_app']);
         expect(graph.nodes['cli']?.data.targets).toHaveProperty('build');
     });
 

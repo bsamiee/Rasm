@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import { join } from 'node:path';
+import { execPath } from 'node:process';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Record } from 'effect';
@@ -65,6 +66,22 @@ describe('release-publish executor', () => {
         await releasePublish({ commands: [String.raw`printf '%s\n' {args.file} >> published.txt`], credentials: ['LIB_SECRET'] }, workspace.context({ graph, project: 'lib', target: 'nx-release-publish' }));
 
         expect([recorded('published.txt'), existsSync(join(workspace.root, 'PWNED'))]).toStrictEqual([[hostile], false]);
+    });
+
+    test('substitutes and shell-quotes structured argv command templates safely', async ({ workspace, released }) => {
+        const hostile = '.artifacts/lib/lib-$(touch PWNED).tgz';
+        const { graph, recorded } = released(
+            {
+                'lib/project.json': registry['lib/project.json'],
+                'tools/write.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync('published.txt', process.argv.slice(2).join('|'));\n",
+                [hostile]: 'archive',
+            },
+            ['lib@1.0.0'],
+        );
+
+        await releasePublish({ commands: [[execPath, join(workspace.root, 'tools/write.mjs'), '--file={args.file}', '{args.version}', '{args.tag}', '{args.distTag}']], credentials: ['LIB_SECRET'] }, workspace.context({ graph, project: 'lib', target: 'nx-release-publish' }));
+
+        expect([recorded('published.txt'), existsSync(join(workspace.root, 'PWNED'))]).toStrictEqual([[`--file=${hostile}|1.0.0|lib@1.0.0|latest`], false]);
     });
 
     test('derives distTag from the first prerelease identifier and cleans up {args.scratch} after running', async ({ workspace, released }) => {

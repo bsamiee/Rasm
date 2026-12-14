@@ -80,6 +80,12 @@
             "description": "Overrides ratchet validation during baseline updates",
             "default": false
         },
+        "alpha": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1,
+            "description": "Two-sided significance level after Benjamini-Hochberg adjustment"
+        },
         "minDeltaRatio": {
             "type": "number",
             "minimum": 0,
@@ -99,13 +105,6 @@
             "type": "number",
             "minimum": 0,
             "description": "Additional absolute tolerance for sampled byte counts"
-        },
-        "alpha": {
-            "type": "number",
-            "exclusiveMinimum": 0,
-            "exclusiveMaximum": 1,
-            "description": "Two-sided significance level after Benjamini-Hochberg adjustment",
-            "default": 0.05
         },
         "instructionMinDeltaRatio": {
             "type": "number",
@@ -133,5 +132,5 @@
     },
     "required": ["manifest", "workspace", "mode", "testSupport"],
     "additionalProperties": true,
-    "description": "Runs native in-Blender pytest suites or benchmarks against the packed extension archive via the script of the support package and verifies session verdict, JUnit XML, and @rasm/nx/benchmark gates"
+    "description": "Runs native in-Blender pytest suites or benchmarks against the packed extension archive via the script of the support package and verifies session verdict, JUnit XML, and @rasm/benchmark gates"
 }

@@ -49,6 +49,7 @@
             linuxX64 = isLinux && pkgs.stdenv.hostPlatform.isx86_64;
             sysroot = pkgs.local.llvm23-sysroot;
             llvm = sysroot.llvmPackages;
+            javaJdk = pkgs.jdk25;
             inherit (config.devShells.default) versions;
             inherit (config.devShells.default.languages) node;
             blenderNative = [
@@ -117,7 +118,7 @@
                   CTX7_TELEMETRY_DISABLED = "1";
                   NX_DB_NAME = projectName;
                   NX_ISOLATE_PLUGINS = "false";
-                  NX_PARALLEL.command = ''[[ -n "''${CLAUDECODE-}''${CODEX_CI-}''${ANTIGRAVITY_AGENT-}" ]] && printf 50% || printf 75%'';
+                  NX_PARALLEL = "75%";
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
                   SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
                 }
@@ -152,10 +153,13 @@
 
               java = {
                 requires = [ "base" ];
-                java.tools = [
-                  pkgs.pmd
-                  pkgs.google-java-format
-                ];
+                java = {
+                  jdk = javaJdk;
+                  tools = [
+                    (pkgs.pmd.override { jdk8 = javaJdk; })
+                    pkgs.google-java-format
+                  ];
+                };
                 packages = [
                   pkgs.local.ghidra
                   pkgs.local.javac-plugins
@@ -218,7 +222,11 @@
                 variables.CATCH2_CMAKE = "${pkgs.catch2_3.src}/extras/Catch.cmake";
               };
               cpp = {
-                requires = [ "cpp-llvm" ] ++ lib.optional isLinux "cpp-format";
+                requires = [
+                  "cpp-llvm"
+                ]
+                ++ lib.optional isDarwin "swift"
+                ++ lib.optional isLinux "cpp-format";
                 cpp.environmentPackages = lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
                 packages = lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
                 variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
@@ -264,6 +272,7 @@
               };
               swift = {
                 requires = [ "base" ];
+                swift = { };
                 variables = {
                   NX_SWIFT_REQUIRE_PROJECT_GRAPH = "true";
                   TEST_RUNNER_SWIFT_BACKTRACE = "enable=yes,interactive=no";
@@ -346,6 +355,7 @@
                   pkgs.coreutils
                   pkgs.local.icu4x-datagen
                   (pkgs.emscripten.override {
+                    jre = javaJdk;
                     binaryen = pkgs.binaryen.overrideAttrs (
                       final: previous: {
                         version = "132";
@@ -418,8 +428,7 @@
                   "python"
                   "dotnet"
                   "cpp"
-                ]
-                ++ lib.optional isDarwin "swift";
+                ];
                 packages = [
                   pkgs.local.rclone
                   pkgs.claude-code
@@ -447,17 +456,12 @@
                 "interactive"
                 "blender"
               ];
-              ci-ts = [
-                "ts"
-                "wasm"
-              ];
-              ci-dotnet = [
+              rhino = [
                 "cpp-llvm"
                 "dotnet"
                 "dotnet-crash"
               ]
               ++ lib.optional isDarwin "cpp";
-              rhino = config.devEnvs.shells.ci-dotnet;
               metal = [
                 "dotnet"
                 "dotnet-crash"

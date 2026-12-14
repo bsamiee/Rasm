@@ -6,13 +6,11 @@
         "dist/**/*.js",
         "dist/**/*.d.ts",
         "executors.json",
-        "executors/cmake/file-api.cmake",
         "executors/*/schema.json"
     ],
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*.cmake": "./*.cmake",
         "#/*": "./*.ts"
     },
     "exports": {
@@ -24,6 +22,7 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
+        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:"

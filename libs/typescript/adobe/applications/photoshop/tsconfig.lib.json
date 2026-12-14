@@ -1,8 +1,7 @@
 {
     "extends": ["../../../../../tsconfig.base.json", "@rasm/uxp/tsconfig.base.json"],
     "compilerOptions": {
-        "emitDeclarationOnly": true,
-        "types": ["node", "@adobe-uxp-types/uxp/with-protocol", "photoshop/with-protocol"]
+        "emitDeclarationOnly": true
     },
     "exclude": ["dist", "**/*.node.ts"],
     "references": [

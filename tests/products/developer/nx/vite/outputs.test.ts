@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-vite';
-import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect, vi } from 'vitest';
 
@@ -49,14 +48,12 @@ describe('declared outputs of build', () => {
         { case: 'under outputPath outside project', options: { outputPath: '.artifacts/vite/{projectName}' }, files: {}, config: `export default { build: { ${lib}, outDir: 'lib' } };\n` },
         { case: 'for config stating build.ssr as empty text', options: {}, files: {}, config: `export default { build: { ${lib}, ssr: '' }, environments: { ssr: { build: { outDir: 'server' } } } };\n` },
         {
-            case: 'in the Build Output root a loaded plugin reads from @cloudflare/build-output-utils',
+            case: 'in the output directory a Vite plugin declares through api.nx.outputs',
             options: {},
             files: {
-                'node_modules/@cloudflare/build-output-utils/package.json': '{"name":"@cloudflare/build-output-utils","type":"module","exports":"./index.js"}',
-                'node_modules/@cloudflare/build-output-utils/index.js': "export const BUILD_OUTPUT_ROOT = '.cloudflare/output';\n",
                 'node_modules/emitter/package.json': '{"name":"emitter","type":"module","exports":"./index.js"}',
                 'node_modules/emitter/index.js':
-                    "import { mkdirSync, writeFileSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { BUILD_OUTPUT_ROOT } from '@cloudflare/build-output-utils';\n\nexport default () => ({ name: 'emits', closeBundle() { const folder = join(this.environment.config.root, BUILD_OUTPUT_ROOT); mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, 'config.json'), '{}'); } });\n",
+                    "import { mkdirSync, writeFileSync } from 'node:fs';\nimport { join } from 'node:path';\n\nexport default () => ({ name: 'emits', api: { nx: { outputs: ['.custom/output'] } }, closeBundle() { const folder = join(this.environment.config.root, '.custom/output'); mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, 'config.json'), '{}'); } });\n",
             },
             config: `import emitter from 'emitter';\n\nexport default { build: { ${lib} }, plugins: [emitter()] };\n`,
         },
@@ -64,7 +61,7 @@ describe('declared outputs of build', () => {
         const graph = await workspace.write({ ...files, 'apps/web/vite.config.ts': config }).graph(plugin, options);
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = await workspace.execute(runCommands, { graph, project: 'web', target: 'build' });
+        const { success } = await workspace.run({ graph, project: 'web', target: 'build' });
 
         const written = workspace.files('node_modules', 'tmp').difference(before);
 
@@ -76,7 +73,7 @@ describe('declared outputs of build', () => {
     it('empties the outputPath folder of files an earlier build left before writing', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default { build: { ${lib} } };\n`, '.artifacts/vite/web/stale.js': 'export {};\n' }).graph(plugin, { outputPath: '.artifacts/vite/{projectName}' });
 
-        const { success } = await workspace.execute(runCommands, { graph, project: 'web', target: 'build' });
+        const { success } = await workspace.run({ graph, project: 'web', target: 'build' });
 
         expect({ success, stale: existsSync(join(workspace.root, '.artifacts/vite/web/stale.js')) }).toStrictEqual({ success: true, stale: false });
     });

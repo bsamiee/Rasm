@@ -1,44 +1,31 @@
 import { constants, cp, link, lstat, open } from 'node:fs/promises';
 import { platform } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { systemError } from '@rasm/process/posix/errno';
 import { Array, Boolean, Effect, Exit, FileSystem, Option, PathFilter, PlatformError, Predicate, Ref, Schedule, UndefinedOr } from 'effect';
+import { NxWorkspace } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DARWIN_COPYFILE_ALL = 0xf;
-const DARWIN_COPYFILE_RECURSIVE = 1 << 15;
-const DARWIN_COPYFILE_CLONE = 1 << 24;
-const DARWIN_RENAME_EXCL = 4;
-const DARWIN_AT_FDCWD = -2;
-const LINUX_RENAME_NOREPLACE = 1;
-const LINUX_AT_FDCWD = -100;
+const NATIVE_PLATFORM = { darwin: { errno: '__error', rename: 'renameatx_np', cwd: -2, excl: 4, copyfileFlags: 0xf | (1 << 15) | (1 << 24) }, linux: { errno: '__errno_location', rename: 'renameat2', cwd: -100, excl: 1, copyfileFlags: undefined } } as const;
 const RENAME_EXCHANGE = 2;
-const LOCK_EX = 2;
-const LOCK_NB = 4;
+const LOCK_FLAGS = 6;
 const LOCK_RETRY = Schedule.spaced('20 millis');
 const FILES = PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const io = <A>(method: string, pathOrDescriptor: string, run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: (cause) => systemError({ module: 'FileSystem', method, pathOrDescriptor, cause }) });
-
 const entry = (at: string) => io('lstat', at, () => lstat(at, { bigint: true })).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined));
+const overlaps = (one: string, other: string): boolean => NxWorkspace.isContained(relative(one, other));
 
-const overlaps = (one: string, other: string): boolean => {
-    const between = relative(one, other);
-    return !isAbsolute(between) && between !== '..' && !between.startsWith(`..${sep}`);
-};
-
-const native = Effect.fnUntraced(function* () {
-    const darwin = platform() === 'darwin';
+const native = Effect.fnUntraced(function* (spec: (typeof NATIVE_PLATFORM)['darwin' | 'linux']) {
     const { DynamicLibrary, getInt32 } = yield* io('import', 'node:ffi', () => import('node:ffi'));
     const library = yield* Effect.acquireDisposable(Effect.try({ try: () => new DynamicLibrary(null), catch: (cause) => systemError({ module: 'FileSystem', method: 'dlopen', cause }) }));
-    const errno = library.getFunction(darwin ? '__error' : '__errno_location', { arguments: [], return: 'pointer' });
-    const renameMethod = darwin ? 'renameatx_np' : 'renameat2';
-    const rename = library.getFunction(renameMethod, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' });
-    const cwd = darwin ? DARWIN_AT_FDCWD : LINUX_AT_FDCWD;
+    const errno = library.getFunction(spec.errno, { arguments: [], return: 'pointer' });
+    const rename = library.getFunction(spec.rename, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' });
+    const flock = library.getFunction('flock', { arguments: ['int32', 'int32'], return: 'int32' });
     const invoke = (method: string, pathOrDescriptor: string, call: () => number) => {
         const failed = (cause: unknown) => systemError({ module: 'FileSystem', method, pathOrDescriptor, cause });
         return Effect.try({ try: () => call() && -getInt32(errno()), catch: failed }).pipe(
@@ -49,16 +36,15 @@ const native = Effect.fnUntraced(function* () {
             Effect.asVoid,
         );
     };
-    const move = (from: string, to: string, flags: number) => invoke(renameMethod, `${from} -> ${to}`, () => rename(cwd, from, cwd, to, flags));
-    const copyfile = darwin ? library.getFunction('copyfile', { arguments: ['string', 'string', 'pointer', 'uint32'], return: 'int32' }) : undefined;
-    const flock = library.getFunction('flock', { arguments: ['int32', 'int32'], return: 'int32' });
+    const move = (from: string, to: string, flags: number) => invoke(spec.rename, `${from} -> ${to}`, () => rename(spec.cwd, from, spec.cwd, to, flags));
+    const copyfile = spec.copyfileFlags === undefined ? undefined : library.getFunction('copyfile', { arguments: ['string', 'string', 'pointer', 'uint32'], return: 'int32' });
     return {
-        copy: copyfile === undefined ? undefined : (from: string, to: string) => invoke('copyfile', `${from} -> ${to}`, () => copyfile(from, to, 0n, DARWIN_COPYFILE_ALL | DARWIN_COPYFILE_RECURSIVE | DARWIN_COPYFILE_CLONE)),
+        copy: copyfile === undefined ? undefined : (from: string, to: string) => invoke('copyfile', `${from} -> ${to}`, () => copyfile(from, to, 0n, spec.copyfileFlags ?? 0)),
         exchange: (from: string, to: string) => move(from, to, RENAME_EXCHANGE),
-        create: (from: string, to: string) => move(from, to, darwin ? DARWIN_RENAME_EXCL : LINUX_RENAME_NOREPLACE),
+        create: (from: string, to: string) => move(from, to, spec.excl),
         lock: Effect.fnUntraced(function* (directory: string) {
             const { fd } = yield* Effect.acquireDisposable(io('open', directory, () => open(directory, constants.O_RDONLY | constants.O_DIRECTORY)));
-            yield* invoke('flock', directory, () => flock(fd, LOCK_EX | LOCK_NB)).pipe(Effect.retry({ schedule: LOCK_RETRY, while: ({ reason }) => reason._tag === 'WouldBlock' }));
+            yield* invoke('flock', directory, () => flock(fd, LOCK_FLAGS)).pipe(Effect.retry({ schedule: LOCK_RETRY, while: ({ reason }) => reason._tag === 'WouldBlock' }));
         }),
     };
 });
@@ -77,10 +63,9 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             Effect.fnUntraced(function* ([source, destination]) {
                 const to = resolve(destination);
                 const from = yield* Option.fromUndefinedOr(source).pipe(
-                    Option.map((at) => resolve(at)),
                     Option.map((at) =>
-                        fs.realPath(dirname(at)).pipe(
-                            Effect.map((directory) => join(directory, basename(at))),
+                        fs.realPath(dirname(resolve(at))).pipe(
+                            Effect.map((dir) => join(dir, basename(resolve(at)))),
                             Effect.tap(() => fs.makeDirectory(dirname(to), { recursive: true })),
                         ),
                     ),
@@ -96,7 +81,8 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         ({ to }) => Effect.fail(invalid(`Install path overlaps a source or another destination: ${to}`)),
         { discard: true },
     );
-    const operations = platform() === 'darwin' || platform() === 'linux' ? yield* native() : undefined;
+    const host = platform();
+    const operations = host === 'darwin' || host === 'linux' ? yield* native(NATIVE_PLATFORM[host]) : undefined;
     const commits = yield* Effect.forEach(
         targets,
         Effect.fnUntraced(function* ({ from, to, directory, destination }) {

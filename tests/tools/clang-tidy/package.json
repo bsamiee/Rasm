@@ -1,0 +1,35 @@
+{
+    "name": "@rasm/test-clang-tidy",
+    "private": true,
+    "description": "Custom .clang-tidy diagnostic and native alias ast-grep rule suites over fixture translation units",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test": {
+                "inputs": [
+                    "...",
+                    "{workspaceRoot}/.clang-tidy",
+                    "{workspaceRoot}/sgconfig.yml",
+                    "{workspaceRoot}/tools/ast-grep/rules/cpp/syntax/no-type-alias-cpp.yml",
+                    {
+                        "runtime": "clang-tidy --version"
+                    },
+                    {
+                        "runtime": "ast-grep --version"
+                    },
+                    {
+                        "env": "CMAKE_SYSTEM_ENVIRONMENT_ID"
+                    }
+                ]
+            }
+        }
+    }
+}

@@ -23,6 +23,11 @@
             "minLength": 1,
             "description": "Pack only this platform, one the owning uv.lock requires or the manifest declares, into its own subdirectory"
         },
+        "builderIdentity": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Graph-stamped SHA-256 digest of blender_ext.py for cache keying"
+        },
         "__unparsed__": {
             "type": "array",
             "$default": {

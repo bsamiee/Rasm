@@ -1,4 +1,3 @@
-import { availableParallelism } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
@@ -51,7 +50,7 @@ const build = executor.batch(
         }).pipe(
             Effect.flatMap(({ enableCheck, enableBinlog, maxCpuCount }) => {
                 const wantsBinlog = (group: (typeof batches)[number]) => Option.getOrElse(enableBinlog, () => group.length > 1 || Array.headNonEmpty(group).options.__unparsed__.length > 0);
-                const cpuLimit = Option.getOrElse(maxCpuCount, () => Math.max(1, Math.ceil(availableParallelism() / 2)));
+                const cpuSwitch = Option.match(maxCpuCount, { onNone: () => '-m', onSome: (count) => `-m:${count}` });
                 return (batches.some(wantsBinlog) ? Effect.asSome(Analyzer(root)) : Effect.succeed(Option.none<string>())).pipe(
                     Effect.map((analyzer) =>
                         Stream.fromIterable(batches).pipe(
@@ -96,7 +95,7 @@ const build = executor.batch(
                                     <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
                                 </Project>`,
                                     );
-                                    const args = ['dotnet', verb, join(folder, 'batch.proj'), ...switches, ...(hasMaxCpu ? [] : [`-m:${cpuLimit}`]), ...(withCheck ? ['-check'] : []), ...(withBinlog ? [`-bl:${log}`] : []), ...__unparsed__] as const;
+                                    const args = ['dotnet', verb, join(folder, 'batch.proj'), ...switches, ...(hasMaxCpu ? [] : [cpuSwitch]), ...(withCheck ? ['-check'] : []), ...(withBinlog ? [`-bl:${log}`] : []), ...__unparsed__] as const;
                                     const built = yield* run(args, { cwd: root, env: { DOTNET_EnableDiagnostics: '0' } }).pipe(
                                         Effect.map(({ stdout, stderr }) => Result.succeed([stdout, stderr].filter(String.isNonEmpty).join('\n'))),
                                         Effect.catchTag('ExitError', (error) => {

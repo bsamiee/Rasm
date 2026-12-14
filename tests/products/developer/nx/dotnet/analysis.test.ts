@@ -16,8 +16,21 @@ const LIBRARY = '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <Targ
 
 const counted = (workspace: Workspace, folder: string) => {
     const dotnet = execFileSync(...workspace.spawned('sh', ['-c', 'command -v dotnet'], { encoding: 'utf-8' })).trim();
-    Workspace.prependPath(folder, { dotnet: `case "$1" in *MsbuildAnalyzer.dll) echo analyzed >> ${folder}/analyses.log ;; esac\nexec ${dotnet} "$@"` });
-    return { folder, analyses: () => (existsSync(join(folder, 'analyses.log')) ? readFileSync(join(folder, 'analyses.log'), 'utf-8').trim().split('\n').length : 0) };
+    const stdinLog = join(folder, 'stdin.log');
+    Workspace.prependPath(folder, {
+        dotnet: `case "$1" in *MsbuildAnalyzer.dll) echo analyzed >> ${folder}/analyses.log; body=$(cat); printf '%s\\n---\\n' "$body" >> ${stdinLog}; printf '%s' "$body" | ${dotnet} "$@"; exit $? ;; esac\nexec ${dotnet} "$@"`,
+    });
+    return {
+        folder,
+        analyses: () => (existsSync(join(folder, 'analyses.log')) ? readFileSync(join(folder, 'analyses.log'), 'utf-8').trim().split('\n').length : 0),
+        batches: () =>
+            existsSync(stdinLog)
+                ? readFileSync(stdinLog, 'utf-8')
+                      .split('\n---\n')
+                      .filter((chunk) => chunk.length > 0)
+                      .map((chunk) => chunk.split('\n').filter((line) => line.length > 0))
+                : [],
+    };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -32,13 +45,25 @@ describe('analysis cache', () => {
         await expect(graph).rejects.toSatisfy(refused(/no MSBuild project: dotnet absent/u));
     });
 
-    test('reuses the analysis while no file the evaluation read changes, and analyzes again once global.json lands', async ({ workspace, scratch }) => {
+    test('honors missed files by evaluating only the modified project instead of unrelated cached projects', async ({ workspace, scratch }) => {
+        const shim = counted(workspace, scratch('dotnet-incremental-'));
+        workspace.write({ 'apps/App/App.csproj': LIBRARY, 'libs/Other/Other.csproj': LIBRARY });
+        const before = await workspace.graph(plugin);
+
+        workspace.write({ 'apps/App/App.csproj': LIBRARY.replace('</PropertyGroup>', '  <Description>Updated</Description>\n  </PropertyGroup>') });
+        const after = await workspace.graph(plugin);
+
+        expect([Record.keys(before.nodes).toSorted(), Record.keys(after.nodes).toSorted(), shim.analyses(), shim.batches()]).toStrictEqual([['App', 'Other'], ['App', 'Other'], 2, [['apps/App/App.csproj', 'libs/Other/Other.csproj'], ['apps/App/App.csproj']]]);
+    });
+
+    test('reuses the analysis when ambient shell environment variables change, and analyzes again once global.json lands', async ({ workspace, scratch }) => {
         const shim = counted(workspace, scratch('dotnet-counted-'));
         const read = async () => {
             const { nodes } = await workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin);
             return Record.keys(nodes);
         };
         const first = await read();
+        vi.stubEnv('UNRELATED_SHELL_NOISE', 'changed');
         const second = await read();
         const reused = shim.analyses();
 

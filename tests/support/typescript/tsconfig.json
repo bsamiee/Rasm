@@ -5,6 +5,9 @@
     "files": [],
     "references": [
         {
+            "path": "../../../libs/typescript/developer/benchmark"
+        },
+        {
             "path": "../../../libs/typescript/developer/nx"
         },
         {

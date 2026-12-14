@@ -1,69 +1,52 @@
 import { relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
-import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
-import { Array, Cause, Config, ConfigProvider, Console, Effect, Function, type Layer, Option, Predicate, Pull, Record, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { type BatchExecutorTaskResult, createTaskId, getExecutorInformation, parseExecutor } from '@nx/devkit/internal';
+import { Array, Cause, Config, ConfigProvider, Console, Effect, Function, type Layer, Option, Predicate, Pull, Record, Result, Schema, SchemaAST, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
+import { combineOptionsForExecutor } from 'nx/src/devkit-internals';
 import { Runtime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ExecutorOptions = Schema.Decoder<object> & { readonly fields: object };
+type ExecutorOptions = Schema.Decoder<object> & { readonly fields: Record.ReadonlyRecord<string, Schema.Top> };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Run extends Schema.Opaque<Run>()(
-    Schema.Struct({
-        dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))),
-        __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
-    }),
-) {}
+const Run = Schema.Struct({ dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))), __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) });
+type RunState = typeof Run.Type;
 
 class Command extends Schema.Opaque<Command>()(
-    Schema.Struct({
-        command: Schema.NonEmptyArray(Schema.String),
-        cwd: Schema.optionalKey(Schema.String),
-        env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-        forwardAllArgs: Schema.optionalKey(Schema.Boolean),
-        when: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey),
-    }),
+    Schema.Struct({ command: Schema.NonEmptyArray(Schema.String), cwd: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)), forwardAllArgs: Schema.optionalKey(Schema.Boolean), when: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey) }),
 ) {
     static readonly Entry = Schema.Union([Schema.NonEmptyArray(Schema.String), Command]).pipe(Schema.decodeTo(Command, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));
-    static readonly run = (stated: Command, options: { readonly root: string; readonly cwd: string; readonly env?: Record.ReadonlyRecord<string, string> | undefined; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) => {
+    static readonly run = Effect.fnUntraced(function* (stated: Command, options: { readonly root: string; readonly cwd: string; readonly env?: Record.ReadonlyRecord<string, string> | undefined; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
         const argv = (stated.forwardAllArgs ?? true) ? Array.appendAll(stated.command, options.__unparsed__) : stated.command;
         const spawned = { cwd: resolve(options.root, stated.cwd ?? options.cwd), env: { ...options.env, ...stated.env } };
         const when = Option.fromUndefinedOr(stated.when);
-        return options.dryRun
+        yield* options.dryRun
             ? Console.log(`would run: ${CommandLine.display(argv)}${Option.match(when, { onNone: () => '', onSome: (probe) => ` when ${CommandLine.display(probe)} succeeds` })}`)
-            : Effect.promise(() => import('@rasm/process/child/run')).pipe(
-                  Effect.flatMap(({ run }) => {
-                      const gate = Option.match(when, {
-                          onNone: () => Effect.succeed(true),
-                          onSome: (probe) =>
-                              run(probe, spawned).pipe(
-                                  Effect.as(true),
-                                  Effect.catchTag('ExitError', ({ message }) => Effect.as(Console.log(`skipped: ${CommandLine.display(argv)}, ${message}`), false)),
-                              ),
-                      });
-                      return Effect.when(run(argv, { ...spawned, stdout: 'inherit', stderr: 'inherit' }), gate);
-                  }),
-              );
-    };
+            : Effect.gen(function* () {
+                  const { run } = yield* Effect.promise(() => import('@rasm/process/child/run'));
+                  const allowed = yield* Option.match(when, {
+                      onNone: () => Effect.succeed(true),
+                      onSome: (probe) =>
+                          run(probe, spawned).pipe(
+                              Effect.as(true),
+                              Effect.catchTag('ExitError', ({ message }) => Effect.as(Console.log(`skipped: ${CommandLine.display(argv)}, ${message}`), false)),
+                          ),
+                  });
+                  yield* Effect.when(run(argv, { ...spawned, stdout: 'inherit', stderr: 'inherit' }), Effect.succeed(allowed));
+              });
+    });
 }
 
 const Options = Schema.Record(Schema.String, Schema.Unknown);
 const decodeStepOptions = Schema.decodeUnknownEffect(Options);
 const decodeRun = Schema.decodeUnknownEffect(Run);
 
-class Step extends Schema.Opaque<Step>()(
-    Schema.Struct({
-        executor: Schema.NonEmptyString,
-        options: Options.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-        forwardAllArgs: Schema.optionalKey(Schema.Boolean),
-    }),
-) {
+class Step extends Schema.Opaque<Step>()(Schema.Struct({ executor: Schema.NonEmptyString, options: Options.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), forwardAllArgs: Schema.optionalKey(Schema.Boolean) })) {
     static readonly run = Effect.fnUntraced(function* (stated: Step, { context, dryRun, __unparsed__ }: { readonly context: ExecutorContext; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
-        const [{ parseExecutor }, { getExecutorInformation }, { combineOptionsForExecutor }] = yield* Effect.promise(() => Promise.all([import('@nx/devkit/internal'), import('nx/src/command-line/run/executor-utils'), import('nx/src/utils/params')]));
         const [provider, name] = parseExecutor(stated.executor);
         const { implementationFactory, schema } = getExecutorInformation(provider, name, context.root, context.projectsConfigurations.projects);
         const combined = yield* decodeStepOptions(combineOptionsForExecutor(dryRun ? { dryRun: true } : {}, undefined, { options: stated.options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose));
@@ -74,7 +57,7 @@ class Step extends Schema.Opaque<Step>()(
     });
     static readonly Entry = Schema.Union([Command.Entry, Step]);
     static readonly perform = Effect.fnUntraced(function* (entry: Command | Step, options: Parameters<typeof Command.run>[1] & Parameters<typeof Step.run>[1]) {
-        yield* isStep(entry) ? Step.run(entry, options) : Command.run(entry, options);
+        return yield* isStep(entry) ? Step.run(entry, options) : Effect.asVoid(Command.run(entry, options));
     });
 }
 
@@ -82,18 +65,23 @@ const isStep = Schema.is(Step);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isBooleanAst = (ast: SchemaAST.AST): boolean =>
+    SchemaAST.isBoolean(ast) ||
+    (SchemaAST.isSuspend(ast) && isBooleanAst(ast.thunk())) ||
+    (SchemaAST.isUnion(ast) &&
+        Array.match(
+            ast.types.filter((m) => !SchemaAST.isUndefined(m)),
+            { onEmpty: () => false, onNonEmpty: (ms) => ms.every(isBooleanAst) },
+        ));
+
 const decodeOptions = <S extends ExecutorOptions>(options: S) => {
     const decode = Schema.decodeUnknownEffect(options);
+    const entries = Record.toEntries({ ...Run.fields, ...options.fields }).filter(([k]) => k !== '__unparsed__');
+    const flags = Record.fromEntries(entries.flatMap(([k, s]) => [k, String.kebabCase(k)].map((name) => [name, { type: isBooleanAst(SchemaAST.toEncoded(s.ast)) ? ('boolean' as const) : ('string' as const) }] as const)));
     return Effect.fnUntraced(function* (raw: unknown) {
         const [stated, base] = yield* Effect.all([decode(raw), decodeRun(raw)]);
-        const flags = Record.fromEntries(Object.entries(stated).flatMap(([key, value]) => [key, String.kebabCase(key)].map((name) => [name, { type: typeof value === 'boolean' ? 'boolean' : 'string' }] as const)));
         const { tokens } = parseArgs({ args: [...base.__unparsed__], options: flags, strict: false, allowNegative: true, tokens: true });
-        const consumed = new Set(
-            tokens
-                .filter((token) => token.kind === 'option')
-                .filter(({ name }) => Object.hasOwn(flags, name))
-                .flatMap(({ index, inlineValue }) => (inlineValue === false ? [index, index + 1] : [index])),
-        );
+        const consumed = new Set(Array.filterMap(tokens, (t) => (t.kind === 'option' && Object.hasOwn(flags, t.name) ? Result.succeed(t) : Result.failVoid)).flatMap(({ index, inlineValue }) => (inlineValue === false ? [index, index + 1] : [index])));
         return { ...stated, dryRun: base.dryRun, __unparsed__: base.__unparsed__.filter((_, index) => !consumed.has(index)) };
     });
 };
@@ -106,7 +94,7 @@ const executor = Object.assign(
     <S extends ExecutorOptions>(
         options: S,
         body: (
-            stated: S['Type'] & Run,
+            stated: S['Type'] & RunState,
             context: ExecutorContext & {
                 readonly project: ProjectGraphProjectNode;
                 readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError>;
@@ -122,13 +110,14 @@ const executor = Object.assign(
                 function* (raw: unknown, context: ExecutorContext) {
                     const { configurationName, projectGraph, root } = context;
                     const [decoded, project, target] = yield* Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[context.projectName ?? '']), Effect.fromNullishOr(context.targetName)]);
-                    const opening = Effect.gen(function* () {
-                        const { HashPlanInspector } = yield* Effect.promise(() => import('nx/src/hasher/hash-plan-inspector'));
-                        const inspector = new HashPlanInspector(projectGraph, root, context.nxJsonConfiguration);
-                        yield* Effect.promise(() => inspector.init());
-                        return inspector;
-                    });
-                    const inspector = yield* Effect.cached(opening);
+                    const inspector = yield* Effect.cached(
+                        Effect.gen(function* () {
+                            const { HashPlanInspector } = yield* Effect.promise(() => import('nx/src/hasher/hash-plan-inspector'));
+                            const held = new HashPlanInspector(projectGraph, root, context.nxJsonConfiguration);
+                            yield* Effect.promise(() => held.init());
+                            return held;
+                        }),
+                    );
                     const outputs = Effect.fnUntraced(function* (of: string) {
                         const id = createTaskId(project.name, of, configurationName);
                         const inspected = (yield* inspector).inspectTaskInputs({ project: project.name, target: of, ...(configurationName !== undefined && { configuration: configurationName }) });
@@ -138,10 +127,10 @@ const executor = Object.assign(
                     });
                     const files = outputs(target);
                     const sources = Effect.filterOrElse(files, Array.isReadonlyArrayNonEmpty, () =>
-                        Effect.promise(() => import('@nx/devkit')).pipe(
-                            Effect.flatMap(({ createProjectFileMapUsingProjectGraph }) => Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph))),
-                            Effect.map((owned) => (owned[project.name] ?? []).map(Struct.get('file'))),
-                        ),
+                        Effect.gen(function* () {
+                            const { createProjectFileMapUsingProjectGraph } = yield* Effect.promise(() => import('@nx/devkit'));
+                            return ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(Struct.get('file'));
+                        }),
                     );
                     yield* Pull.catchDone(operate(decoded, { ...context, project, files, sources, outputs }), Console.log);
                     return { success: true };
@@ -154,16 +143,17 @@ const executor = Object.assign(
     {
         batch: <S extends ExecutorOptions>(
             options: S,
-            body: (tasks: readonly { readonly id: string; readonly target: string; readonly options: S['Type'] & Run; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], Layer.Success<typeof Runtime.layer>>,
+            body: (tasks: readonly { readonly id: string; readonly target: string; readonly options: S['Type'] & RunState; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], Layer.Success<typeof Runtime.layer>>,
         ) => {
             const decode = decodeOptions(options);
             return Object.assign(
                 (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Record.ReadonlyRecord<string, unknown>, overrides: unknown, context: ExecutorContext]) => {
                     const singleTask = call.length === 2;
-                    const context = singleTask ? call[1] : call[3];
+                    const context = call.length === 2 ? call[1] : call[3];
                     const { projectName = '', targetName = '', configurationName, projectGraph } = context;
-                    const stated = singleTask ? [[createTaskId(projectName, targetName, configurationName), projectName, targetName, call[0]] as const] : Record.values(call[0].tasks).map(({ id, target }) => [id, target.project, target.target, call[1][id]] as const);
-                    return Effect.forEach(stated, ([id, name, target, raw]) => Effect.map(Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[name])]), ([decoded, project]) => ({ id, target, options: decoded, project })))
+                    const stated = call.length === 2 ? [[createTaskId(projectName, targetName, configurationName), projectName, targetName, call[0]] as const] : Record.values(call[0].tasks).map(({ id, target }) => [id, target.project, target.target, call[1][id]] as const);
+                    const tasksEffect = Effect.forEach(stated, ([id, name, target, raw]) => Effect.map(Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[name])]), ([decoded, project]) => ({ id, target, options: decoded, project })));
+                    return tasksEffect
                         .pipe(
                             Effect.map((tasks) => body(tasks, context)),
                             Stream.unwrap,
@@ -181,11 +171,11 @@ const executor = Object.assign(
         },
         Command,
         Step,
+        defaulted,
         dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         cwd: defaulted(Schema.String, '.', 'Working directory relative to the workspace root'),
         outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Paths declared as task outputs via {options.outputs.<n>}' }),
         env: Schema.Record(Schema.String, Schema.String).annotate({ description: 'Environment variables supplied to the commands' }).pipe(Schema.optionalKey),
-        defaulted,
     },
 );
 

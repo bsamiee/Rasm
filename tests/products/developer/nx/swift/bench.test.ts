@@ -2,10 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { arch, platform } from 'node:process';
+import { Suite } from '@rasm/benchmark/suite';
 import swiftPlugin from '@rasm/nx-swift';
 import { bench } from '@rasm/nx-swift/executors/bench/executor';
 import { run } from '@rasm/nx-swift/executors/run/executor';
-import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
@@ -17,6 +17,7 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const BENCH_OPTIONS = { baselinesPath: 'tests/benchmarks/baselines', ledgerPath: 'tests/benchmarks/ledger/decision.tsv' } as const;
 const PACKAGE = 'tests/benchmarks/swift';
 const COMPILER = 'swift-driver version: 1.168.6 Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)';
 const BENCHMARK_WORKSPACE = {
@@ -68,7 +69,7 @@ describe('Swift benchmark package inference and gate configurations', () => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
-            .graph(swiftPlugin);
+            .graph(swiftPlugin, BENCH_OPTIONS);
         const packaged = graph.nodes['swift-benchmarks']?.data;
         const suite = graph.nodes['CoreBenchmarks']?.data;
         const benchTarget = suite?.targets?.['bench'];
@@ -117,12 +118,12 @@ describe('Swift benchmark package inference and gate configurations', () => {
             releaseBuild: true,
             countedBuild: true,
             suiteRoot: `${PACKAGE}/Benchmarks/CoreBenchmarks`,
-            tags: ['bench:headless'],
+            tags: [],
             host: undefined,
             executor: '@rasm/nx-swift:bench',
-            cache: false,
+            cache: undefined,
             parallelism: false,
-            configurationNames: ['paired', 'smoke', 'stacks', 'update'],
+            configurationNames: ['paired', 'smoke', 'stacks', 'update', 'update-force'],
             hasCoreSourceInput: true,
             hasCoreEdge: true,
             hasSuiteEdge: true,
@@ -138,7 +139,7 @@ describe('Swift benchmark package inference and gate configurations', () => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
-            .graph(swiftPlugin);
+            .graph(swiftPlugin, BENCH_OPTIONS);
         const task = (configuration?: string, project = 'CoreBenchmarks') => ({ graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
         const samples = join(workspace.root, '.artifacts/swift/CoreBenchmarks/samples');
@@ -175,7 +176,7 @@ describe('@rasm/nx-swift:bench executor', () => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
-            .graph(swiftPlugin);
+            .graph(swiftPlugin, BENCH_OPTIONS);
         const task = (configuration?: string, project = 'CoreBenchmarks') => ({ graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
         const argsLog = join(workspace.root, 'swift-args.log');
         Workspace.prependPath(join(workspace.root, '.bin'), {
@@ -285,7 +286,7 @@ describe('@rasm/nx-swift:bench executor', () => {
             hexadecimalCount: refused(/undecodable.*mallocCountTotal/u)(hexadecimalCount),
             costlyUpdate: refused(/alloc_count.*median-regression/u)(costlyUpdate),
             leakCheck: refused(/zero-tolerance/u)(leakCheck),
-            missingRound: refused(/gpu_ns missing from head-2 export/u)(missingRound),
+            missingRound: refused(/coverage, digest, or metric metadata changed between rounds/u)(missingRound),
             missingSuite: refused(/target disappeared from the candidate run.*PreviousBenchmarks/u)(missingSuite),
             excessSmoke: refused(/must record one measured iteration/u)(excessSmoke),
             scaled: refused(/undecodable/u)(scaled),

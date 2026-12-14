@@ -8,6 +8,7 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
+        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-cpp": "workspace:*",
         "@rasm/testing": "workspace:*",
@@ -21,14 +22,8 @@
             "test": {
                 "inputs": [
                     "...",
-                    "{workspaceRoot}/.clang-tidy",
-                    "{workspaceRoot}/sgconfig.yml",
-                    "{workspaceRoot}/tools/ast-grep/rules/cpp/syntax/no-type-alias-cpp.yml",
                     {
                         "runtime": "clang-tidy --version"
-                    },
-                    {
-                        "runtime": "ast-grep --version"
                     },
                     {
                         "runtime": "cmake --version"

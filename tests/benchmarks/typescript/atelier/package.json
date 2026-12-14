@@ -8,6 +8,7 @@
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
+        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/uxp": "workspace:*",
@@ -31,6 +32,11 @@
                     "command": "node {projectRoot}/cli.ts"
                 },
                 "configurations": {
+                    "paired": {
+                        "args": [
+                            "--base-ref=origin/main"
+                        ]
+                    },
                     "update": {
                         "args": [
                             "--mode=update"

@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { arch, platform } from 'node:process';
+import { Suite } from '@rasm/benchmark/suite';
 import plugin from '@rasm/nx-dotnet';
 import { decodeBdnFullJson } from '@rasm/nx-dotnet/executors/bench/decode';
 import { bench } from '@rasm/nx-dotnet/executors/bench/executor';
-import { Suite } from '@rasm/nx/benchmark/suite';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Array, Effect, Formatter, Record } from 'effect';
@@ -67,7 +67,7 @@ const bdnReport = ({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-dotnet bench inference', () => {
-    test('infers bench executor with bench:headless vs bench:host tags, metadata.host, ecosystem routing, and Rhino profiles', async ({ workspace, report }) => {
+    test('infers bench executor with metadata.host, ecosystem routing, and Rhino profiles without unapproved tags', async ({ workspace, report }) => {
         const graph = await workspace
             .write({
                 'benchmarks/Core/Core.csproj': '<Project />',
@@ -79,7 +79,7 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     'benchmarks/Rhino/Rhino.csproj': RHINO,
                 }),
             })
-            .graph(plugin);
+            .graph(plugin, { baselinesPath: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv' });
 
         const hostOf = (name: string): unknown => graph.nodes[name]?.data.metadata?.['host'];
         const [coreOptions, metalOptions, rhinoOptions] = await Promise.all([
@@ -110,7 +110,7 @@ describe('@rasm/nx-dotnet bench inference', () => {
             },
         }).toMatchObject({
             core: {
-                tags: ['bench:headless'],
+                tags: [],
                 host: undefined,
                 executor: '@rasm/nx-dotnet:bench',
                 options: {
@@ -121,10 +121,10 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     baselinesDir: 'benchmarks/baselines',
                     ledgerPath: 'benchmarks/ledger/decision.tsv',
                 },
-                configs: ['analysis', 'paired', 'proxy', 'release', 'simd', 'smoke', 'trace', 'update'],
+                configs: ['analysis', 'paired', 'proxy', 'release', 'simd', 'smoke', 'trace', 'update', 'update-force'],
             },
             metal: {
-                tags: ['bench:host'],
+                tags: [],
                 host: 'metal',
                 options: {
                     project: 'benchmarks/Metal/Metal.csproj',
@@ -134,10 +134,10 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     ledgerPath: 'benchmarks/ledger/decision.tsv',
                     benchHost: 'metal',
                 },
-                configs: ['analysis', 'paired', 'proxy', 'release', 'smoke', 'trace', 'update'],
+                configs: ['analysis', 'paired', 'proxy', 'release', 'smoke', 'trace', 'update', 'update-force'],
             },
             rhino: {
-                tags: ['bench:host'],
+                tags: [],
                 host: 'rhino',
                 options: {
                     project: 'benchmarks/Rhino/Rhino.csproj',
@@ -149,7 +149,7 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     ledgerPath: 'benchmarks/ledger/decision.tsv',
                     benchHost: 'rhino',
                 },
-                configs: ['headless', 'interface', 'paired', 'proxy', 'smoke', 'trace', 'update'],
+                configs: ['analysis', 'headless', 'interface', 'paired', 'proxy', 'smoke', 'trace', 'update', 'update-force'],
             },
         });
     });

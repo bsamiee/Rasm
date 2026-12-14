@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
+import { Suite } from '@rasm/benchmark/suite';
 import blender from '@rasm/nx-blender';
 import { decodeBlenderBenchmark } from '@rasm/nx-blender/executors/test-host/decode';
 import { testHost } from '@rasm/nx-blender/executors/test-host/executor';
-import { Suite } from '@rasm/nx/benchmark/suite';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Formatter } from 'effect';
@@ -12,16 +12,19 @@ import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
 
-vi.mock(import('node:process'), async (actual) => ({
-    ...(await actual()),
-    platform: 'darwin' as const,
-    arch: 'arm64' as const,
-}));
+vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const, arch: 'arm64' as const }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLUGIN_MANIFEST = import.meta.resolve('@rasm/nx-blender/package.json');
-const SETTINGS = { outputPath: '.artifacts/blender/{projectName}', testSupport: 'tests/support/python/blender_host', artifactsPath: '.artifacts/blender', suites: { 'tests/benchmarks/python/blender/darkroom': { manifest: 'products/apps/blender/darkroom/blender_manifest.toml', ui: true as const } } };
+const SETTINGS = {
+    outputPath: '.artifacts/blender/{projectName}',
+    testSupport: 'tests/support/python/blender_host',
+    artifactsPath: '.artifacts/blender',
+    baselinesPath: 'tests/benchmarks/baselines',
+    ledgerPath: 'tests/benchmarks/ledger/decision.tsv',
+    suites: { 'tests/benchmarks/python/blender/darkroom': { manifest: 'products/apps/blender/darkroom/blender_manifest.toml', ui: true as const } },
+};
 const BENCH_VERDICT = { blender_version: '5.4.0', blender_build_hash: '51d3ae372f', ru_maxrss_bytes: 1_048_576, phys_footprint_bytes: 2_097_152, instructions: 500_000, pcore_ratio: 0.99 };
 const PEAK_BYTES = 134_742_016;
 
@@ -101,16 +104,7 @@ describe('@rasm/nx-blender:test-host', () => {
         Workspace.prependPath(join(workspace.root, '.bin'), { uv });
 
         const blenderBin = '/opt/blender/bin/blender';
-        const result = await workspace.execute(
-            testHost,
-            { graph, project: 'rasm-darkroom-tests', target: 'test-host' },
-            {
-                blenderBin,
-                gpuBackend: 'auto',
-                timeout: 600,
-                __unparsed__: ['--blender-bin', blenderBin, '--gpuBackend=auto', '--timeout=600', '-k', 'alpha'],
-            },
-        );
+        const result = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-tests', target: 'test-host' }, { blenderBin, gpuBackend: 'auto', timeout: 600, __unparsed__: ['--blender-bin', blenderBin, '--gpuBackend=auto', '--timeout=600', '-k', 'alpha'] });
         const [mode, bin, archive, args] = readFileSync(dump, 'utf-8').trim().split('|');
         const [host, suite] = args?.split(' -- ') ?? [];
 
@@ -142,10 +136,7 @@ describe('@rasm/nx-blender:test-host', () => {
             'tests/libs/python/blender/extension/test_basic.py': 'import pytest\n\n@pytest.mark.blender_ui\ndef test_ui(): pass\n',
         });
         await workspace.zip('.artifacts/blender/probe-tests/probe_ext-1.0.0.zip', { 'blender_manifest.toml': MANIFEST('probe_ext', '1.0.0') });
-        const graph = await workspace.graph(blender, {
-            ...SETTINGS,
-            suites: { 'tests/libs/python/blender/extension': { manifest: 'tests/libs/python/blender/extension/blender_manifest.toml', ui: true } },
-        });
+        const graph = await workspace.graph(blender, { ...SETTINGS, suites: { 'tests/libs/python/blender/extension': { manifest: 'tests/libs/python/blender/extension/blender_manifest.toml', ui: true } } });
         Workspace.prependPath(join(workspace.root, '.bin'), { uv });
 
         await workspace.execute(testHost, { graph, project: 'probe-tests', target: 'test-host', configuration: 'ui' });
@@ -181,16 +172,8 @@ describe('@rasm/nx-blender:test-host', () => {
     });
 
     it.for([
-        {
-            reason: 'missing session-exit.json',
-            script: 'xml=""; while [ $# -gt 0 ]; do case "$1" in --junitxml) xml="$2"; shift 2 ;; *) shift ;; esac; done; printf \'<testsuite tests="2" skipped="0" failures="0" errors="0"/>\' > "$xml"',
-            pattern: /^rasm-darkroom-tests:test-host: missing \(.*session-exit\.json\)$/u,
-        },
-        {
-            reason: 'missing pytest.xml',
-            script: 'artifacts=""; while [ $# -gt 0 ]; do case "$1" in --artifacts) artifacts="$2"; shift 2 ;; *) shift ;; esac; done; mkdir -p "$artifacts"; printf \'{}\' > "$artifacts/session-exit.json"',
-            pattern: /^rasm-darkroom-tests:test-host: missing \(.*pytest\.xml\)$/u,
-        },
+        { reason: 'missing session-exit.json', script: 'xml=""; while [ $# -gt 0 ]; do case "$1" in --junitxml) xml="$2"; shift 2 ;; *) shift ;; esac; done; printf \'<testsuite tests="2" skipped="0" failures="0" errors="0"/>\' > "$xml"', pattern: /^rasm-darkroom-tests:test-host: missing \(.*session-exit\.json\)$/u },
+        { reason: 'missing pytest.xml', script: 'artifacts=""; while [ $# -gt 0 ]; do case "$1" in --artifacts) artifacts="$2"; shift 2 ;; *) shift ;; esac; done; mkdir -p "$artifacts"; printf \'{}\' > "$artifacts/session-exit.json"', pattern: /^rasm-darkroom-tests:test-host: missing \(.*pytest\.xml\)$/u },
         {
             reason: 'skipped case in JUnit XML',
             script: 'xml=""; artifacts=""; while [ $# -gt 0 ]; do case "$1" in --junitxml) xml="$2"; shift 2 ;; --artifacts) artifacts="$2"; shift 2 ;; *) shift ;; esac; done; mkdir -p "$artifacts"; printf \'{}\' > "$artifacts/session-exit.json"; printf \'<testsuite tests="2" skipped="1" failures="0" errors="0"/>\' > "$xml"',
@@ -211,9 +194,7 @@ describe('@rasm/nx-blender:test-host', () => {
 
     it('decodes Blender pytest-benchmark JSON, session-exit.json counters, and structured Cycles telemetry into canonical Suite', async () => {
         const suite = await decodeBlenderBenchmark({
-            benchmarkText: Formatter.formatJson({
-                benchmarks: [{ name: 'test_mesh_eval', stats: { data: [0.01, 0.011, 0.012] }, extra_info: { digest: 'abc123', allocs: 0 } }],
-            }),
+            benchmarkText: Formatter.formatJson({ benchmarks: [{ name: 'test_mesh_eval', stats: { data: [0.01, 0.011, 0.012] }, extra_info: { digest: 'abc123', allocs: 0 } }] }),
             verdictText: Formatter.formatJson({ ...BENCH_VERDICT, pcore_ratio: 0.92, energy_nj: 42_000 }),
             metricsText: Formatter.formatJson({ cycles_log: [{ render_time_no_sync_s: 1.25, avg_time_per_sample_s: 0.02, peak_bytes: 268_959_744 }] }),
             suiteName: 'darkroom',

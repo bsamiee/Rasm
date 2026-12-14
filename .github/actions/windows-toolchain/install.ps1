@@ -1,8 +1,8 @@
 #Requires -Version 7.6
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)]
-    [string] $Sdk,
+    [switch] $Rust,
+    [switch] $Dotnet,
     [Parameter(Mandatory)]
     [pscustomobject] $Versions
 )
@@ -52,8 +52,8 @@ $llvmFiles = 'bin/clang.exe', 'bin/clang++.exe', 'bin/clang-cl.exe', 'bin/libcla
 zstd.exe --memory=1024MB -dc ("https://github.com/llvm/llvm-project/releases/download/llvmorg-$($Versions.llvm)/$([uri]::EscapeDataString("$llvmTree.tar.zst"))" | Save-SdkArchive -Into $staging) |
     & $tar -xf - -C $llvm --strip-components=1 @llvmFiles
 
-$slices = @{
-    'ci-rust'   = {
+$capabilities = @(
+    if ($Rust) {
         cargo clippy --version | Out-Host
         # Linking through Conda relocates sqlite3.pc and installs the pkg-config entrypoint
         $library = Join-Path $root 'conda/Library'
@@ -70,7 +70,7 @@ $slices = @{
             Paths     = @(Join-Path $library 'bin')
         }
     }
-    'ci-dotnet' = {
+    if ($Dotnet) {
         $bin = (New-Item -ItemType Directory -Force -Path (Join-Path $root 'bin')).FullName
         $generator = Join-Path $env:GITHUB_WORKSPACE '.cache/clangsharp'
         @(
@@ -107,9 +107,11 @@ $slices = @{
             Paths     = $bin, $generator
         }
     }
-}
-$slice = & ($slices[$Sdk] ?? { throw "SDK slice '$Sdk' is not one of: $($slices.Keys -join ', ')" })
+)
 pnpm install --frozen-lockfile
 
-Add-Content -LiteralPath $env:GITHUB_ENV -Value $slice.Variables.GetEnumerator().ForEach({ "$($_.Key)=$($_.Value)" })
-Add-Content -LiteralPath $env:GITHUB_PATH -Value ($slice.Paths + (Join-Path $llvm 'bin') + (Join-Path $root "$cmake/bin") + (Join-Path $env:GITHUB_WORKSPACE 'node_modules/.bin'))
+$variables = $capabilities | ForEach-Object { $_.Variables.GetEnumerator() } | ForEach-Object { "$($_.Key)=$($_.Value)" }
+$paths = @($capabilities | ForEach-Object { $_.Paths }) + (Join-Path $llvm 'bin') + (Join-Path $root "$cmake/bin") + (Join-Path $env:GITHUB_WORKSPACE 'node_modules/.bin')
+
+if ($variables) { Add-Content -LiteralPath $env:GITHUB_ENV -Value $variables }
+Add-Content -LiteralPath $env:GITHUB_PATH -Value $paths

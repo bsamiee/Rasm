@@ -136,8 +136,8 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media').replace('module.exports = {', "module.exports = { outputDir: '../../.artifacts/playwright/e2e/test-results',") }).graph(plugin, routed);
         const targets = graph.nodes['e2e']?.data.targets ?? {};
 
-        expect(targets).toHaveProperty(['test', 'options', 'commands', 0, 'command'], expect.arrayContaining(['--project=suite']));
-        expect(targets).toHaveProperty(['pack', 'options', 'commands', 0], expect.not.arrayContaining(['--project=suite']));
+        expect(targets).toHaveProperty(['test', 'options', 'command'], expect.stringContaining('--project=suite'));
+        expect(targets).toHaveProperty(['pack', 'options', 'command'], expect.not.stringContaining('--project=suite'));
     });
 
     it('infers no pack where no file matches the testMatch of the project under outputPath, and runs test', async ({ workspace }) => {

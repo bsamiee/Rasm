@@ -11,12 +11,11 @@ rules:
     self-hosted-runner: { allow: [ubuntu-*, xcode-*, windows-*], pull-request-only: true }
     stale-action-refs: 'off' # Forge releases from main with no tags, and rasm:upgrade pins its actions to the flake.lock revision
     timeout-too-long: { max: 120 }
-    unpinnable-action: 'off' # actions.lock pins each action a locked composite action uses, as the platform's nix-env action uses tags
 
 # --- [SELF_HOSTED_RUNNER] ---------------------------------------------------------------
 
 self-hosted-runner:
-    labels: [ubuntu-slim, windows-2025, self-hosted, unreal, metal, macOS, ARM64]
+    labels: [ubuntu-slim, windows-2025, self-hosted, unreal]
     strict-labels: true
 
 # --- [SHELLCHECK] -----------------------------------------------------------------------
@@ -29,10 +28,7 @@ shellcheck:
 ignores:
     - rule: secrets-outside-env
       file: .github/workflows/ci.yml
-      reason: CI uses read-only task-cache credentials on review branches, and write and signing credentials on main
-    - rule: secrets-outside-env
-      file: .github/workflows/host-tests.yml
-      reason: Collaborators alone dispatch the host workflow, whose Windows job reads the Rhino license
+      reason: CI reads read-only task-cache and ci-cache tokens plus Rhino core-hour licensing on review branches, while Nix and ci-cache write credentials live inside the main-only cache environment
     - rule: self-hosted-runner
       file: .github/workflows/ci.yml
       job: unreal

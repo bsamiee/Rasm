@@ -2,16 +2,20 @@ import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { arch, platform } from 'node:process';
+import { Pytest } from '@rasm/benchmark/pytest';
+import { Suite } from '@rasm/benchmark/suite';
 import python from '@rasm/nx-python';
 import { bench } from '@rasm/nx-python/executors/bench/executor';
-import { Pytest } from '@rasm/nx/benchmark/pytest';
-import { Suite } from '@rasm/nx/benchmark/suite';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Array, Effect, Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
 import { uv } from '#/uv';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const BENCH_OPTIONS = { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', baselinesPath: 'tests/benchmarks/baselines', ledgerPath: 'tests/benchmarks/ledger/decision.tsv' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,6 +30,16 @@ const pytestBenchmarkJson = ({ seconds = 0.001, peakBytes = 4096, extraLeaks = 0
             },
         ],
     });
+
+const benchWorkspaceFiles = () => {
+    const files = uv.workspace([], [], ['pytest>=9']);
+    return {
+        ...Record.mapKeys({ ...uv.library, ...uv.tested }, (file) => file.replace('proj/', 'tests/benchmarks/python/')),
+        'pyproject.toml': files['pyproject.toml'].replace('proj/*', 'tests/benchmarks/python/*').replace('\n[tool.uv.workspace]', '\nbench = [{ include-group = "test" }, "pytest-benchmark==5.3.1"]\n\n[tool.uv.workspace]'),
+        'tests/benchmarks/python/library/bench_core.py': 'def test_kernel(benchmark) -> None:\n    assert benchmark(lambda: 1 + 1) == 2\n',
+        'tests/benchmarks/python/library/bench_memory.py': 'import pytest\n\n@pytest.mark.limit_memory("10 MB")\ndef test_mem() -> None:\n    assert True\n',
+    };
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -52,22 +66,16 @@ describe('pytest-benchmark decoder', () => {
 });
 
 describe('@rasm/nx-python:bench executor', () => {
-    test('runs smoke and memory checks, requires a committed count baseline for gated runs, and refuses regressions and partial updates', { timeout: 120_000 }, async ({ workspace }) => {
-        const files = uv.workspace([], [], ['pytest>=9']);
-        uv.lock(workspace, {
-            ...Record.mapKeys({ ...uv.library, ...uv.tested }, (file) => file.replace('proj/', 'tests/benchmarks/python/')),
-            'pyproject.toml': files['pyproject.toml'].replace('proj/*', 'tests/benchmarks/python/*').replace('\n[tool.uv.workspace]', '\nbench = [{ include-group = "test" }, "pytest-benchmark==5.3.1"]\n\n[tool.uv.workspace]'),
-            'tests/benchmarks/python/library/bench_core.py': 'def test_kernel(benchmark) -> None:\n    assert benchmark(lambda: 1 + 1) == 2\n',
-            'tests/benchmarks/python/library/bench_memory.py': 'import pytest\n\n@pytest.mark.limit_memory("10 MB")\ndef test_mem() -> None:\n    assert True\n',
-        });
-        const graph = await workspace.graph(python, { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' });
+    test('runs smoke and memory checks, requires a committed count baseline for gated runs, honors env overrides, and refuses regressions and partial updates', { timeout: 120_000 }, async ({ workspace }) => {
+        uv.lock(workspace, benchWorkspaceFiles());
+        const graph = await workspace.graph(python, BENCH_OPTIONS);
         const benchOptions = await Workspace.targetOptions(bench.options, { graph, project: 'library', target: 'bench' });
 
         const argsLog = join(workspace.root, 'uv-args.log');
         const envLog = join(workspace.root, 'uv-env.log');
         const stubUv = [
             `printf '%s\\n' "$*" >> "${argsLog}"`,
-            `printf '%s|%s|%s|%s|%s\\n' "$VECLIB_MAXIMUM_THREADS" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$OIIO_THREADS" "$PYTHONHASHSEED" > "${envLog}"`,
+            `printf '%s|%s|%s|%s|%s\\n' "$VECLIB_MAXIMUM_THREADS" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$PYTHONHASHSEED" "$CUSTOM_BENCH_VAR" > "${envLog}"`,
             'out=""',
             'while [ $# -gt 0 ]; do case "$1" in --benchmark-json) out="$2"; shift 2 ;; *) shift ;; esac; done',
             'if [ -n "$out" ]; then mkdir -p "$(dirname "$out")" && cp "$FIXTURE_PYTEST_JSON" "$out"; fi',
@@ -88,6 +96,9 @@ describe('@rasm/nx-python:bench executor', () => {
         vi.stubEnv('FIXTURE_PYTEST_JSON', baseFile);
         const smoke = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' });
         const memory = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'memory' });
+        const defaultEnv = readFileSync(envLog, 'utf-8').trim();
+        await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' }, { env: { OMP_NUM_THREADS: '4', CUSTOM_BENCH_VAR: 'custom' } });
+        const overriddenEnv = readFileSync(envLog, 'utf-8').trim();
 
         const ungated = existsSync(baselinePath);
         const missing = await workspace.execute(bench, { graph, project: 'library', target: 'bench' }).catch((error: unknown) => error);
@@ -127,7 +138,8 @@ describe('@rasm/nx-python:bench executor', () => {
             savedData: loggedArgs.includes('--benchmark-save-data'),
             memrayFlag: loggedArgs.includes('-p no:memray -p pytest_memray.plugin'),
             memorySelection: loggedArgs.includes('python_files=bench_*.py test_mem_*.py') && loggedArgs.includes('-m limit_memory or limit_leaks'),
-            pinnedEnv: readFileSync(envLog, 'utf-8').trim(),
+            defaultEnv,
+            overriddenEnv,
         }).toStrictEqual({
             baselinesDir: 'tests/benchmarks/baselines',
             ledgerPath: 'tests/benchmarks/ledger/decision.tsv',
@@ -147,7 +159,61 @@ describe('@rasm/nx-python:bench executor', () => {
             savedData: true,
             memrayFlag: platform !== 'win32',
             memorySelection: true,
-            pinnedEnv: '1|1|1|1|0',
+            defaultEnv: '1|1|1|0|',
+            overriddenEnv: '1|4|1|0|custom',
+        });
+    });
+
+    test('runs ABBA paired timing against baseRef, refuses timing regressions, forwarded args, and baseline updates', { timeout: 120_000 }, async ({ workspace }) => {
+        uv.lock(workspace, benchWorkspaceFiles());
+        workspace.committed();
+        const graph = await workspace.graph(python, BENCH_OPTIONS);
+
+        const roundsLog = join(workspace.root, 'paired-rounds.log');
+        const baseFile = join(workspace.root, 'base.json');
+        const regressedFile = join(workspace.root, 'regressed.json');
+        workspace.write({
+            'base.json': pytestBenchmarkJson({ seconds: 0.001 }),
+            'regressed.json': pytestBenchmarkJson({ seconds: 0.005 }),
+        });
+        const stubUv = [
+            'out=""',
+            'while [ $# -gt 0 ]; do case "$1" in --benchmark-json) out="$2"; shift 2 ;; *) shift ;; esac; done',
+            'if [ -n "$out" ]; then',
+            `  printf '%s\\n' "$(basename "$out")" >> "${roundsLog}"`,
+            '  mkdir -p "$(dirname "$out")"',
+            '  case "$out" in *.base-*.json) cp "$BASE_PYTEST_JSON" "$out" ;; *) cp "$HEAD_PYTEST_JSON" "$out" ;; esac',
+            'fi',
+        ].join('\n');
+        Workspace.prependPath(join(workspace.root, '.bin'), { uv: stubUv });
+
+        vi.stubEnv('BASE_PYTEST_JSON', baseFile);
+        vi.stubEnv('HEAD_PYTEST_JSON', baseFile);
+        const steady = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'paired' }, { baseRef: 'HEAD' });
+        const rounds = readFileSync(roundsLog, 'utf-8').trim().split('\n');
+
+        vi.stubEnv('HEAD_PYTEST_JSON', regressedFile);
+        const regressed = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'paired' }, { baseRef: 'HEAD' }).catch((error: unknown) => error);
+        vi.unstubAllEnvs();
+
+        const filtered = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'paired' }, { baseRef: 'HEAD', __unparsed__: ['-k', 'kernel'] }).catch((error: unknown) => error);
+        const updating = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'paired' }, { baseRef: 'HEAD', updateBaseline: true }).catch((error: unknown) => error);
+        const ledger = readFileSync(join(workspace.root, 'tests/benchmarks/ledger/decision.tsv'), 'utf-8');
+
+        expect({
+            steady: steady.success,
+            abbaOrder: rounds.slice(0, 4),
+            regressed: refused(/wall_ns.*median-regression/u)(regressed),
+            filtered: refused(/paired timing requires complete benchmark coverage/u)(filtered),
+            updating: refused(/diagnostic benchmark run cannot update a baseline/u)(updating),
+            ledgerHasPaired: ledger.includes('\tpaired\tpython\tlibrary\t'),
+        }).toStrictEqual({
+            steady: true,
+            abbaOrder: ['library.base-0.json', 'library.head-0.json', 'library.head-1.json', 'library.base-1.json'],
+            regressed: true,
+            filtered: true,
+            updating: true,
+            ledgerHasPaired: true,
         });
     });
 });

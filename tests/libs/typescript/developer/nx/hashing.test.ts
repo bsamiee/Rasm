@@ -3,13 +3,12 @@ import { existsSync, readFileSync, statSync, utimesSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DependencyType, parseJson, type TargetConfiguration } from '@nx/devkit';
+import { DependencyType, type GraphJson, parseJson, type TargetConfiguration } from '@nx/devkit';
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Cause, Effect, Formatter, MutableRef, Option, Record, Schema } from 'effect';
-import type { GraphJson } from 'nx/src/command-line/graph/graph';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -550,5 +549,36 @@ describe('inferred projects', () => {
                 winAncestors: ['a/b', 'a', '.'],
             }),
         );
+    });
+
+    it('skips import type and .d.ts edges in NxWorkspace.imports while preserving runtime imports', ({ workspace }) => {
+        workspace.write({
+            'package.json': '{ "name": "repo", "private": true }',
+            'app/entry.ts': "import type { OnlyType } from './types.ts';\nimport { type AlsoType } from './inline-type.ts';\nimport './ambient.d.ts';\nimport { live } from './runtime.ts';\nexport const out = (value: OnlyType & AlsoType) => [live, value];\n",
+            'app/types.ts': 'export type OnlyType = string;\n',
+            'app/inline-type.ts': 'export type AlsoType = number;\n',
+            'app/ambient.d.ts': 'export type Ambient = boolean;\n',
+            'app/runtime.ts': 'export const live = 1;\n',
+        });
+
+        const walked = NxWorkspace.imports({ workspaceRoot: workspace.root, file: 'app/entry.ts', follow: true });
+
+        expect(walked.files.map((at) => NxWorkspace.relativize(workspace.root, at)).toSorted()).toStrictEqual(['app/entry.ts', 'app/runtime.ts']);
+    });
+
+    it('disables any @scope/nx-<short> plugin generically via NX_DISABLE_PLUGINS', async ({ workspace, onTestFinished }) => {
+        onTestFinished(() => {
+            vi.unstubAllEnvs();
+        });
+        workspace.write(provider);
+        const scoped = Plugin({ name: '@acme/nx-custom', module: import.meta.url, glob: 'app/package.json', options: Schema.Struct({}), nodes: () => () => ({ projects: { app: { metadata: { description: 'active' } } } }) });
+        const run = () => scoped.createNodes?.[1]?.(['app/package.json'], {}, { workspaceRoot: workspace.root, nxJsonConfiguration: {} }) ?? Promise.resolve([]);
+
+        vi.stubEnv('NX_DISABLE_PLUGINS', 'custom');
+        const byShort = await run();
+        vi.stubEnv('NX_DISABLE_PLUGINS', undefined);
+        const enabled = await run();
+
+        expect([byShort, enabled.map(([, { projects }]) => projects?.['app']?.metadata?.description)]).toStrictEqual([[], ['active']]);
     });
 });

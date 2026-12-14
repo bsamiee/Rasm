@@ -71,9 +71,15 @@
         },
         "mode": {
             "type": "string",
-            "enum": ["bench", "smoke", "memory"],
-            "description": "Execution mode: canonical timed bench, smoke dry-run, or pytest-memray memory gate",
+            "enum": ["bench", "paired", "smoke", "memory"],
+            "description": "Execution mode: canonical timed bench, ABBA paired comparison, smoke dry-run, or pytest-memray memory gate",
             "default": "bench"
+        },
+        "baseRef": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Ref whose merge base with HEAD a paired run measures as its base",
+            "default": "origin/main"
         },
         "baselinesDir": {
             "type": "string",
@@ -150,5 +156,5 @@
     },
     "required": ["uvArgs", "targets", "outputDir"],
     "additionalProperties": true,
-    "description": "Runs pytest-benchmark with raw sample export, deterministic thread pinning, memory and smoke modes, and statistical floor-guard gating"
+    "description": "Runs pytest-benchmark with raw sample export, deterministic thread pinning, paired, memory, and smoke modes, and statistical regression gating"
 }

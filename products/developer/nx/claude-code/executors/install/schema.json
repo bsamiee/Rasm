@@ -6,7 +6,7 @@
         "marketplace": {
             "type": "string",
             "minLength": 1,
-            "description": "Workspace-relative marketplace file listing the plugin, added to Claude Code when no marketplace of its name is registered"
+            "description": "Workspace-relative marketplace file listing the plugin"
         },
         "__unparsed__": {
             "type": "array",

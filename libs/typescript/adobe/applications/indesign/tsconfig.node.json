@@ -2,9 +2,9 @@
     "extends": "../../../../../tsconfig.base.json",
     "compilerOptions": {
         "emitDeclarationOnly": true,
-        "types": ["node", "indesign-uxp-types/with-protocol"]
+        "types": ["node"]
     },
-    "include": ["**/*.node.ts"],
+    "include": ["**/*.node.ts", "protocol.d.ts"],
     "references": [
         {
             "path": "../../platform/installation"

@@ -2,7 +2,7 @@
     "extends": ["../../../../../../tsconfig.base.json", "@rasm/uxp/tsconfig.base.json"],
     "compilerOptions": {
         "noEmit": true,
-        "types": ["node", "@adobe-uxp-types/uxp/with-protocol", "photoshop/with-protocol"]
+        "types": ["node", "@adobe-uxp-types/uxp/with-protocol", "@rasm/photoshop/protocol"]
     },
     "references": [
         {

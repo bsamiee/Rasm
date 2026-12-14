@@ -1,7 +1,7 @@
 import { basename, posix } from 'node:path';
 import python from '@rasm/nx-python';
 import { runCommands } from '@rasm/nx/executors/run/executor';
-import { pipe, Predicate, Record, String, Struct } from 'effect';
+import { pipe, Predicate, Record, Schema, String, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/fixtures';
 import { uv } from '#/uv';
@@ -117,7 +117,12 @@ describe('uv workspace members', () => {
         const application = graph.nodes['application']?.data;
 
         expect(graph.dependencies['application']?.map(({ target }) => target)).toStrictEqual(['renamed']);
-        expect(application?.targets?.['install']).toMatchObject({ executor: '@rasm/nx-python:install', options: { distribution: 'application', local: ['library'] } });
+        expect(application?.targets?.['install']).toMatchObject({ executor: 'nx:run-commands', options: { cwd: '.' } });
+        expect(Schema.decodeUnknownSync(Schema.Struct({ command: Schema.String }))(application?.targets?.['install']?.options).command).toMatch(/^uv --color never export --locked --package application .* \| uv tool install --with-requirements - --reinstall-package library .* proj\/application$/u);
+        expect(application?.targets?.['nx-release-publish']?.options).toMatchObject({
+            commands: [['uv', '--project', '.', 'publish', '{args.file}']],
+            preview: [['uv', '--project', '.', 'publish', '--dry-run', '{args.file}']],
+        });
     });
 
     test('reads and links the literal member folder when its name is also a glob', async ({ workspace }) => {

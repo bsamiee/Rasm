@@ -9,6 +9,7 @@
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",
+        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-rust": "workspace:*",
         "@rasm/testing": "workspace:*",

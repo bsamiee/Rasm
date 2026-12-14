@@ -8,7 +8,7 @@ import { Invalidation } from '#/nx/invalidation';
 
 const ECOSYSTEMS = ['typescript', 'python', 'rust', 'dotnet', 'cpp', 'swift'] as const;
 const SPECIAL_PROBES = ['LeafSource', 'SharedLib', 'Manifest', 'TestFile', 'Readme', 'BenchOnlyEdit', 'TestOnlyEdit', 'SharedFile'] as const;
-const LAYOUT = { testRoot: 'tests', sharedFile: { ecosystem: 'typescript', project: '@rasm/color', file: 'libs/typescript/graphics/color/color.ts' } } as const;
+const LAYOUT = { testRoot: 'tests' } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,9 +22,9 @@ const ProbeFixture = {
         };
         return { graph: projectGraph, files: held, written: { 'package.json': '{"name":"repo","private":true}', ...Record.fromIterableWith(Record.values(held).flat(), ({ file }) => [file, '']) } };
     },
-    select: (projectGraph: ProjectGraph) =>
+    select: (projectGraph: ProjectGraph, layout: Parameters<typeof Invalidation.select>[2] = LAYOUT) =>
         Effect.tryPromise({ try: () => createProjectFileMapUsingProjectGraph(projectGraph), catch: NxError.from({ _tag: 'Unavailable' }, 'workspace file map') }).pipe(
-            Effect.map((files) => Invalidation.select(projectGraph, files, LAYOUT)),
+            Effect.map((files) => Invalidation.select(projectGraph, files, layout)),
             Effect.filterOrFail(
                 (probes) => ECOSYSTEMS.every((ecosystem) => probes.some((probe) => 'ecosystem' in probe && probe.ecosystem === ecosystem)) && SPECIAL_PROBES.every((tag) => probes.some(({ _tag }) => _tag === tag)),
                 (probes) =>

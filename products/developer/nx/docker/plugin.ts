@@ -1,30 +1,37 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
-import { detectPackageManager, escapeGlob } from '@nx/devkit';
-import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
-import { type CleanContribution, Plugin, type TargetRow } from '@rasm/nx/plugin';
+import { escapeGlob } from '@nx/devkit';
+import { readModulePackageJson } from '@nx/devkit/internal';
+import { Plugin } from '@rasm/nx/plugin';
+import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Match, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Filter, Match, Option, Record, Result, Schema, Struct } from 'effect';
+import { Yaml } from 'effect/encoding';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const LOCKFILE = 'pnpm-lock.yaml';
+const CONTAINERFILE = /^(?:Dockerfile|Containerfile)$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class PackageManifest extends Schema.Opaque<PackageManifest>()(
+const Strings = Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
+const Versioned = Schema.Record(Schema.String, Schema.Struct({ version: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
+const Snapshots = Schema.Record(Schema.String, Schema.Struct({ dependencies: Strings, optionalDependencies: Strings })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
+
+class PackageManifest extends Schema.Opaque<PackageManifest>()(Schema.Struct({ ...NxWorkspace.Dependencies.fields, nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ docker: Schema.optionalKey(Schema.Struct({ images: Strings })) })) })) })) {}
+
+const decodeLockfile = Schema.decodeUnknownOption(
     Schema.Struct({
-        ...NxWorkspace.Dependencies.fields,
-        nx: Schema.optionalKey(
-            Schema.Struct({
-                metadata: Schema.optionalKey(
-                    Schema.Struct({
-                        docker: Schema.optionalKey(Schema.Struct({ images: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) })),
-                    }),
-                ),
-            }),
-        ),
+        importers: Schema.Record(Schema.String, Schema.Struct({ dependencies: Versioned, devDependencies: Versioned, optionalDependencies: Versioned })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        snapshots: Schema.optionalKey(Snapshots),
+        packages: Schema.optionalKey(Snapshots),
     }),
-) {}
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const engineTarget = ({ verb, command, description, example = [], dependsOn }: { readonly verb: string; readonly command: readonly string[]; readonly description: string; readonly example?: readonly string[]; readonly dependsOn?: readonly string[] }): TargetRow => ({
+const engineTarget = ({ verb, command, description, example = [], dependsOn }: { readonly verb: string; readonly command: readonly string[]; readonly description: string; readonly example?: readonly string[]; readonly dependsOn?: readonly string[] }): Plugin['TargetRow'] => ({
     verb,
     technology: 'docker',
     target: { executor: 'nx:run-commands', options: { command }, inputs: [], ...(dependsOn !== undefined && { dependsOn: [...dependsOn] }), metadata: { description, help: Plugin.help(`${command.join(' ')} --help`, ...example) } },
@@ -34,14 +41,17 @@ const engineTarget = ({ verb, command, description, example = [], dependsOn }: {
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: '{nx.json,**/package.json,**/Dockerfile,**/Dockerfile.*}',
-    options: Schema.Struct({
-        clients: Schema.NonEmptyString.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['testcontainers', '@pulumi/docker']))),
-        tag: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('docker'))),
-    }),
+    glob: `{nx.json,${LOCKFILE},**/Dockerfile,**/Containerfile}`,
+    options: Schema.Struct({ clients: Schema.NonEmptyString.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['testcontainers', '@pulumi/docker']))) }),
     nodes: (_missed, context) => {
-        const lockfile = getLockFileName(detectPackageManager(context.workspaceRoot));
-        const dockerfilesByRoot = Array.groupBy(context.configFiles.filter((file) => /^Dockerfile(?:\.|$)/u.test(posix.basename(file))).toSorted(), posix.dirname);
+        const hasPnpmLock = context.configFiles.includes(LOCKFILE);
+        const hasNxJson = context.configFiles.includes('nx.json');
+        const clients = new Set(context.options.clients);
+        const serveTarget = context.targetName('serve');
+        const testTarget = context.targetName('test');
+        const installTarget = context.targetName('install');
+        const serveDep = { projects: ['docker'], target: serveTarget };
+        const dockerfilesByRoot = Array.groupBy(context.configFiles.filter((file) => CONTAINERFILE.test(posix.basename(file))).toSorted(), (file) => NxWorkspace.normalizeRoot(posix.dirname(file)));
         const engine = Array.findFirst(
             [
                 {
@@ -49,7 +59,7 @@ const plugin = Plugin({
                     project: {
                         targets: [
                             engineTarget({ verb: 'serve', command: ['colima', 'start'], example: ['--verbose'], description: 'Starts the workspace Colima VM from its template, or leaves the running VM in place' }),
-                            engineTarget({ verb: 'upgrade', command: ['colima', 'update'], dependsOn: [context.targetName('serve')], description: 'Updates the container runtime in the workspace Colima VM' }),
+                            engineTarget({ verb: 'upgrade', command: ['colima', 'update'], dependsOn: [serveTarget], description: 'Updates the container runtime in the workspace Colima VM' }),
                         ],
                         clean: {
                             commands: [{ command: ['docker', 'system', 'prune', '--all', '--force'], when: ['colima', 'status'] }],
@@ -58,7 +68,7 @@ const plugin = Plugin({
                                 description: 'Prunes unused images, build cache, stopped containers, and networks of a running workspace VM, leaving a stopped VM untouched, or under the cache configuration deletes the workspace VM with its data and prunes the downloads COLIMA_CACHE_HOME names',
                                 help: Plugin.help('colima delete --help'),
                             },
-                        } satisfies CleanContribution,
+                        } satisfies Plugin['CleanContribution'],
                     },
                 },
                 {
@@ -73,49 +83,117 @@ const plugin = Plugin({
                     Option.map((root) => ({ [root]: { name: 'docker', metadata: { technologies: ['docker'] }, ...project } })),
                 ),
         );
+        const hasImages = (manifest: Option.Option<PackageManifest>) => Option.exists(manifest, (stated) => !Record.isEmptyRecord(stated.nx?.metadata?.docker?.images ?? {}));
+        const upgradeRow = ({ manifest, dockerfiles }: { readonly manifest?: string; readonly dockerfiles: readonly string[] }): Plugin['TargetRow'] =>
+            context.upgrade({
+                options: { commands: [{ executor: context.executor('upgrade'), options: { ...(manifest !== undefined && { manifest }), dockerfiles } }] },
+                inputs: [...(manifest === undefined ? [] : [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }]), ...dockerfiles.map((dockerfile) => NxWorkspace.fileset(dockerfile))],
+                description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
+                help: 'regctl tag ls --help',
+            });
+        const emitRoots = (
+            roots: readonly string[],
+            consumers: ReadonlySet<string>,
+            extra: { readonly file: string; readonly projects?: Record.ReadonlyRecord<string, Plugin['ProjectDefinition']>; readonly listings?: readonly string[]; readonly installed?: readonly string[]; readonly environment: readonly string[] },
+        ): Plugin['NodeResult'] => {
+            const analyzed = roots.map((root) => {
+                const manifest = posix.join(root, 'package.json');
+                const needsEngine = consumers.has(root);
+                const images = hasImages(context.readJson(manifest, PackageManifest));
+                const dir = join(context.workspaceRoot, root);
+                const declared = needsEngine ? context.readDeclaredTargets(root) : {};
+                const targets: readonly Plugin['TargetRow'][] = [
+                    ...(needsEngine && (testTarget in declared || NxWorkspace.hasConfig(dir, 'vitest') || NxWorkspace.hasConfig(dir, 'playwright')) ? [{ verb: 'test', technology: null, target: { dependsOn: ['...', serveDep] } }] : []),
+                    ...(needsEngine && (installTarget in declared || existsSync(join(dir, 'Pulumi.json'))) ? [{ verb: 'install', technology: null, target: { dependsOn: ['...', serveDep] } }] : []),
+                    ...(images ? [upgradeRow({ manifest, dockerfiles: dockerfilesByRoot[root] ?? [] })] : []),
+                ];
+                return { root, manifest, needsEngine, images, targets };
+            });
+            const consumerRoots = analyzed.filter(Struct.get('needsEngine')).map(Struct.get('root'));
+            const imageRoots = analyzed.filter(Struct.get('images')).map(Struct.get('root'));
+            return {
+                projects: { ...extra.projects, ...Record.fromEntries(analyzed.filter(({ targets }) => targets.length > 0).map(({ root, targets }) => [root, { targets }] as const)) },
+                sources: Array.dedupe([extra.file, ...analyzed.map(Struct.get('manifest')), ...consumerRoots.map((root) => posix.join(root, 'project.json'))].map(escapeGlob)),
+                listings: [...(extra.listings ?? []), ...consumerRoots.map((root) => posix.join(escapeGlob(root), '{project.json,Pulumi.json,vitest.config.*,playwright.config.*}')), ...imageRoots.map((root) => posix.join(escapeGlob(root), '{Dockerfile,Containerfile}'))],
+                ...(extra.installed !== undefined && { installed: extra.installed }),
+                environment: extra.environment,
+            };
+        };
         return (file) =>
             Match.value(file).pipe(
-                Match.when('nx.json', (at) => ({ projects: Option.getOrElse(engine, Record.empty), sources: [at], environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] })),
+                Match.when(LOCKFILE, (at) => {
+                    const lock = Result.try(() => readFileSync(join(context.workspaceRoot, at), 'utf-8')).pipe(
+                        Result.flatMap(Yaml.parseAll),
+                        Result.getSuccess,
+                        Option.flatMap((docs) => Array.last(Array.filterMap(docs, Filter.fromPredicateOption(decodeLockfile)))),
+                    );
+                    const consumers = Option.isSome(engine)
+                        ? Option.match(lock, {
+                              onNone: () => new Set<string>(),
+                              onSome: (parsed) => {
+                                  const snaps = parsed.snapshots ?? parsed.packages ?? {};
+                                  const snapKey = (name: string, version: string) => (version in snaps ? version : `${name}@${version}`);
+                                  const targetOf = (imp: string, name: string, version: string) => (version.startsWith('link:') ? `imp:${NxWorkspace.normalizeRoot(posix.join(imp, version.slice('link:'.length)))}` : `snap:${snapKey(name, version)}`);
+                                  const importers = Record.toEntries(parsed.importers).map(([root, entry]) => [NxWorkspace.normalizeRoot(root), entry] as const);
+                                  const nodes = [...importers.map(([root]) => `imp:${root}`), ...Record.keys(snaps).map((key) => `snap:${key}`)];
+                                  const edges = [
+                                      ...importers.flatMap(([imp, { dependencies, optionalDependencies }]) => Record.collect({ ...dependencies, ...optionalDependencies }, (name, { version }) => [`imp:${imp}`, targetOf(imp, name, version)] as const)),
+                                      ...Record.toEntries(snaps).flatMap(([snap, { dependencies, optionalDependencies }]) => Record.collect({ ...dependencies, ...optionalDependencies }, (name, version) => [`snap:${snap}`, `snap:${snapKey(name, version)}`] as const)),
+                                  ];
+                                  const seeds = Record.keys(snaps)
+                                      .filter((key) => {
+                                          const base = key.split('(')[0] ?? key;
+                                          const atIdx = base.lastIndexOf('@');
+                                          return clients.has(atIdx > 0 ? base.slice(0, atIdx) : base);
+                                      })
+                                      .map((key) => `snap:${key}`);
+                                  const reaching = new Set(Reach(nodes, edges).reach(seeds, 'incoming'));
+                                  return new Set(
+                                      importers
+                                          .filter(
+                                              ([imp, { dependencies, devDependencies, optionalDependencies }]) =>
+                                                  reaching.has(`imp:${imp}`) || Record.toEntries({ ...dependencies, ...devDependencies, ...optionalDependencies }).some(([name, { version }]) => clients.has(name) || reaching.has(targetOf(imp, name, version))),
+                                          )
+                                          .map(([imp]) => imp),
+                                  );
+                              },
+                          })
+                        : new Set<string>();
+                    const roots = Option.match(lock, { onNone: Array.empty<string>, onSome: (parsed) => Record.keys(parsed.importers).map(NxWorkspace.normalizeRoot).filter(context.isProject) });
+                    return emitRoots(roots, consumers, { file: at, environment: ['COLIMA_HOME', 'CACHE_DIR'] });
+                }),
+                Match.when('nx.json', (at) =>
+                    hasPnpmLock
+                        ? { projects: Option.getOrElse(engine, Record.empty), sources: [at], listings: [LOCKFILE], environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] }
+                        : Effect.map(context.glob(['**/package.json'], ['**/node_modules/**']), ([manifests = []]) => {
+                              const roots = manifests.map((manifest) => NxWorkspace.normalizeRoot(posix.dirname(manifest))).filter(context.isProject);
+                              const probed = Option.isSome(engine)
+                                  ? roots.map((root) => {
+                                        const names = Option.match(context.readJson(posix.join(root, 'package.json'), PackageManifest), { onNone: Array.empty, onSome: (stated) => NxWorkspace.Dependencies.names(stated, ['dependencies', 'devDependencies']) });
+                                        const direct = names.some((name) => clients.has(name));
+                                        const resolved = direct ? [] : names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)])));
+                                        return { root, matched: direct || resolved.some(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}).some((name) => clients.has(name))), installed: resolved.map(Struct.get('path')) };
+                                    })
+                                  : [];
+                              return emitRoots(roots, new Set(probed.filter(Struct.get('matched')).map(Struct.get('root'))), {
+                                  file: at,
+                                  projects: Option.getOrElse(engine, Record.empty),
+                                  listings: [LOCKFILE, '**/package.json'],
+                                  installed: Array.dedupe(probed.flatMap(Struct.get('installed'))),
+                                  environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'],
+                              });
+                          }),
+                ),
                 Match.when(
-                    (at) => !context.isProject(posix.dirname(at)),
-                    (at) => context.unregistered(posix.dirname(at), [escapeGlob(at)]),
+                    (at) => !context.isProject(NxWorkspace.normalizeRoot(posix.dirname(at))),
+                    (at) => context.unregistered(NxWorkspace.normalizeRoot(posix.dirname(at)), [escapeGlob(at)]),
                 ),
                 Match.orElse((at) => {
-                    const root = posix.dirname(at);
+                    const root = NxWorkspace.normalizeRoot(posix.dirname(at));
                     const manifest = posix.join(root, 'package.json');
-                    const parsed = at === manifest ? context.readJson(at, PackageManifest) : Option.none();
-                    const names = Option.match(parsed, { onNone: Array.empty, onSome: (stated) => NxWorkspace.Dependencies.names(stated, ['dependencies', 'devDependencies']) });
-                    const direct = Array.intersection(context.options.clients, names).length > 0;
-                    const resolved = Option.isSome(engine) && !direct ? names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)]))) : [];
-                    const matched = resolved.filter(({ packageJson }) => Array.intersection(context.options.clients, Record.keys(packageJson.dependencies ?? {})).length > 0);
-                    const unresolved = Option.isSome(engine) && !direct && resolved.length < names.length;
-                    const tagged = Option.isSome(engine) && (direct || matched.length > 0);
                     const dockerfiles = dockerfilesByRoot[root] ?? [];
-                    const images = Option.exists(parsed, (stated) => !Record.isEmptyRecord(stated.nx?.metadata?.docker?.images ?? {}));
-                    const upgraded = (images || dockerfiles.length > 0) && at === (context.configFiles.includes(manifest) ? manifest : dockerfiles[0]);
-                    return {
-                        ...((tagged || upgraded) && {
-                            projects: {
-                                [root]: {
-                                    ...(tagged && { tags: [context.options.tag] }),
-                                    ...(upgraded && {
-                                        targets: [
-                                            context.upgrade({
-                                                options: { commands: [{ executor: context.executor('upgrade'), options: { ...(images && { manifest }), dockerfiles } }] },
-                                                inputs: [...(images ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...dockerfiles.map((dockerfile) => NxWorkspace.fileset(dockerfile))],
-                                                description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
-                                                help: 'regctl tag ls --help',
-                                            }),
-                                        ],
-                                    }),
-                                },
-                            },
-                        }),
-                        sources: [at, ...(at === manifest && unresolved ? [lockfile] : [])].map(escapeGlob),
-                        listings: [posix.join(escapeGlob(root), '{package.json,Dockerfile,Dockerfile.*}')],
-                        environment: at === manifest && names.length > 0 ? ['COLIMA_HOME', 'CACHE_DIR'] : [],
-                        installed: Array.dedupe(resolved.map(Struct.get('path'))),
-                    };
+                    const emits = ((!hasPnpmLock && !hasNxJson) || !hasImages(context.readJson(manifest, PackageManifest))) && at === dockerfiles[0];
+                    return { ...(emits && { projects: { [root]: { targets: [upgradeRow({ dockerfiles })] } } }), sources: Array.dedupe([at, manifest].map(escapeGlob)), listings: [posix.join(escapeGlob(root), '{Dockerfile,Containerfile}')] };
                 }),
             );
     },

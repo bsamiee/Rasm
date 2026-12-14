@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-dotnet",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin for .NET, MSBuild, NuGet, and Rhino Yak packages over one MSBuild evaluation of the workspace",
+    "description": "Standalone Nx plugin for .NET, MSBuild, and NuGet packages over incremental MSBuild evaluation",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -26,6 +26,7 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
+        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:",

@@ -1,35 +1,48 @@
+import { posix } from 'node:path';
+import { normalizePath } from '@nx/devkit';
+import { install as deliver } from '@rasm/nx/delivery/install';
+import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Console, Effect, FileSystem, Path, Schema } from 'effect';
-import { locateManifests } from '#/locate-manifests';
+import { NxWorkspace } from '@rasm/nx/workspace';
+import { UxpManifest } from '@rasm/uxp/manifest';
+import { UxpPackage } from '@rasm/uxp/package.node';
+import { Array, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const install = executor(
-    Schema.Struct({}).annotate({
-        description: 'Installs the unpacked Adobe UXP plugin, reconciles its per-user PluginsInfo entries, and removes earlier copies',
-    }),
-    function* (_options, context) {
-        const [fs, path, delivery, { UxpPackage }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.promise(() => import('@rasm/nx/delivery/install')), Effect.promise(() => import('@rasm/uxp/package.node'))]);
-        yield* Effect.forEach(
-            yield* locateManifests(context),
-            Effect.fnUntraced(function* ({ manifest, folder, entries }) {
-                const [{ target, registries, earlier }, payload, staged] = yield* Effect.all([UxpPackage.planInstall(manifest), delivery.install.stage(entries), fs.makeTempDirectoryScoped()]);
-                const written = yield* Effect.forEach(
-                    registries,
-                    ({ file, text }) => {
-                        const staging = path.join(staged, path.basename(file));
-                        return fs.writeFileString(staging, text).pipe(Effect.as([staging, file] as const));
-                    },
-                    { concurrency: 'unbounded' },
-                );
-                yield* delivery.install([[payload, target], ...written]);
-                yield* Effect.forEach(earlier, (at) => fs.remove(at, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true });
-                yield* Console.log(`installed: ${folder} -> ${target}`);
-            }, Effect.scoped),
-            { discard: true },
-        );
-    },
-);
+const install = executor(Schema.Struct({}).annotate({ description: 'Installs the unpacked Adobe UXP plugin, reconciles its per-user PluginsInfo entries, and removes earlier copies' }), function* (_options, { root, project, sources }) {
+    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const files = (yield* sources).map(normalizePath);
+    const found = yield* Effect.filterMapEffect(
+        files.filter((file) => posix.basename(file) === UxpManifest.file),
+        (file) =>
+            fs.readFileString(path.join(root, file)).pipe(
+                Effect.flatMap(NxWorkspace.decode(UxpManifest.Package, file)),
+                Effect.map((manifest) => ({ manifest, folder: posix.dirname(file) })),
+                Effect.result,
+            ),
+        { concurrency: 'unbounded' },
+    ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: UxpManifest.file }, project.name)));
+    yield* Effect.forEach(
+        found,
+        Effect.fnUntraced(function* ({ manifest, folder }) {
+            const entries = files.flatMap((source) => Option.firstSomeOf([Option.liftPredicate(posix.relative(folder, source), NxWorkspace.isContained), Option.fromNullishOr(/(?<=^|\/)[^/]*\.uxpaddon(?=\/|$).*/u.exec(source)?.[0])]).pipe(Option.product(Option.some(path.join(root, source))), Option.toArray));
+            const [{ target, registries, earlier }, payload, staged] = yield* Effect.all([UxpPackage.planInstall(manifest), deliver.stage(entries), fs.makeTempDirectoryScoped()]);
+            const written = yield* Effect.forEach(
+                registries,
+                ({ file, text }) => {
+                    const staging = path.join(staged, path.basename(file));
+                    return fs.writeFileString(staging, text).pipe(Effect.as([staging, file] as const));
+                },
+                { concurrency: 'unbounded' },
+            );
+            yield* deliver([[payload, target], ...written]);
+            yield* Effect.forEach(earlier, (at) => fs.remove(at, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true });
+            yield* Console.log(`installed: ${path.join(root, folder)} -> ${target}`);
+        }, Effect.scoped),
+        { discard: true },
+    );
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

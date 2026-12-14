@@ -1,0 +1,40 @@
+{
+    "name": "@rasm/nx-metal",
+    "version": "0.1.0",
+    "description": "Standalone Nx plugin inferring Metal static analysis, AIR recursion checks, and shader pipeline binary size benchmarks",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "executors.json",
+        "executors/*/schema.json"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        ".": "./plugin.ts",
+        "./executors.json": "./executors.json",
+        "./executors/*/executor": "./executors/*/executor.ts",
+        "./metal": "./metal.ts",
+        "./shader-code": "./shader-code.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@rasm/benchmark": "workspace:*",
+        "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "effect": "catalog:"
+    },
+    "devDependencies": {
+        "@nx/devkit": "catalog:",
+        "@types/node": "catalog:",
+        "nx": "catalog:"
+    },
+    "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
+        "nx": "catalog:peers"
+    },
+    "executors": "./executors.json"
+}

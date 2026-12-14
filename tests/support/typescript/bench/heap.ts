@@ -48,7 +48,7 @@ const HeapProfiler = {
                     return subject.iteration?.(work) ?? work;
                 };
                 const first = samples(ops);
-                yield* first;
+                yield* Effect.replicateEffect(first, 2, { discard: true });
                 const [work, floor, second, secondFloor] = yield* Effect.all([first, profiled(empty, ops), samples(next), profiled(empty, next)]);
                 const perOp = (key: keyof typeof work) => Array.map(Array.make((work[key] - floor[key]) / ops, (second[key] - secondFloor[key]) / next), Number.max(0));
                 const retained = (key: 'live' | 'external') => (next === ops ? Number.ReducerMax.combineAll(perOp(key)) : Number.max((second[key] - secondFloor[key] - (work[key] - floor[key])) / (next - ops), 0));

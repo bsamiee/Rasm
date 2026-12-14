@@ -15,8 +15,17 @@ type DepConstraint = NonNullable<Parameters<typeof boundaries.default.implementa
 
 const EPHEMERAL_TAG = /^(?:layer|scope):/u;
 const UNCONSTRAINED_TAG = 'layer:';
-const PUBLIC_PRIVATE_CONSTRAINT = { sourceTag: 'npm:public', notDependOnProjectsWithTags: ['npm:private'] };
+const PUBLIC_PRIVATE_CONSTRAINT: DepConstraint = { sourceTag: 'npm:public', notDependOnProjectsWithTags: ['npm:private'] };
 const isCompilerDependencies = Schema.is(Schema.Array(Schema.String));
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const DepConstraintFields = {
+    onlyDependOnProjectsWithTags: Schema.Array(Schema.String).pipe(Schema.optionalKey),
+    notDependOnProjectsWithTags: Schema.Array(Schema.String).pipe(Schema.optionalKey),
+};
+const DepConstraintSchema = Schema.Union([Schema.Struct({ sourceTag: Schema.String, ...DepConstraintFields }), Schema.Struct({ allSourceTags: Schema.Array(Schema.String), ...DepConstraintFields })]);
+const sameDepConstraint = Schema.toEquivalence(DepConstraintSchema);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -39,7 +48,7 @@ const rule = createConformanceRule<{
 }>({
     name: 'boundaries',
     category: 'consistency',
-    description: 'Enforces folder-based layer, sub-layer deny, scoped project, visibility, and workspace-wide circular dependency boundaries.',
+    description: 'Enforces folder-based layer, sub-layer deny, scoped project, visibility, compiler dependency existence, and workspace-wide circular dependency boundaries.',
     implementation: (context) => {
         const { nodes, dependencies } = context.projectGraph;
         const rows = Record.mapEntries(context.ruleOptions.layers, ({ dependsOn, notDependsOn = [], scoped = false, allowApps = false }, key) => {
@@ -79,21 +88,29 @@ const rule = createConformanceRule<{
             const tags = Array.dedupe([...preservedTags, ...ephemeralTags]);
             return {
                 node: { ...node, data: { ...node.data, tags } },
-                tagSet: new Set(tags),
                 constraint,
                 allowApps: Option.match(entry, { onNone: Function.constTrue, onSome: Struct.get('allowApps') }),
             };
         });
         const uniqueLayerConstraints = Record.values(Record.fromIterableWith(Record.values(Record.getSomes(Record.map(classified, Struct.get('constraint')))), (constraint) => [constraint.sourceTag, constraint] as const));
-        const depConstraints: DepConstraint[] = Array.dedupe([...uniqueLayerConstraints, { sourceTag: UNCONSTRAINED_TAG, onlyDependOnProjectsWithTags: ['*'] }, PUBLIC_PRIVATE_CONSTRAINT, ...(context.ruleOptions.depConstraints ?? [])]);
+        const depConstraints: DepConstraint[] = Array.dedupeWith([...uniqueLayerConstraints, { sourceTag: UNCONSTRAINED_TAG, onlyDependOnProjectsWithTags: ['*'] }, PUBLIC_PRIVATE_CONSTRAINT, ...(context.ruleOptions.depConstraints ?? [])], sameDepConstraint);
+        const compilerRoots = Record.map(nodes, ({ data }) => {
+            const raw: unknown = data.metadata?.['compilerDependencies'];
+            return isCompilerDependencies(raw) ? raw.map(NxWorkspace.normalizeRoot) : [];
+        });
+        const missingCompilerDependencies = Record.collect(compilerRoots, (sourceProject, roots) =>
+            Array.dedupe(roots)
+                .filter((root) => !projectRoots.has(root))
+                .map((root) => ({ sourceProject, message: `metadata.compilerDependencies names nonexistent project root "${root}"` })),
+        ).flat();
         const dependenciesByRole = Record.map(dependencies, (edges, source) => {
-            const roots: unknown = nodes[source]?.data.metadata?.['compilerDependencies'];
-            return isCompilerDependencies(roots)
+            const roots = compilerRoots[source] ?? [];
+            return Array.isReadonlyArrayNonEmpty(roots)
                 ? Array.partition(
                       edges,
                       Filter.fromPredicate(({ target, type }) => {
                           const node = nodes[target];
-                          return Equal.equals(type, DependencyType.implicit) && node !== undefined && node.type !== 'e2e' && roots.includes(node.data.root);
+                          return Equal.equals(type, DependencyType.implicit) && node !== undefined && node.type !== 'e2e' && roots.includes(NxWorkspace.normalizeRoot(node.data.root));
                       }),
                   )
                 : ([[], edges] as const);
@@ -109,22 +126,16 @@ const rule = createConformanceRule<{
             ),
         ).flat();
         const appViolations = Record.collect(dependencies, (sourceProject, edges) =>
-            Option.toArray(Record.get(classified, sourceProject)).flatMap(({ allowApps, constraint }) =>
-                edges
-                    .filter(({ type, target }) => !Equal.equals(type, DependencyType.implicit) && nodes[target]?.type === 'app')
-                    .filter(
-                        ({ target }) =>
-                            !allowApps ||
-                            Option.exists(constraint, ({ onlyDependOnProjectsWithTags, notDependOnProjectsWithTags = [] }) => {
-                                const tags = classified[target]?.tagSet;
-                                return tags === undefined || !onlyDependOnProjectsWithTags.some((tag) => tags.has(tag)) || notDependOnProjectsWithTags.some((tag) => tags.has(tag));
-                            }),
-                    )
-                    .flatMap(({ target }) => {
-                        const files = (context.fileMapCache.fileMap.projectFileMap[sourceProject] ?? []).filter(({ deps }) => deps?.some((dep) => fileDataDepTarget(dep) === target)).map(Struct.get('file'));
-                        return (files.length > 0 ? files : [undefined]).map((file) => ({ sourceProject, ...(file !== undefined && { file }), message: `A dependency on an app project is forbidden (found "${target}")` }));
-                    }),
-            ),
+            Option.toArray(Record.get(classified, sourceProject))
+                .filter(({ allowApps }) => !allowApps)
+                .flatMap(() =>
+                    edges
+                        .filter(({ type, target }) => !Equal.equals(type, DependencyType.implicit) && nodes[target]?.type === 'app')
+                        .flatMap(({ target }) => {
+                            const files = (context.fileMapCache.fileMap.projectFileMap[sourceProject] ?? []).filter(({ deps }) => deps?.some((dep) => fileDataDepTarget(dep) === target)).map(Struct.get('file'));
+                            return (files.length > 0 ? files : [undefined]).map((file) => ({ sourceProject, ...(file !== undefined && { file }), message: `A dependency on an app project is forbidden (found "${target}")` }));
+                        }),
+                ),
         ).flat();
         return ENFORCE_BOUNDARIES.implementation({
             ...context,
@@ -134,7 +145,7 @@ const rule = createConformanceRule<{
                 dependencies: Record.map(dependenciesByRole, ([, edges]) => edges),
             },
             ruleOptions: { depConstraints },
-        }).then(({ details }) => ({ severity: 'high', details: { ...details, violations: [...appViolations, ...compilerCycles, ...details.violations] } }));
+        }).then(({ details }) => ({ severity: 'high', details: { ...details, violations: [...missingCompilerDependencies, ...appViolations, ...compilerCycles, ...details.violations] } }));
     },
 });
 

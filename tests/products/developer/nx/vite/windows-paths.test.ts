@@ -1,6 +1,6 @@
 import plugin from '@rasm/nx-vite';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Schema, Struct } from 'effect';
+import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
@@ -12,7 +12,7 @@ vi.mock(import('node:path'), async (actual) => {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Planned = Schema.Struct({ build: Schema.Struct({ options: Schema.Struct({ commands: Schema.Array(Schema.Struct({ command: Schema.Array(Schema.String) })) }) }), preview: Schema.Struct({ options: Schema.Struct({ command: Schema.String }) }) });
+const Planned = Schema.Struct({ build: Schema.Struct({ options: Schema.Struct({ command: Schema.String }) }), preview: Schema.Struct({ options: Schema.Struct({ command: Schema.String }) }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ it.beforeEach(({ workspace }) => {
         'tsconfig.shared.json': '{"extends":"./tsconfig.base.json"}',
         'tools/vite/base.ts': "export const outDir = '../../dist/web';\n",
         'apps/web/package.json': '{"name":"web","type":"module"}',
-        'apps/web/tsconfig.json': '{"extends":"../../tsconfig.shared.json"}',
+        'apps/web/tsconfig.json': '{"extends":"../../tsconfig.shared.json","compilerOptions":{"noEmit":true}}',
         'apps/web/index.html': '<!doctype html>\n',
         'apps/web/vite.config.ts': "import { outDir } from '../../tools/vite/base.ts';\n\nexport default { build: { outDir } };\n",
     });
@@ -37,6 +37,6 @@ describe('@rasm/nx-vite under Windows path separators', () => {
         const { build, preview } = Schema.decodeUnknownSync(Planned)(graph.nodes['web']?.data.targets);
 
         expect(Workspace.unportable(graph)).toStrictEqual([]);
-        expect([...build.options.commands.flatMap(Struct.get('command')), preview.options.command].filter((word) => word.includes('\\'))).toStrictEqual([]);
+        expect([build.options.command, preview.options.command].filter((word) => word.includes('\\'))).toStrictEqual([]);
     });
 });

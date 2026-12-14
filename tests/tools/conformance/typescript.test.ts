@@ -1,241 +1,82 @@
-import { resolveRule } from '@nx/conformance/resolve-rule';
-import { assert, describe, expect, it } from 'vitest';
-import { reported } from '#/workspace';
+import typescriptRule from '@rasm/conformance/typescript/rule';
+import { describe, expect, it } from 'vitest';
+import { Conformance } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OPTIONS = { libraries: ['libs/typescript'], names: { 'libs/typescript/web': '@rasm/web-' } };
+const OPTIONS = {
+    libraries: ['libs/typescript'],
+    names: { 'libs/typescript/web': '@rasm/web-' },
+    alignedGroups: {
+        effect: ['effect', '@effect/platform-*', '@effect/vitest'],
+        vitest: ['vitest', '@vitest/*'],
+        oxlint: ['oxlint', '@oxlint/*'],
+    },
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
-
-const loaded = await resolveRule({ rule: './tools/conformance/typescript/rule.ts', options: OPTIONS });
-assert(loaded.data !== null, String(loaded.error));
-const checked = reported(loaded.data.ruleModule, OPTIONS);
+const checked = Conformance.report(typescriptRule, OPTIONS);
+const fixed = Conformance.fix(typescriptRule, OPTIONS);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('typescript', () => {
-    it('retains a runtime include that happens to match every file on disk', async () => {
-        await expect(
-            checked({
-                projects: { app: { projectFiles: [] } },
-                files: {
-                    'libs/app/tsconfig.browser.json': { extends: '../../tsconfig.base.json', include: ['**/*.browser.ts'] },
-                    'libs/app/main.browser.ts': 'export const platform = "browser";',
-                },
-            }),
-        ).resolves.toStrictEqual([]);
-    });
-
-    it('requires source exports to resolve to files even when a same-named directory exists', async () => {
-        await expect(
-            checked({
-                projects: { app: { projectFiles: [] } },
-                files: {
-                    'libs/app/package.json': { name: '@test/app', description: 'Client package', type: 'module', exports: { './client': './client.ts', './entry': './entry.ts', './package.json': './package.json' } },
-                    'libs/app/client.ts/marker': '',
-                    'libs/app/entry.ts': '',
-                },
-            }),
-        ).resolves.toStrictEqual([{ sourceProject: 'app', file: 'libs/app/package.json', message: 'exports names missing file libs/app/client.ts' }]);
-    });
-
-    it('reports unparseable configs and manifests, exclude defects, outDir package.json except when outDir equals root, and missing export files scoped to owning outputs', async () => {
-        const expected = [
-            { sourceProject: 'bad', file: 'libs/bad/tsconfig.json', message: matching(/^does not parse as a tsconfig/u) },
-            { sourceProject: 'bad', file: 'libs/bad/package.json', message: matching(/^does not parse as a package manifest/u) },
-            { sourceProject: 'defaults', file: 'libs/defaults/tsconfig.json', message: 'exclude restates TypeScript default excludes, drop it' },
-            { sourceProject: 'omit-out', file: 'libs/omit-out/tsconfig.json', message: 'exclude on an emitting config must include outDir' },
-            { sourceProject: 'empty-exclude', file: 'libs/empty-exclude/tsconfig.json', message: 'exclude on an emitting config must include outDir' },
-            { sourceProject: 'non-solution', file: 'libs/non-solution/tsconfig.json', message: 'exclude on an emitting config must include outDir' },
-            { sourceProject: 'out-pkg', file: 'libs/out-pkg/dist/package.json', message: 'sits in an outDir, where it breaks Node ESM package resolution' },
-            { sourceProject: 'consumer', file: 'libs/consumer/package.json', message: 'exports names missing file libs/consumer/dist/secret.js' },
-            { sourceProject: 'consumer', file: 'libs/consumer/package.json', message: 'export "./secret" violates closed 1:1 exports' },
-        ];
-
-        const violations = await checked({
-            projects: {
-                bad: { projectFiles: [] },
-                defaults: { projectFiles: [] },
-                'omit-out': { projectFiles: [] },
-                'empty-exclude': { projectFiles: [] },
-                'non-solution': { projectFiles: [] },
-                solution: { projectFiles: [] },
-                'no-emit': { projectFiles: [] },
-                'out-pkg': { projectFiles: [] },
-                'root-out': { projectFiles: [] },
-                provider: { projectFiles: [], targets: { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/libs/consumer/dist'] } } },
-                consumer: { projectFiles: [] },
-            },
-            files: {
-                'libs/bad/tsconfig.json': '{ invalid json',
-                'libs/bad/package.json': '{ invalid json',
-                'libs/defaults/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: 'dist' }, exclude: ['node_modules', 'dist/**'] },
-                'libs/omit-out/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: 'dist' }, exclude: ['**/*.node.ts'] },
-                'libs/omit-out/tsconfig.valid.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: 'dist' }, exclude: ['${configDir}/dist', '**/*.node.ts'] },
-                'libs/empty-exclude/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: 'dist' }, exclude: [] },
-                'libs/non-solution/tsconfig.json': { extends: '../../tsconfig.base.json', files: [], include: ['**/*.ts'], references: [{ path: './tsconfig.lib.json' }], compilerOptions: { outDir: 'dist' }, exclude: ['**/*.test.ts'] },
-                'libs/non-solution/tsconfig.lib.json': { extends: '../../tsconfig.base.json', compilerOptions: { composite: true } },
-                'libs/non-solution/entry.ts': 'export const value = 1;\n',
-                'libs/solution/tsconfig.json': { files: [], references: [{ path: './tsconfig.lib.json' }], compilerOptions: { outDir: 'dist' }, exclude: ['**/*.test.ts'] },
-                'libs/solution/tsconfig.lib.json': { extends: '../../tsconfig.base.json', compilerOptions: { composite: true } },
-                'libs/no-emit/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { noEmit: true, outDir: 'dist' }, exclude: ['*.workers.test.ts'] },
-                'libs/out-pkg/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: 'dist' } },
-                'libs/out-pkg/dist/package.json': {},
-                'libs/root-out/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: '.' } },
-                'libs/root-out/package.json': { name: '@test/root-out', description: 'Root outDir package', type: 'module' },
-                'libs/consumer/package.json': { name: '@test/consumer', description: 'Consumer package', type: 'module', exports: { './secret': './dist/secret.js', './package.json': './package.json' } },
-            },
-        });
-
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
-    });
-
-    it('enforces tsconfig hygiene with case-insensitive defaults, preserves overrides back to defaults, gates useDefineForClassFields on ES2022+, and checks @types/node parity', async () => {
-        const expected = [
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'sets "composite": false, omit it or set "noEmit": true' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'sets "incremental": false, omit it so TypeScript keeps incremental build info' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'declares compilerOptions.paths, resolve package subpaths through package.json instead' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states an include its base or the TypeScript default already selects, drop it' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states redundant compilerOptions.types, drop it' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states redundant compilerOptions.strict, drop it' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states redundant compilerOptions.strictNullChecks, drop it' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states redundant compilerOptions.isolatedModules, drop it' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states redundant compilerOptions.useDefineForClassFields, drop it' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'states redundant compilerOptions.moduleResolution, drop it' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message: 'references forbidden src/, internal/, or index.ts path' },
-            { sourceProject: 'bad-rootdir', file: 'libs/bad-rootdir/tsconfig.json', message: 'references forbidden src/, internal/, or index.ts path' },
-            { sourceProject: 'no-base', file: 'libs/no-base/tsconfig.json', message: 'concrete tsconfig must extend tsconfig.base.json directly or transitively' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/package.json', message: 'must omit package.json os field, derive platform constraints structurally from inputs instead' },
-            { sourceProject: 'bad-ts', file: 'libs/bad-ts/package.json', message: "omits 'node' from every concrete tsconfig and runs no node/tsdown codegen, drop @types/node from devDependencies" },
-            { sourceProject: 'missing-node', file: 'libs/missing-node/package.json', message: "uses 'node' in tsconfig compilerOptions.types without @types/node in devDependencies" },
-        ];
-
-        const violations = await checked({
-            projects: {
-                'bad-ts': { projectFiles: [] },
-                'bad-rootdir': { projectFiles: [] },
-                'no-base': { projectFiles: [] },
-                'missing-node': { projectFiles: [] },
-                'override-default': { projectFiles: [] },
-                'legacy-target': { projectFiles: [] },
-                codegen: { projectFiles: [] },
-                'codegen-shorthand': { projectFiles: [] },
-                wasm: { projectFiles: [] },
-            },
-            files: {
-                'tsconfig.base.json': { compilerOptions: { composite: true, module: 'nodenext', verbatimModuleSyntax: true, types: [] } },
-                'tsconfig.allow-js.json': { extends: './tsconfig.base.json', compilerOptions: { allowJs: true } },
-                'libs/bad-ts/package.json': { name: '@test/bad-ts', description: 'Valid package description', type: 'module', os: ['darwin'], devDependencies: { '@types/node': 'catalog:' } },
-                'libs/bad-ts/tsconfig.json': {
-                    extends: '../../tsconfig.base.json',
-                    compilerOptions: { composite: false, incremental: false, types: [], strict: true, strictNullChecks: true, isolatedModules: true, useDefineForClassFields: true, moduleResolution: 'NodeNext', paths: { '#alias': ['./internal/a.ts'] } },
-                    include: ['**/*'],
-                },
-                'libs/bad-rootdir/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { rootDir: 'src' } },
-                'libs/no-base/tsconfig.json': { compilerOptions: { noEmit: true } },
-                'libs/missing-node/package.json': { name: '@test/missing-node', description: 'Valid package description', type: 'module' },
-                'libs/missing-node/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { types: ['node'] } },
-                'libs/override-default/package.json': { name: '@test/override-default', description: 'Overrides inherited allowJs back to false', type: 'module' },
-                'libs/override-default/tsconfig.json': { extends: '../../tsconfig.allow-js.json', compilerOptions: { allowJs: false } },
-                'libs/legacy-target/package.json': { name: '@test/legacy-target', description: 'Legacy target keeping useDefineForClassFields', type: 'module' },
-                'libs/legacy-target/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { target: 'es2015', useDefineForClassFields: true } },
-                'libs/codegen/package.json': { name: '@test/codegen', description: 'Codegen package', type: 'module', devDependencies: { '@types/node': 'catalog:' }, nx: { targets: { codegen: { command: 'node codegen.ts' } } } },
-                'libs/codegen/tsconfig.json': { extends: '../../tsconfig.base.json' },
-                'libs/codegen-shorthand/package.json': { name: '@test/codegen-shorthand', description: 'Shorthand codegen package', type: 'module', devDependencies: { '@types/node': 'catalog:' }, nx: { targets: { codegen: 'node codegen.ts' } } },
-                'libs/codegen-shorthand/tsconfig.json': { extends: '../../tsconfig.base.json' },
-                'libs/wasm/package.json': {
-                    name: '@test/wasm',
-                    description: 'Prebuilt WebAssembly package without tsconfig',
-                    type: 'module',
-                    exports: { '.': { types: './dist/index.d.mts', default: './dist/index.mjs' }, './dist/*.wasm': './dist/*.wasm', './package.json': './package.json' },
-                    devDependencies: { '@types/node': 'catalog:', tsdown: 'catalog:' },
-                },
-                'libs/wasm/dist/index.d.mts': '',
-                'libs/wasm/dist/index.mjs': '',
-            },
-        });
-
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
-    });
-
-    it('enforces manifest invariants, closed 1:1 exports including .tsx/.mts, sorted export keys, and package.json placement', async () => {
-        const expected = [
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must set "type": "module"' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must not declare package.json scripts, infer targets through Nx plugins instead' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must not carry a sibling project.json alongside package.json' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must omit legacy main field, expose entry points through exports' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must declare sideEffects in a library package manifest' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'dependencies.effect must use catalog: or workspace: specifier instead of "^4.0.0"' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'must be named @rasm/web-routing under libs/typescript/web/routing' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'description must not end with a period' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'description must not open with an article' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'references forbidden src/, internal/, or index.ts path' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'exports must expose "./package.json": "./package.json"' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'exports keys must be sorted alphabetically' },
-            { sourceProject: 'bad-web', file: 'libs/typescript/web/routing/package.json', message: 'export "./s3" violates closed 1:1 exports' },
-            { sourceProject: 'misplaced-pkg', file: 'libs/misplaced-pkg/package.json', message: 'exports must place "./package.json" last' },
-            { sourceProject: 'undescribed', file: 'libs/undescribed/package.json', message: 'omits package description' },
-            { sourceProject: 'string-exports', file: 'libs/string-exports/package.json', message: 'exports must expose "./package.json": "./package.json"' },
-        ];
-
+    it('enforces manifest structure without duplicating hk prose grammar or forbidden path checks', async () => {
         const violations = await checked({
             projects: {
                 root: { root: '.', projectFiles: [] },
                 'bad-web': { root: 'libs/typescript/web/routing', projectFiles: [] },
-                'misplaced-pkg': { projectFiles: [] },
                 undescribed: { projectFiles: [] },
-                'string-exports': { projectFiles: [] },
-                good: { root: 'libs/typescript/web/hosting', projectFiles: [] },
-                plugin: { projectFiles: [] },
+                prose: { projectFiles: [] },
             },
             files: {
-                'tsconfig.base.json': {},
                 'package.json': { name: 'rasm', description: 'Workspace root', type: 'module', scripts: { prepare: 'true' } },
                 'libs/typescript/web/routing/project.json': {},
                 'libs/typescript/web/routing/package.json': {
                     name: '@rasm/routing',
                     description: 'A routing library.',
                     main: './dist/ok.js',
+                    os: ['darwin'],
                     scripts: { build: 'tsc' },
                     dependencies: { effect: '^4.0.0' },
-                    imports: { '#/*': './*.ts' },
-                    exports: { './s3': './src/index.ts', './ok': './ok.ts' },
                 },
-                'libs/typescript/web/routing/ok.ts': '',
-                'libs/typescript/web/routing/src/index.ts': '',
-                'libs/typescript/web/routing/tsconfig.json': { extends: '../../../../tsconfig.base.json' },
-                'libs/misplaced-pkg/package.json': {
-                    name: '@test/misplaced-pkg',
-                    description: 'Misplaced package.json export',
-                    type: 'module',
-                    exports: { './package.json': './package.json', './entry': './entry.ts' },
-                },
-                'libs/misplaced-pkg/entry.ts': '',
-                'libs/undescribed/package.json': {
-                    name: '@test/undescribed',
-                    type: 'module',
-                    exports: { './entry': './entry.ts', './package.json': './package.json' },
-                },
-                'libs/undescribed/entry.ts': '',
-                'libs/undescribed/tsconfig.json': { extends: '../../tsconfig.base.json' },
-                'libs/string-exports/package.json': {
-                    name: '@test/string-exports',
-                    description: 'String shorthand exports package',
-                    type: 'module',
-                    exports: './entry.ts',
-                },
-                'libs/string-exports/entry.ts': '',
+                'libs/undescribed/package.json': { name: '@test/undescribed', type: 'module' },
+                'libs/prose/package.json': { name: '@test/prose', description: 'A sentence ending with a period.', type: 'module', imports: { '#/*': './src/*.ts' } },
+            },
+        });
+
+        expect(violations.filter(({ sourceProject }) => sourceProject === 'prose')).toStrictEqual([]);
+        expect(violations.filter(({ sourceProject }) => sourceProject === 'undescribed')).toStrictEqual([{ sourceProject: 'undescribed', file: 'libs/undescribed/package.json', message: 'omits package description' }]);
+        expect(violations.filter(({ sourceProject }) => sourceProject === 'bad-web')).toHaveLength(8);
+    });
+
+    it('validates closed 1:1 exports, file existence, sorting, package.json placement, ambient types, and prebuilt wasm', async () => {
+        const violations = await checked({
+            projects: {
+                app: { projectFiles: [] },
+                misplaced: { projectFiles: [] },
+                shorthand: { projectFiles: [] },
+                good: { root: 'libs/typescript/web/hosting', projectFiles: [] },
+                plugin: { projectFiles: [] },
+                wasm: { projectFiles: [] },
+                'good-types': { projectFiles: [] },
+                'bad-types-path': { projectFiles: [] },
+                'bad-types-extra': { projectFiles: [] },
+            },
+            files: {
+                'libs/app/package.json': { name: '@test/app', description: 'Client', type: 'module', exports: { './zeta': './zeta.ts', './client': './client.ts', './package.json': './package.json' } },
+                'libs/app/client.ts/marker': '',
+                'libs/app/zeta.ts': '',
+                'libs/misplaced/package.json': { name: '@test/misplaced', description: 'Misplaced', type: 'module', exports: { './package.json': './package.json', './entry': './entry.ts' } },
+                'libs/misplaced/entry.ts': '',
+                'libs/shorthand/package.json': { name: '@test/shorthand', description: 'Shorthand', type: 'module', exports: './entry.ts' },
+                'libs/shorthand/entry.ts': '',
                 'libs/typescript/web/hosting/package.json': {
                     name: '@rasm/web-hosting',
                     description: 'Web hosting library',
                     type: 'module',
                     sideEffects: false,
-                    imports: { '#/*': './*.ts', '#helper': './helper.ts', '#css-tree': { types: 'css-tree', default: 'css-tree/dist/csstree.esm' } },
                     exports: {
                         './button': './button.tsx',
                         './cjs': './cjs.cts',
@@ -253,7 +94,6 @@ describe('typescript', () => {
                 'libs/typescript/web/hosting/server/node.ts': '',
                 'libs/typescript/web/hosting/styles.css': '',
                 'libs/typescript/web/hosting/tsconfig.base.json': {},
-                'libs/typescript/web/hosting/tsconfig.json': { extends: '../../../../tsconfig.base.json' },
                 'libs/plugin/package.json': {
                     name: '@test/plugin',
                     description: 'Nx plugin package',
@@ -272,56 +112,232 @@ describe('typescript', () => {
                 'libs/plugin/plugin.ts': '',
                 'libs/plugin/executors.json': { executors: {} },
                 'libs/plugin/generators.json': { generators: {} },
-                'libs/plugin/tsconfig.json': { extends: '../../tsconfig.base.json' },
-            },
-        });
-
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
-    });
-
-    it('allows closed types-only subpath exports for ambient declarations and rejects wrong paths or extra keys', async () => {
-        const expected = [
-            { sourceProject: 'bad-types-path', file: 'libs/bad-types-path/package.json', message: 'export "./client" violates closed 1:1 exports' },
-            { sourceProject: 'bad-types-extra', file: 'libs/bad-types-extra/package.json', message: 'export "./client" violates closed 1:1 exports' },
-        ];
-
-        const violations = await checked({
-            projects: {
-                'good-types': { projectFiles: [] },
-                'bad-types-path': { projectFiles: [] },
-                'bad-types-extra': { projectFiles: [] },
-            },
-            files: {
-                'libs/good-types/package.json': {
-                    name: '@test/good-types',
-                    description: 'Ambient client declaration export',
+                'libs/wasm/package.json': {
+                    name: '@test/wasm',
+                    description: 'Prebuilt wasm',
                     type: 'module',
-                    exports: { './client': { types: './client.d.ts' }, './package.json': './package.json' },
+                    exports: { '.': { types: './dist/index.d.mts', default: './dist/index.mjs' }, './dist/*.wasm': './dist/*.wasm', './package.json': './package.json' },
                 },
+                'libs/wasm/dist/index.d.mts': '',
+                'libs/wasm/dist/index.mjs': '',
+                'libs/good-types/package.json': { name: '@test/good-types', description: 'Ambient types', type: 'module', exports: { './client': { types: './client.d.ts' }, './package.json': './package.json' } },
                 'libs/good-types/client.d.ts': '',
-                'libs/good-types/tsconfig.json': { extends: '../../tsconfig.base.json' },
-                'libs/bad-types-path/package.json': {
-                    name: '@test/bad-types-path',
-                    description: 'Wrong types path for subpath',
-                    type: 'module',
-                    exports: { './client': { types: './other.d.ts' }, './package.json': './package.json' },
-                },
+                'libs/bad-types-path/package.json': { name: '@test/bad-types-path', description: 'Bad path', type: 'module', exports: { './client': { types: './other.d.ts' }, './package.json': './package.json' } },
                 'libs/bad-types-path/other.d.ts': '',
-                'libs/bad-types-path/tsconfig.json': { extends: '../../tsconfig.base.json' },
-                'libs/bad-types-extra/package.json': {
-                    name: '@test/bad-types-extra',
-                    description: 'Extra condition beside ambient types',
-                    type: 'module',
-                    exports: { './client': { types: './client.d.ts', default: './client.ts' }, './package.json': './package.json' },
-                },
+                'libs/bad-types-extra/package.json': { name: '@test/bad-types-extra', description: 'Extra key', type: 'module', exports: { './client': { types: './client.d.ts', default: './client.ts' }, './package.json': './package.json' } },
                 'libs/bad-types-extra/client.d.ts': '',
                 'libs/bad-types-extra/client.ts': '',
-                'libs/bad-types-extra/tsconfig.json': { extends: '../../tsconfig.base.json' },
             },
         });
 
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
+        expect(violations).toStrictEqual(
+            expect.arrayContaining([
+                { sourceProject: 'app', file: 'libs/app/package.json', message: 'exports names missing file libs/app/client.ts' },
+                { sourceProject: 'app', file: 'libs/app/package.json', message: 'exports keys must be sorted alphabetically' },
+                { sourceProject: 'misplaced', file: 'libs/misplaced/package.json', message: 'exports must place "./package.json" last' },
+                { sourceProject: 'shorthand', file: 'libs/shorthand/package.json', message: 'exports must expose "./package.json": "./package.json"' },
+                { sourceProject: 'bad-types-path', file: 'libs/bad-types-path/package.json', message: 'export "./client" violates closed 1:1 exports' },
+                { sourceProject: 'bad-types-extra', file: 'libs/bad-types-extra/package.json', message: 'export "./client" violates closed 1:1 exports' },
+            ]),
+        );
+        expect(violations).toHaveLength(6);
+    });
+
+    it('verifies package.json files covers every export target on publishable packages', async () => {
+        const violations = await checked({
+            projects: {
+                good: { projectFiles: [] },
+                'no-files': { projectFiles: [] },
+                uncovered: { projectFiles: [] },
+                'private-pkg': { projectFiles: [] },
+            },
+            files: {
+                'libs/good/package.json': {
+                    name: '@test/good',
+                    version: '0.1.0',
+                    description: 'Published package with complete files',
+                    type: 'module',
+                    files: ['dist/**/*.js', 'dist/**/*.d.ts', 'styles/*.css'],
+                    exports: { './entry': './entry.ts', './styles/base.css': './styles/base.css', './package.json': './package.json' },
+                },
+                'libs/good/entry.ts': '',
+                'libs/good/styles/base.css': '',
+                'libs/no-files/package.json': {
+                    name: '@test/no-files',
+                    version: '0.1.0',
+                    description: 'Published package missing files field',
+                    type: 'module',
+                    exports: { './entry': './entry.ts', './package.json': './package.json' },
+                },
+                'libs/no-files/entry.ts': '',
+                'libs/uncovered/package.json': {
+                    name: '@test/uncovered',
+                    version: '0.1.0',
+                    description: 'Published package omitting CSS from files',
+                    type: 'module',
+                    files: ['dist/**/*.js'],
+                    exports: { './entry': './entry.ts', './styles/base.css': './styles/base.css', './package.json': './package.json' },
+                },
+                'libs/uncovered/entry.ts': '',
+                'libs/uncovered/styles/base.css': '',
+                'libs/private-pkg/package.json': {
+                    name: '@test/private-pkg',
+                    version: '0.1.0',
+                    private: true,
+                    description: 'Private package without files',
+                    type: 'module',
+                    exports: { './entry': './entry.ts', './package.json': './package.json' },
+                },
+                'libs/private-pkg/entry.ts': '',
+            },
+        });
+
+        expect(violations).toStrictEqual([
+            { sourceProject: 'no-files', file: 'libs/no-files/package.json', message: 'publishable package must declare files covering exports' },
+            { sourceProject: 'uncovered', file: 'libs/uncovered/package.json', message: 'publishable package files omits export target ./styles/base.css' },
+        ]);
+    });
+
+    it('verifies catalog: specifiers exist in pnpm-workspace.yaml and aligned catalog groups share one version', async () => {
+        const violations = await checked({
+            projects: { lib: { projectFiles: [] } },
+            files: {
+                'pnpm-workspace.yaml': ['catalog:', '  effect: 4.2.1', '  "@effect/platform-node": 4.2.0', '  vitest: 5.2.0', '  "@vitest/ui": 5.2.0', '  oxlint: 1.97.0', '  "@oxlint/plugins": 1.96.0', 'catalogs:', '  peers:', '    effect: ^4.2.1'].join('\n'),
+                'libs/lib/package.json': {
+                    name: '@test/lib',
+                    description: 'Catalog consumer',
+                    type: 'module',
+                    dependencies: { effect: 'catalog:', ghost: 'catalog:' },
+                    peerDependencies: { effect: 'catalog:peers', missingPeer: 'catalog:peers' },
+                },
+            },
+        });
+
+        expect(violations).toHaveLength(4);
+        expect(violations.map(({ file }) => file)).toStrictEqual(['pnpm-workspace.yaml', 'pnpm-workspace.yaml', 'libs/lib/package.json', 'libs/lib/package.json']);
+        expect(violations.some(({ message }) => message.includes('aligned catalog group "effect"'))).toBe(true);
+        expect(violations.some(({ message }) => message.includes('aligned catalog group "oxlint"'))).toBe(true);
+        expect(violations).toContainEqual({ sourceProject: 'lib', file: 'libs/lib/package.json', message: 'dependencies.ghost references missing catalog: entry in pnpm-workspace.yaml' });
+        expect(violations).toContainEqual({ sourceProject: 'lib', file: 'libs/lib/package.json', message: 'peerDependencies.missingPeer references missing catalog:peers entry in pnpm-workspace.yaml' });
+    });
+
+    it('validates tsconfig parsing, exclude invariants, outDir/package.json deduplication, and runtime include retention', async () => {
+        const violations = await checked({
+            projects: {
+                bad: { projectFiles: [] },
+                defaults: { projectFiles: [] },
+                'omit-out': { projectFiles: [] },
+                'empty-exclude': { projectFiles: [] },
+                solution: { projectFiles: [] },
+                'no-emit': { projectFiles: [] },
+                'out-pkg': { projectFiles: [] },
+                'root-out': { projectFiles: [] },
+                browser: { projectFiles: [] },
+            },
+            files: {
+                'tsconfig.base.json': { compilerOptions: { composite: true, module: 'nodenext', verbatimModuleSyntax: true, outDir: '${configDir}/dist' } },
+                'libs/bad/tsconfig.json': '{ invalid json',
+                'libs/bad/package.json': '{ invalid json',
+                'libs/defaults/tsconfig.json': { extends: '../../tsconfig.base.json', exclude: ['node_modules', 'dist/**'] },
+                'libs/omit-out/tsconfig.json': { extends: '../../tsconfig.base.json', exclude: ['**/*.node.ts'] },
+                'libs/omit-out/tsconfig.valid.json': { extends: '../../tsconfig.base.json', exclude: ['${configDir}/dist', '**/*.node.ts'] },
+                'libs/empty-exclude/tsconfig.json': { extends: '../../tsconfig.base.json', exclude: [] },
+                'libs/solution/tsconfig.json': { files: [], references: [{ path: './tsconfig.lib.json' }], exclude: ['**/*.test.ts'] },
+                'libs/solution/tsconfig.lib.json': { extends: '../../tsconfig.base.json' },
+                'libs/no-emit/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { noEmit: true }, exclude: ['*.workers.test.ts'] },
+                'libs/out-pkg/tsconfig.json': { extends: '../../tsconfig.base.json' },
+                'libs/out-pkg/tsconfig.node.json': { extends: '../../tsconfig.base.json' },
+                'libs/out-pkg/dist/package.json': {},
+                'libs/root-out/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { outDir: '.' } },
+                'libs/root-out/package.json': { name: '@test/root-out', description: 'Root outDir', type: 'module' },
+                'libs/browser/tsconfig.browser.json': { extends: '../../tsconfig.base.json', include: ['**/*.browser.ts'] },
+                'libs/browser/main.browser.ts': 'export const platform = "browser";',
+            },
+        });
+
+        expect(violations.filter(({ sourceProject }) => sourceProject === 'out-pkg')).toStrictEqual([{ sourceProject: 'out-pkg', file: 'libs/out-pkg/dist/package.json', message: 'sits in an outDir, where it breaks Node ESM package resolution' }]);
+        expect(violations.filter(({ sourceProject }) => sourceProject === 'browser')).toStrictEqual([]);
+        expect(violations.map(({ sourceProject, file }) => [sourceProject, file])).toStrictEqual(
+            expect.arrayContaining([
+                ['bad', 'libs/bad/tsconfig.json'],
+                ['bad', 'libs/bad/package.json'],
+                ['defaults', 'libs/defaults/tsconfig.json'],
+                ['omit-out', 'libs/omit-out/tsconfig.json'],
+                ['empty-exclude', 'libs/empty-exclude/tsconfig.json'],
+            ]),
+        );
+        expect(violations).toHaveLength(6);
+    });
+
+    it('derives tsconfig defaults dynamically, preserves base overrides, and enforces @types/node parity', async () => {
+        const violations = await checked({
+            projects: {
+                'bad-ts': { projectFiles: [] },
+                'no-base': { projectFiles: [] },
+                'missing-node': { projectFiles: [] },
+                'override-default': { projectFiles: [] },
+                'legacy-target': { projectFiles: [] },
+                codegen: { projectFiles: [] },
+            },
+            files: {
+                'tsconfig.base.json': { compilerOptions: { composite: true, module: 'nodenext', verbatimModuleSyntax: true } },
+                'tsconfig.allow-js.json': { extends: './tsconfig.base.json', compilerOptions: { allowJs: true } },
+                'libs/bad-ts/package.json': { name: '@test/bad-ts', description: 'Valid package', type: 'module', devDependencies: { '@types/node': 'catalog:' } },
+                'libs/bad-ts/tsconfig.json': {
+                    extends: '../../tsconfig.base.json',
+                    compilerOptions: { composite: false, incremental: false, types: [], strict: true, strictNullChecks: true, isolatedModules: true, useDefineForClassFields: true, moduleResolution: 'NodeNext', paths: { '#a': ['./a.ts'] } },
+                    include: ['**/*'],
+                },
+                'libs/no-base/tsconfig.json': { compilerOptions: { noEmit: true } },
+                'libs/missing-node/package.json': { name: '@test/missing-node', description: 'Valid package', type: 'module' },
+                'libs/missing-node/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { types: ['node'] } },
+                'libs/override-default/package.json': { name: '@test/override-default', description: 'Overrides inherited allowJs', type: 'module' },
+                'libs/override-default/tsconfig.json': { extends: '../../tsconfig.allow-js.json', compilerOptions: { allowJs: false } },
+                'libs/legacy-target/package.json': { name: '@test/legacy-target', description: 'Legacy target', type: 'module' },
+                'libs/legacy-target/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { target: 'es2015', useDefineForClassFields: true } },
+                'libs/codegen/package.json': { name: '@test/codegen', description: 'Codegen package', type: 'module', devDependencies: { '@types/node': 'catalog:' }, nx: { targets: { codegen: 'node codegen.ts' } } },
+                'libs/codegen/tsconfig.json': { extends: '../../tsconfig.base.json' },
+            },
+        });
+
+        expect(violations.filter(({ sourceProject }) => sourceProject === 'override-default')).toStrictEqual([]);
+        expect(violations.filter(({ sourceProject }) => sourceProject === 'legacy-target')).toStrictEqual([]);
+        expect(violations.filter(({ sourceProject }) => sourceProject === 'codegen')).toStrictEqual([]);
+        expect(violations.filter(({ sourceProject }) => sourceProject === 'no-base')).toHaveLength(1);
+        expect(violations.filter(({ sourceProject }) => sourceProject === 'missing-node')).toHaveLength(1);
+        expect(violations.filter(({ sourceProject }) => sourceProject === 'bad-ts')).toHaveLength(11);
+    });
+
+    it('autofixes unsorted exports, missing ./package.json placement, and redundant tsconfig options', async () => {
+        const result = await fixed({
+            projects: { lib: { projectFiles: [] } },
+            files: {
+                'tsconfig.base.json': { compilerOptions: { composite: true, module: 'nodenext', verbatimModuleSyntax: true } },
+                'libs/lib/package.json': {
+                    name: '@test/lib',
+                    description: 'Autofixed package',
+                    type: 'module',
+                    exports: { './package.json': './package.json', './zeta': './zeta.ts', './alpha': './alpha.ts' },
+                },
+                'libs/lib/alpha.ts': '',
+                'libs/lib/zeta.ts': '',
+                'libs/lib/tsconfig.json': {
+                    extends: '../../tsconfig.base.json',
+                    compilerOptions: { strict: true, stableTypeOrdering: true, noEmit: true },
+                    include: ['**/*'],
+                },
+            },
+        });
+
+        expect(result.before).toHaveLength(5);
+        expect(result.after).toStrictEqual([]);
+
+        const pkg = result.read('libs/lib/package.json');
+        const tsconfig = result.read('libs/lib/tsconfig.json');
+
+        expect(pkg).toMatch(/"\.\/alpha".*"\.\/zeta".*"\.\/package\.json"/su);
+        expect(tsconfig).not.toContain('stableTypeOrdering');
+        expect(tsconfig).not.toContain('"include"');
+        expect(tsconfig).toContain('"noEmit": true');
     });
 });

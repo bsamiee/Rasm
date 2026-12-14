@@ -13,9 +13,12 @@ on:
                 type: boolean
                 default: true
 
-cache-mode: read
+cache-mode: none
 
 permissions: {}
+
+env:
+    NX_DAEMON: 'false'
 
 defaults:
     run:
@@ -45,13 +48,12 @@ jobs:
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN }}
             NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY: 'true'
-            NX_DISABLE_PLUGINS: python,blender,swift,rust,cpp,dotnet,chrome,claude-code,unreal,uxp,playwright,docker
         steps:
             - name: Check out main with its history
               uses: actions/checkout@v7.0.1
               with:
                   fetch-depth: 0
-                  filter: tree:0
+                  filter: blob:none
                   persist-credentials: false
             - id: disk
               name: Strip preinstalled .NET SDK on Linux runner
@@ -71,35 +73,32 @@ jobs:
                   AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
               with:
                   path: .cache/pnpm/store
-                  key: pnpm-v5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-                  restore-keys: pnpm-v5-${{ runner.os }}-${{ runner.arch }}-
+                  key: pnpm-v5-x86_64-linux-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  restore-keys: pnpm-v5-x86_64-linux-
             - name: Derive the last revision CI passed
-              uses: nrwl/nx-set-shas@v5.1.0
+              uses: $/.github/actions/compare-base
               with:
                   workflow-id: ci.yml
-                  fallback-sha: ${{ case(github.event_name == 'push' && github.event.before != '' && github.event.before != '0000000000000000000000000000000000000000', github.event.before, 'bde4476c4da23e9e1955b4fae4322dccd1211fd4') }}
             - name: Require a passing CI run at the selected revision
               if: ${{ github.event_name != 'push' && !inputs.preview && env.NX_BASE != github.sha }}
               run: printf '::error::The selected main revision has no passing CI run\n' && exit 1
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ff2b370652014340ace80ace091a956a270740b3 # main
+              uses: $/.github/actions/nix-env
               with:
-                  cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
-                  cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   dev-shell: ci-deploy
             - wait: [disk, packages]
             - name: Install JavaScript packages
               run: dev-setup pnpm
+            - name: Check Nx remote cache health
+              uses: $/.github/actions/nx-remote-cache
             - id: cloud
               name: Select cloud stacks, affected ones on push and every one otherwise
               env:
                   AFFECTED: ${{ github.event_name == 'push' }}
               run: |-
-                  curl --fail --silent --max-time 10 --output /dev/null "${NX_SELF_HOSTED_REMOTE_CACHE_SERVER}/health" || {
-                      echo '::warning title=Nx remote cache::Health check failed; falling back to local execution'
-                      printf 'NX_DISABLE_REMOTE_CACHE=true\n' >> "${GITHUB_ENV}"
-                  }
-                  nx show projects -t deploy --json --affected="${AFFECTED}" | jq -r -L .github 'include "ci"; stacks($ENV.INFRA)' > "${RUNNER_TEMP}/stacks.out"
+                  disabled="$(jq -rn -L .github 'include "ci"; deploy_disable_plugins')"
+                  printf 'NX_DISABLE_PLUGINS=%s\n' "${disabled}" >> "${GITHUB_ENV}"
+                  NX_DISABLE_PLUGINS="${disabled}" nx show projects -t deploy --json --affected="${AFFECTED}" | jq -r -L .github 'include "ci"; stacks($ENV.INFRA)' > "${RUNNER_TEMP}/stacks.out"
                   cat "${RUNNER_TEMP}/stacks.out" >> "${GITHUB_OUTPUT}"
                   { jq -nr --arg sha "${GITHUB_SHA}" --arg affected "${AFFECTED}" '"### Cloud deploy plan", "", "- Commit: `\($sha)`", "- Affected only: `\($affected)`"'; sed 's/^/- /' "${RUNNER_TEMP}/stacks.out"; } >> "${GITHUB_STEP_SUMMARY}"
             - name: Authenticate to Google Cloud

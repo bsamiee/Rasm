@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 import { dirname, extname, join, parse, posix, relative, resolve } from 'node:path';
 import { env } from 'node:process';
-import { escapeGlob, normalizePath } from '@nx/devkit';
+import { escapeGlob, normalizePath, type ProjectGraph } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/delivery/install';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
@@ -14,11 +14,160 @@ import { Ini } from 'effect/encoding';
 import { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Context = { readonly root: string; readonly plugin: string; readonly dir: string; readonly base: string; readonly name: string; readonly descriptor: string; readonly text: string; readonly manifest: Manifest; readonly shell: { readonly cwd: string; readonly stdout: 'inherit'; readonly stderr: 'inherit' } };
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const FAB_FOLDERS = new Set(['Config', 'Content', 'Resources', 'Source']);
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Report = Schema.fromJsonString(Schema.Struct({ tests: Schema.NonEmptyArray(Schema.Struct({ fullTestPath: Schema.String, state: Schema.String })) }));
 const decodeFilter = Schema.decodeEffect(Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }));
 const Strings = Schema.Array(Schema.String);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const resolveEditors = Effect.fnUntraced(function* (root: string, hosts: readonly string[]) {
+    const [editors, skips] = yield* Effect.partition(hosts, (at) => Effect.mapError(Engine.find(resolve(root, at)), (error) => ({ at, project: resolve(root, at), error })));
+    yield* Effect.forEach(skips, ({ at, error }) => (editors.length === 0 ? Effect.fail(error) : Console.log(`skipped ${at}: ${error.message}`)), { discard: true });
+    return { editors, engines: Array.dedupeWith(editors, (one, other) => one.root === other.root), skips };
+});
+
+const runUbt = Effect.fnUntraced(function* ({ dir, shell }: Context, editors: readonly Engine[], args: readonly string[], databases: readonly string[], extra: readonly string[]) {
+    const fs = yield* FileSystem.FileSystem;
+    yield* Effect.forEach(editors, ({ project, scripts, host }) => run([join(scripts, 'RunUBT.sh'), '-TargetType=Editor', host, `-Project=${project}`, '-WaitMutex', '-NoHotReload', ...args, ...(databases.length > 0 ? [`-OutputDir=${dir}`] : []), ...extra], shell), { discard: true });
+    yield* Effect.forEach(
+        databases.filter(Predicate.not(NxWorkspace.isContained)).map((at) => resolve(dir, at)),
+        (at) => Effect.when(fs.copyFile(join(dir, 'compile_commands.json'), join(at, 'compile_commands.json')), fs.exists(at)),
+        { discard: true },
+    );
+});
+
+const buildPlugins = Effect.fnUntraced(function* ({ root, plugin, dir, descriptor, name, manifest, shell }: Context, output: string, projectGraph: ProjectGraph, engines: readonly Engine[], dependencies: readonly string[], extra: readonly string[]) {
+    const fs = yield* FileSystem.FileSystem;
+    const natives = yield* Effect.forEach(
+        Record.toEntries(manifest.nx.packages),
+        Effect.fnUntraced(function* ([at, { project, configuration = 'unreal' }]) {
+            const { data } = yield* Effect.fromNullishOr(projectGraph.nodes[project]).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: project }, descriptor)));
+            const searched = NxWorkspace.ancestorsOrSelf(NxWorkspace.normalizeRoot(data.root)).map((folder) => posix.join(folder, 'CMakePresets.json'));
+            const tree = posix.dirname(yield* Effect.findFirst(searched, (file) => fs.exists(join(root, file))).pipe(Effect.flatMap(Effect.fromOption(() => NxError.of({ _tag: 'Missing', searched }, data.root)))));
+            const destination = resolve(dir, at);
+            return yield* NxWorkspace.isContained(relative(dir, destination)) ? Effect.succeed({ destination, configuration, tree, installed: posix.relative(tree, data.root) }) : Effect.fail(NxError.of({ _tag: 'Refused', detail: `native package destination ${at} escapes the plug-in directory` }, descriptor));
+        }),
+    );
+    yield* Effect.forEach(
+        engines,
+        Effect.fnUntraced(function* (engine) {
+            const variables = { UNREAL_ENGINE_ROOT: engine.root, CMAKE_SYSTEM_ENVIRONMENT_ID: hash('sha256', [env['CMAKE_SYSTEM_ENVIRONMENT_ID'] ?? '', engine.identity].join('\n')) };
+            yield* Effect.forEach(
+                natives,
+                Effect.fnUntraced(function* ({ destination, configuration, tree, installed }) {
+                    const [build, staged] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
+                    const cmake = { ...shell, cwd: join(root, tree), env: variables };
+                    yield* run(['cmake', '--preset', configuration, '-B', build], cmake);
+                    yield* run(['cmake', '--build', build, '--preset', configuration], cmake);
+                    yield* run(['cmake', '--install', join(build, installed), '--prefix', staged], cmake);
+                    yield* fs.writeFileString(join(staged, '.gitignore'), '*\n');
+                    yield* install([[staged, join(destination, engine.host)]]);
+                }, Effect.scoped),
+                { discard: true },
+            );
+            yield* run([join(engine.scripts, 'RunUAT.sh'), 'BuildPlugin', `-Plugin=${plugin}`, `-Package=${resolve(root, output, engine.version, name)}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${resolve(root, at)}`), ...extra], shell);
+        }),
+        { discard: true },
+    );
+});
+
+const runAutomation = Effect.fnUntraced(function* ({ root, name, shell }: Context, folder: string, editors: readonly Engine[], extra: readonly string[]) {
+    const fs = yield* FileSystem.FileSystem;
+    yield* Effect.forEach(
+        editors,
+        Effect.fnUntraced(function* (editor) {
+            const host = parse(editor.project).name;
+            const reports = resolve(root, folder, host);
+            const log = join(reports, `${host}.log`);
+            const crashes = Effect.forEach([editor.saved, join(dirname(editor.project), 'Saved')], (at) => fs.glob(posix.join(escapeGlob(at), 'Crashes', '*')), { concurrency: 'unbounded' }).pipe(Effect.map(Array.flatten));
+            yield* fs.remove(reports, { recursive: true, force: true });
+            const before = yield* crashes;
+            const execution = yield* Effect.result(run([join(editor.binaries, 'UnrealEditor-Cmd'), editor.project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${reports}`, `-abslog=${log}`, ...extra], shell));
+            const index = yield* NxWorkspace.decodeFile(Report, join(reports, 'index.json')).pipe(Effect.result);
+            const failing = Result.match(index, { onFailure: () => [], onSuccess: ({ tests }) => tests.filter(({ state }) => state !== 'Success').map(({ fullTestPath, state }) => `${fullTestPath} ${state}`) });
+            const after = yield* crashes;
+            yield* Array.isReadonlyArrayNonEmpty(failing) || Result.isFailure(execution) || Result.isFailure(index)
+                ? Effect.fail(NxError.of({ _tag: 'Refused', detail: `automation failed (${log})`, ...(Array.isReadonlyArrayNonEmpty(failing) && { findings: failing }) }, host, [...Array.getFailures([execution, index]), ...Array.difference(after, before)]))
+                : Effect.void;
+        }),
+        { discard: true },
+    );
+});
+
+const validateFab = Effect.fnUntraced(function* ({ root, dir, descriptor, base, name, text, manifest }: Context, dependencies: readonly string[], builds: string, engines: readonly Engine[]) {
+    const fs = yield* FileSystem.FileSystem;
+    const at = posix.dirname(descriptor);
+    const sources = (yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(root, [posix.join(escapeGlob(at), '**')]), catch: NxError.from({ _tag: 'Unavailable' }, descriptor) })).map((file) => posix.relative(at, file));
+    const uncopyrighted = yield* Effect.filter(
+        sources.filter((file) => /\.(?:[ch](?:pp|xx)?|cc|hh|cs|i(?:nl|pp)|mm?)$/u.test(file)),
+        (file) => Effect.map(fs.readFileString(join(dir, file)), (content) => !/^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/u.test(content)),
+        { concurrency: 'unbounded' },
+    );
+    const { FilterPlugin } = yield* decodeFilter(sources.includes('Config/FilterPlugin.ini') ? Ini.parse(yield* fs.readFileString(join(dir, 'Config', 'FilterPlugin.ini'))) : {});
+    const folders = Record.keys(manifest.nx.packages).map(normalizePath);
+    const place = (from: string, within = '') => Array.map((file: string) => [posix.join(name, normalizePath(within), normalizePath(file)), join(from, within, file)] as const);
+    const stated = [
+        ...(manifest.Modules.length > 0 ? [] : ['it declares no C++ module (Fab 4.3.6.1.c)']),
+        ...manifest.Modules.flatMap(({ Name, PlatformAllowList, PlatformDenyList }) => (PlatformAllowList === undefined && PlatformDenyList === undefined ? [`module ${Name} lists no platforms (Fab 4.3.6.b)`] : [])),
+        ...(manifest.FabURL === undefined ? ['it states no FabURL (Fab 4.3.6.c)'] : []),
+        ...dependencies.map((dependency) => `it depends on workspace plug-in ${dependency}, where Fab takes engine plug-ins only (Fab 4.3.6.d)`),
+        ...uncopyrighted.map((file) => `${posix.join(at, file)} opens with no // Copyright line naming its publisher and a year other than Epic Games (Fab 4.3.6.1.b)`),
+        ...folders.flatMap((folder) => (NxWorkspace.isContained(posix.relative('Source/ThirdParty', folder)) ? [] : [`installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`])),
+    ];
+    return yield* Effect.forEach(
+        engines,
+        Effect.fnUntraced(function* ({ version, host }) {
+            const written = join(yield* fs.makeTempDirectoryScoped(), base);
+            const packaging = resolve(root, builds, version, name);
+            yield* fs.writeFileString(written, NxWorkspace.editJson(text, [[['EngineVersion'], `${version}.0`]]));
+            const libraries = yield* Effect.forEach(folders, (within) => Effect.map(install.files(join(packaging, within)), place(packaging, within)), { concurrency: 'unbounded' });
+            const ignored = new Set(folders.map((within) => posix.join(name, within, host, '.gitignore')));
+            const entries = new Map([...libraries.flat(), ...place(dir)(sources), [posix.join(name, base), written] as const].filter(([file]) => !ignored.has(file)));
+            const archived = [...entries.keys()];
+            const segments = archived.map((file) => file.split('/'));
+            const findings = [
+                ...stated,
+                ...archived.flatMap((file) => (/\.(?:exe|msi)$/iu.test(file) ? [`${file} is an .exe or .msi (Fab 4.3.6.1.e)`] : [])),
+                ...Array.dedupe(segments.flatMap((parts) => (parts[1] === 'Source' && parts[2] === 'ThirdParty' ? [] : parts))).flatMap((segment) => (/^\w+(?:\.\w+)*$/u.test(segment) ? [] : [`${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`])),
+                ...archived.flatMap((file) => (/^[^/]+\/(?:Binaries|Build|Intermediate|Saved)\//u.test(file) ? [`${file} is build output (Fab 4.3.7.3.a)`] : [])),
+                ...Array.dedupe(segments.flatMap((segment) => (segment.length > 2 ? segment.slice(1, 2) : []))).flatMap((folder) =>
+                    FAB_FOLDERS.has(folder) || Record.has(FilterPlugin, `/${folder}/...`) ? [] : [`${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`],
+                ),
+                ...archived.flatMap((file) => (file.length > 170 ? [`${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`] : [])),
+            ];
+            return yield* Array.match(findings, { onEmpty: () => Effect.succeed({ version, entries: [...entries].filter(([file]) => extname(file) !== '.map') }), onNonEmpty: (issues) => Effect.fail(NxError.of({ _tag: 'Refused', findings: issues }, descriptor)) });
+        }),
+    );
+});
+
+const writeArchives = Effect.fnUntraced(function* (folder: string, name: string, archives: readonly { readonly version: string; readonly entries: readonly (readonly [string, string])[] }[]) {
+    const fs = yield* FileSystem.FileSystem;
+    const staged = yield* fs.makeTempDirectoryScoped();
+    yield* Effect.forEach(archives, ({ version, entries }) => ZipArchive.write(join(staged, `${name}-${version}.zip`), entries), { concurrency: 'unbounded', discard: true });
+    yield* install([[staged, folder]]);
+}, Effect.scoped);
+
+const installUsers = Effect.fnUntraced(function* (root: string, builds: string, name: string, users: readonly string[], editors: readonly Engine[], skips: readonly { readonly project: string }[]) {
+    yield* install(
+        yield* Effect.forEach(
+            users.map((at) => resolve(root, at)).filter((project) => !skips.some((skip) => skip.project === project)),
+            Effect.fnUntraced(function* (project) {
+                const { version } = editors.find((editor) => editor.project === project) ?? (yield* Engine.find(project));
+                return [resolve(root, builds, version, name), join(dirname(project), 'Plugins', name)] as const;
+            }),
+        ),
+    );
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -41,138 +190,16 @@ const unreal = executor(
         const fs = yield* FileSystem.FileSystem;
         const plugin = resolve(root, descriptor);
         const { dir, base, name } = parse(plugin);
-        const shell = { cwd: root, stdout: 'inherit', stderr: 'inherit' } as const;
         const text = yield* fs.readFileString(plugin);
         const manifest = yield* NxWorkspace.decode(Manifest.Json, descriptor)(text);
-        const [editors, skips] = yield* Effect.partition(hosts, (at) => Effect.mapError(Engine.find(resolve(root, at)), (error) => ({ at, project: resolve(root, at), error })));
-        yield* Effect.forEach(skips, ({ at, error }) => (editors.length === 0 ? Effect.fail(error) : Console.log(`skipped ${at}: ${error.message}`)), { discard: true });
-        const engines = Array.dedupeWith(editors, (one, other) => one.root === other.root);
-        yield* Effect.forEach(
-            Array.isReadonlyArrayNonEmpty(options.arguments) ? editors : [],
-            ({ project, scripts, host }) => run([join(scripts, 'RunUBT.sh'), '-TargetType=Editor', host, `-Project=${project}`, '-WaitMutex', '-NoHotReload', ...options.arguments, ...(databases.length > 0 ? [`-OutputDir=${dir}`] : []), ...(report === undefined ? __unparsed__ : [])], shell),
-            { discard: true },
-        );
-        const beside = databases.filter(Predicate.not(NxWorkspace.isContained)).map((at) => resolve(dir, at));
-        yield* Effect.forEach(beside, (at) => Effect.when(fs.copyFile(join(dir, 'compile_commands.json'), join(at, 'compile_commands.json')), fs.exists(at)), { discard: true });
-        const packaged = Array.fromNullishOr(options.package);
-        const natives = yield* Effect.forEach(
-            packaged.flatMap(() => Record.toEntries(manifest.nx.packages)),
-            Effect.fnUntraced(function* ([at, { project, configuration = 'unreal' }]) {
-                const { data } = yield* Effect.fromNullishOr(projectGraph.nodes[project]).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: project }, descriptor)));
-                const searched = NxWorkspace.ancestorsOrSelf(NxWorkspace.normalizeRoot(data.root)).map((folder) => posix.join(folder, 'CMakePresets.json'));
-                const tree = posix.dirname(yield* Effect.findFirst(searched, (file) => fs.exists(join(root, file))).pipe(Effect.flatMap(Effect.fromOption(() => NxError.of({ _tag: 'Missing', searched }, data.root)))));
-                const destination = resolve(dir, at);
-                return yield* NxWorkspace.isContained(relative(dir, destination)) ? Effect.succeed({ destination, configuration, tree, installed: posix.relative(tree, data.root) }) : Effect.fail(NxError.of({ _tag: 'Refused', detail: `native package destination ${at} escapes the plug-in directory` }, descriptor));
-            }),
-        );
-        yield* Effect.forEach(
-            Array.cartesian(packaged, engines),
-            Effect.fnUntraced(function* ([output, engine]) {
-                const variables = { UNREAL_ENGINE_ROOT: engine.root, CMAKE_SYSTEM_ENVIRONMENT_ID: hash('sha256', [env['CMAKE_SYSTEM_ENVIRONMENT_ID'] ?? '', engine.identity].join('\n')) };
-                yield* Effect.forEach(
-                    natives,
-                    Effect.fnUntraced(function* ({ destination, configuration, tree, installed }) {
-                        const [build, staged] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
-                        const cmake = { ...shell, cwd: join(root, tree), env: variables };
-                        yield* run(['cmake', '--preset', configuration, '-B', build], cmake);
-                        yield* run(['cmake', '--build', build, '--preset', configuration], cmake);
-                        yield* run(['cmake', '--install', join(build, installed), '--prefix', staged], cmake);
-                        yield* fs.writeFileString(join(staged, '.gitignore'), '*\n');
-                        yield* install([[staged, join(destination, engine.host)]]);
-                    }),
-                    { discard: true },
-                );
-                yield* run([join(engine.scripts, 'RunUAT.sh'), 'BuildPlugin', `-Plugin=${plugin}`, `-Package=${resolve(root, output, engine.version, name)}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${resolve(root, at)}`), ...__unparsed__], shell);
-            }),
-            { discard: true },
-        );
-        yield* Effect.forEach(
-            Array.cartesian(editors, Array.fromNullishOr(report)),
-            Effect.fnUntraced(function* ([editor, folder]) {
-                const host = parse(editor.project).name;
-                const reports = resolve(root, folder, host);
-                const log = join(reports, `${host}.log`);
-                const crashes = Effect.forEach([editor.saved, join(dirname(editor.project), 'Saved')], (at) => fs.glob(posix.join(escapeGlob(at), 'Crashes', '*')), { concurrency: 'unbounded' }).pipe(Effect.map(Array.flatten));
-                yield* fs.remove(reports, { recursive: true, force: true });
-                const before = yield* crashes;
-                const execution = yield* Effect.result(run([join(editor.binaries, 'UnrealEditor-Cmd'), editor.project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${reports}`, `-abslog=${log}`, ...__unparsed__], shell));
-                const index = yield* NxWorkspace.decodeFile(Report, join(reports, 'index.json')).pipe(Effect.result);
-                const failing = Result.match(index, { onFailure: () => [], onSuccess: ({ tests }) => tests.filter(({ state }) => state !== 'Success').map(({ fullTestPath, state }) => `${fullTestPath} ${state}`) });
-                const after = yield* crashes;
-                yield* Array.isReadonlyArrayNonEmpty(failing) || Result.isFailure(execution) || Result.isFailure(index)
-                    ? Effect.fail(NxError.of({ _tag: 'Refused', detail: `automation failed (${log})`, ...(Array.isReadonlyArrayNonEmpty(failing) && { findings: failing }) }, host, [...Array.getFailures([execution, index]), ...Array.difference(after, before)]))
-                    : Effect.void;
-            }),
-            { discard: true },
-        );
-        const archives = yield* checkFab === true || archive !== undefined
-            ? Effect.gen(function* () {
-                  const at = posix.dirname(descriptor);
-                  const sources = (yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(root, [posix.join(escapeGlob(at), '**')]), catch: NxError.from({ _tag: 'Unavailable' }, descriptor) })).map((file) => posix.relative(at, file));
-                  const uncopyrighted = yield* Effect.filter(
-                      sources.filter((file) => /\.(?:[ch](?:pp|xx)?|cc|hh|cs|i(?:nl|pp)|mm?)$/u.test(file)),
-                      (file) => Effect.map(fs.readFileString(join(dir, file)), (content) => !/^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/u.test(content)),
-                      { concurrency: 'unbounded' },
-                  );
-                  const { FilterPlugin } = yield* decodeFilter(sources.includes('Config/FilterPlugin.ini') ? Ini.parse(yield* fs.readFileString(join(dir, 'Config', 'FilterPlugin.ini'))) : {});
-                  const folders = Record.keys(manifest.nx.packages).map(normalizePath);
-                  const place = (from: string, within = '') => Array.map((file: string) => [posix.join(name, normalizePath(within), normalizePath(file)), join(from, within, file)] as const);
-                  const stated = [
-                      ...(manifest.Modules.length > 0 ? [] : ['it declares no C++ module (Fab 4.3.6.1.c)']),
-                      ...manifest.Modules.flatMap(({ Name, PlatformAllowList, PlatformDenyList }) => (PlatformAllowList === undefined && PlatformDenyList === undefined ? [`module ${Name} lists no platforms (Fab 4.3.6.b)`] : [])),
-                      ...(manifest.FabURL === undefined ? ['it states no FabURL (Fab 4.3.6.c)'] : []),
-                      ...dependencies.map((dependency) => `it depends on workspace plug-in ${dependency}, where Fab takes engine plug-ins only (Fab 4.3.6.d)`),
-                      ...uncopyrighted.map((file) => `${posix.join(at, file)} opens with no // Copyright line naming its publisher and a year other than Epic Games (Fab 4.3.6.1.b)`),
-                      ...folders.flatMap((folder) => (NxWorkspace.isContained(posix.relative('Source/ThirdParty', folder)) ? [] : [`installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`])),
-                  ];
-                  return yield* Effect.forEach(
-                      engines,
-                      Effect.fnUntraced(function* ({ version, host }) {
-                          const written = join(yield* fs.makeTempDirectoryScoped(), base);
-                          const packaging = resolve(root, builds, version, name);
-                          yield* fs.writeFileString(written, NxWorkspace.editJson(text, [[['EngineVersion'], `${version}.0`]]));
-                          const libraries = yield* Effect.forEach(folders, (within) => Effect.map(install.files(join(packaging, within)), place(packaging, within)), {
-                              concurrency: 'unbounded',
-                          });
-                          const ignored = new Set(folders.map((within) => posix.join(name, within, host, '.gitignore')));
-                          const entries = new Map([...libraries.flat(), ...place(dir)(sources), [posix.join(name, base), written] as const].filter(([file]) => !ignored.has(file)));
-                          const archived = [...entries.keys()];
-                          const segments = archived.map((file) => file.split('/'));
-                          return yield* Array.match(
-                              [
-                                  ...stated,
-                                  ...archived.flatMap((file) => (/\.(?:exe|msi)$/iu.test(file) ? [`${file} is an .exe or .msi (Fab 4.3.6.1.e)`] : [])),
-                                  ...Array.dedupe(segments.flatMap((parts) => (parts[1] === 'Source' && parts[2] === 'ThirdParty' ? [] : parts))).flatMap((segment) => (/^\w+(?:\.\w+)*$/u.test(segment) ? [] : [`${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`])),
-                                  ...archived.flatMap((file) => (/^[^/]+\/(?:Binaries|Build|Intermediate|Saved)\//u.test(file) ? [`${file} is build output (Fab 4.3.7.3.a)`] : [])),
-                                  ...Array.dedupe(segments.flatMap((segment) => (segment.length > 2 ? segment.slice(1, 2) : []))).flatMap((folder) =>
-                                      ['Config', 'Content', 'Resources', 'Source'].includes(folder) || Record.has(FilterPlugin, `/${folder}/...`) ? [] : [`${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`],
-                                  ),
-                                  ...archived.flatMap((file) => (file.length > 170 ? [`${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`] : [])),
-                              ],
-                              { onEmpty: () => Effect.succeed({ version, entries: [...entries].filter(([file]) => extname(file) !== '.map') }), onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', findings }, descriptor)) },
-                          );
-                      }),
-                  );
-              })
-            : Effect.sync(Array.empty);
-        yield* Effect.forEach(
-            Array.fromNullishOr(archive).map((within) => resolve(root, within)),
-            Effect.fnUntraced(function* (folder) {
-                yield* fs.remove(folder, { recursive: true, force: true });
-                yield* fs.makeDirectory(folder, { recursive: true });
-                yield* Effect.forEach(archives, ({ version, entries }) => ZipArchive.write(join(folder, `${name}-${version}.zip`), entries), { concurrency: 'unbounded', discard: true });
-            }),
-            { discard: true },
-        );
-        yield* install(
-            yield* Effect.forEach(
-                users.map((at) => resolve(root, at)).filter((project) => !skips.some((skip) => skip.project === project)),
-                Effect.fnUntraced(function* (project) {
-                    const { version } = editors.find((editor) => editor.project === project) ?? (yield* Engine.find(project));
-                    return [resolve(root, builds, version, name), join(dirname(project), 'Plugins', name)] as const;
-                }),
-            ),
-        );
+        const ctx: Context = { root, plugin, dir, base, name, descriptor, text, manifest, shell: { cwd: root, stdout: 'inherit', stderr: 'inherit' } };
+        const { editors, engines, skips } = yield* resolveEditors(root, hosts);
+        yield* Array.isReadonlyArrayNonEmpty(options.arguments) ? runUbt(ctx, editors, options.arguments, databases, report === undefined ? __unparsed__ : []) : Effect.void;
+        yield* options.package === undefined ? Effect.void : buildPlugins(ctx, options.package, projectGraph, engines, dependencies, __unparsed__);
+        yield* report === undefined ? Effect.void : runAutomation(ctx, report, editors, __unparsed__);
+        const archives = yield* checkFab === true || archive !== undefined ? validateFab(ctx, dependencies, builds, engines) : Effect.sync(Array.empty);
+        yield* archive === undefined ? Effect.void : writeArchives(resolve(root, archive), name, archives);
+        yield* users.length > 0 ? installUsers(root, builds, name, users, editors, skips) : Effect.void;
     },
 );
 

@@ -24,7 +24,8 @@ runs:
               shopt -s nullglob
               [[ "${SDKROOT:-}" != *CommandLineTools* ]] || { unset SDKROOT && printf 'SDKROOT=\n' >> "${GITHUB_ENV}"; }
               developer_dir="$(for app in /Applications/Xcode*.app; do
-                  printf '%s\t%s\n' "$(plutil -extract CFBundleShortVersionString raw "${app}/Contents/Info.plist")" "${app}/Contents/Developer"
+                  version="$(plutil -extract CFBundleShortVersionString raw "${app}/Contents/Info.plist")"
+                  printf '%s\t%s\n' "${version}" "${app}/Contents/Developer"
               done | sort -V | tail -n 1 | cut -f 2)"
               export DEVELOPER_DIR="${developer_dir:?No Xcode installation found}"
               xcode="$(xcodebuild -version | awk '/^Build version / { print $3 }')"

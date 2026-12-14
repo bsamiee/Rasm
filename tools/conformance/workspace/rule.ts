@@ -6,16 +6,17 @@ import { readNxMigrateConfig } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Ajv } from 'ajv';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import { Array, Effect, Formatter, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import nxManifest from 'nx/package.json' with { type: 'json' };
 import nxSchema from 'nx/schemas/nx-schema.json' with { type: 'json' };
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
+import { Machine } from '#/machine';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEFAULT_ALLOWED_TAGS = ['release', 'docker', 'npm:public', 'npm:private', 'bench:headless', 'bench:host'] as const;
 const COLLECTION_FIELDS = ['executors', 'generators'] as const;
-const MACHINE_RUNTIME = /\bsw_vers\b|\/nix\/store\//u;
+const IMPLEMENTATION_EXTENSIONS = ['', '.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,7 +28,10 @@ const PackageManifest = Schema.Struct({
 
 const CollectionManifest = Schema.Struct(Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))));
 
-const CollectionEntry = Schema.Struct({ schema: Schema.NonEmptyString });
+const CollectionEntry = Schema.Struct({
+    implementation: Schema.NonEmptyString,
+    schema: Schema.NonEmptyString,
+});
 
 const Metadata = Schema.Struct({
     platforms: Schema.NonEmptyArray(NxWorkspace.Platform).check(Schema.isUnique()).pipe(Schema.optionalKey),
@@ -42,6 +46,7 @@ const decodeRuntimeInput = Schema.decodeUnknownOption(Schema.Struct({ runtime: S
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const NX_VALIDATOR = new Ajv({ strict: false, allErrors: true });
+const SCHEMA_VALIDATOR_2020 = new Ajv2020({ strict: false, allErrors: true });
 const VALIDATE_NX = NX_VALIDATOR.compile(nxSchema);
 const ALIGNED_PACKAGES = new Set([nxManifest.name, ...(readNxMigrateConfig(Struct.pick(nxManifest, ['name', 'version', 'nx-migrations'])).packageGroup ?? []).filter(({ version }) => version === '*').map(({ package: name }) => name)]);
 
@@ -67,13 +72,13 @@ const collectRuntimes = (value: unknown, at: string): readonly (readonly [at: st
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } | undefined>({
+const rule = createConformanceRule<{ readonly allowedTags: readonly string[] }>({
     name: 'workspace',
     category: 'reliability',
-    description: 'Validates nx.json schema, portable runtime inputs, Nx package group version alignment, tag allowlist and metadata hygiene, Nx plugin collections, release project selection, and git-tracked ignored files.',
+    description: 'Validates nx.json schema, portable runtime inputs, Nx package group version alignment, tag allowlist and metadata hygiene, Nx plugin collections and schemas, release project selection, and git-tracked ignored files.',
     implementation: ({ tree, projectGraph, fileMapCache, ruleOptions }) =>
         Effect.gen(function* () {
-            const allowedTags = new Set(ruleOptions?.allowedTags ?? DEFAULT_ALLOWED_TAGS);
+            const allowedTags = new Set(ruleOptions.allowedTags);
             const read = Result.try((): NxJsonConfiguration => readNxJson(tree) ?? {});
             const nxJson = Result.getOrElse(read, (): NxJsonConfiguration => ({}));
             const schemaViolations = Result.match(read, {
@@ -121,7 +126,7 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
             );
             const collections = nodes.flatMap(({ name, data: { root } }) => COLLECTION_FIELDS.flatMap((field) => Array.fromNullishOr(manifests[name]?.[field]).map((entry) => ({ name, field, file: joinPathFragments(root, entry) }))));
             const runtimeViolations = [...collectRuntimes(nxJson.namedInputs, 'namedInputs'), ...collectRuntimes(nxJson.targetDefaults, 'targetDefaults')].flatMap(([at, runtime]) =>
-                MACHINE_RUNTIME.test(runtime) ? [{ file: 'nx.json', message: `${at} uses machine-specific runtime input ${Formatter.formatJson(runtime)}, drop sw_vers or /nix/store/ references` }] : [],
+                Machine.isLocalRuntime(runtime) ? [{ file: 'nx.json', message: `${at} uses machine-specific runtime input ${Formatter.formatJson(runtime)}, drop machine-local commands or paths` }] : [],
             );
             const violations: ConformanceViolation[] = [
                 ...schemaViolations,
@@ -140,18 +145,46 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                         Result.flatMap((text) => decodeJson(text, CollectionManifest).pipe(Result.mapError((reason) => `${field} collection does not parse, ${reason}`))),
                         Result.match({
                             onFailure: (message) => [{ sourceProject: name, file, message }],
-                            onSuccess: (parsed) =>
-                                Record.toEntries(parsed[field] ?? {}).flatMap(([entry, value]) =>
+                            onSuccess: (parsed) => {
+                                const collectionDir = posix.dirname(file);
+                                return Record.toEntries(parsed[field] ?? {}).flatMap(([entry, value]) =>
                                     Predicate.isString(value)
                                         ? []
                                         : Result.match(decodeCollectionEntry(value), {
-                                              onFailure: ({ message }) => [{ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} has invalid options schema, ${message}` }],
-                                              onSuccess: ({ schema }) => {
-                                                  const path = joinPathFragments(posix.dirname(file), schema);
-                                                  return tree.isFile(path) ? [] : [{ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} names missing schema ${path}` }];
+                                              onFailure: ({ message }) => [{ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} has invalid collection entry, ${message}` }],
+                                              onSuccess: ({ implementation, schema }) => {
+                                                  const schemaPath = joinPathFragments(collectionDir, schema);
+                                                  const schemaResult = tree.isFile(schemaPath)
+                                                      ? Result.try({ try: (): unknown => parseJson(tree.read(schemaPath, 'utf-8') ?? ''), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) }).pipe(
+                                                            Result.flatMap((parsedSchema) =>
+                                                                Predicate.isReadonlyObject(parsedSchema) && !Array.isArray(parsedSchema)
+                                                                    ? Result.try({
+                                                                          try: () => {
+                                                                              const meta = parsedSchema['$schema'];
+                                                                              const validator = Predicate.isString(meta) && meta.includes('2020-12') ? SCHEMA_VALIDATOR_2020 : NX_VALIDATOR;
+                                                                              return validator.validateSchema(Predicate.isString(meta) && meta.startsWith('https://json-schema.org/draft-07/') ? Struct.omit(parsedSchema, ['$schema']) : parsedSchema, true);
+                                                                          },
+                                                                          catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)),
+                                                                      })
+                                                                    : Result.fail('schema root must be a JSON object'),
+                                                            ),
+                                                            Result.match({
+                                                                onSuccess: Array.empty<ConformanceViolation>,
+                                                                onFailure: (reason) => [{ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} has invalid JSON Schema at ${schemaPath}, ${reason}` }],
+                                                            }),
+                                                        )
+                                                      : [{ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} names missing schema ${schemaPath}` }];
+                                                  const [rawPath = ''] = implementation.split('#');
+                                                  const rawStem = rawPath.replace(/^\.\//u, '');
+                                                  const stems = rawStem.startsWith('dist/') ? [rawStem, rawStem.slice('dist/'.length)] : [rawStem];
+                                                  const implementationResult = stems.some((stem) => IMPLEMENTATION_EXTENSIONS.some((ext) => tree.isFile(joinPathFragments(collectionDir, `${stem}${ext}`))))
+                                                      ? []
+                                                      : [{ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} names missing implementation ${implementation}` }];
+                                                  return [...schemaResult, ...implementationResult];
                                               },
                                           }),
-                                ),
+                                );
+                            },
                         }),
                     ),
                 ),

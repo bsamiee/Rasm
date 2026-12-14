@@ -9,6 +9,7 @@
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",
+        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-swift": "workspace:*",
         "@rasm/testing": "workspace:*",
@@ -22,11 +23,7 @@
             "test": {
                 "inputs": [
                     "...",
-                    "{workspaceRoot}/.config/metal.cfg",
-                    "xcode",
-                    {
-                        "runtime": "xcrun metal --version"
-                    }
+                    "xcode"
                 ]
             }
         }

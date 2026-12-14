@@ -1,5 +1,5 @@
 import { hash } from 'node:crypto';
-import type { Suite } from '@rasm/nx/benchmark/suite';
+import type { Suite } from '@rasm/benchmark/suite';
 import { Array, type Cause, Context, Duration, Effect, flow, Formatter, Function, Layer, Option, Record, Result, Schema, Struct } from 'effect';
 import { McpClient, McpClientError, McpSchema } from 'effect/ai';
 

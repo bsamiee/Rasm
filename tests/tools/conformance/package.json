@@ -1,21 +1,17 @@
 {
     "name": "@rasm/test-conformance",
     "private": true,
-    "description": "@rasm/conformance rule suites over stubbed project graphs and temporary workspaces",
+    "description": "@rasm/conformance rule suites over in-memory trees and stubbed project graphs",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
     },
     "devDependencies": {
         "@nx/conformance": "catalog:",
-        "@nx/devkit": "catalog:",
+        "@rasm/conformance": "workspace:*",
         "@types/node": "catalog:",
+        "ajv": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
-    },
-    "nx": {
-        "implicitDependencies": [
-            "@rasm/conformance"
-        ]
     }
 }

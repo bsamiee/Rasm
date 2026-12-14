@@ -1,15 +1,14 @@
 import { join } from 'node:path';
 import { env, platform } from 'node:process';
-import { Hyperfine } from '@rasm/nx/benchmark/hyperfine';
-import { Suite } from '@rasm/nx/benchmark/suite';
-import type { NxError } from '@rasm/nx/errors';
+import { Hyperfine } from '@rasm/benchmark/hyperfine';
+import { Suite } from '@rasm/benchmark/suite';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Record, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Row = {
+type Row<E = unknown> = {
     readonly name: string;
     readonly argv: readonly [string, ...string[]];
     readonly runs: number;
@@ -19,7 +18,7 @@ type Row = {
     readonly input?: string;
     readonly variables?: Record.ReadonlyRecord<string, string>;
     readonly profile?: Record.ReadonlyRecord<string, string>;
-    readonly oracle: (expansions: Array.NonEmptyReadonlyArray<{ readonly values: Record.ReadonlyRecord<string, string>; readonly output: string }>, name: string) => Effect.Effect<void, NxError, FileSystem.FileSystem>;
+    readonly oracle: (expansions: Array.NonEmptyReadonlyArray<{ readonly values: Record.ReadonlyRecord<string, string>; readonly output: string }>, name: string) => Effect.Effect<void, E, FileSystem.FileSystem>;
 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -47,12 +46,12 @@ const named = (name: string, values: Record.ReadonlyRecord<string, string>): str
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const CommandSession = {
-    open: Effect.fnUntraced(function* ({ mode, profiles }: { readonly mode: keyof typeof PLANS; readonly profiles: string }) {
+    open: Effect.fnUntraced(function* ({ mode, profiles, rounds }: { readonly mode: keyof typeof PLANS; readonly profiles: string; readonly rounds?: number }) {
         const fs = yield* FileSystem.FileSystem;
         const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-commands-' });
         const plan = PLANS[mode];
         const fixed = { ...Record.filter(env, (_, key) => KEPT.test(key)), LANG: 'C.UTF-8', TMPDIR: scratch };
-        const hyperfine = Effect.fnUntraced(function* (row: Row, words: readonly string[], added: Record.ReadonlyRecord<string, string> = {}) {
+        const hyperfine = Effect.fnUntraced(function* <E>(row: Row<E>, words: readonly string[], added: Record.ReadonlyRecord<string, string> = {}) {
             const command = yield* Effect.fromResult(CommandLine.join(row.argv));
             return yield* run(
                 [
@@ -72,7 +71,7 @@ const CommandSession = {
                 { env: { ...fixed, ...row.variables, ...added }, extendEnv: false, cwd: scratch },
             );
         });
-        const traced = Effect.fnUntraced(function* (row: Row) {
+        const traced = Effect.fnUntraced(function* <E>(row: Row<E>) {
             const directory = join(scratch, 'oracle', slug(row.name));
             yield* fs.makeDirectory(directory, { recursive: true });
             const expansions = yield* Effect.forEach(expanded(row.parameters ?? {}), (values) => {
@@ -91,12 +90,12 @@ const CommandSession = {
         });
         return {
             scratch,
-            measure: Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<Row>, subject: string) {
+            measure: Effect.fnUntraced(function* <E>(rows: Array.NonEmptyReadonlyArray<Row<E>>, subject: string) {
                 yield* Effect.forEach(rows, traced, { discard: true });
-                const rounds = yield* Effect.forEach(Array.range(1, plan.rounds), (round) =>
+                const measured = yield* Effect.forEach(Array.range(1, rounds ?? plan.rounds), (round) =>
                     Effect.forEach(round % 2 === 1 ? rows : rows.toReversed(), (row) => hyperfine(row, [`--runs=${plan.timed ? row.runs : 1}`, `--warmup=${plan.warmup}`, '--output=null']).pipe(Effect.flatMap(({ stdout }) => Hyperfine.entries(stdout, row.name)))).pipe(Effect.map(Array.flatten)),
                 );
-                return yield* Suite.merge(Array.map(rounds, (benchmarks) => new Suite({ ecosystem: 'shell', suite: subject, benchmarks }))).pipe(Effect.map(Struct.get('benchmarks')));
+                return yield* Suite.merge(Array.map(measured, (benchmarks) => new Suite({ ecosystem: 'shell', suite: subject, benchmarks }))).pipe(Effect.map(Struct.get('benchmarks')));
             }),
         };
     }),

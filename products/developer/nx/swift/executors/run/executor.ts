@@ -1,10 +1,35 @@
 import { basename, dirname, join, resolve } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Array, Console, Effect, FileSystem, Match, Option, Schema, UndefinedOr } from 'effect';
+import { Array, Console, Effect, FileSystem, Option, Schema, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const INLINE_TEST_SELECTOR = /^-(?:only|skip)-testing(?=:)/u;
+const BUILD_SETTING = /^[A-Za-z_]\w*=/u;
+const BUILD_INVARIANT_BOTH = new Set(['-only-testing', '-skip-testing', '-quiet', '-verbose', '-destination-timeout', '-resultBundleVersion']);
+const XCODE_OPTIONS = new Map<string, readonly ['build' | 'both' | 'native', boolean]>([
+    ...[
+        '-disableAutomaticPackageResolution',
+        '-disablePackageRepositoryCache',
+        '-hideShellScriptEnvironment',
+        '-onlyUsePackageVersionsFromResolvedFile',
+        '-parallelizeTargets',
+        '-showBuildTimingSummary',
+        '-skipMacroValidation',
+        '-skipPackagePluginValidation',
+        '-skipPackageSignatureValidation',
+        '-skipPackageUpdates',
+    ].map((f) => [f, ['build', false] as const] as const),
+    ...['-arch', '-clonedSourcePackagesDirPath', '-configuration', '-derivedDataPath', '-enableAddressSanitizer', '-enableThreadSanitizer', '-enableUndefinedBehaviorSanitizer', '-jobs', '-packageCachePath', '-scheme', '-sdk', '-testPlan', '-workspace', '-xcconfig'].map((f) => [f, ['build', true] as const] as const),
+    ...['-allowProvisioningDeviceRegistration', '-allowProvisioningUpdates', '-quiet', '-verbose'].map((f) => [f, ['both', false] as const] as const),
+    ...['-destination', '-destination-timeout', '-enableCodeCoverage', '-only-testing', '-resultBundleVersion', '-skip-testing', '-toolchain'].map((f) => [f, ['both', true] as const] as const),
+    ...['-enumerate-tests', '-help', '-json', '-list', '-showBuildSettings', '-showBuildSettingsForIndex', '-showTestPlans', '-showdestinations', '-showsdks', '-usage', '-version'].map((f) => [f, ['native', false] as const] as const),
+    ...['-project', '-resultStreamPath', '-test-enumeration-format', '-test-enumeration-output-path', '-test-enumeration-style'].map((f) => [f, ['native', true] as const] as const),
+]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -12,66 +37,7 @@ const isCrossDevice = Schema.is(Schema.Struct({ code: Schema.Literal('EXDEV') })
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const testOptions = new Map<string, { readonly phase: 'build' | 'test' | 'both' | 'native'; readonly takesValue: boolean }>(
-    (
-        [
-            {
-                phase: 'build',
-                flags: [
-                    '-disableAutomaticPackageResolution',
-                    '-disablePackageRepositoryCache',
-                    '-hideShellScriptEnvironment',
-                    '-onlyUsePackageVersionsFromResolvedFile',
-                    '-parallelizeTargets',
-                    '-showBuildTimingSummary',
-                    '-skipMacroValidation',
-                    '-skipPackagePluginValidation',
-                    '-skipPackageSignatureValidation',
-                    '-skipPackageUpdates',
-                ],
-                values: ['-arch', '-clonedSourcePackagesDirPath', '-configuration', '-derivedDataPath', '-enableAddressSanitizer', '-enableThreadSanitizer', '-enableUndefinedBehaviorSanitizer', '-jobs', '-packageCachePath', '-scheme', '-sdk', '-testPlan', '-workspace', '-xcconfig'],
-            },
-            {
-                phase: 'test',
-                flags: ['-disable-concurrent-destination-testing', '-disable-performance-metrics', '-parallelize-tests-among-destinations', '-retry-tests-on-failure', '-run-tests-until-failure'],
-                values: [
-                    '-collect-test-diagnostics',
-                    '-default-test-execution-time-allowance',
-                    '-enablePerformanceTestsDiagnostics',
-                    '-maximum-concurrent-test-device-destinations',
-                    '-maximum-concurrent-test-simulator-destinations',
-                    '-maximum-parallel-testing-workers',
-                    '-maximum-test-execution-time-allowance',
-                    '-maximum-test-repetition-count',
-                    '-only-test-configuration',
-                    '-parallel-testing-enabled',
-                    '-parallel-testing-worker-count',
-                    '-skip-test-configuration',
-                    '-test-iterations',
-                    '-test-repetition-mode',
-                    '-test-repetition-relaunch-enabled',
-                    '-test-timeouts-enabled',
-                    '-testLanguage',
-                    '-testRegion',
-                ],
-            },
-            {
-                phase: 'both',
-                flags: ['-allowProvisioningDeviceRegistration', '-allowProvisioningUpdates', '-quiet', '-verbose'],
-                values: ['-destination', '-destination-timeout', '-enableCodeCoverage', '-only-testing', '-resultBundleVersion', '-skip-testing', '-toolchain'],
-            },
-            {
-                phase: 'native',
-                flags: ['-enumerate-tests', '-help', '-json', '-list', '-showBuildSettings', '-showBuildSettingsForIndex', '-showTestPlans', '-showdestinations', '-showsdks', '-usage', '-version'],
-                values: ['-project', '-resultStreamPath', '-test-enumeration-format', '-test-enumeration-output-path', '-test-enumeration-style'],
-            },
-        ] as const
-    ).flatMap(({ phase, flags, values }) => [...flags.map((flag) => [flag, { phase, takesValue: false }] as const), ...values.map((flag) => [flag, { phase, takesValue: true }] as const)]),
-);
-
-const inlineTestSelector = /^-(?:only|skip)-testing(?=:)/u;
-const buildSetting = /^[A-Za-z_]\w*=/u;
-const BUILD_INVARIANT_BOTH = new Set(['-only-testing', '-skip-testing', '-quiet', '-verbose', '-destination-timeout', '-resultBundleVersion']);
+const flagValue = (argv: readonly string[], flag: string) => (argv.lastIndexOf(flag) === -1 ? undefined : argv[argv.lastIndexOf(flag) + 1]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -90,48 +56,40 @@ const run = executor(
         const bundles = results.map((at, index) => ({ written: join(stage, `${index}.xcresult`), kept: resolve(root, at) }));
         const sdkFlags =
             sdk !== undefined && runs.some(([program]) => basename(program) === 'clang-tidy')
-                ? yield* Effect.all([Effect.map(runSanitized(['xcrun', '--sdk', sdk, '--show-sdk-path'], { cwd: root }), ({ stdout }) => ['-isysroot', stdout.trim()]), Effect.map(runSanitized(['xcrun', '--sdk', sdk, 'clang', '-print-resource-dir'], { cwd: root }), ({ stdout }) => ['-resource-dir', stdout.trim()])], {
+                ? (yield* Effect.all([Effect.map(runSanitized(['xcrun', '--sdk', sdk, '--show-sdk-path'], { cwd: root }), ({ stdout }) => ['-isysroot', stdout.trim()]), Effect.map(runSanitized(['xcrun', '--sdk', sdk, 'clang', '-print-resource-dir'], { cwd: root }), ({ stdout }) => ['-resource-dir', stdout.trim()])], {
                       concurrency: 'unbounded',
-                  }).pipe(Effect.map((flags) => flags.flat()))
+                  })).flat()
                 : [];
         const buildToken = testStamp === undefined || dryRun ? undefined : SecureRandom.uuidV7Unsafe();
+        const readStamp = (file: string) =>
+            fs.readFileString(file).pipe(
+                Effect.map((text) => text.trim()),
+                Effect.option,
+            );
+        const writeStamp = (file: string, token: string) => fs.makeDirectory(dirname(file), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(file, `${token}\n`)));
         const execute = Effect.forEach(
             runs,
             Effect.fnUntraced(function* ([program, ...args], index) {
                 const bundle = bundles[index];
-                const isClangTidy = basename(program) === 'clang-tidy';
                 const resultFlags = bundle === undefined ? [] : ['-resultBundlePath', dryRun ? bundle.kept : bundle.written];
-                const compilerFlags = sdkFlags.length > 0 && isClangTidy ? [...(args.includes('--') ? [] : ['--']), ...sdkFlags] : [];
+                const compilerFlags = sdkFlags.length > 0 && basename(program) === 'clang-tidy' ? [...(args.includes('--') ? [] : ['--']), ...sdkFlags] : [];
                 const [action] = args;
                 const isXcode = basename(program) === 'xcodebuild';
                 const testing = isXcode && (action === 'test' || action === 'test-without-building');
-                const buildingForTesting = isXcode && action === 'build-for-testing';
-                const flagValue = (argv: readonly string[], flag: string) => {
-                    const pos = argv.lastIndexOf(flag);
-                    return pos === -1 ? undefined : argv[pos + 1];
-                };
+                const testWords = testing ? [...args.slice(1), ...unparsed] : [];
                 const configuredCount = Math.max(0, args.length - 1);
-                const words = testing ? [...args.slice(1), ...unparsed] : [];
                 const options = Array.unfold(0, (at) =>
-                    Option.fromUndefinedOr(words[at]).pipe(
+                    Option.fromUndefinedOr(testWords[at]).pipe(
                         Option.map((word) => {
-                            const inline = inlineTestSelector.exec(word)?.[0];
+                            const inline = INLINE_TEST_SELECTOR.exec(word)?.[0];
                             const name = inline ?? word;
-                            const option = testOptions.get(name);
-                            const next = words[at + 1];
-                            const unknownFlag = option === undefined && inline === undefined && word.startsWith('-') && !buildSetting.test(word);
-                            const unknownValue = unknownFlag && next !== undefined && !next.startsWith('-') && !buildSetting.test(next);
-                            const takesValue = (option?.takesValue === true && inline === undefined) || unknownValue;
-                            const taken = words.slice(at, at + (takesValue ? 2 : 1));
-                            const phase = UndefinedOr.match(option, {
-                                onDefined: (known) => (known.takesValue && inline === undefined && (taken[1] === undefined || taken[1].startsWith('-')) ? 'native' : known.phase),
-                                onUndefined: () =>
-                                    Match.value({ setting: buildSetting.test(word), flag: unknownFlag }).pipe(
-                                        Match.when({ setting: true }, () => 'build' as const),
-                                        Match.when({ flag: true }, () => 'test' as const),
-                                        Match.orElse(() => 'native' as const),
-                                    ),
-                            });
+                            const known = XCODE_OPTIONS.get(name);
+                            const next = testWords[at + 1];
+                            const unknownFlag = known === undefined && inline === undefined && word.startsWith('-') && !BUILD_SETTING.test(word);
+                            const takesValue = (known?.[1] === true && inline === undefined) || (unknownFlag && next !== undefined && !next.startsWith('-') && !BUILD_SETTING.test(next));
+                            const taken = testWords.slice(at, at + (takesValue ? 2 : 1));
+                            const fallback = BUILD_SETTING.test(word) ? 'build' : 'native';
+                            const phase: 'build' | 'test' | 'both' | 'native' = UndefinedOr.match(known, { onDefined: ([group, needsValue]) => (needsValue && inline === undefined && (taken[1] === undefined || taken[1].startsWith('-')) ? 'native' : group), onUndefined: () => (unknownFlag ? 'test' : fallback) });
                             return [{ name, phase, args: taken, fromUnparsed: at >= configuredCount }, at + taken.length] as const;
                         }),
                     ),
@@ -145,41 +103,29 @@ const run = executor(
                 const workspaceTest = testing && productsDir !== undefined && scheme !== undefined && selected.some(({ name }) => name === '-workspace') && !selected.some(({ phase }) => phase === 'native');
                 const localStamp = productsDir !== undefined && scheme !== undefined ? join(productsDir, `.nx-${scheme}.stamp`) : undefined;
                 const cachedStamp = testStamp === undefined ? undefined : resolve(root, testStamp);
-                const readStamp = (file: string) =>
-                    fs.readFileString(file).pipe(
-                        Effect.map((text) => text.trim()),
-                        Effect.option,
-                    );
-                const writeStamp = (file: string, token: string) => fs.makeDirectory(dirname(file), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(file, `${token}\n`)));
-                const invoke = (step: readonly string[]) => {
-                    const command = [program, ...step, ...resultFlags] as const;
-                    return dryRun ? Console.log(`would run: ${CommandLine.display(command)}`) : runSanitized(command, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.asVoid);
-                };
+                const invoke = (step: readonly string[]) => (dryRun ? Console.log(`would run: ${CommandLine.display([program, ...step, ...resultFlags])}`) : runSanitized([program, ...step, ...resultFlags], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.asVoid));
                 yield* workspaceTest
                     ? Effect.gen(function* () {
                           const prefix = [scheme, ...Array.fromNullishOr(selected.find(({ name }) => name === '-testPlan')?.args[1])].join('_');
-                          const product = Effect.gen(function* () {
-                              const entries = (yield* fs.exists(productsDir)) ? yield* fs.readDirectory(productsDir) : [];
-                              const matches = entries.filter((entry) => entry.endsWith('.xctestrun') && entry.slice(0, entry.lastIndexOf('_')) === prefix);
-                              const files = yield* Effect.forEach(matches, (entry) => fs.stat(join(productsDir, entry)).pipe(Effect.map(({ mtime }) => ({ entry, time: Option.match(mtime, { onNone: () => 0, onSome: (date) => date.getTime() }) }))));
-                              return files.toSorted((a, b) => b.time - a.time).at(0)?.entry;
+                          const findXctestrun = Effect.gen(function* () {
+                              const entries = (yield* fs.exists(productsDir)) ? (yield* fs.readDirectory(productsDir)).filter((entry) => entry.endsWith('.xctestrun') && entry.slice(0, entry.lastIndexOf('_')) === prefix) : [];
+                              const timed = yield* Effect.forEach(entries, (entry) => fs.stat(join(productsDir, entry)).pipe(Effect.map(({ mtime }) => ({ entry, time: Option.match(mtime, { onNone: () => 0, onSome: (d) => d.getTime() }) }))));
+                              return timed.toSorted((a, b) => b.time - a.time).at(0)?.entry;
                           });
                           const reuse = action === 'test-without-building' && !unparsedOverridesBuild;
-                          const expected = cachedStamp === undefined ? Option.none<string>() : yield* readStamp(cachedStamp);
-                          const current = localStamp === undefined ? Option.none<string>() : yield* readStamp(localStamp);
+                          const [expected, current] = yield* Effect.all([cachedStamp === undefined ? Effect.succeedNone : readStamp(cachedStamp), localStamp === undefined ? Effect.succeedNone : readStamp(localStamp)]);
                           const matches = cachedStamp === undefined || (Option.isSome(expected) && expected.value.length > 0 && Option.contains(current, expected.value));
-                          const existing = reuse && matches ? yield* product : undefined;
+                          const existing = reuse && matches ? yield* findXctestrun : undefined;
                           const rebuild = !reuse || (!dryRun && existing === undefined);
-                          yield* rebuild ? invoke(['build-for-testing', ...selected.flatMap((option) => (option.phase === 'test' ? [] : option.args))]) : Effect.void;
-                          const pattern = `${prefix}_*.xctestrun`;
-                          const entry = existing ?? (dryRun ? pattern : yield* product);
-                          const file = yield* entry === undefined ? Effect.fail(NxError.of({ _tag: 'Missing', expected: pattern, searched: [productsDir] }, scheme)) : Effect.succeed(join(productsDir, entry));
+                          yield* rebuild ? invoke(['build-for-testing', ...selected.flatMap((o) => (o.phase === 'test' ? [] : o.args))]) : Effect.void;
+                          const entry = existing ?? (dryRun ? `${prefix}_*.xctestrun` : yield* findXctestrun);
+                          const file = yield* entry === undefined ? Effect.fail(NxError.of({ _tag: 'Missing', expected: `${prefix}_*.xctestrun`, searched: [productsDir] }, scheme)) : Effect.succeed(join(productsDir, entry));
                           yield* rebuild && !dryRun && localStamp !== undefined && buildToken !== undefined ? writeStamp(localStamp, reuse && Option.isSome(expected) ? expected.value : buildToken) : Effect.void;
                           yield* rebuild && !dryRun && bundle !== undefined ? fs.remove(bundle.written, { recursive: true, force: true }) : Effect.void;
-                          yield* invoke(['test-without-building', '-xctestrun', file, ...selected.flatMap((option) => (option.phase === 'build' ? [] : option.args))]);
+                          yield* invoke(['test-without-building', '-xctestrun', file, ...selected.flatMap((o) => (o.phase === 'build' ? [] : o.args))]);
                       })
-                    : invoke(testing ? [action === 'test-without-building' ? 'test' : action, ...selected.flatMap((option) => option.args)] : [...args, ...compilerFlags, ...unparsed]);
-                yield* buildingForTesting && cachedStamp !== undefined && localStamp !== undefined && buildToken !== undefined ? Effect.all([writeStamp(cachedStamp, buildToken), writeStamp(localStamp, buildToken)], { concurrency: 'unbounded', discard: true }) : Effect.void;
+                    : invoke(testing ? [action === 'test-without-building' ? 'test' : action, ...selected.flatMap((o) => o.args)] : [...args, ...compilerFlags, ...unparsed]);
+                yield* isXcode && action === 'build-for-testing' && cachedStamp !== undefined && localStamp !== undefined && buildToken !== undefined ? Effect.all([writeStamp(cachedStamp, buildToken), writeStamp(localStamp, buildToken)], { concurrency: 'unbounded', discard: true }) : Effect.void;
             }),
             { discard: true },
         );

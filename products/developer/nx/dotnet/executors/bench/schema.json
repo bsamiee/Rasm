@@ -49,7 +49,7 @@
         },
         "benchHost": {
             "type": "string",
-            "enum": ["metal", "rhino"],
+            "minLength": 1,
             "description": "Optional host runtime declared via MSBuild BenchHost property"
         },
         "profile": {

@@ -1,0 +1,52 @@
+# --- [ACTION] ---------------------------------------------------------------------------
+
+name: Nix environment
+description: Enter a fleet Nix environment pinned to the Parametric_Forge platform revision
+
+# --- [INPUTS] ---------------------------------------------------------------------------
+
+inputs:
+    install:
+        description: auto installs the fleet release, skip uses the host's managed daemon
+        default: auto
+    strict-eval:
+        description: Enable the fleet evaluator policy
+        default: 'false'
+    cache-access-key:
+        description: R2 access key id that writes to the private cache on default-branch jobs
+    cache-secret-key:
+        description: R2 secret access key paired with cache-access-key
+    cache-signing-key:
+        description: Nix signing key that signs paths published to the private cache
+    dev-shell:
+        description: Local flake shell whose exports and PATH extend later steps
+    publish:
+        description: Publish the entered shell from a default-branch push when missing from the read cache
+        default: 'false'
+
+# --- [OUTPUTS] --------------------------------------------------------------------------
+
+outputs:
+    cache:
+        description: Public HTTP/3 cache read URL configured for this job
+        value: ${{ steps.nix.outputs.cache }}
+    publish-store:
+        description: Store URL that signs and uploads to the private cache, empty without default-branch write credentials
+        value: ${{ steps.nix.outputs.publish-store }}
+
+# --- [STEPS] ----------------------------------------------------------------------------
+
+runs:
+    using: composite
+    steps:
+        - id: nix
+          name: Set up fleet Nix environment
+          uses: bsamiee/Parametric_Forge/.github/actions/nix-env@1d6afae1428aae8d547fc1deedfb66b2f3d41adf # main
+          with:
+              install: ${{ inputs.install }}
+              strict-eval: ${{ inputs.strict-eval }}
+              cache-access-key: ${{ inputs.cache-access-key }}
+              cache-secret-key: ${{ inputs.cache-secret-key }}
+              cache-signing-key: ${{ inputs.cache-signing-key }}
+              dev-shell: ${{ inputs.dev-shell }}
+              publish: ${{ inputs.publish }}

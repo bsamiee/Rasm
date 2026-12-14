@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { basename, extname } from 'node:path';
-import { Array, Cause, Effect, FileSystem, Order, Stream } from 'effect';
+import { ZipFile } from 'node:zlib';
+import { Array, Cause, Effect, FileSystem, Formatter, Order, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -8,15 +9,10 @@ import { Zip } from 'effect/encoding';
 const ZipArchive = {
     isFinished: (file: string) => extname(file) === '.zip' && !basename(file).startsWith('.'),
     read: Effect.fnUntraced(function* (archive: string, member: string) {
-        const fs = yield* FileSystem.FileSystem;
-        const found = yield* fs.stream(archive).pipe(
-            Stream.pipeThroughChannel(Zip.decode()),
-            Stream.filter(({ header }) => header.path === member),
-            Stream.mapEffect(({ body }) => Stream.mkUint8Array(body)),
-            Stream.runHead,
-        );
-        return yield* Effect.fromOption(found, () => new Cause.NoSuchElementError(`${member} in ${archive}`));
-    }),
+        const fail = (subject: string) => (cause: unknown) => new Cause.UnknownError(cause, `${subject}: ${Error.isError(cause) ? cause.message : Formatter.format(cause)}`);
+        const zip = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => ZipFile.open(archive), catch: fail(archive) }));
+        return yield* zip.has(member) ? Effect.tryPromise({ try: () => zip.get(member).then((entry) => entry.content()), catch: fail(`${member} in ${archive}`) }) : Effect.fail(new Cause.NoSuchElementError(`${member} in ${archive}`));
+    }, Effect.scoped),
     write: Effect.fnUntraced(function* (destination: string, entries: Iterable<readonly [name: string, source: string]>) {
         const fs = yield* FileSystem.FileSystem;
         const files = yield* Effect.forEach(entries, ([name, source]) => Effect.map(fs.stat(source), ({ type, mode }) => (type === 'File' ? [Zip.fileStream(name, fs.stream(source), { mode: mode & ~constants.S_IFMT })] : [])), { concurrency: 'unbounded' });

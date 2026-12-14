@@ -17,11 +17,16 @@
             "types": "./client.d.ts"
         },
         "./content-ui": "./content-ui.ts",
+        "./devtools.node": "./devtools.node.ts",
         "./errors": "./errors.ts",
         "./events": "./events.ts",
+        "./listing": "./listing.ts",
+        "./manifest": "./manifest.ts",
+        "./manifest.node": "./manifest.node.ts",
         "./scripting": "./scripting.ts",
         "./storage": "./storage.ts",
         "./vite.node": "./vite.node.ts",
+        "./web-store": "./web-store.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -30,6 +35,7 @@
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/iconography": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@types/chrome": "catalog:",
         "@types/node": "catalog:",
@@ -39,6 +45,7 @@
     "peerDependencies": {
         "@effect/platform-node": "catalog:peers",
         "@rasm/iconography": "workspace:^",
+        "@rasm/process": "workspace:^",
         "@rasm/vite": "workspace:^",
         "effect": "catalog:peers",
         "vite": "catalog:peers"
@@ -48,6 +55,9 @@
             "optional": true
         },
         "@rasm/iconography": {
+            "optional": true
+        },
+        "@rasm/process": {
             "optional": true
         },
         "@rasm/vite": {

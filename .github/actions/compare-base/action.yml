@@ -1,0 +1,28 @@
+# --- [ACTION] ---------------------------------------------------------------------------
+
+name: Compare base
+description: Derive NX_BASE and NX_HEAD from the last passing workflow run with the repository root commit as fallback
+
+# --- [INPUTS] ---------------------------------------------------------------------------
+
+inputs:
+    workflow-id:
+        description: Workflow file name to search for the last successful run; empty uses the current workflow
+        default: ''
+
+# --- [STEPS] ----------------------------------------------------------------------------
+
+runs:
+    using: composite
+    steps:
+        - id: root
+          name: Resolve root commit fallback
+          shell: bash
+          run: |-
+              sha="$(git rev-list --max-parents=0 HEAD | tail -n 1)"
+              printf 'sha=%s\n' "${sha:?Missing repository root commit}" >> "${GITHUB_OUTPUT}"
+        - name: Derive the comparison base
+          uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
+          with:
+              workflow-id: ${{ inputs.workflow-id }}
+              fallback-sha: ${{ case(github.event_name == 'push' && github.event.before != '' && github.event.before != '0000000000000000000000000000000000000000', github.event.before, steps.root.outputs.sha) }}

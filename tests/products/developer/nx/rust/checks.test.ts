@@ -80,6 +80,23 @@ describe('check', () => {
         expect(source === before).toBe(process.platform === 'win32');
     });
 
+    test('excludes markdown edits under external path dylint libraries from check hashes while tracking Rust sources', async ({ workspace }) => {
+        const externalLint = {
+            ...crates,
+            'Cargo.toml': `${crates['Cargo.toml']}\n[workspace.metadata.dylint]\nlibraries = [{ path = "dylint/custom" }]\n`,
+            'dylint/custom/Cargo.toml': '[workspace]\n\n[package]\nname = "custom"\nedition = "2024"\npublish = false\n\n[lib]\npath = "lib.rs"\ncrate-type = ["cdylib"]\n',
+            'dylint/custom/lib.rs': '',
+            'dylint/custom/rules/rule.md': '# Rule\n',
+        };
+        const hash = async (files: Record<string, string>) => workspace.hashed({ graph: await workspace.write(files).graph(rust), project: 'kit', target: 'check' });
+        const before = await hash(externalLint);
+        const prose = await hash({ 'dylint/custom/rules/rule.md': '# Rule updated\n' });
+        const source = await hash({ 'dylint/custom/lib.rs': 'pub fn register() {}\n' });
+
+        expect(prose).toBe(before);
+        expect(source === before).toBe(process.platform === 'win32');
+    });
+
     test.for([
         { platform: 'darwin' as const, check: ['clippy', 'dylint', 'doc'], fix: ['clippy', 'dylint'], hasDylintInput: true },
         { platform: 'win32' as const, check: ['clippy', 'doc'], fix: ['clippy'], hasDylintInput: false },

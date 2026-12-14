@@ -1,5 +1,5 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { Effect, ErrorReporter, type LogLevel } from 'effect';
+import { Effect, ErrorReporter, type LogLevel, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -8,14 +8,18 @@ const SEVERITIES = {
     Unavailable: 'Warn',
     Refused: 'Info',
     Unreadable: 'Info',
+    Undecodable: 'Error',
+    Missing: 'Error',
 } as const satisfies Record<ExtensionError['reason']['_tag'], LogLevel.Severity>;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class ExtensionError extends ReasonError.tagged<ExtensionError>()('ExtensionError', {
     Unavailable: {},
-    Refused: {},
+    Refused: { detail: Schema.optionalKey(Schema.String) },
     Unreadable: {},
+    Undecodable: {},
+    Missing: { expected: Schema.String },
 }) {
     // --- [CONSTRUCTORS]
 

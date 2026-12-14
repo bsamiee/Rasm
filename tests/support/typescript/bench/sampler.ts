@@ -1,4 +1,4 @@
-import type { Suite } from '@rasm/nx/benchmark/suite';
+import type { Suite } from '@rasm/benchmark/suite';
 import { Array, Cause, Effect, Function, Match, Number, Option, Predicate, Record, Result, Schema, type Scope, Struct } from 'effect';
 import { Bench, classifyTimerSaturation, type FnReturnedObject, Task } from 'tinybench';
 import { assert, type BenchmarkProvider, type BenchResult } from 'vitest';

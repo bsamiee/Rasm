@@ -42,6 +42,7 @@ describe('what test hashes', () => {
         { case: 'workspace file config requires from outside project', edit: { 'tools/pw/base.js': 'module.exports = { changed: true };\n' }, changes: true },
         { case: 'source of workspace package config requires', edit: { 'libs/shared/index.js': 'module.exports = { changed: true };\n' }, changes: true },
         { case: 'file of workspace package config never loads', edit: { 'libs/shared/README.md': '# shared\n' }, changes: false },
+        { case: 'markdown doc inside outside testDir', edit: { 'suites/e2e/README.md': '# e2e\n' }, changes: false },
     ])('hashes again after edit to $case: $changes', async ({ edit, changes }, { workspace }) => {
         const before = await hashed(workspace, await workspace.graph(plugin));
 

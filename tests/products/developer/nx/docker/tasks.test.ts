@@ -13,16 +13,7 @@ const { it } = Workspace;
 
 const HOSTED = {
     'project.json': Formatter.formatJson({ name: 'workspace', targets: { check: { command: 'true', cache: true } } }),
-    'nx.json': Formatter.formatJson({
-        targetDefaults: {
-            '{test,install}': [
-                {
-                    filter: { projects: ['tag:docker'] },
-                    dependsOn: ['...', { projects: ['docker'], target: 'serve' }],
-                },
-            ],
-        },
-    }),
+    'nx.json': '{}',
     '.gitignore': '.cache/\ntmp/\n',
     'node_modules/@testcontainers/postgresql/package.json': '{"name":"@testcontainers/postgresql","dependencies":{"testcontainers":"12.2.2"}}',
 };
@@ -89,28 +80,24 @@ describe('engine project', () => {
         }).toStrictEqual({ atRoot: [['workspace', ['check']]], outside: [['workspace', ['check']]] });
     });
 
-    it('honors custom target names and configurable bare tag', async ({ workspace }) => {
+    it('honors custom target names and emits zero docker tags', async ({ workspace }) => {
         homed(join(workspace.root, '.cache/colima'));
         const graph = await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } }) }).graph(docker, {
-            tag: 'engine',
             serveTargetName: 'start-engine',
             cleanTargetName: 'prune-engine',
             upgradeTargetName: 'update-engine',
         });
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['suite'], targets: ['test'] });
 
-        expect([Record.keys(graph.nodes['docker']?.data.targets ?? {}).toSorted(), graph.nodes['suite']?.data.tags?.includes('engine'), graph.nodes['suite']?.data.tags?.includes('docker')]).toStrictEqual([['prune-engine', 'start-engine', 'update-engine'], true, false]);
-    });
-});
-
-describe('engine clients', () => {
-    it.for([
-        { client: 'testcontainers named directly', required: { devDependencies: { testcontainers: '12.2.2' } }, tagged: true },
-        { client: 'testcontainers through a module requiring it', required: { devDependencies: { '@testcontainers/postgresql': '12.2.2' } }, tagged: true },
-        { client: 'no engine client', required: { devDependencies: { vitest: '4.1.0' } }, tagged: false },
-    ])('tags a package requiring $client with bare docker tag: $tagged', async ({ required, tagged }, { workspace }) => {
-        const graph = await workspace.write({ ...HOSTED, ...SUITE('suite', required) }).graph(docker);
-
-        expect([graph.nodes['suite']?.data.tags?.includes('docker'), graph.nodes['suite']?.data.tags?.includes('host:docker')]).toStrictEqual([tagged, false]);
+        expect({
+            engineTargets: Record.keys(graph.nodes['docker']?.data.targets ?? {}).toSorted(),
+            suiteTags: (graph.nodes['suite']?.data.tags ?? []).filter((tag) => !tag.startsWith('npm:')),
+            suiteTestDeps: dependencies['suite:test'],
+        }).toStrictEqual({
+            engineTargets: ['prune-engine', 'start-engine', 'update-engine'],
+            suiteTags: [],
+            suiteTestDeps: [{ id: 'docker:start-engine' }],
+        });
     });
 });
 
@@ -118,7 +105,7 @@ describe('engine edges', () => {
     it.for([
         { engine: 'Colima', at: (root: string) => join(root, '.cache/colima') },
         { engine: 'service manager', at: () => undefined },
-    ])('serves the engine $engine holds before the test and install targets of each tagged package with no warning, adding no target', async ({ at }, { workspace }) => {
+    ])('serves the engine $engine holds directly before test and install targets of client packages without emitting docker tags or stub targets', async ({ at }, { workspace }) => {
         homed(at(workspace.root), join(workspace.root, '.cache'));
         workspace.write({
             ...HOSTED,
@@ -131,8 +118,9 @@ describe('engine edges', () => {
         const written = vi.spyOn(stderr, 'write');
 
         const tasks = Workspace.taskGraph({ graph, projects: ['containers', 'stack', 'unrelated'], targets: ['test', 'install'] });
+        const tags = Record.values(graph.nodes).flatMap(({ data }) => (data.tags ?? []).filter((tag) => !tag.startsWith('npm:')));
 
-        expect([tasks.dependencies, Record.keys(graph.nodes['bare']?.data.targets ?? {}), written.mock.calls]).toStrictEqual([
+        expect([tasks.dependencies, Record.keys(graph.nodes['bare']?.data.targets ?? {}), tags, written.mock.calls]).toStrictEqual([
             {
                 'containers:test': [{ id: 'docker:serve' }],
                 'stack:install': [{ id: 'docker:serve' }],
@@ -142,33 +130,119 @@ describe('engine edges', () => {
             },
             ['check'],
             [],
+            [],
         ]);
+    });
+
+    it('resolves direct and transitive clients from multi-document pnpm-lock.yaml with zero node_modules reads and detects vitest/Pulumi targets', async ({ workspace }) => {
+        homed(join(workspace.root, '.cache/colima'));
+        const lockfile = [
+            '---',
+            "lockfileVersion: '9.0'",
+            'importers:',
+            '  .:',
+            '    configDependencies: {}',
+            '---',
+            "lockfileVersion: '9.0'",
+            'importers:',
+            '  .: {}',
+            '  packages/db-tests:',
+            '    devDependencies:',
+            "      '@testcontainers/postgresql':",
+            '        specifier: 12.2.2',
+            '        version: 12.2.2(supports-color@10.2.2)',
+            '  packages/helper:',
+            '    dependencies:',
+            '      testcontainers:',
+            '        specifier: 12.2.2',
+            '        version: 12.2.2',
+            '  packages/via-helper:',
+            '    devDependencies:',
+            '      helper:',
+            '        specifier: workspace:*',
+            '        version: link:../helper',
+            '  packages/dev-only-lib:',
+            '    devDependencies:',
+            '      testcontainers:',
+            '        specifier: 12.2.2',
+            '        version: 12.2.2',
+            '  packages/downstream:',
+            '    dependencies:',
+            '      dev-only-lib:',
+            '        specifier: workspace:*',
+            '        version: link:../dev-only-lib',
+            '  packages/infra:',
+            '    dependencies:',
+            "      '@pulumi/docker':",
+            '        specifier: 5.4.0',
+            '        version: 5.4.0',
+            'snapshots:',
+            "  '@testcontainers/postgresql@12.2.2(supports-color@10.2.2)':",
+            '    dependencies:',
+            '      testcontainers: 12.2.2',
+            '  testcontainers@12.2.2: {}',
+            "  '@pulumi/docker@5.4.0': {}",
+            '',
+        ].join('\n');
+        const graph = await workspace
+            .write({
+                'nx.json': '{}',
+                'package.json': '{"name":"root","workspaces":["packages/*"]}',
+                'pnpm-lock.yaml': lockfile,
+                'packages/db-tests/package.json': '{"name":"db-tests","private":true}',
+                'packages/db-tests/vitest.config.ts': 'export default {};\n',
+                'packages/helper/package.json': '{"name":"helper","private":true}',
+                'packages/via-helper/package.json': '{"name":"via-helper","private":true,"nx":{"targets":{"test":{"command":"true"}}}}',
+                'packages/dev-only-lib/package.json': '{"name":"dev-only-lib","private":true}',
+                'packages/downstream/package.json': '{"name":"downstream","private":true,"nx":{"targets":{"test":{"command":"true"}}}}',
+                'packages/infra/package.json': '{"name":"infra","private":true}',
+                'packages/infra/Pulumi.json': '{"name":"infra","runtime":"nodejs"}',
+            })
+            .graph(docker);
+
+        expect({
+            dbTestDeps: graph.nodes['db-tests']?.data.targets?.['test']?.dependsOn,
+            viaHelperDeps: graph.nodes['via-helper']?.data.targets?.['test']?.dependsOn,
+            downstreamDeps: graph.nodes['downstream']?.data.targets?.['test']?.dependsOn,
+            infraInstallDeps: graph.nodes['infra']?.data.targets?.['install']?.dependsOn,
+            helperTargets: Record.keys(graph.nodes['helper']?.data.targets ?? {}),
+            devOnlyTargets: Record.keys(graph.nodes['dev-only-lib']?.data.targets ?? {}),
+        }).toStrictEqual({
+            dbTestDeps: [{ projects: ['docker'], target: 'serve' }],
+            viaHelperDeps: [{ projects: ['docker'], target: 'serve' }],
+            downstreamDeps: undefined,
+            infraInstallDeps: [{ projects: ['docker'], target: 'serve' }],
+            helperTargets: [],
+            devOnlyTargets: [],
+        });
     });
 });
 
 describe('inference cache', () => {
-    it('tags a package by the current client options with an unchanged workspace', async ({ workspace }) => {
+    it('wires a package by the current client options with an unchanged workspace', async ({ workspace }) => {
+        homed(join(workspace.root, '.cache/colima'));
         workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { vitest: '4.1.0' } }) });
         const bare = await workspace.graph(docker, { clients: [] });
         const opted = await workspace.graph(docker, { clients: ['vitest'] });
 
-        expect([bare, opted].map((graph) => graph.nodes['suite']?.data.tags?.includes('docker'))).toStrictEqual([false, true]);
+        expect([bare, opted].map((graph) => Workspace.taskGraph({ graph, projects: ['suite'], targets: ['test'] }).dependencies['suite:test'])).toStrictEqual([[], [{ id: 'docker:serve' }]]);
     });
 
-    it('tags a package that gains an engine client after the last graph', async ({ workspace }) => {
+    it('wires a package that gains an engine client after the last graph', async ({ workspace }) => {
+        homed(join(workspace.root, '.cache/colima'));
         await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { vitest: '4.1.0' } }) }).graph(docker);
 
         const graph = await workspace.write(SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } })).graph(docker);
 
-        expect(graph.nodes['suite']?.data.tags).toContain('docker');
+        expect(Workspace.taskGraph({ graph, projects: ['suite'], targets: ['test'] }).dependencies['suite:test']).toStrictEqual([{ id: 'docker:serve' }]);
     });
 
-    it('keeps upgrade inferred from Dockerfile.dev when Dockerfile is deleted on a warm graph', async ({ workspace }) => {
-        await workspace.write({ ...HOSTED, 'app/project.json': '{"name":"app"}', 'app/Dockerfile': 'FROM alpine:3.24\n', 'app/Dockerfile.dev': 'FROM alpine:3.24\n' }).graph(docker);
+    it('keeps upgrade inferred from Containerfile when Dockerfile is deleted on a warm graph', async ({ workspace }) => {
+        await workspace.write({ ...HOSTED, 'app/project.json': '{"name":"app"}', 'app/Dockerfile': 'FROM alpine:3.24\n', 'app/Containerfile': 'FROM alpine:3.24\n' }).graph(docker);
         rmSync(join(workspace.root, 'app/Dockerfile'));
 
         const graph = await workspace.graph(docker);
 
-        expect(graph.nodes['app']?.data.targets?.['upgrade']?.inputs).toContain('{workspaceRoot}/app/Dockerfile.dev');
+        expect(graph.nodes['app']?.data.targets?.['upgrade']?.inputs).toContain('{workspaceRoot}/app/Containerfile');
     });
 });

@@ -72,7 +72,9 @@ const hashed = ({ workspace, graph, versions, ...task }: { readonly workspace: W
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const test = it.extend('stacks', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(STACKS).graph(pulumi) }));
+const linkWorkspace = (workspace: Workspace) => workspace.install(...['shared', 'source', 'wrapper', 'typed'].map((name) => pathToFileURL(join(workspace.root, `packages/${name}/package.json`)).href));
+
+const test = it.extend('stacks', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await linkWorkspace(fileWorkspace.write(STACKS)).graph(pulumi) }));
 
 describe('task order', () => {
     test.for([
@@ -91,10 +93,7 @@ describe('task order', () => {
     });
 
     test('runs no build first of a package whose exports Node resolves to a tracked source file, a types condition naming untracked output', async ({ workspace }) => {
-        const graph = await workspace
-            .write(STACKS)
-            .install(pathToFileURL(join(workspace.root, 'packages/typed/package.json')).href)
-            .graph(pulumi);
+        const graph = await linkWorkspace(workspace.write(STACKS)).graph(pulumi);
 
         const resolved = execFileSync(...workspace.spawned(execPath, ['--input-type=module', '--eval', "console.log(import.meta.resolve('typed'))"], { cwd: join(workspace.root, 'packages/conditioned'), encoding: 'utf-8' }));
         const { dependencies } = Workspace.taskGraph({ graph, projects: ['conditioned'], targets: ['deploy'] });
@@ -128,6 +127,10 @@ describe('what the program targets hash', () => {
         const graph = await workspace
             .write({
                 'package.json': '{"name":"root","workspaces":["packages/*"]}',
+                'node_modules/@pulumi/cloudflare/package.json': '{"name":"@pulumi/cloudflare","main":"index.js"}',
+                'node_modules/@pulumi/cloudflare/index.js': 'export const Zone = {};\n',
+                'node_modules/react/package.json': '{"name":"react","main":"index.js"}',
+                'node_modules/react/index.js': 'export {};\n',
                 'packages/infra/Pulumi.json': '{"name":"infra","runtime":"nodejs"}',
                 'packages/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './stacks.ts', dependencies: { '@pulumi/pulumi': '*', '@pulumi/cloudflare': '*', react: '*' } }),
                 'packages/infra/stacks.ts': ["import type {\n    ComponentType,\n} from 'react';", "const pattern = 'src/**/*.ts';", "import {\n    Zone,\n} from '@pulumi/cloudflare';", "const tail = '*/done';", 'export { pattern, tail, Zone };', 'export type Used = ComponentType;'].join('\n'),
