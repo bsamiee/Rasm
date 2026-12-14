@@ -19,12 +19,13 @@ struct Built {
     std::vector<Stroke> strokes;
 };
 
-auto current(std::optional<Built> held, const Key& key, std::invocable<const Key&> auto build) -> Built {
-    return held && held->key == key ? *std::move(held) : Built{key, std::invoke(build, key)};
+auto current(std::optional<Built>& held [[clang::lifetimebound]], const Key& key, std::invocable<const Key&> auto build) -> const Built& {
+    return held && held->key == key ? *held : held.emplace(key, std::invoke(build, key));
 }
 ```
 
 - Keys hold inputs themselves, so a debugger names the one that changed, and a digest stands for inputs of varying length alone
+- Keys cost less than their hit saves, hold the inputs their build reads and no others, and hand any work done for them to the build
 - Key doubles sit in `std::array`, as `-Wfloat-equal` refuses them as members, and compare as `std::bit_cast` integers where one can be NaN
 - Declared types enforce an invariant, name a case, own operations, or name fields a function returns, as `std::pair` and `std::tuple` name none
 - Fields one state alone uses become an alternative of a `std::variant` beside shared fields
@@ -68,7 +69,7 @@ inline constexpr Overloaded decide{
 - `Overloaded` inherits its arms, and refused pairs stand as arms in place of a generic one, so a new alternative fails to compile until one takes it
 - Alternatives sharing a body take one arm, `const One_of<Cash, Voucher> auto&`, over `concept One_of = (std::same_as<Value, Cases> || ...)`
 - Conditions 2 functions test are an alternative the state lacks, which holds what both read, and one `decide` tests it
-- Behavior per enumerator indexes a `constexpr std::array` of rows, and a `static_assert` on `magic_enum::enum_count<Kind>()` names a missing row
+- Behavior per enumerator indexes a `constexpr std::array` of rows naming their enumerator, and a `static_assert` compares each with its index
 
 ## [04]-[ITERATION]
 
@@ -85,7 +86,7 @@ Traversals name their result through the `std::ranges` or `std::views` member bo
 - Trees fold by `[](this const auto& self, const Line& line) -> double { ... }`, with `views::transform(self)` over the `std::vector<Line>` of an arm
 - Nearest folds into `std::optional<Hit>{}` by `!held || next < *held ? next : held`, as `nullopt` sorts lowest and `ranges::min` traps on no element
 - `transform(decode) | views::join` over `optional` results runs `decode` once, where `transform | filter | ranges::to` runs it up to 3 times
-- `-fexperimental-library` makes `optional` a range, which `views::join` flattens and `for_each(row_at(t, i), effect)` visits
+- `-fexperimental-library` makes `optional` a range, which `views::join` flattens, and `for_each(row_at(t, i), effect)` runs 1 call on a lookup's result
 - Worklists and fixed points no member covers are one generic algorithm over `next` that callers pass steps to
 - Apple clang iterates no `vector` or `span` of `std::expected`, while a `std::array` of them and a `transform` yielding them compile
 - `filter`, `drop_while`, and `chunk_by` cache `begin()` and refuse `const` iteration, so functions take views as `auto&&` or by value
@@ -173,6 +174,7 @@ inline constexpr Overloaded each_leaf{
 
 - `each_leaf(row, visit)` reaches a field added later, which a list misses, and a union fails to compile until decoded to a variant
 - `self` is the whole `Overloaded`, `Choice` tests `valueless_by_exception()`, and `Record` is an aggregate and no `input_range`, so one arm fits each
+- Binding packs compile in a template alone, so a function of one known type takes `const std::same_as<Rows> auto& rows`
 - Packs pass through a lambda, as clang-analyzer reads a fold over bindings as uninitialized
 - `traits(Kind) -> Traits` reads the enumerator table, and `ranges::find(magic_enum::enum_values<Kind>(), host, host_of)` reverses it
 - `magic_enum::enum_cast<Kind>(raw)` decodes C input, and values outside -128 to 127 drop silently without `customize::enum_range` or `as_flags<>`
@@ -191,3 +193,5 @@ Each smell names its rebuild:
 |  [04]   | `if constexpr` chain on a type, `kind` test in 2 functions   | `Overloaded` arm per concept or alternative                           |
 |  [05]   | `using` or `typedef` naming a type that has a name           | Type itself, or a `struct` deriving from it as its own concept        |
 |  [06]   | Wrapper, helper, or hand copy of a member                    | Member itself (`std::format("{:?}", text)`), or upstream returning it |
+|  [07]   | `for_each(c ? std::optional{x} : std::nullopt, effect)`      | Rows filtered by their condition, then one `for_each`                 |
+|  [08]   | `held = c ? std::move(held) : build()`                       | `current(held, key, build)` returning a reference                     |

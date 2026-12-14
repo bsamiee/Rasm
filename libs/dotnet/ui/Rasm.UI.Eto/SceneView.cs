@@ -19,29 +19,25 @@ public sealed class SceneView : Drawable {
     internal sealed class Backing(SKImageInfo format) : IDisposable {
         private Option<Bitmap> _held;
 
-        internal IO<Unit> Blit(Graphics graphics, SKSurface surface, RectangleF clip, Size logical, float scale)
-            => Size.Ceiling(logical * scale) switch {
-                { Width: > 0, Height: > 0 } pixels =>
-                    from held in IO.lift(() => {
-                        SKRectI whole = SKRectI.Create(pixels.Width, pixels.Height);
-                        return _held.Filter(bitmap => bitmap.Size == pixels)
-                            .Map(bitmap => (Target: bitmap, Stale: SKRectI.Intersect(whole, SKRectI.Ceiling(SKRect.Create(clip.X * scale, clip.Y * scale, clip.Width * scale, clip.Height * scale), outwards: true))))
-                            .IfNone(() => (Allocated(pixels), whole));
-                    })
-                    from copied in use(held.Target.Lock).Bind(data => IO.lift(Fault.Unless(Copied(surface, data, held.Stale, pixels.Height), UIReason.Refused, pixels))).Bracket()
-                    from drawn in IO.lift(() => {
-                        graphics.ImageInterpolation = ImageInterpolation.None;
-                        graphics.DrawImage(held.Target, new RectangleF(PointF.Empty, logical));
-                    })
-                    select drawn,
-                _ => IO.pure(unit),
-            };
+        internal Fin<Unit> Blit(Graphics graphics, SKSurface surface, RectangleF clip, Size logical, float scale) {
+            Size pixels = Size.Max(new Size(1, 1), Size.Ceiling(logical * scale));
+            SKRectI whole = SKRectI.Create(pixels.Width, pixels.Height);
+            (Bitmap target, SKRectI stale) = _held.Filter(bitmap => bitmap.Size == pixels)
+                .Map(bitmap => (bitmap, SKRectI.Intersect(whole, SKRectI.Ceiling(SKRect.Create(clip.X * scale, clip.Y * scale, clip.Width * scale, clip.Height * scale), outwards: true))))
+                .IfNone(() => (Allocated(pixels), whole));
+            return Fault.Unless(Copied(surface, target, stale), UIReason.Refused, pixels).Map(_ => {
+                graphics.ImageInterpolation = ImageInterpolation.None;
+                graphics.DrawImage(target, new RectangleF(PointF.Empty, logical));
+                return unit;
+            });
+        }
 
-        private bool Copied(SKSurface surface, BitmapData data, SKRectI stale, int height) {
+        private bool Copied(SKSurface surface, Bitmap target, SKRectI stale) {
+            using BitmapData data = target.Lock();
             int rows = data.Flipped ? 1 : stale.Height;
-            return stale.IsEmpty || Range(0, stale.Height / rows).ForAll(step => {
+            return stale is not { Width: > 0, Height: > 0 } || Range(0, stale.Height / rows).ForAll(step => {
                 int row = stale.Top + step;
-                return surface.ReadPixels(format.WithSize(stale.Width, rows), data.Data + ((data.Flipped ? height - 1 - row : row) * data.ScanWidth) + (stale.Left * format.BytesPerPixel), data.ScanWidth, stale.Left, row);
+                return surface.ReadPixels(format.WithSize(stale.Width, rows), data.Data + ((data.Flipped ? target.Height - 1 - row : row) * data.ScanWidth) + (stale.Left * format.BytesPerPixel), data.ScanWidth, stale.Left, row);
             });
         }
 
@@ -216,7 +212,7 @@ public sealed class SceneView : Drawable {
     // --- [POPUPS]
 
     private HashMap<Seq<Key>, Popped> Reopened(Mount mount) {
-        HashMap<Seq<Key>, Hosted.Popup> wanted = toHashMap(mount.Hosted.Choose(static hosted => hosted.Switch(slot: static _ => None, backdrop: static _ => None, popup: static popup => Some(popup))).Map(static popup => (popup.Path, popup)));
+        HashMap<Seq<Key>, Hosted.Popup> wanted = toHashMap(mount.Hosted.OfType<Hosted.Popup>().Select(static popup => (popup.Path, popup)));
         _popups.Filter((path, _) => !wanted.ContainsKey(path)).Iter(static (_, held) => held.Dispose());
         return wanted.Map((path, popup) => Framed(_popups.Find(path).Map(held => held with { Popup = popup }).IfNone(() => Opened(popup))));
     }
@@ -238,7 +234,7 @@ public sealed class SceneView : Drawable {
 
     private Drawable Wired(Drawable surface, Option<Seq<Key>> popup, Backing backing) {
         surface.Paint += (_, args) => Run(Optional(surface.ParentWindow).Map(static window => window.LogicalPixelSize)
-            .Traverse(scale => _host.Paint(scale, popup).Bind(drawn => drawn.Traverse(held => backing.Blit(args.Graphics, held, args.ClipRectangle, surface.Size, scale)).As()))
+            .Traverse(scale => _host.Paint(scale, popup).Bind(drawn => IO.lift(drawn.Traverse(held => backing.Blit(args.Graphics, held, args.ClipRectangle, surface.Size, scale)).As())))
             .As());
         surface.MouseDown += (_, args) => {
             args.Handled = Pointed(popup, EditPhase.Begin, 1, args);

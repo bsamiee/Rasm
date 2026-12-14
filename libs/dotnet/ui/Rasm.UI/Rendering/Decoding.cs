@@ -60,21 +60,15 @@ internal abstract partial record LoadedMedia : IDisposable {
 
     internal sealed record Picture(SKPicture Art) : LoadedMedia;
 
-    internal sealed record Smil : LoadedMedia {
-        private Smil(SKSvg document) => Document = document;
-
-        internal SKSvg Document { get; }
-
+    internal sealed record Smil(SKSvg Document) : LoadedMedia {
         internal static Fin<LoadedMedia> Of(SvgDocument source, SKSvgSettings template, ISvgSystemColorProvider colors, string resource) {
             SKSvg loaded = new();
             template.CopyTo(loaded.Settings);
             loaded.Settings.SystemColorProvider = colors;
-            return loaded.FromSvgDocument(source) is not null ? new Smil(loaded) : Refused(loaded, resource);
-        }
-
-        private static Fin<LoadedMedia> Refused(SKSvg loaded, string resource) {
-            loaded.Dispose();
-            return Fault.Of(UIReason.Unreadable, resource);
+            return Optional(loaded.FromSvgDocument(source)).ToFin(Fault.Of(UIReason.Unreadable, resource)).Map<LoadedMedia>(_ => new Smil(loaded)).MapFail(error => {
+                loaded.Dispose();
+                return error;
+            });
         }
     }
 
@@ -83,7 +77,7 @@ internal abstract partial record LoadedMedia : IDisposable {
 
 internal sealed class Decoded(Seq<(SKImage Image, NodaTime.Duration Shown)> frames) : IDisposable {
     private readonly Seq<(SKImage Image, NodaTime.Duration End)> _timeline =
-        frames.Zip(frames.Scan(NodaTime.Duration.Zero, static (end, frame) => end + frame.Shown).Tail, static (frame, end) => (frame.Image, end)).Strict();
+        toSeq(frames.Offsets(NodaTime.Duration.Zero, static (end, frame) => end + frame.Shown, static (frame, start) => (frame.Image, start + frame.Shown))).Strict();
 
     internal bool Animated => _timeline.Count > 1;
 
@@ -192,9 +186,8 @@ internal sealed class Decoding {
             .Strict();
         using SKBitmap restored = timeline.Exists(static frame => frame.Restores) ? new SKBitmap(raw) : new SKBitmap();
         owned.Canvas.SetMatrix(in orientation);
-        return (from step in timeline.Zip(timeline.Scan(SKCodecOptions.Default.PriorFrame, static (prior, frame) => frame.Restores ? prior : frame.Index))
-                let based = step.First.Dependent ? step.Second : SKCodecOptions.Default.PriorFrame
-                select (step.First.Index, step.First.Timing, Based: based, Into: step.First.Restores ? restored : canvas, Seeded: step.First.Restores && based >= 0))
+        return toSeq(timeline.Offsets(SKCodecOptions.Default.PriorFrame, static (prior, frame) => frame.Restores ? prior : frame.Index,
+                (frame, prior) => (frame.Index, frame.Timing, Based: frame.Dependent ? prior : SKCodecOptions.Default.PriorFrame, Into: frame.Restores ? restored : canvas, Seeded: frame.Restores && frame.Dependent && prior >= 0)))
             .FoldM(Seq<(SKImage Image, NodaTime.Duration Shown)>(), (frames, frame) =>
                 (from seeded in Fault.Unless(!frame.Seeded || canvas.CopyTo(frame.Into), UIReason.Refused, raw.Size)
                  from read in Read(codec, raw, frame.Into, new SKCodecOptions(frame.Index, frame.Based))

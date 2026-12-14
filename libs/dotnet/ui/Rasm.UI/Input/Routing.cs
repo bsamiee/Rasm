@@ -74,9 +74,8 @@ internal sealed record Routing {
            select entry.Id;
 
     internal static Option<T> Toward<T>(SKRect origin, Seq<(T Item, SKRect Frame)> candidates, Bearing toward)
-        => candidates.Choose(candidate => Distance(origin, candidate.Frame, toward).Map(distance => (candidate.Item, Distance: distance)))
-            .Fold(Option<(T Item, float Distance)>.None, static (nearest, held) => nearest.Exists(best => best.Distance <= held.Distance) ? nearest : Some(held))
-            .Map(static held => held.Item);
+        => toSeq(candidates.Choose(candidate => Distance(origin, candidate.Frame, toward).Map(distance => (candidate.Item, Distance: distance))).MinItemsBy(static held => held.Distance))
+            .Head.Map(static held => held.Item);
 
     private static Seq<Seq<AutomationElement>> Stopped(AutomationElement element)
         => element.Role.Composite

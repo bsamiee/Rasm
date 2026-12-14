@@ -2,6 +2,7 @@ using System.Numerics;
 using Rasm.UI.Layout;
 using Rasm.UI.Styling;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.UI.Plotting;
 
@@ -104,7 +105,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
             Seq<(float Value, LayoutNode Layout)> labels = Labels(spacing);
             float widest = labels.Map(label => guide.Along.Of(Turned(label.Layout))).Max(0f) + tick.Metrics[Metric.Gap];
             Seq<SKPoint> anchors = frame.Points(guide.Anchors(frame.Plane, labels.Map(static label => label.Value)));
-            float apart = anchors.Zip(anchors.Tail, (from, to) => MathF.Abs(guide.Along.Of(to) - guide.Along.Of(from))).Min(float.PositiveInfinity);
+            float apart = anchors.Window(2, pair => MathF.Abs(guide.Along.Of(pair[1]) - guide.Along.Of(pair[0]))).DefaultIfEmpty(float.PositiveInfinity).Min();
             (float fitted, Seq<(float Value, LayoutNode Layout)> kept) = (widest > apart + overlap, widest > spacing) switch {
                 (true, true) => (widest, Labels(widest)),
                 (true, false) => (widest, labels),

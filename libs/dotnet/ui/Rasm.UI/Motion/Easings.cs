@@ -1,4 +1,6 @@
+using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
+using SuperLinq;
 
 namespace Rasm.UI.Motion;
 
@@ -22,29 +24,20 @@ public sealed partial class Easing {
     public static Fin<Easing> Validated(double x1, double y1, double x2, double y2)
         => Fault.Unless(x1 is >= 0d and <= 1d && x2 is >= 0d and <= 1d && double.IsFinite(y1) && double.IsFinite(y2), UIReason.Range, (x1, y1, x2, y2)).Map(_ => new Easing(x1, y1, x2, y2));
 
+    [IgnoreMember]
+    private (Polynomial Across, Polynomial Up)[] Orders
+        => field ??= [.. SuperEnumerable.Generate((Across: Cubic(X1, X2), Up: Cubic(Y1, Y2)), static held => (held.Across.Differentiate(), held.Up.Differentiate())).Take(4)];
+
     public Option<(double Progress, double Slope)> At(Fraction time) {
-        (double at, Cubic across, Cubic up) = ((float)time, Cubic.Of(X1, X2), Cubic.Of(Y1, Y2));
+        (double at, (Polynomial across, Polynomial up)) = ((float)time, Orders[0]);
+        double Slope(double s) => Orders.Skip(1).Select(rate => (Run: rate.Across.Evaluate(s), Rise: rate.Up.Evaluate(s))).First(static held => held is not (0d, 0d)) switch { var (run, rise) => rise / run };
         return across.Equals(up) ? Some((at, 1d))
-            : at is 0d or 1d ? Some((at, up.Slope(at, across)))
-            : Brent.TryFindRoot(s => across.At(s) - at, 0d, 1d, s_accuracy, maxIterations: 64, out double s) ? Some((up.At(s), up.Slope(s, across)))
+            : at is 0d or 1d ? Some((at, Slope(at)))
+            : Brent.TryFindRoot(s => across.Evaluate(s) - at, 0d, 1d, s_accuracy, maxIterations: 64, out double s) ? Some((up.Evaluate(s), Slope(s)))
             : None;
     }
 
-    private readonly record struct Cubic(double Third, double Second, double First) {
-        internal static Cubic Of(double first, double second) => new(1d + (3d * (first - second)), 3d * (second - (2d * first)), 3d * first);
-
-        internal double At(double s) => ((((Third * s) + Second) * s) + First) * s;
-
-        internal double Slope(double s, Cubic across) => (across.Tangent(s), Tangent(s), across.Curvature(s), Curvature(s)) switch {
-            (0d, 0d, 0d, 0d) => Third / across.Third,
-            (0d, 0d, var run, var rise) => rise / run,
-            var (run, rise, _, _) => rise / run,
-        };
-
-        private double Tangent(double s) => (((3d * Third * s) + (2d * Second)) * s) + First;
-
-        private double Curvature(double s) => (6d * Third * s) + (2d * Second);
-    }
+    private static Polynomial Cubic(double first, double second) => new(0d, 3d * first, 3d * (second - (2d * first)), 1d + (3d * (first - second)));
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]

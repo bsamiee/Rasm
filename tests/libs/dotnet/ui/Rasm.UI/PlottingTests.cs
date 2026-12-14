@@ -161,8 +161,8 @@ public sealed class PlottingTests {
         Assert.Equal(16f, evaluated[^1]);
         Assert.All(evaluated.Zip(evaluated.Skip(1)), pair =>
             Assert.InRange((horizontal.Fraction(pair.First) - horizontal.Fraction(pair.Second)) * frame.Pixels(PhysicalAxis.Horizontal), 0.98f, 1.001f));
-        Assert.InRange(SKPoint.Distance(frame.Point(new Vector2(1f, 0f)), path.GetPoint(0)), 0f, 1e-3f);
-        Assert.InRange(SKPoint.Distance(frame.Point(new Vector2(16f, 4f)), path.LastPoint), 0f, 1e-3f);
+        Assert.Equal(frame.Point(new Vector2(1f, 0f)), path.GetPoint(0));
+        Assert.Equal(frame.Point(new Vector2(16f, 4f)), path.LastPoint);
         Assert.True(graph.Hits(frame, frame.Point(new Vector2(1.5f, MathF.Log2(1.5f))), 0.1f));
         Assert.False(graph.Hits(frame, frame.Point(new Vector2(4f, 2f)), 0.1f));
         Assert.True(graph.Hits(frame, frame.Point(new Vector2(12f, MathF.Log2(12f))), 0.1f));

@@ -427,8 +427,7 @@ internal static class Typesetting {
         | points.Find(static point => UnicodeInfo.GetCharInfo(point).EmojiProperties.HasFlag(EmojiProperties.EmojiPresentation));
 
     private static Seq<(int Start, int End)> Graphemes(string text)
-        => toSeq(SuperEnumerable.Generate((Start: 0, End: StringInfo.GetNextTextElementLength(text, 0)), prior => (prior.End, prior.End + StringInfo.GetNextTextElementLength(text, prior.End)))
-            .TakeWhile(segment => segment.Start < text.Length)).Strict();
+        => toSeq(StringInfo.ParseCombiningCharacters(text).Append(text.Length).Window(2, static pair => (pair[0], pair[1]))).Strict();
 
     internal static float Width(Seq<Typeset.Run> runs) => runs.Fold(0f, static (sum, run) => run.Kind is FontRunKind.TrailingWhitespace ? sum : sum + run.Width);
 

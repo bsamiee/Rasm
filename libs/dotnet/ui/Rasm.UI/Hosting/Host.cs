@@ -5,7 +5,6 @@ using Rasm.UI.Input;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.UI.Hosting;
 
@@ -77,18 +76,12 @@ public sealed record PlacedControls<TControl>(
     public IO<Unit> Released => Controls.Values.ToSeq().Iter(held => Removed(held.Control)).As();
 
     public IO<PlacedControls<TControl>> Reconciled(Mount mount) {
-        HashMap<Seq<Key>, Hosted.Slot> wanted = toHashMap(mount.Hosted.Choose(static hosted => hosted.Switch(slot: static slot => Some((slot.Path, slot)), backdrop: static _ => None, popup: static _ => None)));
-        return toSeq(Controls.AsIterable().FullOuterHashJoin(wanted.AsIterable(),
-            static entry => entry.Key,
-            static entry => entry.Key,
-            held => Some(Removed(held.Value.Control).Map(_ => (Path: held.Key, Value: Option<(Hosted.Slot Slot, TControl Control)>.None))),
-            slot => Some(Added(slot.Value, mount.Elements.Find(slot.Key)).Map(control => (Path: slot.Key, Value: Some((Slot: slot.Value, Control: control))))),
-            (held, slot) => Some(slot.Value).Filter(next => held.Value.Slot != next).Map(next => Moved(held.Value.Control, next)
-                .Map(control => (Path: slot.Key, Value: Some((Slot: next, Control: control)))))))
-            .Somes()
-            .Fold(IO.pure(this), static (sequence, change) =>
-                from placed in sequence
-                from next in change
-                select placed with { Controls = next.Value.Map(value => placed.Controls.AddOrUpdate(next.Path, value)).IfNone(() => placed.Controls.Remove(next.Path)) });
+        Seq<Hosted.Slot> wanted = toSeq(mount.Hosted.OfType<Hosted.Slot>()).Strict();
+        HashSet<Seq<Key>> kept = toHashSet(wanted.Map(static slot => slot.Path));
+        return from removed in toSeq(Controls.AsIterable()).Filter(held => !kept.Contains(held.Key)).TraverseM(held => Removed(held.Value.Control)).As()
+               from placed in wanted.TraverseM(slot => Controls.Find(slot.Path).Match(
+                   Some: held => held.Slot == slot ? IO.pure(held) : Moved(held.Control, slot).Map(control => (Slot: slot, Control: control)),
+                   None: () => Added(slot, mount.Elements.Find(slot.Path)).Map(control => (Slot: slot, Control: control)))).As()
+               select this with { Controls = toHashMap(placed.Map(static held => (held.Slot.Path, held))) };
     }
 }

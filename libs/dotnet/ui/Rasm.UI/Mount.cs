@@ -157,22 +157,21 @@ public sealed record Mount {
 
     private Mount Reopened(HashMap<Seq<Key>, Option<SKPoint>> opened) => (this with { Opened = opened }).Applied(Scene.Opened(opened));
 
-    private Mount Revealing(Mount prior) => Projected(prior) ? Revealed(Scene.Revealed(Some(prior.Scene))) : Unhandled;
-
-    private Mount Revealed(SceneChange revealed) => (this with { Tree = AutomationElement.Projected(revealed.Scene) }).Applied(revealed);
+    private Mount Revealing(Mount prior)
+        => Some(prior).Filter(Projected).Map(held => Scene.Revealed(Some(held.Scene))).Map(revealed => (this with { Tree = AutomationElement.Projected(revealed.Scene) }).Applied(revealed)).IfNone(Unhandled);
 
     private Mount Pruning(Mount prior) {
-        (Seq<PointerCapture> captured, Seq<PointerCapture> uncaptured) = Routing.Capture.ToSeq().Partition(held =>
+        Option<PointerCapture> captured = Routing.Capture.Filter(held =>
             held.Switch(Scene, part: static (scene, part) => scene.EnabledPartAt(part.Owner).IsSome, handle: static (scene, handle) => scene.ScrollerAt(handle.Owner).IsSome));
-        (Seq<Latch> latched, Seq<Latch> unlatched) = Routing.Latch.ToSeq().Partition(held =>
+        Option<Latch> latched = Routing.Latch.Filter(held =>
             held.Switch(Scene, part: static (scene, part) => scene.EnabledPartAt(part.Owner).IsSome, scroll: static (scene, scroll) => scene.ScrollerAt(scroll.Owner).IsSome));
         return (this with {
             Routing = Routing with {
-                Capture = captured.Head,
-                Latch = latched.Head,
+                Capture = captured,
+                Latch = latched,
                 Focus = Routing.Focus.Map(focus => Followed(prior, focus)).Filter(followed => Elements.ContainsKey(followed.Element) && (Scene.Owner(followed.Element).IsSome || Scene.ScrollerAt(followed.Element).IsSome || !Scene.Anchoring(followed.Element).IsEmpty)),
             },
-        }).WithEffects(uncaptured.Bind(static held => held.Cancelled) + unlatched.Bind(static held => held.Cancelled));
+        }).WithEffects(Routing.Capture.Filter(_ => captured.IsNone).Map(static held => held.Cancelled).IfNone([]) + Routing.Latch.Filter(_ => latched.IsNone).Map(static held => held.Cancelled).IfNone([]));
     }
 
     private Focus Followed(Mount prior, Focus focus)
@@ -181,9 +180,7 @@ public sealed record Mount {
             where lead != focus.Element && Elements.ContainsKey(lead) && (prior.Scene.Index.Find(owner.Path).Bind(static layout => layout.Lead) != Some(lead) || !prior.Elements.ContainsKey(lead))
             select focus with { Element = lead }).IfNone(focus);
 
-    private Mount Layering(Mount prior) => Scene.Layers.IsEmpty && prior.Scene.Layers.IsEmpty ? Unhandled : Layered(prior);
-
-    private Mount Layered(Mount prior) {
+    private Mount Layering(Mount prior) {
         Seq<PlacedLayer> layers = Layers;
         HashSet<Seq<Key>> was = toHashSet(prior.Layers.Map(static held => held.Layout.Path));
         HashSet<Seq<Key>> now = toHashSet(layers.Map(static held => held.Layout.Path));
@@ -321,19 +318,16 @@ public sealed record Mount {
 
     private View Selected(Seq<Key> owner, Figure figure) {
         View.Mark mark = new(figure) { Role = StyleRole.Selection };
-        return (from layout in Scene.Index.Find(owner) from place in Scene.Places.Find(owner) from plot in place.Plotted(layout) select plot)
-            .Map<View>(_ => mark).IfNone(() => new View.Plot(PlotPlane.Cartesian.Unit, [mark]).Grown);
+        return Scene.Placed(owner).Bind(static held => held.Place.Plotted(held.Layout)).Map<View>(_ => mark).IfNone(() => new View.Plot(PlotPlane.Cartesian.Unit, [mark]).Grown);
     }
 
     private Option<View> Previewed(PointerCapture.Part part)
         => from lifting in part.Track.Lifted
-           from layout in Scene.Index.Find(part.Owner)
-           from lift in layout.View.Lift
+           from held in Scene.Placed(part.Owner)
+           from lift in held.Layout.View.Lift
            from preview in lift.Preview
-           from place in Scene.Places.Find(part.Owner)
-           from local in place.Local(part.Press.At)
-           let frame = Place.Absolute(layout.Frame, place.Origin)
-           from at in place.Plotted(layout).Match(Some: plot => plot.At(local), None: () => Some((Vector2)(local - frame.Location)))
+           from local in held.Place.Local(part.Press.At)
+           from at in held.Place.Plotted(held.Layout).Match(Some: plot => plot.At(local), None: () => Some((Vector2)(local - held.Frame.Location)))
            select preview(at);
 
     private CursorShape Prospective(Seq<Key> path, SKPoint pointer)

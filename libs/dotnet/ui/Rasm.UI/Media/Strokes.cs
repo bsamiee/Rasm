@@ -29,26 +29,12 @@ public abstract partial record PathEffect {
         internal override SKPathEffect Effect(float width, float clock) => SKPathEffect.CreateTrim((float)From, (float)To);
     }
 
-    public sealed record Stamp : PathEffect {
-        private Stamp(Shape.Outlined mark, float advance) => (Mark, Advance) = (mark, advance);
-
-        public Shape.Outlined Mark { get; }
-        public float Advance { get; }
-
-        public static Fin<Stamp> Validated(Shape.Outlined mark, float advance)
-            => Fault.Unless(float.IsFinite(advance) && advance > 0f, UIReason.Range, advance).Map(_ => new Stamp(mark, advance));
-
-        internal override SKPathEffect Effect(float width, float clock) => SKPathEffect.Create1DPath(Mark.Path, Advance, 0f, SKPath1DPathEffectStyle.Rotate);
+    public sealed record Stamp(Shape.Outlined Mark, Factor Advance) : PathEffect {
+        internal override SKPathEffect Effect(float width, float clock) => SKPathEffect.Create1DPath(Mark.Path, (float)Advance, 0f, SKPath1DPathEffectStyle.Rotate);
     }
 
-    public sealed record Corner : PathEffect {
-        private Corner(float radius) => Radius = radius;
-
-        public float Radius { get; }
-
-        public static Fin<Corner> Validated(float radius) => Fault.Unless(float.IsFinite(radius) && radius > 0f, UIReason.Range, radius).Map(_ => new Corner(radius));
-
-        internal override SKPathEffect Effect(float width, float clock) => SKPathEffect.CreateCorner(Radius);
+    public sealed record Corner(Factor Radius) : PathEffect {
+        internal override SKPathEffect Effect(float width, float clock) => SKPathEffect.CreateCorner((float)Radius);
     }
 }
 

@@ -11,7 +11,7 @@ internal sealed record Ruler(int Count, float Total, Func<int, (float Start, flo
     internal static Ruler Uniform(int count, float extent, float gap) => new(count, (count * extent) + (gap * int.Max(0, count - 1)), index => (index * (extent + gap), extent));
 
     internal static Ruler Of(Seq<float> extents, float gap) {
-        Seq<(float Start, float Extent)> spans = extents.Zip(extents.Scan(0f, (start, extent) => start + extent + gap)).Map(static held => (Start: held.Second, Extent: held.First)).Strict();
+        Seq<(float Start, float Extent)> spans = toSeq(extents.Offsets(0f, (start, extent) => start + extent + gap, static (extent, start) => (Start: start, Extent: extent))).Strict();
         return new(spans.Count, spans.Last.Map(static last => last.Start + last.Extent).IfNone(0f), index => spans[index]);
     }
 }
@@ -25,7 +25,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         int longest = grid.Rows.Map(static row => row.Count).Max(0);
         Seq<Sizing> columns = Sizes(grid.Columns, PerLine(layout, grid.Columns, PhysicalAxis.Horizontal, longest, longest));
         int count = int.Max(1, columns.Count);
-        Seq<Seq<LayoutNode>> rows = grid.Rows.Zip(grid.Rows.Scan(0, static (start, cells) => start + cells.Count)).Map(row => layout.Members.Skip(row.Second).Take(row.First.Count)).Strict();
+        Seq<Seq<LayoutNode>> rows = toSeq(grid.Rows.Offsets(0, static (start, cells) => start + cells.Count, (cells, start) => layout.Members.Skip(start).Take(cells.Count))).Strict();
         Seq<(int Line, int Track, int Down, int Across, LayoutNode Layout)> cells = longest <= count && layout.Members.ForAll(static cell => cell.View.Spanning.IsNone)
             ? rows.Map((row, line) => row.Map((cell, track) => (Line: line, Track: track, Down: 1, Across: track == row.Count - 1 ? count - track : 1, Layout: cell))).Flatten().Strict()
             : Spanned(rows, count);
@@ -35,7 +35,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
     internal static Lattice Of(LayoutNode layout, View.Lazy lazy) {
         int perLine = PerLine(layout, lazy.Across, lazy.Axis.Cross, lazy.Items.Count, 1);
         return new(layout, lazy.Axis, (lazy.Items.Count + perLine - 1) / perLine, Some(lazy.Extent.IfNone(() => layout.Within(lazy.Rows).Metrics[Metric.Extent])), Sizes(lazy.Across, perLine),
-            layout.Members.Zip(layout.Ordinals).Map(held => (Line: held.Second / perLine, Track: held.Second % perLine, Down: 1, Across: 1, Layout: held.First)));
+            layout.Members.Zip(layout.Ordinals.Map(ordinal => int.DivRem(ordinal, perLine)), static (member, at) => (Line: at.Quotient, Track: at.Remainder, Down: 1, Across: 1, Layout: member)));
     }
 
     private static Seq<(int Line, int Track, int Down, int Across, LayoutNode Layout)> Spanned(Seq<Seq<LayoutNode>> rows, int count)

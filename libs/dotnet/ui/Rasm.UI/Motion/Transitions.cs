@@ -17,21 +17,17 @@ internal interface IInterpolated<TSelf> where TSelf : IInterpolated<TSelf> {
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Morph<T>(T From, T To, NodaTime.Duration Start, TimingCurve Curve) where T : IInterpolated<T> {
-    internal T At(NodaTime.Duration now) => At(Curve.At(now - Start));
+    internal T At(NodaTime.Duration now) => Curve.At(now - Start).Bind(at => From.Toward(To, (float)at.Progress)).IfNone(To);
 
     internal bool Settled(NodaTime.Duration now) => Curve.Settled(now - Start);
 
     internal Morph<T> Retargeted(T to, NodaTime.Duration now, TimingCurve curve, Func<T, T, float> distance)
-        => To.Equals(to) ? this : Curve.At(now - Start) switch {
-            var sampled => At(sampled) switch {
-                var at => new(at, to, now, curve.WithVelocity(distance(at, to) switch {
-                    0f => 0d,
-                    var remaining => sampled.Map(static held => held.Rate).IfNone(0d) * distance(From, To) / remaining,
-                })),
-            },
+        => To.Equals(to) ? this : At(now) switch {
+            var at => new(at, to, now, curve.WithVelocity(distance(at, to) switch {
+                0f => 0d,
+                var remaining => Curve.At(now - Start).Map(static held => held.Rate).IfNone(0d) * distance(From, To) / remaining,
+            })),
         };
-
-    private T At(Option<(double Progress, double Rate)> sampled) => sampled.Bind(at => From.Toward(To, (float)at.Progress)).IfNone(To);
 }
 
 internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpolated<Tween> {
@@ -102,11 +98,10 @@ internal sealed record Animations {
     private Seq<SKRect> Reach(Scene scene, NodaTime.Duration prior, NodaTime.Duration now)
         => Fades.Keys.ToSeq().Choose(key => Bounds(scene, key).Map(static held => held.Damage))
         + (from path in Transitions.Keys.ToSeq() + Planes.Keys.ToSeq() + Figures.Keys.ToSeq()
-           from held in (from layout in scene.Index.Find(path)
-                         from place in scene.Places.Find(path)
-                         select (Bounds: Place.Absolute(layout.SubtreeBounds, place.Origin), place.Clip)).ToSeq()
+           from layout in scene.Index.Find(path).ToSeq()
+           from place in scene.Places.Find(path).ToSeq()
            from shift in Seq(Shift(scene, path, prior), Shift(scene, path, now)).Distinct()
-           select SKRect.Intersect(Place.Absolute(held.Bounds, shift), held.Clip))
+           select SKRect.Intersect(Place.Absolute(Place.Absolute(layout.SubtreeBounds, place.Origin), shift), place.Clip))
         + Transforms.Keys.ToSeq().Choose(path => scene.Places.Find(path).Map(static place => place.Clip))
         + Leaving.Map(static left => SKRect.Intersect(Place.Absolute(left.Last.SubtreeBounds, left.Place.Origin), left.Place.Clip));
 
@@ -200,11 +195,8 @@ internal sealed record Animations {
         Option<SKRect> Ringed(Scene held, InteractionState key) => key.Interaction == Interaction.Focused ? Bounds(held, key).Map(static ring => ring.Damage) : None;
         return (changed.IsEmpty && Fades.IsEmpty ? this : this with { Fades = changed.ToSeq().Fold(Fades.Filter((key, _) => scene.Index.ContainsKey(key.Path)), (fades, key) => Faded(scene, fades, key, active, now)) },
             (changed.ToSeq().Choose(key => Bounds(scene, key).Map(static held => held.Damage))
-                + (ReferenceEquals(prior, scene) ? [] : from key in was.Union(active).Union(Fades.Filter(fade => !fade.Settled(now)).Keys).ToSeq()
-                                                        let rings = Seq(Ringed(prior, key), Ringed(scene, key))
-                                                        where rings[0] != rings[1]
-                                                        from ring in rings.Somes()
-                                                        select ring)).Strict());
+                + (ReferenceEquals(prior, scene) ? [] : was.Union(active).Union(Fades.Filter(fade => !fade.Settled(now)).Keys).ToSeq()
+                    .Map(key => Seq(Ringed(prior, key), Ringed(scene, key)).Distinct()).Filter(static rings => rings.Count > 1).Bind(static rings => rings.Somes()))).Strict());
     }
 
     private static HashMap<InteractionState, Morph<Fraction>> Faded(Scene scene, HashMap<InteractionState, Morph<Fraction>> fades, InteractionState key, HashSet<InteractionState> active, NodaTime.Duration now) {

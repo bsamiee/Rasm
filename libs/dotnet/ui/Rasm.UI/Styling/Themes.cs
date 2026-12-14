@@ -77,7 +77,7 @@ internal sealed partial class Tone {
     private readonly double _standard;
     private readonly double _increased;
 
-    internal double Floor(bool increased) => increased ? _increased : _standard;
+    internal double Floor(HashSet<StyleState> states) => states.Contains(StyleState.IncreaseContrast) ? _increased : _standard;
 
     [UseDelegateFromConstructor]
     internal partial Unicolour Derived(Seeds seeds, Func<Tone, Unicolour> tone);
@@ -157,17 +157,17 @@ public sealed partial class Theme {
                 };
                 Configuration gamut = configuration.IfNone(Configuration.Default);
                 return new Theme(
-                    Derived(held, states.Contains(StyleState.IncreaseContrast), gamut).Union(stated, Merge: static (_, _, over) => over),
+                    Derived(held, states, gamut).Union(stated, Merge: static (_, _, over) => over),
                     held.Dark ? states.TryAdd(StyleState.Dark) : states.Remove(StyleState.Dark),
                     held, face, fontSize, gamut);
 
                 Unicolour Stated(Token token, Unicolour seeded) => stated.Find(token).Map(static color => color.ToUnicolour()).IfNone(seeded);
             }).As();
 
-    private static HashMap<Token, SKColorF> Derived(Seeds seeds, bool increased, Configuration gamut) {
+    private static HashMap<Token, SKColorF> Derived(Seeds seeds, HashSet<StyleState> states, Configuration gamut) {
         SKColorF ground = seeds.Background.Mapped(gamut);
         HashMap<Tone, SKColorF> ramp = toSeq(Tone.Items).Fold(HashMap<Tone, SKColorF>(), (held, tone) =>
-            held.Add(tone, Lift((tone.Derived(seeds, prior => held[prior].ToUnicolour()).Mapped(gamut), ground, tone.Floor(increased)), gamut)));
+            held.Add(tone, Lift((tone.Derived(seeds, prior => held[prior].ToUnicolour()).Mapped(gamut), ground, tone.Floor(states)), gamut)));
         return s_painted.Map(tone => ramp[tone]);
     }
 
@@ -251,25 +251,20 @@ public sealed partial class Theme {
     [IgnoreMember]
     private readonly ConcurrentDictionary<(SKColorF Color, SKColorF Ground, double Ratio), SKColorF> _lifted = new();
 
-    internal double Floor(Tone tone) => tone.Floor(States.Contains(StyleState.IncreaseContrast));
-
     internal SKColorF Legible(RoleStyle style, SKColorF under, SKColorF color, Tone tone)
-        => style.States.Contains(StyleState.Disabled) ? color : _lifted.GetOrAdd((color, under, Floor(tone)), Lift, Configuration);
+        => style.States.Contains(StyleState.Disabled) ? color : _lifted.GetOrAdd((color, under, tone.Floor(States)), Lift, Configuration);
 
     private static SKColorF Lift((SKColorF Color, SKColorF Ground, double Ratio) held, Configuration gamut)
         => Some(held.Color).Filter(color => color.Contrast(held.Ground) >= held.Ratio).IfNone(() => {
-            Unicolour ground = held.Ground.WithAlpha(1f).ToUnicolour();
             (double lightness, double chroma, double hue) = held.Color.ToUnicolour().Oklch.Tuple;
-            double floor = ground.Oklch.L;
+            double floor = held.Ground.ToUnicolour().Oklch.L;
             Seq<(double From, double To)> spans = lightness >= floor ? [(lightness, 1d), (floor, 0d)] : [(lightness, 0d), (floor, 1d)];
             return spans.Find(span => Margin(span.From) < 0d && Margin(span.To) >= 0d).Bind(span => Brent.TryFindRoot(Margin, span.From, span.To, Accuracy, 100, out double shade) ? Some(At(shade)) : None)
-                .IfNone(() => spans.Map(static span => span.To).Map(At).MaxBy(Contrasted));
+                .IfNone(() => spans.Map(static span => span.To).Map(At).MaxBy(color => color.Contrast(held.Ground)));
 
             SKColorF At(double shade) => new Unicolour(ColourSpace.Oklch, shade, chroma, hue, held.Color.Alpha).Mapped(gamut);
 
-            double Contrasted(SKColorF color) => color.ToUnicolour().Blend(ground, BlendMode.Normal).Contrast(ground);
-
-            double Margin(double shade) => Contrasted(At(shade)) - held.Ratio - Accuracy;
+            double Margin(double shade) => At(shade).Contrast(held.Ground) - held.Ratio - Accuracy;
         });
 }
 

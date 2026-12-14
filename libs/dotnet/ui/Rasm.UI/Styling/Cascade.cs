@@ -4,7 +4,6 @@ using Rasm.UI.Motion;
 using Rasm.UI.Media;
 using Rasm.UI.Typography;
 using SkiaSharp;
-using Wacton.Unicolour;
 
 namespace Rasm.UI.Styling;
 
@@ -101,14 +100,12 @@ internal sealed record Cascade(Theme Theme, StyleSheet Sheet, RoleStyle Enclosin
         return node.Role.IsNone && node.States.IsEmpty ? sheeted : sheeted._entered.GetOrAdd(
             (node.Role, node.States, node.Role.IsNone || node is View.Text or View.Glyph, node.AcceptsBackground), static (key, held) => {
                 RoleStyle style = held.Resolve(key.Role.IfNone(held.Enclosing.Role), key.Inherits ? key.States.Union(held.Enclosing.States) : key.States);
-                return key.Role.Match(
-                    Some: _ => held with {
-                        Sheet = style.Cascaded.Within.IsEmpty ? held.Sheet : held.Sheet.Combine(new StyleSheet(style.Cascaded.Within)),
-                        Enclosing = style,
-                        Background = style.Solid.Filter(_ => key.Backs).Bind(value => held.Theme.Color(value, style))
-                            .Map(color => color.Alpha < 1f ? color.ToUnicolour().Blend(held.Background.ToUnicolour(), BlendMode.Normal).ToSKColorF() : color).IfNone(held.Background),
-                    },
-                    None: () => held with { Enclosing = style });
+                return held with {
+                    Sheet = key.Role.Map(_ => style.Cascaded.Within).Filter(static within => !within.IsEmpty).Map(within => held.Sheet.Combine(new StyleSheet(within))).IfNone(held.Sheet),
+                    Enclosing = style,
+                    Background = key.Role.Filter(_ => key.Backs).Bind(_ => style.Solid).Bind(value => held.Theme.Color(value, style))
+                        .Map(color => color.ToUnicolour().Over(held.Background.ToUnicolour()).ToSKColorF()).IfNone(held.Background),
+                };
             }, sheeted);
     }
 }

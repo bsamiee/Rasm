@@ -104,23 +104,26 @@ internal static partial class Layouts {
         public float Widest(Seq<LayoutNode> children, PhysicalAxis along) => children.Map(child => Reach(child, along)).Max(0f);
 
         public float Boxed(LayoutNode layout, PhysicalAxis along, float measure) {
-            float boxed = (2f * layout.Inset) + layout.Switch(
+            float boxed = (2f * layout.Inset) + (this == MinContent && layout.View is View.Grid or View.Lazy or View.Scroll or View.Plot or View.Image ? 0f : layout.Switch(
                 (Fit: this, Along: along, Measure: measure),
-                box: static (held, box) => held.Fit == MinContent && box.View is View.Grid or View.Lazy or View.Scroll or View.Plot or View.Image ? 0f : box.View.SwitchPartially(
+                box: static (held, box) => box.View.SwitchPartially(
                     (held.Fit, Layout: box, held.Along, held.Measure),
                     @default: static (held, _) => held.Fit.Widest(held.Layout.Children, held.Along),
-                    flex: static (held, flex) => Summed(flex.Axis == held.Along && (held.Fit == MaxContent || !flex.Wraps)
-                        ? held.Layout.Children.Map(child => held.Fit.Reach(child, held.Along))
-                        : (flex.Wraps ? Broken(held.Layout.Children, flex.Axis, held.Measure, 2f * held.Layout.Inset, Gap(held.Layout)) : [held.Layout.Children]).Map(line => held.Fit.Widest(line, held.Along)), Gap(held.Layout)),
+                    flex: static (held, flex) => Summed((flex.Axis == held.Along, flex.Wraps) switch {
+                        (true, var wraps) when !wraps || held.Fit == MaxContent => held.Layout.Children.Map(child => held.Fit.Reach(child, held.Along)),
+                        (_, true) => Broken(held.Layout.Children, flex.Axis, held.Measure, 2f * held.Layout.Inset, Gap(held.Layout)).Map(line => held.Fit.Widest(line, held.Along)),
+                        _ => [held.Fit.Widest(held.Layout.Children, held.Along)],
+                    }, Gap(held.Layout)),
                     grid: static (held, grid) => Lattice.Of(held.Layout, grid).Extent(held.Along),
                     lazy: static (held, lazy) => Lattice.Of(held.Layout, lazy).Extent(held.Along),
                     overlay: static (held, _) => held.Fit.Widest(held.Layout.Children.Take(1), held.Along),
-                    choice: static (held, choice) => held.Fit.Widest((held.Fit == MinContent ? held.Layout.Members.Last : (held.Along == choice.Axis || held.Along == PhysicalAxis.Horizontal ? held.Layout.Members : held.Layout.Children).Head).ToSeq(), held.Along),
+                    choice: static (held, choice) => held.Fit.Widest((held.Layout.Members.Last.Filter(_ => held.Fit == MinContent)
+                        | held.Layout.Members.Head.Filter(_ => held.Along == choice.Axis || held.Along == PhysicalAxis.Horizontal) | held.Layout.Children.Head).ToSeq(), held.Along),
                     scroll: static (held, _) => held.Fit.Widest(Scroller.Panes(held.Layout), held.Along),
                     plot: static (held, _) => held.Fit.Widest(held.Layout.Children.Filter(static child => child.View.Pinned.IsNone), held.Along),
                     glyph: static (held, _) => held.Layout.Style.Metrics[Metric.Icon],
                     image: static (held, image) => held.Along.Of(image.Source.Info.Size) / (float)image.Density),
-                text: static (held, text) => held.Fit == MinContent ? text.Typeset.Paragraph.MinContent : MathF.Ceiling(held.Along.Of(text.Typeset.Size)));
+                text: static (held, text) => held.Fit == MinContent ? text.Typeset.Paragraph.MinContent : MathF.Ceiling(held.Along.Of(text.Typeset.Size))));
             return layout.View.Role.IsNone ? boxed
                 : float.Max(layout.Style.Metrics[Metric.Extent], this == MaxContent && along == PhysicalAxis.Horizontal ? float.Min(boxed, layout.Style.Metrics[Metric.Measure]) : boxed);
         }

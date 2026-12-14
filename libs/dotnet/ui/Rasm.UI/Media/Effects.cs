@@ -261,7 +261,7 @@ public sealed record Shadow(ColorValue Color, float Blur) {
         using SKImageFilter moved = SKImageFilter.CreateOffset(X, Y, morphed);
         using SKImageFilter blurred = SKImageFilter.CreateBlur(Blur, Blur, moved);
         using SKImageFilter? hollowed = Inside ? SKImageFilter.CreateBlendMode(SKBlendMode.DstOut, background: null, foreground: blurred) : null;
-        using SKColorFilter tinted = target.Tinted(color, inverted: false);
+        using SKColorFilter tinted = target.Tinted(color);
         return SKImageFilter.CreateColorFilter(tinted, hollowed ?? blurred);
     }
 }

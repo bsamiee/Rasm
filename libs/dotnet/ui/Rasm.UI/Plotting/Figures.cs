@@ -100,11 +100,10 @@ public abstract partial record Floor : IInterpolated<Floor> {
     internal Option<float> At(int index) => Switch(index, baseline: static (_, baseline) => Some(baseline.Value), lower: static (at, held) => held.Samples.At(at));
 
     public Option<Floor> Toward(Floor to, float progress)
-        => (this, to) switch {
-            (Baseline from, Baseline other) => Some<Floor>(new Baseline(float.Lerp(from.Value, other.Value, progress))),
-            (Lower from, Lower other) => from.Samples.Toward(other.Samples, progress).Map(static Floor (samples) => new Lower(samples)),
-            _ => None,
-        };
+        => Switch(
+            (To: to, Progress: progress),
+            baseline: static (held, from) => Optional(held.To as Baseline).Map(Floor (other) => new Baseline(float.Lerp(from.Value, other.Value, held.Progress))),
+            lower: static (held, from) => Optional(held.To as Lower).Bind(other => from.Samples.Toward(other.Samples, held.Progress)).Map(static Floor (samples) => new Lower(samples)));
 
     public sealed record Baseline(float Value) : Floor;
 
@@ -120,37 +119,54 @@ public abstract partial record Figure : IInterpolated<Figure> {
     private protected virtual Option<(AxisRange Domain, Samples Values)> Sampled => None;
 
     public Option<Figure> Toward(Figure to, float progress)
-        => (this, to) switch {
-            (Path from, Path other) when from.Vertices.Count == other.Vertices.Count && from.Holes.Map(static hole => hole.Count) == other.Holes.Map(static hole => hole.Count)
-                => Some<Figure>(other with {
-                    Vertices = Lerped(from.Vertices, other.Vertices, progress),
-                    Holes = toSeq(from.Holes.Zip(other.Holes, (one, two) => Lerped(one, two, progress))),
-                    Widths = Blended(from.Widths, other.Widths, progress),
-                }),
-            (Region from, Region other) => Some<Figure>(other with { First = Blended(from.First, other.First, progress), Second = Blended(from.Second, other.Second, progress) }),
-            (Curve from, Curve other)
-                => from domain in from.Domain.Toward(other.Domain, progress)
-                   from samples in from.Samples.Toward(other.Samples, progress)
-                   select (Figure)(other with { Domain = domain, Samples = samples, Fill = Blended(from.Fill, other.Fill, progress) }),
-            (Graph from, Graph other)
-                => from.Domain.Toward(other.Domain, progress).Map(Figure (domain) => other with { Domain = domain, Function = at => float.Lerp(from.Function(at), other.Function(at), progress) }),
-            (Grid, Grid other) => Some<Figure>(other),
-            (Points from, Points other) when from.At.Count == other.At.Count
-                => Some<Figure>(other with {
-                    At = Lerped(from.At, other.At, progress),
-                    Values = Blended(from.Values, other.Values, progress),
-                    Sizes = Blended(from.Sizes, other.Sizes, progress),
-                    Opacity = Blended(from.Opacity, other.Opacity, progress),
-                }),
-            (Bars from, Bars other)
-                => from domain in from.Domain.Toward(other.Domain, progress)
-                   from values in from.Values.Toward(other.Values, progress)
-                   select (Figure)(other with { Domain = domain, Values = values, Floor = from.Floor.Toward(other.Floor, progress).IfNone(other.Floor) }),
-            (Box from, Box other) => from.Summary.Toward(other.Summary, progress).Map(Figure (summary) => other with { At = float.Lerp(from.At, other.At, progress), Summary = summary }),
-            (Field from, Field other) when from.Columns == other.Columns && from.Rows == other.Rows => from.Values.Toward(other.Values, progress).Map(Figure (values) => new Field(other.Columns, other.Rows, values)),
-            (Label from, Label other) => from.Along.Toward(other.Along, progress).Map(Figure (along) => other with { Along = along }),
-            _ => None,
-        };
+        => Switch(
+            (To: to, Progress: progress),
+            path: static (held, source)
+                => from other in Optional(held.To as Path)
+                   where source.Vertices.Count == other.Vertices.Count && source.Holes.Map(static hole => hole.Count) == other.Holes.Map(static hole => hole.Count)
+                   select (Figure)(other with {
+                       Vertices = Lerped(source.Vertices, other.Vertices, held.Progress),
+                       Holes = toSeq(source.Holes.Zip(other.Holes, (one, two) => Lerped(one, two, held.Progress))),
+                       Widths = Blended(source.Widths, other.Widths, held.Progress),
+                   }),
+            region: static (held, source) => Optional(held.To as Region).Map(Figure (other) => other with { First = Blended(source.First, other.First, held.Progress), Second = Blended(source.Second, other.Second, held.Progress) }),
+            curve: static (held, source)
+                => from other in Optional(held.To as Curve)
+                   from domain in source.Domain.Toward(other.Domain, held.Progress)
+                   from samples in source.Samples.Toward(other.Samples, held.Progress)
+                   select (Figure)(other with { Domain = domain, Samples = samples, Fill = Blended(source.Fill, other.Fill, held.Progress) }),
+            graph: static (held, source)
+                => from other in Optional(held.To as Graph)
+                   from domain in source.Domain.Toward(other.Domain, held.Progress)
+                   select (Figure)(other with { Domain = domain, Function = at => float.Lerp(source.Function(at), other.Function(at), held.Progress) }),
+            grid: static (held, _) => Optional(held.To as Grid).Map(static Figure (other) => other),
+            points: static (held, source)
+                => from other in Optional(held.To as Points)
+                   where source.At.Count == other.At.Count
+                   select (Figure)(other with {
+                       At = Lerped(source.At, other.At, held.Progress),
+                       Values = Blended(source.Values, other.Values, held.Progress),
+                       Sizes = Blended(source.Sizes, other.Sizes, held.Progress),
+                       Opacity = Blended(source.Opacity, other.Opacity, held.Progress),
+                   }),
+            bars: static (held, source)
+                => from other in Optional(held.To as Bars)
+                   from domain in source.Domain.Toward(other.Domain, held.Progress)
+                   from values in source.Values.Toward(other.Values, held.Progress)
+                   select (Figure)(other with { Domain = domain, Values = values, Floor = source.Floor.Toward(other.Floor, held.Progress).IfNone(other.Floor) }),
+            box: static (held, source)
+                => from other in Optional(held.To as Box)
+                   from summary in source.Summary.Toward(other.Summary, held.Progress)
+                   select (Figure)(other with { At = float.Lerp(source.At, other.At, held.Progress), Summary = summary }),
+            field: static (held, source)
+                => from other in Optional(held.To as Field)
+                   where source.Columns == other.Columns && source.Rows == other.Rows
+                   from values in source.Values.Toward(other.Values, held.Progress)
+                   select (Figure)new Field(other.Columns, other.Rows, values),
+            label: static (held, source)
+                => from other in Optional(held.To as Label)
+                   from along in source.Along.Toward(other.Along, held.Progress)
+                   select (Figure)(other with { Along = along }));
 
     internal virtual void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) { }
 
@@ -275,11 +291,12 @@ public abstract partial record Figure : IInterpolated<Figure> {
                 Seq<(int Start, int End)> runs = Samples.Runs(Samples.Visible(frame.Plane, Domain));
                 Seq<(int Start, int End)> shared = floor is Floor.Lower paired ? runs.Bind(paired.Samples.Runs) : runs;
                 Seq<Vector2[]> upper = Lines(frame, pen, Samples, shared);
-                (Interpolation shape, Seq<Vector2[]> under) = floor.Switch<(Interpolation, Seq<Vector2[]>)>(
-                    baseline: held => (Interpolation.Linear, frame.Plane.Fraction(PhysicalAxis.Vertical, held.Value) switch {
-                        var level => upper.Map(line => (Vector2[])[line[0] with { Y = level }, line[^1] with { Y = level }]),
+                (Interpolation shape, Seq<Vector2[]> under) = floor.Switch(
+                    (Curve: this, Frame: frame, Pen: pen, Upper: upper, Shared: shared),
+                    baseline: static (held, baseline) => (Interpolation.Linear, held.Frame.Plane.Fraction(PhysicalAxis.Vertical, baseline.Value) switch {
+                        var level => held.Upper.Map(line => (Vector2[])[line[0] with { Y = level }, line[^1] with { Y = level }]),
                     }),
-                    lower: held => (Shaping(frame, pen), Lines(frame, pen, held.Samples, shared)));
+                    lower: static (held, bound) => (held.Curve.Shaping(held.Frame, held.Pen), held.Curve.Lines(held.Frame, held.Pen, bound.Samples, held.Shared)));
                 upper.Zip(under).Iter(pair => {
                     using Outline.Traced forth = Outline.Of(traced => Traced(traced, frame, pen, shape, pair.Second));
                     using Outline.Traced back = Outline.Of(traced => traced.ReverseAddPath(forth.Path));

@@ -24,7 +24,7 @@ public sealed class SceneHost : IDisposable {
             => rects.Iter(rect => _damage.Op(SKRectI.Intersect(SKRectI.Ceiling(_device.MapRect(rect), outwards: true), info.Rect), SKRegionOperation.Union));
 
         internal Fin<SKSurface> Drawn(Mount mount, Option<Seq<Key>> popup, NodaTime.Duration now)
-            => _damage.IsEmpty ? surface : Painter.Paint(surface.Canvas, SKMatrix.CreateScale(scale, scale), cache, mount, _damage, now, popup).Map(_ => {
+            => _damage.IsEmpty ? surface : Painter.Paint(surface.Canvas, _device, cache, mount, _damage, now, popup).Map(_ => {
                 surface.Flush(submit: true);
                 _damage.SetEmpty();
                 return surface;
@@ -107,7 +107,7 @@ public sealed class SceneHost : IDisposable {
 
     private IO<bool> Emitted(Option<Func<bool, IO<Unit>>> running, Mount mount)
         => from damaged in IO.lift(() => Damaged(mount))
-           from invalidated in unless(mount.Output.Damage.IsEmpty, _backend.Invalidated(mount.Output.Damage.Map(static rect => SKRectI.Ceiling(rect, outwards: true)).Distinct())).As()
+           from invalidated in mount.Output.Damage.IsEmpty ? IO.pure(unit) : _backend.Invalidated(mount.Output.Damage.Map(static rect => SKRectI.Ceiling(rect, outwards: true)).Distinct())
            from linked in Linked(running, mount)
            from context in IO.syncContext
            from now in Now
@@ -119,14 +119,14 @@ public sealed class SceneHost : IDisposable {
            select mount.Output.Effects.IsSome;
 
     private Unit Damaged(Mount mount) {
-        _rasters.Filter((popup, _) => popup.Exists(path => !mount.Scene.Popups.Contains(path))).Iter(static (_, held) => held.Dispose());
-        _rasters = _rasters.Filter((popup, _) => popup.ForAll(mount.Scene.Popups.Contains));
+        (Iterable<(Option<Seq<Key>> Key, Raster Value)> kept, Iterable<(Option<Seq<Key>> Key, Raster Value)> gone) = _rasters.AsIterable().Partition(entry => entry.Key.ForAll(mount.Scene.Popups.Contains));
+        gone.Iter(static entry => entry.Value.Dispose());
+        _rasters = toHashMap(kept);
         return toSeq(_rasters.Values).Iter(held => held.Damaged(mount.Output.Damage));
     }
 
     private IO<Unit> Linked(Option<Func<bool, IO<Unit>>> held, Mount mount)
-        => from animated in IO.lift(() => Animated)
-           let animating = mount.Animating(animated)
+        => from animating in IO.lift(() => mount.Animating(Animated))
            from running in held.Match(
                Some: static run => IO.pure(Some(run)),
                None: () => animating || mount.Timers.Due.IsSome
@@ -155,7 +155,7 @@ public sealed class SceneHost : IDisposable {
            from now in Now
            from drawn in IO.lift((from current in held.Current
                                   from frame in popup.Match(
-                                      Some: path => current.Hosted.Find(hosted => hosted.Path == path && hosted.MapPartially(@default: false, popup: true)).Map(static hosted => hosted.Frame),
+                                      Some: path => toSeq(current.Hosted.OfType<Hosted.Popup>()).Find(hosted => hosted.Path == path).Map(static hosted => hosted.Frame),
                                       None: Some(SKRect.Create(current.Host.Size)))
                                   let info = Capture.Info(frame.Size, scale, current.Scene.Extended, _backend.Format)
                                   where info.Width > 0 && info.Height > 0

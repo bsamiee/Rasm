@@ -19,10 +19,11 @@ internal abstract class Outline : IDisposable {
     internal static Fin<Outline> Of(Slot<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float offset) {
         OutlineKey key = new(layout.Style.Shape, layout.Corners, layout.Smoothing, frame, offset, layout.Style.Metrics[Metric.Inset], layout.Style.Metrics[Metric.Turn],
             layout.Style.Shape.Weighted ? layout.Cascade.Theme.Face.Combine(layout.Style.Face).Weight.IfNone(SKFontStyleWeight.Normal) : SKFontStyleWeight.Normal);
-        return outlines.GetOrAdd(key, () => key.Shape is Shape.Rounded or Shape.Capsule && key.Smoothing <= 0f && key.Turn is 0f
-            ? new Rounded(Radii(key.Corners, key.Frame, key.Offset))
-            : Lowered(key).Map(path => (Outline)new Traced(key.Turn is 0f ? path
-                : path.Using(owned => Built(builder => builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)))))));
+        return outlines.GetOrAdd(key, () => key switch {
+            { Shape: Shape.Rounded or Shape.Capsule, Smoothing: <= 0f, Turn: 0f } => new Rounded(Radii(key.Corners, key.Frame, key.Offset)),
+            { Turn: 0f } => Lowered(key).Map(static path => (Outline)new Traced(path)),
+            _ => Lowered(key).Map(path => (Outline)new Traced(path.Using(owned => Built(builder => builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)))))),
+        });
     }
 
     internal static Traced Of(Action<SKPathBuilder> trace) => new(Built(trace));
@@ -121,12 +122,14 @@ internal abstract class Outline : IDisposable {
                 return (first, second).Apply((left, right) => Joined(left, right, combined.Op)).As().Bind(identity).Bind(joined => Offset(joined, held.Offset));
             });
 
-    private static Fin<SKPath> Offset(SKPath path, float by)
-        => by is 0f ? path : path.Using(owned => {
+    private static Fin<SKPath> Offset(SKPath path, float by) {
+        SKPathOp op = by > 0f ? SKPathOp.Union : SKPathOp.Difference;
+        return by is 0f ? path : path.Using(owned => {
             using SKPaint rim = new() { Style = SKPaintStyle.Stroke, StrokeWidth = 2f * MathF.Abs(by), StrokeJoin = SKStrokeJoin.Round };
             using SKPath? edge = rim.GetFillPath(owned);
-            return Optional(edge).ToFin(Fault.Of(UIReason.Refused, (owned.Bounds, by))).Bind(stroked => Joined(owned, stroked, by > 0f ? SKPathOp.Union : SKPathOp.Difference));
+            return Optional(edge).ToFin(Fault.Of(UIReason.Refused, (owned.Bounds, by))).Bind(stroked => Joined(owned, stroked, op));
         });
+    }
 
     private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op)
         => Optional(first.Op(second, op)).ToFin(Fault.Of(UIReason.Refused, (op, first.Bounds, second.Bounds)));

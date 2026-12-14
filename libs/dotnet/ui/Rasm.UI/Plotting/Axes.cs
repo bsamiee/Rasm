@@ -200,7 +200,8 @@ public abstract partial record Axis : IInterpolated<Axis> {
             values => {
                 Mirrored(values, static held => TensorPrimitives.ExpM1(held, held));
                 TensorPrimitives.Multiply(values, (float)Constant, values);
-            });
+            }
+        );
     }
 
     public sealed record Log : Axis {
@@ -237,7 +238,7 @@ public abstract partial record Axis : IInterpolated<Axis> {
                 float whole = MathF.Round(power, MidpointRounding.ToEven);
                 return value is not (> 0f and < float.PositiveInfinity) ? plain(value)
                     : MathF.Abs(power - whole) <= Tolerance
-                    ? string.Concat(radix, string.Concat(whole.ToString("0", CultureInfo.InvariantCulture).Select(static digit => Superscripts[digit is '-' ? 10 : digit - '0'])))
+                    ? string.Concat(radix, string.Concat(((int)whole).ToString(CultureInfo.InvariantCulture).Select(static digit => Superscripts["0123456789-".IndexOf(digit, StringComparison.Ordinal)])))
                     : value.ToString(Pattern(Places.IfNone(() => int.Max(0, 2 - int.CreateSaturating(MathF.Floor(MathF.Log10(value)))))), culture);
             };
         }

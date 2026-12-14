@@ -72,18 +72,15 @@ public sealed partial class IconSet {
 
 [ComplexValueObject(SkipFactoryMethods = true, AllowDefaultStructs = true, DefaultInstancePropertyName = nameof(Square))]
 public readonly partial struct Corners {
-    public float TopLeft { get; }
-    public float TopRight { get; }
-    public float BottomRight { get; }
-    public float BottomLeft { get; }
+    public Vector4 Clockwise { get; }
 
+    public float TopLeft => Clockwise.X;
+    public float TopRight => Clockwise.Y;
+    public float BottomRight => Clockwise.Z;
+    public float BottomLeft => Clockwise.W;
     public Option<float> Uniform => Clockwise == new Vector4(TopLeft) ? Some(TopLeft) : None;
 
-    private Vector4 Clockwise => new(TopLeft, TopRight, BottomRight, BottomLeft);
-
     internal float[] Radii => [TopLeft, TopRight, BottomRight, BottomLeft];
-
-    private Corners(Vector4 clockwise) : this(clockwise.X, clockwise.Y, clockwise.Z, clockwise.W) { }
 
     public static Fin<Corners> Validated(float topLeft, float topRight, float bottomRight, float bottomLeft) {
         Vector4 radii = new(topLeft, topRight, bottomRight, bottomLeft);

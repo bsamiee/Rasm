@@ -1,8 +1,6 @@
-using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using MathNet.Numerics;
 using Rasm.UI.Automation;
@@ -35,9 +33,8 @@ public sealed record Plotted(Key Key, string Label, Figure Figure) {
 
     public static Fin<Plotted> Density(Key key, string label, Samples samples, Factor bandwidth, AxisRange domain, int count)
         => (Fault.Unless(count > 1, UIReason.Range, count), Fault.Unless(samples.Extent.IsSome, UIReason.Missing, samples.Values.Length)).Apply((_, _) => {
-            double[] sorted = samples.Finite;
-            System.Array.Sort(sorted);
-            return new Plotted(key, label, new Figure.Curve(domain, new Samples(Generate.LinearSpacedMap(count, domain.From, domain.To, at => (float)Estimated(sorted, at, (float)bandwidth)))) {
+            double[] ordered = Ordered(samples);
+            return new Plotted(key, label, new Figure.Curve(domain, new Samples(Generate.LinearSpacedMap(count, domain.From, domain.To, at => (float)Estimated(ordered, at, (float)bandwidth)))) {
                 Fill = new Floor.Baseline(0f),
                 Interpolation = Interpolation.Monotone,
             });
@@ -52,28 +49,28 @@ public sealed record Plotted(Key Key, string Label, Figure Figure) {
 
     public static Plotted Arranged(Arranged arranged, string label) => new(arranged.Key, label, arranged.Figure) { Value = (double)arranged.Weight, LabelAt = arranged.At };
 
-    private static double Estimated(double[] sorted, double at, double bandwidth) {
-        int Rank(double value) => System.Array.BinarySearch(sorted, value) switch { < 0 and var missed => ~missed, var found => found };
-        ReadOnlySpan<double> near = sorted.AsSpan(Rank(at - (Deviations * bandwidth))..Rank(at + (Deviations * bandwidth)));
+    private static double[] Ordered(Samples samples) => [.. samples.Finite.Order()];
+
+    private static int Rank(double[] ordered, double highest) => ~System.Array.BinarySearch(ordered, Math.BitIncrement((float)highest));
+
+    private static double Estimated(double[] ordered, double at, double bandwidth) {
+        ReadOnlySpan<double> near = ordered.AsSpan(Rank(ordered, at - (Deviations * bandwidth))..Rank(ordered, at + (Deviations * bandwidth)));
         using SpanOwner<double> weights = SpanOwner<double>.Allocate(near.Length);
         TensorPrimitives.Subtract(near, at, weights.Span);
-        TensorPrimitives.Divide(weights.Span, bandwidth, weights.Span);
         TensorPrimitives.Multiply(weights.Span, weights.Span, weights.Span);
-        TensorPrimitives.Multiply(weights.Span, -0.5d, weights.Span);
+        TensorPrimitives.Multiply(weights.Span, -0.5d / (bandwidth * bandwidth), weights.Span);
         TensorPrimitives.Exp(weights.Span, weights.Span);
-        return TensorPrimitives.Sum<double>(weights.Span) * Constants.InvSqrt2Pi / (sorted.Length * bandwidth);
+        return TensorPrimitives.Sum<double>(weights.Span) * Constants.InvSqrt2Pi / (ordered.Length * bandwidth);
     }
 
     private static Fin<Figure> Binned(Samples samples, float[] edges) {
-        int bins = edges.Length - 1;
-        Dictionary<int, int> held = MemoryMarshal.ToEnumerable(samples.Values)
-            .Select(value => System.Array.BinarySearch(edges, value) switch { < 0 and var missed => ~missed - 1, var found => int.Max(0, found - 1) })
-            .Where(bin => bin >= 0 && bin < bins).CountBy(identity).ToDictionary();
-        float[] counts = [.. Enumerable.Range(0, bins).Select(bin => (float)held.GetValueOrDefault(bin))];
+        double[] ordered = Ordered(samples);
+        int[] ranks = [Rank(ordered, MathF.BitDecrement(edges[0])), .. edges.Skip(1).Select(edge => Rank(ordered, edge))];
+        float[] counts = [.. ranks.Window(2, static pair => (float)(pair[1] - pair[0]))];
         float width = edges[1] - edges[0];
         float center = edges[0] + (width / 2f);
         return edges.Zip(edges.Skip(1)).All(bin => Precision.AlmostEqualRelative(bin.Second - bin.First, width))
-            ? AxisRange.Validated(center, center + (width * int.Max(1, bins - 1))).Map(domain => (Figure)new Figure.Bars(domain, new Samples(counts)))
+            ? AxisRange.Validated(center, center + (width * int.Max(1, counts.Length - 1))).Map(domain => (Figure)new Figure.Bars(domain, new Samples(counts)))
             : new Figure.Path([
                 new Vector2(edges[0], 0f),
                 .. counts.SelectMany((count, bin) => (Vector2[])[new(edges[bin], count), new(edges[bin + 1], count)]),
@@ -104,7 +101,11 @@ public sealed partial class Stacking {
             bars: static (_, bars) => Pure((bars.Domain, bars.Values.Values, fun((Samples baseline, Samples upper) => (Figure)(bars with { Values = upper, Floor = new Floor.Lower(baseline) })))))).As()
            from aligned in Fault.Unless(layers.ForAll(layer => layer.Domain == layers[0].Domain && layer.Values.Length == layers[0].Values.Length), UIReason.Range, layers.Map(static layer => (layer.Domain, layer.Values.Length)))
            let values = layers.Map(static layer => layer.Values)
-           let bounds = transform(values.Scan(new float[values.Head.Map(static held => held.Length).IfNone(0)], static (sum, held) => Combined(sum, held.Span, TensorPrimitives.Add)).Strict())
+           let bounds = transform(values.Scan(new float[values.Head.Map(static held => held.Length).IfNone(0)], static (sum, held) => {
+               float[] next = held.ToArray();
+               TensorPrimitives.Add(sum, next, next);
+               return next;
+           }).Strict())
            select series.Map((plotted, index) => plotted with { Figure = layers[index].Rebuilt(new Samples(bounds[index]), new Samples(bounds[index + 1])) });
 
     private static Fin<Seq<Plotted>> Dodged(Seq<Plotted> series, PlotPlane plane)
@@ -114,12 +115,6 @@ public sealed partial class Stacking {
               from domain in AxisRange.Validated(bars.Domain.From + offset, bars.Domain.To + offset)
               select held.Plotted with { Figure = bars with { Domain = domain, Width = width } }
             : Fault.Of(UIReason.Range, held.Plotted.Key, held.Index)).As();
-
-    private static float[] Combined(float[] sum, ReadOnlySpan<float> values, Action<ReadOnlySpan<float>, ReadOnlySpan<float>, Span<float>> combine) {
-        float[] next = new float[sum.Length];
-        combine(sum, values, next);
-        return next;
-    }
 }
 
 public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {

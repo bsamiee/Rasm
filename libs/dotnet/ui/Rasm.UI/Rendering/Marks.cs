@@ -148,9 +148,8 @@ internal static class Marks {
                 ? paint => canvas.DrawPath(pass.Cache.Interiors.GetOrAdd(key, () => Outline.Of(path => field.Interior(path, key.Frame, key.Pen))).Path, paint)
                 : paint => pass.Cache.Meshes.GetOrAdd(key, () => Meshes(field, key.Frame)).Iter(vertices => canvas.DrawVertices(vertices, SKBlendMode.Modulate, paint)));
 
-    private static SKPaint FieldPaint(SKImage ramp, Figure.Field field, PlotFrame frame) {
-        using SKImage owned = ramp;
-        using SKShader colors = owned.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear));
+    private static SKPaint FieldPaint(SKShader ramp, Figure.Field field, PlotFrame frame) {
+        using SKShader colors = ramp;
         using SKShader? shader = frame.Plane.Separable ? Sampled() : null;
         return new SKPaint { IsAntialias = true, Shader = shader ?? colors };
 
@@ -166,8 +165,7 @@ internal static class Marks {
 
     internal static Option<SKPaint> Valued(LayoutNode layout, ColorRamp scale, SKImage source, SKRect target, SKSamplingOptions sampling)
         => Ramp(Resolved(layout, scale)).Map(ramp => {
-            using SKImage owned = ramp;
-            using SKShader colors = owned.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear));
+            using SKShader colors = ramp;
             using SKShader raw = source.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, ImageFit.Mapping(SKRect.Create(source.Width, source.Height), target));
             using SKShader shader = Looked(raw, colors, source.IsAlphaOnly ? s_coverage : s_luma);
             return new SKPaint { IsAntialias = true, Shader = shader, Blender = layout.Style.Cascaded.Blend.ValueUnsafe() };
@@ -183,9 +181,9 @@ internal static class Marks {
         => fraction => scale.At(fraction).Bind(stop => layout.Cascade.Theme.Color(stop, layout.Style));
 
     private static float[] Fractions(Figure.Field field) {
-        float[] fractions = field.Values.Values.ToArray();
+        float[] fractions = new float[field.Values.Values.Length];
         (float from, float span) = field.Values.Extent.Map(static range => (range.From, range.Span)).IfNone((0f, 0f));
-        TensorPrimitives.Subtract(fractions, from, fractions);
+        TensorPrimitives.Subtract(field.Values.Values.Span, from, fractions);
         TensorPrimitives.Multiply(fractions, span > 0f ? 1f / span : 0f, fractions);
         return fractions;
     }
@@ -203,10 +201,13 @@ internal static class Marks {
 
     private static Seq<Option<SKColorF>> Stops(Func<Fraction, Option<SKColorF>> at) => Fraction.Partition(Steps).Map(at).Strict();
 
-    private static Option<SKImage> Ramp(Func<Fraction, Option<SKColorF>> at) {
+    private static Option<SKShader> Ramp(Func<Fraction, Option<SKColorF>> at) {
         Seq<Option<SKColorF>> stops = Stops(at);
         SKColorF[] colors = [.. stops.Map(static stop => stop.IfNone(SKColors.Transparent))];
-        return stops.Exists(static stop => stop.IsSome) ? SKImage.FromPixelCopy(new SKImageInfo(Steps, 1, SKColorType.RgbaF32, SKAlphaType.Unpremul, SKColorSpace.CreateSrgb()), MemoryMarshal.AsBytes(colors.AsSpan())) : None;
+        return stops.Exists(static stop => stop.IsSome)
+            ? SKImage.FromPixelCopy(new SKImageInfo(Steps, 1, SKColorType.RgbaF32, SKAlphaType.Unpremul, SKColorSpace.CreateSrgb()), MemoryMarshal.AsBytes(colors.AsSpan()))
+                .Using(static image => image.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear)))
+            : None;
     }
 
     // --- [LABELS]

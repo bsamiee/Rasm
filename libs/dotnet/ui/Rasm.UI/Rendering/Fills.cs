@@ -47,11 +47,11 @@ internal static class Fills {
     private static Option<SKPaint> Brush(FillContext held, Material material)
         => material.SwitchPartially(
             held,
-            @default: static (state, material) => material.Shader(state.Target).Map(shader => Shaded(state, shader, dither: material is Material.Gradient)),
+            @default: static (state, material) => material.Shader(state.Target).Map(shader => Shaded(state, material, shader)),
             drawn: static (state, drawn) => (drawn.Inputs.Timed || drawn.Inputs.Pointing
                     ? drawn.Shader(state.Target)
                     : drawn.Shader((state with { Frame = SKRect.Create(state.Frame.Size) }).Target).Bind(shader => state.Pass.Cache.Rastered(shader, state.Frame, state.Context.Scale)))
-                .Map(shader => Shaded(state, shader, dither: false)),
+                .Map(shader => Shaded(state, drawn, shader)),
             hatch: static (state, hatch) => state.Color(hatch.Color).Map(color => {
                 using SKPathEffect lines = SKPathEffect.Create2DLine(hatch.Width, SKMatrix.CreateScale(hatch.Spacing, hatch.Spacing).PostConcat(SKMatrix.CreateRotationDegrees(hatch.Angle)));
                 return new SKPaint { IsAntialias = true, ColorF = color, PathEffect = lines, Blender = state.Blend.ValueUnsafe() };
@@ -150,7 +150,8 @@ internal static class Fills {
 
     // --- [PAINTS]
 
-    private static SKPaint Shaded(FillContext held, SKShader shader, bool dither) => shader.Using(owned => new SKPaint { IsAntialias = true, Shader = owned, IsDither = dither, Blender = held.Blend.ValueUnsafe() });
+    private static SKPaint Shaded(FillContext held, Material material, SKShader shader)
+        => shader.Using(owned => new SKPaint { IsAntialias = true, Shader = owned, IsDither = material is Material.Gradient, Blender = held.Blend.ValueUnsafe() });
 
     private static Action<SKCanvas> Clipped(Outline shape, Action<SKCanvas> draw)
         => canvas => {

@@ -188,9 +188,9 @@ public sealed class MediaTests {
         Assert.False(new Stroke(new ColorValue.Fixed(Css.Black)) { Patterns = [[dash with { Drift = 0f }]] }.Timed);
 
         Shape.Outlined dot = Shape.Outlined.Validated("M 0 0 L 2 0 L 2 2 L 0 2 Z").ThrowIfFail();
-        Expect.FailedReason(PathEffect.Stamp.Validated(dot, 0f), UIReason.Range);
-        Expect.FailedReason(PathEffect.Corner.Validated(0f), UIReason.Range);
-        Assert.True(PathEffect.Stamp.Validated(dot, 4f).IsSucc);
-        Assert.True(PathEffect.Corner.Validated(3f).IsSucc);
+        Expect.FailedReason(Factor.Validated(0f).Map(advance => new PathEffect.Stamp(dot, advance)), UIReason.Range);
+        Expect.FailedReason(Factor.Validated(0f).Map(static radius => new PathEffect.Corner(radius)), UIReason.Range);
+        Assert.True(Factor.Validated(4f).Map(advance => new PathEffect.Stamp(dot, advance)).IsSucc);
+        Assert.True(Factor.Validated(3f).Map(static radius => new PathEffect.Corner(radius)).IsSucc);
     }
 }

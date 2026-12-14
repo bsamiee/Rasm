@@ -60,8 +60,8 @@ public sealed class Samples : IInterpolated<Samples> {
         => DatumAt(domain, int.Clamp(int.CreateSaturating(MathF.Round(Position(domain, across), MidpointRounding.ToEven)), 0, int.Max(0, Values.Length - 1)));
 
     internal Option<Datum> Settled(AxisRange domain, int target, int sign) {
-        Option<Datum> after = DatumAt(domain, System.Array.IndexOf(_finite.Value, true, target));
-        Option<Datum> before = DatumAt(domain, System.Array.LastIndexOf(_finite.Value, true, target));
+        Option<Datum> after = DatumAt(domain, System.Array.IndexOf(_finite.Value, value: true, target));
+        Option<Datum> before = DatumAt(domain, System.Array.LastIndexOf(_finite.Value, value: true, target));
         return sign > 0 ? after | before : before | after;
     }
 

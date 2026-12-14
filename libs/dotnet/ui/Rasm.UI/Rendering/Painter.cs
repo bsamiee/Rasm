@@ -50,18 +50,15 @@ internal static class Painter {
         Scene scene = mount.Scene;
         return cache.Retain(scene, mount.Animations.Leaving.Map(static left => left.Last), transform.MapRadius(1f)).Map(_ => {
             Pass pass = new(cache, mount, mount.StateLayers(now), now);
-            Option<(LayoutNode Root, SKPoint Origin, Seq<LayoutNode> Layers, Func<Seq<Key>, bool> Shown)> shown = popup.Match(
-                Some: path => from layer in scene.Layers.Find(held => held.Path == path)
-                              from hosted in mount.Hosted.Find(held => held.Path == path && held.MapPartially(@default: false, popup: true))
-                              select (layer, hosted.Frame.Location, Seq<LayoutNode>(), fun((Seq<Key> node) => node.StartsWith(path))),
-                None: () => Some((scene.Layout, SKPoint.Empty, scene.Layers.Filter(held => !scene.Popups.Contains(held.Path)), fun((Seq<Key> node) => !scene.Popups.Exists(root => node.StartsWith(root))))));
+            Option<(LayoutNode Root, Seq<LayoutNode> Layers, Func<Seq<Key>, bool> Shown)> shown = popup.Match(
+                Some: path => scene.Layers.Find(held => held.Path == path).Map(layer => (layer, Seq<LayoutNode>(), fun((Seq<Key> node) => node.StartsWith(path)))),
+                None: () => Some((scene.Layout, scene.Layers.Filter(held => !scene.Popups.Contains(held.Path)), fun((Seq<Key> node) => !scene.Popups.Exists(root => node.StartsWith(root))))));
             cache.Framed(pass);
             using SKAutoCanvasRestore restore = new(canvas);
             canvas.SetMatrix(in transform);
             canvas.ClipRegion(damage);
             canvas.Clear(SKColors.Transparent);
             return shown.Iter(held => {
-                canvas.Translate(-held.Origin.X, -held.Origin.Y);
                 Context top = new(canvas.TotalMatrix, cache.Palettes);
                 DrawNode(canvas, pass, held.Root, top, SKPoint.Empty);
                 scene.Fragments.AsIterable().Filter(entry => held.Shown(entry.Key)).Iter(entry => Fragment(canvas, pass, entry.Key, entry.Value));
@@ -221,7 +218,7 @@ internal static class Painter {
         Elevated(canvas, pass, layout, frame, punched || fills.IsEmpty ? [] : Shadows(layout.Cascade.Theme, style), fills);
         style.Strokes.Head.Filter(_ => !punched).Bind(_ => pass.Outlined(layout, frame, -style.HalfStroke)).Iter(rim => {
             SKColorF under = layout.Cascade.Background;
-            bool bounding = layout.View.Part.IsSome && style.Solid.Bind(value => layout.Cascade.Theme.Color(value, style)).ForAll(solid => solid.Contrast(under) < layout.Cascade.Theme.Floor(Tone.Border));
+            bool bounding = layout.View.Part.IsSome && style.Solid.Bind(value => layout.Cascade.Theme.Color(value, style)).ForAll(solid => solid.Contrast(under) < Tone.Border.Floor(layout.Cascade.Theme.States));
             style.Strokes.Iter(stroke => context.Color(stroke.Color, layout)
                 .Map(color => bounding ? layout.Cascade.Theme.Legible(style, under, color, Tone.Border) : color)
                 .Iter(color => rim.Draw(canvas, pass.Cache.Stroke(stroke, color, style.Metrics[Metric.Stroke], 0u, pass.Clock, None))));

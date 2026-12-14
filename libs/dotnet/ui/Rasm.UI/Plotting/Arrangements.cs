@@ -373,7 +373,7 @@ public static class Arrangements {
         SKRect box = frame.Box;
         VoronoiDiagramBuilder builder = new() { ClipEnvelope = new(box.Left, box.Right, box.Top, box.Bottom) };
         builder.SetSites(framed);
-        return toSeq(builder.GetDiagram(GeometryFactory.Default).Geometries).Choose(held => Optional(held as Polygon)).Choose(cell =>
+        return toSeq(builder.GetDiagram(GeometryFactory.Default).Geometries).Choose(static held => Optional(held as Polygon)).Choose(cell =>
             Celled(frame, (uint)owners[(Coordinate)cell.UserData], [.. cell.ExteriorRing.Vertices], new Vector2((float)cell.Centroid.X, (float)cell.Centroid.Y), (float)cell.Area)).Strict();
     }
 

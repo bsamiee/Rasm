@@ -134,8 +134,7 @@ internal sealed class PaintCache : IDisposable {
     // --- [LAYERS]
 
     internal Option<SKPaint> Opacity(float alpha, Option<SKImageFilter> filter)
-        => Some((Alpha: alpha, Filter: filter)).Filter(static held => held.Alpha < 1f || held.Filter.IsSome)
-            .Map(held => Opacities.GetOrAdd(held, () => new SKPaint { ColorF = new SKColorF(0f, 0f, 0f, alpha), ImageFilter = filter.ValueUnsafe() }));
+        => alpha < 1f || filter.IsSome ? Some(Opacities.GetOrAdd((alpha, filter), () => new SKPaint { ColorF = new SKColorF(0f, 0f, 0f, alpha), ImageFilter = filter.ValueUnsafe() })) : None;
 
     internal Option<SKPaint> Cast(Seq<(Shadow Shadow, SKColorF Color)> stack)
         => Some(stack).Filter(static held => !held.IsEmpty).Map(_ => Casts.GetOrAdd(stack, () => {
@@ -181,7 +180,7 @@ internal sealed class PaintCache : IDisposable {
     internal Option<SKPaint> Tint(LoadedMedia art, GlyphSource source, Func<Option<SKColorF>> color)
         => source.Tinted
             ? color().Map(tint => Tints.GetOrAdd((art.Still, tint), () => {
-                using SKColorFilter washed = Space.Tinted(tint, inverted: false);
+                using SKColorFilter washed = Space.Tinted(tint);
                 using SKShader? shader = art.Still.Map(static picture => picture.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, SKFilterMode.Linear, SKMatrix.Identity, picture.CullRect)).ValueUnsafe();
                 return new SKPaint { IsAntialias = true, ColorFilter = washed, Shader = shader };
             }))
@@ -193,21 +192,18 @@ internal sealed class PaintCache : IDisposable {
 
     internal Option<SKImage> Rasterized(SKSize size, float scale, SKColorType type, Action<SKCanvas> draw) {
         SKSizeI pixels = Capture.Pixels(size, scale);
-        return Offscreen(new SKImageInfo(int.Max(1, pixels.Width), int.Max(1, pixels.Height), type, SKAlphaType.Premul, Space)).Map(surface => {
-            using SKSurface held = surface;
+        return Offscreen(new SKImageInfo(int.Max(1, pixels.Width), int.Max(1, pixels.Height), type, SKAlphaType.Premul, Space)).Map(surface => surface.Using(held => {
             held.Canvas.Scale(scale);
             draw(held.Canvas);
             return held.Snapshot();
-        });
+        }));
     }
 
     internal Option<SKShader> Rastered(SKShader drawn, SKRect frame, float scale) {
         using SKShader owned = drawn;
         using SKPaint paint = new() { Shader = owned };
-        return Rasterized(frame.Size, scale, _target.ColorType, canvas => canvas.DrawRect(SKRect.Create(frame.Size), paint)).Map(image => {
-            using SKImage held = image;
-            return held.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear), SKMatrix.CreateScaleTranslation(1f / scale, 1f / scale, frame.Left, frame.Top));
-        });
+        return Rasterized(frame.Size, scale, _target.ColorType, canvas => canvas.DrawRect(SKRect.Create(frame.Size), paint)).Map(image => image.Using(held =>
+            held.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear), SKMatrix.CreateScaleTranslation(1f / scale, 1f / scale, frame.Left, frame.Top))));
     }
 
     private Option<SKSurface> Offscreen(SKImageInfo info) => Optional(_context.Match(gpu => SKSurface.Create(gpu, budgeted: true, info, _raster), () => SKSurface.Create(info, _raster)));
@@ -246,7 +242,7 @@ internal sealed class PaintCache : IDisposable {
         Seq<Fin<Outline>> outlines = drawn.Filter(static layout => layout.Style.Shape is not (Shape.Rounded or Shape.Capsule)).Map(layout => Outline.Of(scene.Outlines, layout, SKRect.Create(layout.Frame.Size), 0f)).Strict();
         return (arts.Traverse(static held => held.Media).As(), images.Traverse(static held => held.Frames).As(), outlines.Traverse(static held => held).As()).Apply((loaded, _, _) => {
             HashMap<(LayoutNode Layout, GlyphSource Source), LoadedMedia> art = toHashMap(arts.Map(static held => held.Shown).Zip(loaded));
-            Animated = toSeq((toSeq(art.Filter(static shown => shown.Animated).Keys).Map(static shown => shown.Layout.Path) + images.Filter(static held => held.Frames.Exists(static frames => frames.Animated)).Map(static held => held.Path)).Distinct()).Strict();
+            Animated = toSeq((toSeq(art.AsIterable().Filter(static shown => shown.Value.Animated).Map(static shown => shown.Key.Layout.Path)) + images.Filter(static held => held.Frames.Exists(static frames => frames.Animated)).Map(static held => held.Path)).Distinct()).Strict();
             _retained = (scene, left, scale, toHashSet(drawn.Filter(static layout => layout.Timed || layout.Style.Inputs.Pointing).Map(static layout => layout.Path) + Animated), art);
             return unit;
         }).As();
