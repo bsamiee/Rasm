@@ -60,8 +60,8 @@ Sources of each tool and variable:
 | :-----: | :------------------------- | :------------------------------------------------------------------------------------------------- |
 |  [01]   | Flake slice `base`         | Nix `uv` in every shell                                                                            |
 |  [02]   | Flake slice `python-tools` | Nix `ruff`, `ty`, and `blender_ext.py`                                                             |
-|  [03]   | Flake slice `python`       | Root and other project interpreters as `python<minor>`, native uv, root `.venv`, `fontspector`     |
-|  [04]   | Flake slice `blender`      | Blender interpreter, native uv, Blender `.venv`, `UV_PROJECT`, `BLENDER_BUILD_HASH`                |
+|  [03]   | Flake slice `python`       | Root interpreter, native uv, root `.venv`, `fontspector`                                           |
+|  [04]   | Flake slice `blender`      | Blender and root interpreters, native uv, Blender `.venv`, `UV_PROJECT`, `BLENDER_BUILD_HASH`      |
 |  [05]   | Flake slice `python-min`   | Root interpreter alone                                                                             |
 |  [06]   | Flake slice `native-build` | CMake, Ninja, and pkg-config for sdists with C or C++ sources                                      |
 |  [07]   | Flake slice `rust-min`     | Cargo and rustc for sdists with Rust sources                                                       |
@@ -85,6 +85,7 @@ Nix and uv ownership:
 - `uv.lock` files pin every Python package, including pytest plugins and the mypy, refurb, vulture, and ty releases Nx runs
 - Ruff has no lock row, and every Ruff run uses the Forge release
 - Each shell takes the newest nixpkgs CPython its root's `.python-version` and `requires-python` accept, and uv downloads no interpreter
+- Shells of the Blender root add the repository root's interpreter as `python<minor>` alone, which PEP 723 scripts and `vendored.py` run on
 - Shells put `.venv/bin` ahead of Nix tools: terminals, hk, and Nx run the lock's `ty`, and the editor runs Forge's `ty` from `editor-tools`
 - Forge's native uv sets `CC`, `CXX`, `SDKROOT`, `MACOSX_DEPLOYMENT_TARGET`, `CMAKE_PREFIX_PATH`, `CPATH`, `LDFLAGS`, `PKG_CONFIG_PATH`, `HDF5_DIR`
 - Sdists build against `pythonNative` or `blenderNative`, with flake LLVM and the nixpkgs Apple SDK on macOS and the nixpkgs compiler on Linux
@@ -380,4 +381,4 @@ Cases that cost sessions time:
 - Dockerfile or `pylock.toml` per fixture in a support package -> start services from `infra/` programs or test containers
 - `[tool.uv.sources]` row with a pattern -> write one row per local package, as uv reads no pattern
 - `exclude = ["*.toml"]` beside member globs -> exclude folders, where `*` crosses `/`, as uv ignores file matches
-- Shell fails with `No configured Python satisfies requires-python` -> add a CPython the root's `requires-python` accepts to `interpreters`
+- Shell fails with `devEnvs: no Python satisfies <project>` -> move the Forge revision to a nixpkgs holding a CPython that range accepts

@@ -336,12 +336,6 @@
                   project = "libs/python/blender";
                   nativeLibs = blenderNative;
                 };
-                # Build scripts declare the workspace range, which Blender's own Python precedes
-                packages = [
-                  (pkgs.linkFarm "python${pkgs.python315.pythonVersion}" {
-                    "bin/python${pkgs.python315.pythonVersion}" = lib.getExe pkgs.python315;
-                  })
-                ];
                 # Mesa's CPU drivers render where a machine has no GPU
                 variables =
                   lib.optionalAttrs linuxX64 {
