@@ -4,6 +4,7 @@ internal import Effects
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import VectorLayout
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -81,18 +82,19 @@ let benchmarks: @Sendable () -> Void = {
                 try await surface(width: width, height: height)
             }
         }
-        [64, 1_024].forEach { count in
+        [64, 1_024].forEach { (count: Int) in
             let tags = ["paths": "\(count)", "resolution": resolution]
             Benchmark("VectorGeometry.buildScene", configuration: .init(tags: tags)) { _, input in
                 blackHole(VectorGeometry.buildScene(paths: input, viewportWidth: UInt32(width), viewportHeight: UInt32(height)))
             } setup: {
                 paths(count, width: width, height: height)
             }
-            Benchmark("Pass.vector", configuration: measurement.configuration(tags: tags, timing: [gpuTime])) { benchmark, fixture in
+            Benchmark("Pass.vector", configuration: measurement.configuration(tags: tags, timing: [gpuTime])) {
+                (benchmark: Benchmark, fixture: (scene: VectorSceneData, renderer: Renderer, texture: any MTLTexture)) in
                 record(try await fixture.renderer.run([.vector(fixture.scene, into: fixture.texture)]), in: benchmark)
             } setup: {
                 let renderer = try Renderer.shared
-                return (scene: scene(count, width: width, height: height), renderer: renderer, texture: try renderer.imageContext().makeTexture(width: width, height: height))
+                return (scene(count, width: width, height: height), renderer, try renderer.imageContext().makeTexture(width: width, height: height))
             }
         }
     }

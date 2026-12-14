@@ -84,6 +84,7 @@
                 node = { };
                 packages = [
                   pkgs.local.uv
+                  pkgs.bash
                   pkgs.jq
                   pkgs.ripgrep
                   pkgs.fd

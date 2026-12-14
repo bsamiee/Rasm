@@ -427,7 +427,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
             cmakeAdapter: undefined,
             cmakeCheck: undefined,
             bridgeBuildInputs: ['{workspaceRoot}/native/layout/**/*'],
-            headers: [['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Projection/include/standalone.h', '--', '-x', 'c-header', '-ISources/Projection/include', '-mmacosx-version-min=27.0']],
+            headers: [['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Projection/include/standalone.h', '--', '-x', 'c-header', '-ISources/Projection/include', '-std=c2x', '-mmacosx-version-min=27.0']],
             cppStandards: [['-std=c++20'], ['-std=c2x']],
             runs: [
                 ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/src/anchor.c', '--', '-ISources/Native/include', '-DNATIVE', '-std=c23', '-mmacosx-version-min=27.0'],

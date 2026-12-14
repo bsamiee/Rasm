@@ -165,7 +165,7 @@ const describePackage = ({
         const compilerFlags = Record.map({ c, cxx }, (flags, language) => [
             ...(language === 'cxx' ? c.filter(nonStandard) : []),
             ...flags.filter(nonStandard),
-            ...Array.fromNullishOr(flags.findLast((flag) => STANDARD_FLAG.test(flag)) ?? UndefinedOr.map(target.module_type === 'SystemLibraryTarget' ? undefined : (standards[language] ?? undefined), (standard) => `-std=${standard}`)),
+            ...Array.fromNullishOr(flags.findLast((flag) => STANDARD_FLAG.test(flag)) ?? UndefinedOr.map(standards[language] ?? undefined, (standard) => `-std=${standard}`)),
         ]);
         const headerRoot = Match.value(target.module_type).pipe(
             Match.when('ClangTarget', () => join(at, publicHeadersPath)),

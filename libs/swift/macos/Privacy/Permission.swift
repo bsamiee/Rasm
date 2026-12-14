@@ -1,6 +1,5 @@
 internal import AVFoundation
 internal import AppKit
-@unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import CoreGraphics
@@ -150,12 +149,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
     }
 
     public static func accessibilityStatus(for bundleIdentifier: String? = nil, prompt: Bool = false) -> Status {
-        let promptKey = unsafe kAXTrustedCheckOptionPrompt.takeUnretainedValue()
-        let options: [CFString: Any] =
-            if #available(macOS 27.3, *) { [promptKey: prompt, kAXTrustedCheckOptionTargetBundleIdentifier: bundleIdentifier as CFString? ?? kAXTrustedCheckTargetAllApplications] } else {
-                [promptKey: prompt]
-            }
-        return AXIsProcessTrustedWithOptions(options as CFDictionary) ? .granted : accessibility.restricting(accessibility.preflight)
+        ax_is_process_trusted(bundleIdentifier as CFString?, prompt) ? .granted : accessibility.restricting(accessibility.preflight)
     }
 
     public static func appleEventsStatus(
