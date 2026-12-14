@@ -19,7 +19,10 @@ inputs:
         description: Outcome line when no Nx task ran
         default: No affected tasks
     subjects:
-        description: Comma-separated selected projects, listed as not reached when no Nx record names them
+        description: Comma-separated selected projects, listed as not reached when no stack result names them
+        default: ''
+    stacks:
+        description: Folder of Pulumi stack results, one JSON file per stack, read for the Stacks section
         default: ''
 
 # --- [RUNS] -----------------------------------------------------------------------------
@@ -34,9 +37,11 @@ runs:
               IDLE: ${{ inputs.idle }}
               JOB_ID: ${{ inputs.job-id }}
               JOB_STATUS: ${{ inputs.job-status }}
+              STACKS: ${{ inputs.stacks }}
               STEPS: ${{ inputs.steps }}
               SUBJECTS: ${{ inputs.subjects }}
           run: |-
+              shopt -s nullglob
               records="${RUNNER_TEMP}/nx-records.jsonl" sizes="${RUNNER_TEMP}/nx-cache-sizes.tsv" commits="${RUNNER_TEMP}/nx-commits.tsv" explanation="${RUNNER_TEMP}/affected.json"
               touch "${records}" && mkdir -p .cache
               find .cache -mindepth 1 -maxdepth 1 -exec du -sk {} + > "${sizes}"
@@ -44,7 +49,9 @@ runs:
               [[ -s "${explanation}" ]] || printf '{}\n' > "${explanation}"
               [[ ! -f node_modules/nx/package.json ]] || nx=$(jq -br .version node_modules/nx/package.json)
               ! type -P node > /dev/null || node=$(node --version)
-              SOURCE_SHA=$(git rev-parse HEAD) jq -bnr -L .github --arg nx "${nx-}" --arg node "${node-}" \
+              stacks=() && [[ -z ${STACKS} ]] || stacks=("${STACKS}"/*.json)
+              SOURCE_SHA=$(git rev-parse HEAD) && export SOURCE_SHA
+              jq -bnr -L .github --arg nx "${nx-}" --arg node "${node-}" \
                   --slurpfile records "${records}" --rawfile sizes "${sizes}" --rawfile commits "${commits}" --slurpfile explanation "${explanation}" '
-                      include "ci"; job_summary($records; $sizes; {Nx: $nx, "Node.js": $node}; $commits; $explanation[0]; $ENV.IDLE; $ENV.SUBJECTS | split(",") - [""])
-                  ' >> "${GITHUB_STEP_SUMMARY}"
+                      include "ci"; job_summary($records; [inputs]; $sizes; {Nx: $nx, "Node.js": $node}; $commits; $explanation[0]; $ENV.IDLE; $ENV.SUBJECTS | split(",") - [""])
+                  ' "${stacks[@]}" < /dev/null >> "${GITHUB_STEP_SUMMARY}"

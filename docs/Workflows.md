@@ -99,18 +99,20 @@ Every job that runs Nx tasks ends with action `job-summary`, and its page reads 
 - Summaries draw it as MathJax rules, with the counts as plain text beside it, so the summary reads where math does not render
 - Logs draw it as a `━` line in ANSI colors of the same states, closing each Nx command's section with the colored counts and command time
 
-| [INDEX] | [SECTION] | [LINE_ANSWERS]                            | [FOLD_HOLDS]                                             |
-| :-----: | :-------- | :---------------------------------------- | :------------------------------------------------------- |
-|  [01]   | Failed    | Failed and skipped task names             | Error, source line, time, rerun command, log and reports |
-|  [02]   | Stacks    | Stacks and projects Pulumi never reached  | Result, Pulumi counts, and update link per stack         |
-|  [03]   | Projects  | Projects that ran and the longest project | Targets, results, and task time per project              |
-|  [04]   | Time      | Longest task and its share of task time   | Ten longest tasks with their share                       |
-|  [05]   | Caches    | Store states and remote cache mode        | Store states with sizes on disk, cached tasks by target  |
-|  [06]   | Changes   | Commits since the base and tasks selected | Commits, reason per selected task, comparison, selection |
-|  [07]   | Tools     | Runner, Nix shell, and Nx release         | Every tool version the job recorded                      |
+| [INDEX] | [SECTION] | [LINE_ANSWERS]                            | [FOLD_HOLDS]                                              |
+| :-----: | :-------- | :---------------------------------------- | :-------------------------------------------------------- |
+|  [01]   | Failed    | Failed and skipped task names             | Error, source line, time, rerun command, log and reports  |
+|  [02]   | Stacks    | Stacks and projects Pulumi never reached  | Result, changes, outputs, time, and Pulumi link per stack |
+|  [03]   | Projects  | Projects that ran and the longest project | Targets, results, and task time per project               |
+|  [04]   | Time      | Longest task and its share of task time   | Ten longest tasks with their share                        |
+|  [05]   | Caches    | Store states and remote cache mode        | Store states with sizes on disk, cached tasks by target   |
+|  [06]   | Changes   | Commits since the base and tasks selected | Commits, reason per selected task, comparison, selection  |
+|  [07]   | Tools     | Runner, Nix shell, and Nx release         | Every tool version the job recorded                       |
 
 - Logs read the same way: a rule over each command title, one line per task with output folded, failed output open, and a total with the bar
-- Action `nx-run` keeps one record per Nx command in `$RUNNER_TEMP/nx-records.jsonl` with each failure's error line, source line, and Pulumi counts, and a failed command's task graph names the tasks Nx never started
+- Action `nx-run` keeps one record per Nx command in `$RUNNER_TEMP/nx-records.jsonl` with each failure's error line and source line
+- Failed commands keep their task graph, naming the tasks Nx never started
+- Deploy passes the stack results under `$ARTIFACTS_DIR/pulumi` to `job-summary`, whose Stacks section reads them as Pulumi wrote them
 - Source lines resolve tracked symlinks and link the checked-out commit, so a link opens the file GitHub shows
 - Release writes next versions on a dry run, tagged releases on a real run, and published assets with their attestation
 - Failed, cancelled, or profiled CI jobs upload available test results, crash diagnostics, timing traces, and the project graph

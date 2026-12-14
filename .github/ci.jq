@@ -136,16 +136,6 @@ def message:
         | capture("(?<clause>(?:\\b[A-Z][a-z]+ )*[A-Za-z]*(?:Error|error|ERROR)\\b.*?)\\s*$").clause | sub("^(?:Error|error|ERROR): "; "")][0]
     | select(length > 120) |= "\(.[:119])…";
 
-def stack_facts:
-    map(unstyled | capture("^(?<stack>[^ |]+) \\| (?<text>.*)$")) | group_by(.stack)[]
-    | select(any(.[]; .text | test("^(Previewing|Updating|Resources:)")))
-    | {
-        stack: .[0].stack,
-        preview: any(.[]; .text | startswith("Previewing")),
-        url: ([.[].text | capture("View (?:Live|in Browser)[^:]*: (?<url>\\S+)").url][0]),
-        counts: [.[].text | capture("^\\s+[-+~]?\\s*(?:\\d+ changes?\\. )?(?<n>\\d+) (?<what>to create|to update|to delete|to replace|created|updated|deleted|replaced|unchanged|errored)$") | .n |= tonumber]
-    };
-
 def record($run; $title; $graph; $links):
     outputs as $outputs
     | tracked($links) as $links
@@ -154,10 +144,8 @@ def record($run; $title; $graph; $links):
         $title,
         startTime,
         endTime,
-        tasks: [$run.tasks[] | ($outputs[.hash] // []) as $output
-            | select(.status != 0) |= . + {failure: {message: ($output | message), location: ($output | location($links))}}
-            | .stacks = [$output | stack_facts]],
-        skipped: [$graph.tasks.tasks // {} | keys[]] - [$run.tasks[].taskId]
+        tasks: [$run.tasks[] | ($outputs[.hash] // []) as $output | select(.status != 0) |= . + {failure: {message: ($output | message), location: ($output | location($links))}}],
+        skipped: ([$graph.tasks.tasks // {} | keys[]] - [$run.tasks[].taskId])
       };
 
 def elapsed: (.endTime | seconds) - (.startTime | seconds);
@@ -169,18 +157,15 @@ def task_rows($outputs):
         state: (if .status != 0 then "failed" elif .cacheStatus == "cache-miss" then "passed" else "cached" end),
         elapsed: elapsed,
         failure,
-        stacks,
         output: ($outputs[.hash] // [])
     }))
-    + ([.[].skipped[]] | unique - ($finished | map(.taskId)) | map(task_id + {state: "skipped", stacks: []}));
+    + ([.[].skipped[]] | unique - ($finished | map(.taskId)) | map(task_id + {state: "skipped"}));
 
 def tally: . as $rows | states | map(. as {$state} | .count = ($rows | map(select(.state == $state)) | length));
 
 def ran: map(select(.state | IN("passed", "failed")));
 
 def broken: map(select(.state | IN("failed", "skipped"))) | sort_by(.state != "failed", .start);
-
-def stack_rows: map(.stacks[] + {project, state});
 
 # --- [BLOCKS]
 
@@ -218,19 +203,21 @@ def failed_section($reports):
         "[Job log](\(job_url))\(($reports | values | " · [Reports](\(.))") // "")", "");
 
 def stack_section($subjects):
-    (stack_rows | sort_by(.state != "failed", .project)) as $stacks
-    | ($subjects - map(select(.stacks != []) | .project)) as $missing
+    sort_by(.result != "failed", .project) as $stacks
+    | ($subjects - map(.project)) as $missing
     | select($stacks != [] or $missing != [])
     | fold("Stacks";
         "\($stacks | map(.stack | html_code) | names(3))\(($missing | select(. != []) | " · \("\(length) not reached" | math("failed"))") // "")";
         false;
-        table([]; ($stacks[] | {
+        table(["Time"]; ($stacks[] | {
             Stack: "`\(.stack)`",
             Project: "`\(.project)`",
-            Result: ({"failed": "Failed"}[.state] // (if .preview then "Previewed" else "Applied" end)),
-            Changes: (.counts | map("\(.n) \(.what)") | join(", ") | select(. != "") // "Unreported"),
-            Pulumi: ((.url | values | "[Update](\(.))") // "")
-        }), ($missing[] | {Stack: "", Project: "`\(.)`", Result: "Not reached", Changes: "", Pulumi: ""})));
+            Result: ({"failed": "Failed"}[.result] // {"preview": "Previewed", "up": "Applied", "destroy": "Destroyed"}[.operation]),
+            Changes: (.summary.resourceChanges // {} | to_entries | map("\(.value) \(.key)") | join(", ") | select(. != "") // "Unreported"),
+            Outputs: (.outputs | to_entries | map(select(.value.value | type == "string") | "`\(.key)` \(.value.value)") | join(" · ")),
+            Time: ((.summary.durationSeconds | values | duration) // ""),
+            Pulumi: ((select(.url) | "[\({"up": "Update"}[.operation] // "Stack")](\(.url))") // "")
+        }), ($missing[] | {Stack: "", Project: "`\(.)`", Result: "Not reached", Changes: "", Outputs: "", Time: "", Pulumi: ""})));
 
 def project_section:
     (map(.project) | unique | length) as $all
@@ -329,12 +316,12 @@ def tool_section($tools):
 # --- [SUMMARIES]
 
 def stack_outcome($run):
-    (map(select(.state == "failed")) | length) as $failed
-    | (if .[0].preview then ["previewed", "planned"] else ["applied", "made"] end) as [$done, $changes]
+    (map(select(.result == "failed")) | length) as $failed
+    | ({"preview": ["previewed", "planned"], "up": ["applied", "made"], "destroy": ["destroyed", "made"]}[.[0].operation]) as [$done, $changes]
     | [
         ($failed | select(. > 0) | "\(.) failed" | math("failed")),
         "\((select($failed > 0) | "\(length - $failed) of ") // "")\(length | count("stack")) \($done)",
-        ([.[].counts[] | select(.what | IN("unchanged", "errored") | not).n] | add // 0 | "\(count("resource change")) \($changes)"),
+        ([.[].summary.resourceChanges // {} | del(.same)[]] | add // 0 | "\(count("resource change")) \($changes)"),
         ($run | duration)
       ] | join(" · ");
 
@@ -349,10 +336,9 @@ def task_outcome($run):
         ($run | duration)
       ] | join(" · ");
 
-def job_summary($records; $sizes; $tools; $commits; $explanation; $idle; $subjects):
+def job_summary($records; $stacks; $sizes; $tools; $commits; $explanation; $idle; $subjects):
     ($records | task_rows({})) as $rows
     | ($records | map(elapsed) | add) as $run
-    | ($rows | stack_rows) as $stacks
     | ($ENV.STEPS | fromjson) as $steps
     | ([$steps[].outputs."artifact-url" | values][0]) as $reports
     | (if ($ENV.JOB_STATUS | IN("failure", "cancelled")) and ($rows | broken) == [] then "\("Job \({"failure": "failed"}[$ENV.JOB_STATUS] // $ENV.JOB_STATUS)" | math("failed")) before any task failed · [Job log](\(job_url))"
@@ -361,7 +347,7 @@ def job_summary($records; $sizes; $tools; $commits; $explanation; $idle; $subjec
        else $rows | task_outcome($run) end | outcome),
       ($rows | meter),
       ($rows | failed_section($reports)),
-      ($rows | stack_section($subjects)),
+      ($stacks | stack_section($subjects)),
       ($rows | project_section),
       ($rows | time_section($run; $reports)),
       ($rows | cache_section($steps; $sizes)),
@@ -435,7 +421,7 @@ def command_log:
     | def line($detail): .state as $state | "\($state | pad(9) | ansi($state))\(.project | pad($width))  \(.target | pad($span))  \((.elapsed | select(. > 0) | duration) // "" | " " * (7 - length) + .)  \($detail)";
     (broken[] | line((.failure.location | values | place) // ""), (select(.state == "failed") | (select(.output | annotated | not) | annotation), (.output | relevant))),
     (map(select(.state == "passed")) | sort_by(-.elapsed)[]
-        | line(.stacks | map("\(.stack): \(.counts | map("\(.n) \(.what)") | join(", "))") | join(" · ")) as $title
+        | line("") as $title
         | (.output | map(select(workflow_command | not))) as $output
         | if $output | any(test("\\S")) then "::group::\($title)", $output[], "::endgroup::" else $title end),
     (map(select(.state == "cached")) | select(. != [])

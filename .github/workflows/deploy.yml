@@ -129,5 +129,6 @@ jobs:
                   idle: No affected stacks
                   job-id: ${{ job.check_run_id }}
                   job-status: ${{ job.status }}
+                  stacks: ${{ env.ARTIFACTS_DIR }}/pulumi
                   steps: ${{ toJSON(steps) }}
                   subjects: ${{ steps.cloud.outputs.projects }}
