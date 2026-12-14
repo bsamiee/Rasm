@@ -403,6 +403,7 @@
                 requires = [
                   "base"
                   "pulumi"
+                  "wasm"
                 ];
                 packages = [ pkgs.doppler ];
               };

@@ -62,7 +62,7 @@ jobs:
                       name: Blender · Linux
                       system: x86_64-linux
                       env: ci-blender
-                      deps: pnpm uv
+                      deps: pnpm blender
                       caches: [pnpm, uv, plugins]
                       nx_plugins: [python, blender]
                       tasks: { targets: [test-host], require: { host: [blender] } }
