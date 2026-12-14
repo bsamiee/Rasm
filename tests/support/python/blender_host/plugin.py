@@ -297,7 +297,7 @@ def pytest_configure(config: pytest.Config) -> None:
     """Registers host-specific markers and verifies benchmark measurement isolation."""
     config.addinivalue_line("markers", "blender_ui: tests requiring a Blender UI window (--enable-event-simulate --no-window-focus)")
     config.addinivalue_line("markers", "blender_subprocess: tests launching an isolated Blender subprocess boundary")
-    config.addinivalue_line("markers", "blender_gpu: tests and benchmarks requiring an explicit hardware graphics backend")
+    config.addinivalue_line("markers", "blender_gpu: benchmarks requiring an explicit hardware graphics backend")
     match config.getoption("--blender-artifacts"):
         case str(folder) if folder:
             Path(folder).mkdir(parents=True, exist_ok=True)

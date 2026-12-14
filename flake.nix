@@ -336,22 +336,14 @@
                   project = "libs/python/blender";
                   nativeLibs = blenderNative;
                 };
-                # Mesa's CPU drivers render where a machine has no GPU
-                variables =
-                  lib.optionalAttrs linuxX64 {
-                    VK_ADD_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json";
-                    __EGL_VENDOR_LIBRARY_DIRS = "/etc/glvnd/egl_vendor.d:/usr/share/glvnd/egl_vendor.d:/run/opengl-driver/share/glvnd/egl_vendor.d:${pkgs.mesa}/share/glvnd/egl_vendor.d";
+                variables.BLENDER_BUILD_HASH =
+                  {
+                    true.command = ''
+                      binary=$(command -v "''${BLENDER_BIN:-blender}") || binary=/Applications/Blender.app/Contents/MacOS/Blender
+                      [[ -x "$binary" ]] && version=$("$binary" --version 2>/dev/null) && [[ "$version" =~ build[[:space:]]+hash:[[:space:]]*([[:alnum:]]+) ]] && printf '%s' "''${BASH_REMATCH[1]}" || true
+                    '';
                   }
-                  // {
-                    BLENDER_BUILD_HASH =
-                      {
-                        true.command = ''
-                          binary=$(command -v "''${BLENDER_BIN:-blender}") || binary=/Applications/Blender.app/Contents/MacOS/Blender
-                          [[ -x "$binary" ]] && version=$("$binary" --version 2>/dev/null) && [[ "$version" =~ build[[:space:]]+hash:[[:space:]]*([[:alnum:]]+) ]] && printf '%s' "''${BASH_REMATCH[1]}" || true
-                        '';
-                      }
-                      .${lib.boolToString isDarwin} or (pkgs.local.blender-daily-linux.buildHash or null);
-                  };
+                  .${lib.boolToString isDarwin} or (pkgs.local.blender-daily-linux.buildHash or null);
               };
 
               wasm = {

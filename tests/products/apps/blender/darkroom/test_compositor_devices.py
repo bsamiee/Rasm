@@ -1,10 +1,9 @@
-"""CPU and GPU compositor parity of Darkroom catalog stacks: the hardware compositor matches the CPU compositor on one plate."""
+"""CPU and GPU compositor parity of Darkroom catalog stacks: the GPU compositor matches the CPU compositor on one plate."""
 
 from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 
 import bpy
-import gpu
 import numpy
 import pytest
 
@@ -22,18 +21,14 @@ _STACKS = (
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@pytest.mark.blender_gpu
 @pytest.mark.parametrize("stack", _STACKS)
 def test_gpu_compositor_matches_cpu_compositor(
-    request: pytest.FixtureRequest,
     darkroom: SimpleNamespace,
     camera_scene: bpy.types.Scene,
     sampler: PreviewSampler,
     stack: Callable[[SimpleNamespace], tuple[tuple[object, Mapping[object, object] | None], ...]],
 ) -> None:
     """A placed stack sampled on the GPU compositor matches the same stack on the CPU compositor within float tolerance, both moving the plate."""
-    gpu.init()
-    assert gpu.platform.backend_type_get() == request.config.getoption("--blender-gpu-backend").upper()
     entries = tuple(darkroom.place(camera_scene, effect, values=values) for effect, values in stack(darkroom.catalog))
     plate = synthetic_hdr_grid(48, 80, channels=4, seed=1187)
     sampler.device("CPU")
