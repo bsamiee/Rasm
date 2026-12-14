@@ -7,6 +7,7 @@
     <PropertyGroup Label="Rules">
         <FixesRules>$(MSBuildProjectName.EndsWith('.CodeFixes'))</FixesRules>
         <RuleProject>$(MSBuildThisFileDirectory)$(MSBuildProjectName.Replace('.CodeFixes', ''))</RuleProject>
+        <RuleFamily>$([System.IO.Path]::GetExtension('$(RuleProject)').TrimStart('.').Replace('Analyzers', 'Code'))</RuleFamily>
         <Version Condition="$(FixesRules)">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RuleProject)/$([System.IO.Path]::GetFileName('$(RuleProject)')).csproj')), '&lt;Version&gt;([^&lt;]+)').Groups[1].Value)</Version> <!-- An analyzer package packs its fixes, so they take its version -->
     </PropertyGroup>
 </Project>

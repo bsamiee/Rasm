@@ -15,6 +15,9 @@ internal readonly record struct Edit(TextSpan Target, string Text, ImmutableArra
 
     internal const char Next = '\uF8FF';
 
+    internal static Diagnostic Report(DiagnosticDescriptor rule, Location site, FormattableString replacement, params object?[] arguments)
+        => Report(rule, site, [(site, replacement)], arguments);
+
     internal static Diagnostic Report(DiagnosticDescriptor rule, Location site, Location target, FormattableString replacement, params object?[] arguments)
         => Report(rule, site, [(target, replacement)], arguments);
 
@@ -44,7 +47,7 @@ internal readonly record struct Edit(TextSpan Target, string Text, ImmutableArra
                 }),
             ])) is var written
             && model.GetSpeculativeSymbolInfo(syntax.SpanStart, written, SpeculativeBindingOption.BindAsExpression).Symbol is not null
-            && SymbolEqualityComparer.Default.Equals(model.GetSpeculativeTypeInfo(syntax.SpanStart, written, SpeculativeBindingOption.BindAsExpression).Type, model.GetTypeInfo(syntax).Type)
+            && SymbolEqualityComparer.Default.Equals(model.GetSpeculativeTypeInfo(syntax.SpanStart, written, SpeculativeBindingOption.BindAsExpression).Type, site.Type)
             ? [(syntax.GetLocation(), replacement)]
             : [];
 
@@ -60,7 +63,7 @@ internal readonly record struct Edit(TextSpan Target, string Text, ImmutableArra
 
     internal static FormattableString Call(IOperation receiver, string name, params ImmutableArray<IOperation> arguments)
         => FormattableStringFactory.Create(
-            $"{{0}}.{name}({string.Join(", ", arguments.Select(static (_, index) => FormattableString.Invariant($"{{{index + 1}}}")))})", [receiver, .. arguments]);
+            $"{{0}}.{name}({string.Join(", ", arguments.Select(static (_, index) => $"{{{(index + 1).ToString(CultureInfo.InvariantCulture)}}}"))})", [receiver, .. arguments]);
 
     internal static ImmutableArray<Edit> Read(Diagnostic diagnostic) {
         ImmutableArray<TextSpan> spans = [.. diagnostic.AdditionalLocations.Select(static location => location.SourceSpan)];

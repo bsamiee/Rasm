@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -21,6 +22,10 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
 
     // --- [ROOTS]
 
+    private ILookup<int, SyntaxNode> Reads { get; } = Uses(Written.Syntax, Model);
+
+    private ILookup<int, SyntaxNode> Called { get; } = Uses(Call, Model);
+
     private ImmutableArray<IOperation> Steps { get; } = [.. Written.Body.Operations.Where(static step => step is not IReturnOperation { ReturnedValue: null })];
 
     private bool Expression => Written.Syntax is LambdaExpressionSyntax { ExpressionBody: not null };
@@ -31,15 +36,15 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
 
     internal bool Complete
         => !Written.Descendants().Any(static held => held.Kind is OperationKind.Invalid || held.Type is IErrorTypeSymbol)
-        && Model.GetOperation(Call) is { } call && !call.Descendants().Any(static held => held.Kind is OperationKind.Invalid || held.Type is IErrorTypeSymbol);
+        && Model.GetOperation(Call, CancellationToken.None) is { } call && !call.Descendants().Any(static held => held.Kind is OperationKind.Invalid || held.Type is IErrorTypeSymbol);
 
     // --- [FINDINGS]
 
     internal Diagnostic? Find(IOperation subject, CancellationToken token)
         => (Expression ? Whole(subject) : Run(subject, token)) is { } found && !Quoted(subject) && Binds(found.Held, subject)
-            ? Edit.Report(Rule, found.Span, found.Span, FormattableStringFactory.Create(
-                string.Concat(Enumerable.Range(0, found.Parts.Length).Select(static index => $"{{{index}}}")), [.. found.Parts]),
-                Shown(subject.Syntax), Shown(Call.ExpressionBody!))
+            ? Edit.Report(Rule, found.Span, FormattableStringFactory.Create(
+                string.Concat(Enumerable.Range(0, found.Parts.Length).Select(static index => $"{{{index.ToString(CultureInfo.InvariantCulture)}}}")), [.. found.Parts]),
+                Shown(subject.Syntax), Shown(Call.ExpressionBody!.ReplaceNodes(Called.SelectMany(static uses => uses), (use, _) => SyntaxFactory.ParseExpression(string.Concat(Parts(use, found.Held))))))
             : null;
 
     private (Bindings Held, Location Span, ImmutableArray<object> Parts)? Whole(IOperation subject)
@@ -64,18 +69,16 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
     }
 
     private bool Sound(Bindings match) {
-        ILookup<int, SyntaxNode> written = Uses(Written.Syntax);
-        ILookup<int, SyntaxNode> called = Uses(Call);
         ImmutableArray<int> effects = [.. match.Operands.Where(static row => !Pure(row.Value.Value)).Select(static row => row.Key)];
-        return effects.All(ordinal => written[ordinal].Count() is 1 && called[ordinal].Count() is 1
-                && !written[ordinal].Concat(called[ordinal]).Any(static use => use.Ancestors().TakeWhile(static held => held is not LambdaExpressionSyntax { Parent: ArgumentSyntax { Parent.Parent: BaseObjectCreationExpressionSyntax } })
+        return effects.All(ordinal => Reads[ordinal].Count() is 1 && Called[ordinal].Count() is 1
+                && !Reads[ordinal].Concat(Called[ordinal]).Any(static use => use.Ancestors().TakeWhile(static held => held is not LambdaExpressionSyntax { Parent: ArgumentSyntax { Parent.Parent: BaseObjectCreationExpressionSyntax } })
                     .Any(static held => held is LambdaExpressionSyntax or ForStatementSyntax or WhileStatementSyntax or DoStatementSyntax)))
-            && effects.OrderBy(ordinal => written[ordinal].First().SpanStart).SequenceEqual(effects.OrderBy(ordinal => called[ordinal].First().SpanStart));
+            && effects.OrderBy(ordinal => Reads[ordinal].First().SpanStart).SequenceEqual(effects.OrderBy(ordinal => Called[ordinal].First().SpanStart));
     }
 
-    private ILookup<int, SyntaxNode> Uses(SyntaxNode lambda)
-        => lambda.DescendantNodes().OfType<IdentifierNameSyntax>().Select(name => (Name: name, Symbol: Model.GetSymbolInfo(name).Symbol as IParameterSymbol))
-            .Where(row => row.Symbol is { } parameter && parameter.DeclaringSyntaxReferences.Any(reference => lambda == reference.GetSyntax().FirstAncestorOrSelf<LambdaExpressionSyntax>()))
+    private static ILookup<int, SyntaxNode> Uses(SyntaxNode lambda, SemanticModel model)
+        => lambda.DescendantNodes().OfType<IdentifierNameSyntax>().Select(name => (Name: name, Symbol: model.GetSymbolInfo(name, CancellationToken.None).Symbol as IParameterSymbol))
+            .Where(row => row.Symbol is { } parameter && parameter.DeclaringSyntaxReferences.Any(reference => lambda == reference.GetSyntax(CancellationToken.None).FirstAncestorOrSelf<LambdaExpressionSyntax>()))
             .ToLookup(static row => row.Symbol!.Ordinal, static row => (SyntaxNode)row.Name);
 
     internal static bool Pure(IOperation operation)
@@ -91,7 +94,7 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
             (IParameterReferenceOperation { Parameter: var parameter }, _) when Same(parameter.ContainingSymbol, Written.Symbol) => Bound(parameter, parameter.Type, subject, [], held),
             (IInvocationOperation { TargetMethod: { MethodKind: MethodKind.DelegateInvoke, ReturnType: var type }, Instance: IParameterReferenceOperation { Parameter: var function }, Arguments: var over }, _)
                 when Same(function.ContainingSymbol, Written.Symbol) =>
-                Bound(function, type, subject, [.. over.Select(argument => Variable(Stripped(argument.Value))).OfType<ISymbol>().Select(variable => held.Locals.TryGetValue(variable, out ISymbol? mapped) ? mapped : variable)], held),
+                Bound(function, type, subject, [.. over.Select(static argument => Variable(Stripped(argument.Value))).OfType<ISymbol>().Select(variable => held.Locals.TryGetValue(variable, out ISymbol? mapped) ? mapped : variable)], held),
             _ when pattern.ConstantValue is { HasValue: true, Value: var expected } => subject.ConstantValue is { HasValue: true, Value: var actual } && Equals(expected, actual) ? [held] : [],
             (var left, var right) when Combination.Of(left) is { } terms =>
                 Combination.Of(right) is { } found && found.Covers(terms, right.Type?.SpecialType) && Unified(left.Type, right.Type, held) is { } typed
@@ -142,7 +145,8 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
     private IEnumerable<Bindings> Bound(IParameterSymbol parameter, ITypeSymbol type, IOperation subject, ImmutableArray<ISymbol> over, Bindings held)
         => (from step in Chain(subject, static held => held is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion ? conversion.Operand : null)
             from candidate in step is IInstanceReferenceOperation ? Bases(step.Type) : Enumerable.Repeat(step.Type, 1)
-            let unified = type.SpecialType is SpecialType.System_Void ? held : Unified(type, candidate, held)
+            let unified = type.SpecialType is SpecialType.System_Void ? held
+                : Unified(type, candidate, held) ?? (candidate is not null && subject.SemanticModel?.Compilation.ClassifyCommonConversion(candidate, type) is { IsImplicit: true, IsReference: true } ? held : null)
             where unified is not null
             select (Value: step, Typed: unified)).FirstOrDefault() is { Typed: { } typed, Value: var value }
             && Detachable(value)
@@ -199,9 +203,9 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
     private ImmutableArray<object> Rendered(Bindings match) => [.. Parts(Call.ExpressionBody, match)];
 
     private IEnumerable<object> Parts(SyntaxNodeOrToken piece, Bindings match)
-        => (piece.AsNode(), piece.AsNode() is ExpressionSyntax expression ? Model.GetSymbolInfo(expression).Symbol : null) switch {
+        => (piece.AsNode(), piece.AsNode() is ExpressionSyntax expression ? Model.GetSymbolInfo(expression, CancellationToken.None).Symbol : null) switch {
             (null, _) => [piece.AsToken().Text + string.Concat(piece.GetTrailingTrivia().Where(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia)))],
-            (IdentifierNameSyntax, IParameterSymbol parameter) when parameter.ContainingSymbol is IMethodSymbol owner && Same(owner, Model.GetSymbolInfo(Call).Symbol) && match.Operands.TryGetValue(parameter.Ordinal, out Operand? operand) =>
+            (IdentifierNameSyntax, IParameterSymbol parameter) when parameter.ContainingSymbol is IMethodSymbol owner && Same(owner, Model.GetSymbolInfo(Call, CancellationToken.None).Symbol) && match.Operands.TryGetValue(parameter.Ordinal, out Operand? operand) =>
                 [
                     operand.Over.Any(static variable => variable is IParameterSymbol { ContainingSymbol: { IsStatic: true } }) ? "static " : "",
                     operand.Over switch {
@@ -222,10 +226,10 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
 
     private bool Binds(Bindings match, IOperation subject)
         => subject.SemanticModel is { } model && SyntaxFactory.ParseExpression(string.Concat(Rendered(match).Select(static part => part switch {
-                ExpressionSyntax node => $"({node})",
-                ITypeSymbol type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                _ => part,
-            }))) is var call
+            ExpressionSyntax node => SyntaxFactory.ParenthesizedExpression(node),
+            ITypeSymbol type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            _ => part,
+        }))) is var call
             && model.GetSpeculativeSymbolInfo(subject.Syntax.SpanStart, call, SpeculativeBindingOption.BindAsExpression) is { Symbol: not null }
             && (!Expression || subject.Parent is IExpressionStatementOperation
                 || (model.GetSpeculativeTypeInfo(subject.Syntax.SpanStart, call, SpeculativeBindingOption.BindAsExpression).Type is { } found && subject.Type is { } wanted
@@ -251,13 +255,13 @@ internal static class Templates {
     private static IEnumerable<Template> Bound(Compilation compilation)
         => from rows in TemplateRows.s_rows.GroupBy(static row => row.Method.SyntaxTree)
            let model = compilation.GetSemanticModel(rows.Key)
-           where rows.Key.GetRoot() is CompilationUnitSyntax unit && unit.Usings.All(held => held.Name is null || model.GetSymbolInfo(held.Name).Symbol is not null)
+           where rows.Key.GetCompilationUnitRoot(CancellationToken.None).Usings.All(held => held.Name is null || model.GetSymbolInfo(held.Name, CancellationToken.None).Symbol is not null)
            from row in rows
-           let owner = model.GetDeclaredSymbol(row.Method)
+           let owner = model.GetDeclaredSymbol(row.Method, CancellationToken.None)
            from element in ((CollectionExpressionSyntax)row.Method.ExpressionBody!.Expression).Elements.OfType<ExpressionElementSyntax>()
            let lambdas = ((BaseObjectCreationExpressionSyntax)element.Expression).ArgumentList!.Arguments.Select(static argument => argument.Expression).OfType<LambdaExpressionSyntax>().ToImmutableArray()
            from written in lambdas.Skip(1)
-           let template = model.GetOperation(written) is IAnonymousFunctionOperation function ? new Template(row.Rule, owner, function, lambdas[0], model) : null
+           let template = model.GetOperation(written, CancellationToken.None) is IAnonymousFunctionOperation function ? new Template(row.Rule, owner, function, lambdas[0], model) : null
            where template?.Complete is true
            select template;
 }

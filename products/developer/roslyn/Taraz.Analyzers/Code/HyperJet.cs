@@ -37,7 +37,7 @@ public sealed class DerivativeElementRule() : RuleSource(Descriptors.s_derivativ
             && Chain(indexed.Syntax.Parent, static parent => parent is ParenthesizedExpressionSyntax ? parent.Parent : null).LastOrDefault() is not RefExpressionSyntax
             && Consumer(indexed) is not (IAddressOfOperation or IArgumentOperation { Parameter.RefKind: not RefKind.None })
             && !Quoted(indexed) && call.Instance is { } held
-            ? [Edit.Report(Descriptors.s_derivativeElement, indexed.Syntax.GetLocation(), indexed.Syntax.GetLocation(), Edit.Call(held, extract.Direct, indexed.Indices), extract.Direct)]
+            ? [Edit.Report(Descriptors.s_derivativeElement, indexed.Syntax.GetLocation(), Edit.Call(held, extract.Direct, indexed.Indices), extract.Direct)]
             : [])];
     }
 }

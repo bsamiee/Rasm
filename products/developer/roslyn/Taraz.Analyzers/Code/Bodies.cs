@@ -27,9 +27,9 @@ public sealed class DuplicateBodyRule() : RuleSource(Descriptors.s_duplicateBody
                     bodies.Add(body);
             });
             type.RegisterSymbolEndAction(end => {
-                foreach (IGrouping<(bool, int, int, int), Body> bucket in bodies.GroupBy(static body => (body.Method.IsStatic, body.Method.Parameters.Length, body.Steps.Length, body.Hash)))
-                    foreach (Diagnostic copied in Copies([.. bucket.OrderBy(static body => body.Method.Locations[0].SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(static body => body.Method.Locations[0].SourceSpan.Start)]))
-                        end.ReportDiagnostic(copied);
+                foreach (Diagnostic copied in bodies.OrderBy(static body => body.Method.Locations[0].SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(static body => body.Method.Locations[0].SourceSpan.Start)
+                    .GroupBy(static body => (body.Method.IsStatic, body.Method.Parameters.Length, body.Steps.Length, body.Hash)).SelectMany(static bucket => Copies([.. bucket])))
+                    end.ReportDiagnostic(copied);
             });
         })];
     }

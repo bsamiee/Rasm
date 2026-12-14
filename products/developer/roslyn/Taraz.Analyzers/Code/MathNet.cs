@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -46,9 +47,8 @@ public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
             && (UsesSpectrum(call)
                 || (call.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { RefKind: RefKind.None } local } } && LocalOnly(call, local))
                 || (call.SemanticModel is { } model && QueryOnly(call, model, analysis.CancellationToken)))
-                ? [supplied.ArgumentKind is ArgumentKind.Explicit
-                    ? Edit.Report(Descriptors.s_svdVectors, Named(call), vectors.Syntax.GetLocation(), $"false")
-                    : Edit.Report(Descriptors.s_svdVectors, Named(call), call.Syntax.GetLocation(), $"{callee}(false)")]
+            && (supplied.ArgumentKind is ArgumentKind.Explicit ? (vectors.Syntax, FormattableStringFactory.Create("false")) : (call.Syntax, (FormattableString)$"{callee}(false)")) is var (target, written)
+                ? [Edit.Report(Descriptors.s_svdVectors, Named(call), target.GetLocation(), written)]
                 : [])];
     }
 }

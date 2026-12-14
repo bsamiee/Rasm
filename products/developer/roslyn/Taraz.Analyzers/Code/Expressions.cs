@@ -48,7 +48,7 @@ public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralPari
                 SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, SyntaxFactory.ParseExpression(type), SyntaxFactory.IdentifierName(target.Name)),
                 SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(operand.WithoutTrivia())))) is var replacement
             && Same(analysis.SemanticModel.GetSpeculativeSymbolInfo(syntax.SpanStart, replacement, SpeculativeBindingOption.BindAsExpression).Symbol, target)
-                ? [Edit.Report(Descriptors.s_integralParity, syntax.GetLocation(), syntax.GetLocation(), $"{type}.{target.Name}({operand})", syntax, type, target.Name, operand)]
+                ? [Edit.Report(Descriptors.s_integralParity, syntax.GetLocation(), $"{type}.{target.Name}({operand})", syntax, type, target.Name, operand)]
                 : [])];
     }
 
@@ -168,18 +168,18 @@ public sealed class EscapeCharacterRule() : RuleSource(Descriptors.s_escapeChara
                         && token.Text?.Contains('\\') is true ? s_escape.Matches(token.Text).Cast<Match>()
                             .Where(static escape => escape.Groups["code"] is { Success: true, Value: var code } && int.Parse(code, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is 0x1B)
                             .Select(escape => (escape.Value, Site: Location.Create(node.SyntaxTree, new TextSpan(token.SpanStart + escape.Index, escape.Length))))
-                            .Select(static escape => Edit.Report(Descriptors.s_escapeCharacter, escape.Site, escape.Site, $@"\e", escape.Value))
+                            .Select(static escape => Edit.Report(Descriptors.s_escapeCharacter, escape.Site, $@"\e", escape.Value))
                         : []),
                 new Rule.Operations<IOperation>([OperationKind.Conversion, OperationKind.Invocation], (operation, _) =>
                     operation switch {
                         IConversionOperation { IsImplicit: false, Type.SpecialType: SpecialType.System_Char, Operand: ILiteralOperation,
-                            ConstantValue: { HasValue: true, Value: '\e' } } => true,
-                        IInvocationOperation { Arguments: [var argument] } call when Among(call.TargetMethod, spellings) =>
-                            Stripped(argument.Value) is ILiteralOperation { ConstantValue: { HasValue: true, Value: 0x1B } },
-                        _ => false,
-                    }
-                        ? [Edit.Report(Descriptors.s_escapeCharacter, operation.Syntax.GetLocation(), operation.Syntax.GetLocation(),
-                            FormattableStringFactory.Create(operation.Type?.SpecialType is SpecialType.System_String ? "\"\\e\"" : @"'\e'"), operation.Syntax)]
+                            ConstantValue: { HasValue: true, Value: '\e' } } => @"'\e'",
+                        IInvocationOperation { Arguments: [var argument] } call when Among(call.TargetMethod, spellings) && Stripped(argument.Value) is ILiteralOperation { ConstantValue: { HasValue: true, Value: 0x1B } } =>
+                            call.Type?.SpecialType is SpecialType.System_String ? "\"\\e\"" : @"'\e'",
+                        _ => null,
+                    } is { } spelled
+                        ? [Edit.Report(Descriptors.s_escapeCharacter, operation.Syntax.GetLocation(),
+                            FormattableStringFactory.Create(spelled), operation.Syntax)]
                         : []),
                 ]
             : [];
@@ -205,10 +205,10 @@ public sealed class TrailingCommaRule() : RuleSource(Descriptors.s_trailingComma
                 && items.LastOrDefault() is { RawKind: not 0 } last && closing.SyntaxTree is { } tree && tree.GetText(analysis.CancellationToken).Lines is var lines
                 && (lines.GetLinePosition(opening.SpanStart).Line, lines.GetLinePosition(last.Span.End).Line, lines.GetLinePosition(closing.SpanStart).Line) is var (open, end, close)
                     ? (last.IsToken, open == close, end < close) switch {
-                        (true, true, _) => [Edit.Report(Descriptors.s_trailingComma, last.GetLocation()!, last.GetLocation()!, $"", closing, "single-line", "drop")],
+                        (true, true, _) => [Edit.Report(Descriptors.s_trailingComma, last.GetLocation()!, $"", closing, "single-line", "drop")],
                         (false, false, true) when !node.DescendantTrivia(TextSpan.FromBounds(last.Span.End, closing.SpanStart)).Any(static trivia =>
                             trivia.Kind() is SyntaxKind.IfDirectiveTrivia or SyntaxKind.ElifDirectiveTrivia or SyntaxKind.ElseDirectiveTrivia or SyntaxKind.EndIfDirectiveTrivia) =>
-                            Location.Create(tree, new TextSpan(last.Span.End, 0)) is var after ? [Edit.Report(Descriptors.s_trailingComma, after, after, $",", closing, "multi-line", "add")] : [],
+                            [Edit.Report(Descriptors.s_trailingComma, Location.Create(tree, new TextSpan(last.Span.End, 0)), $",", closing, "multi-line", "add")],
                         _ => [],
                     }
                     : [])];

@@ -368,11 +368,12 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
                 && Items(source) is { } listed
                 && Lambda(predicate.Value) is { Symbol.Parameters: [var item] } function && Compared(Sole(function.Body)) is (var left, var right, var comparison)
                 && (Keyed(left, right, item, listed.ContainingType, comparison) ? right : Keyed(right, left, item, listed.ContainingType, comparison) ? left : null) is { } key
-                    ? [Edit.Report(Descriptors.s_enumScan, call.Syntax.GetLocation(), call.TargetMethod.Name switch {
-                        nameof(Enumerable.First) or nameof(Enumerable.Single) => Edit.Bound(call, $"{listed.ContainingType}.Get({key})"),
-                        nameof(Enumerable.Any) or "Exists" => Edit.Bound(call, $"{listed.ContainingType}.TryGet({key}, out _)"),
-                        _ => [],
-                    }, call.TargetMethod.Name, listed.ContainingType.Name)]
+                && call.TargetMethod.Name switch {
+                    nameof(Enumerable.First) or nameof(Enumerable.Single) => Edit.Bound(call, $"{listed.ContainingType}.Get({key})"),
+                    nameof(Enumerable.Any) or "Exists" => Edit.Bound(call, $"{listed.ContainingType}.TryGet({key}, out _)"),
+                    _ => [],
+                } is var found
+                    ? [Edit.Report(Descriptors.s_enumScan, call.Syntax.GetLocation(), found, call.TargetMethod.Name, listed.ContainingType.Name)]
                     : [])];
 
         static IArgumentOperation? Predicate(IInvocationOperation call, IOperation source) => call.Arguments switch {
@@ -416,7 +417,7 @@ public sealed class SpanKeyLookupRule() : RuleSource(Descriptors.s_spanKeyLookup
                 && analysis.SemanticModel.GetSpeculativeSymbolInfo(syntax.SpanStart, syntax.ReplaceNode(copy.Syntax, span), SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol {
                     ContainingType: var target, Parameters: [{ Type: INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Char }] } key }, ..],
                 } candidate && Same(target, owner) && Same(key, readOnlySpan) && generated.Emitted(candidate)
-                    ? [Edit.Report(Descriptors.s_spanKeyLookup, copy.Syntax.GetLocation(), copy.Syntax.GetLocation(), $"{span}", Label(method))]
+                    ? [Edit.Report(Descriptors.s_spanKeyLookup, copy.Syntax.GetLocation(), $"{span}", Label(method))]
                     : [])];
     }
 }

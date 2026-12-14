@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Reflection;
-using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
@@ -31,8 +31,6 @@ internal readonly record struct Rewrite(string Text, ImmutableArray<int> Groups,
 public abstract class RuleCodeFix : CodeFixProvider {
     private static readonly SyntaxAnnotation s_named = new();
 
-    private static readonly Regex s_operands = new($"([{Edit.First}-{(char)(Edit.Next - 1)}])", RegexOptions.CultureInvariant);
-
     private readonly ImmutableDictionary<string, Fix> _fixes;
 
     private protected RuleCodeFix(Type descriptors, params Fix[] fixes) {
@@ -56,7 +54,7 @@ public abstract class RuleCodeFix : CodeFixProvider {
     public sealed override Task RegisterCodeFixesAsync(CodeFixContext context) {
         foreach (Diagnostic diagnostic in context.Diagnostics.Where(held => _fixes.ContainsKey(held.Id) || held.Properties.ContainsKey(nameof(Edit))))
             context.RegisterCodeFix(CodeAction.Create(
-                diagnostic.Descriptor.Title.ToString(System.Globalization.CultureInfo.CurrentCulture), token => FixedAsync(context.Document, diagnostic.Id, [diagnostic], token), diagnostic.Id), diagnostic);
+                diagnostic.Descriptor.Title.ToString(CultureInfo.InvariantCulture), token => FixedAsync(context.Document, diagnostic.Id, [diagnostic], token), diagnostic.Id), diagnostic);
         return Task.CompletedTask;
     }
 
@@ -98,7 +96,12 @@ public abstract class RuleCodeFix : CodeFixProvider {
 
     private static Rewrite Applied(SyntaxNode root, SourceText text, Edit edit, ImmutableArray<Edit> inner) {
         SyntaxNode target = root.FindNode(edit.Target, getInnermostNodeForTie: true);
-        ImmutableArray<(string Text, TextSpan? Operand)> pieces = [.. s_operands.Split(edit.Text).Select(piece => (piece, piece is [>= Edit.First and var held] ? edit.Spans[held - Edit.First] : (TextSpan?)null))];
+        ImmutableArray<int> marks = [.. Enumerable.Range(0, edit.Text.Length).Where(at => edit.Text[at] is >= Edit.First and < Edit.Next)];
+        ImmutableArray<(string Text, TextSpan? Operand)> pieces = [
+            .. marks.Add(edit.Text.Length).Zip(marks.Insert(0, -1), static (end, start) => (Start: start + 1, End: end))
+                .SelectMany(cut => new (string, TextSpan?)[] { (edit.Text[cut.Start..cut.End], null), ("", cut.End < edit.Text.Length ? edit.Spans[edit.Text[cut.End] - Edit.First] : null) })
+                .Where(static piece => piece is not ("", null)),
+        ];
         ImmutableArray<TextSpan> operands = [.. pieces.Select(static piece => piece.Operand).OfType<TextSpan>()];
         ILookup<(bool Before, int At), SyntaxTrivia> comments = target.DescendantTrivia()
             .Where(trivia => edit.Target.Contains(trivia.Span) && !operands.Any(operand => operand.Contains(trivia.Span)) && trivia.Kind() is SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia)
@@ -112,8 +115,8 @@ public abstract class RuleCodeFix : CodeFixProvider {
                         && !Enclosed(at is 0 ? "" : pieces[at - 1].Text, at == pieces.Length - 1 ? "" : pieces[at + 1].Text))
                     + Beside(before: false, operand.Start)
                 : Rewrite.Plain(piece.Text))
-            .Aggregate(static (left, right) => left + right);
-        Rewrite whole = body.Grouped(target.Span == edit.Target && target is ExpressionSyntax { Parent: not (ArgumentSyntax or ArrowExpressionClauseSyntax or LambdaExpressionSyntax or EqualsValueClauseSyntax or ReturnStatementSyntax) }
+            .Aggregate(Rewrite.Plain(""), static (left, right) => left + right);
+        Rewrite whole = body.Grouped(target.Span == edit.Target && target is ExpressionSyntax { Parent: not (ArgumentSyntax or AttributeArgumentSyntax or ArrowExpressionClauseSyntax or LambdaExpressionSyntax or EqualsValueClauseSyntax or ReturnStatementSyntax) }
                 && Loose(SyntaxFactory.ParseExpression(body.Text)))
             + Beside(before: false, -1);
         return whole with { Written = whole.Written.Add(new(0, whole.Text.Length)) };

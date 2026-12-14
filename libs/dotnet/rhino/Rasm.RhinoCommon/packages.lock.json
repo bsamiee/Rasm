@@ -375,6 +375,13 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
+      "rasm.traversals": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "SuperLinq": "[6.5.0, )"
+        }
+      },
       "Microsoft.Extensions.Configuration.Binder": {
         "type": "CentralTransitive",
         "requested": "[10.0.15, 11.0.0)",

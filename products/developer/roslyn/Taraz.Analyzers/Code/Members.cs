@@ -255,8 +255,9 @@ public sealed class CoalescedStreamRule() : RuleSource(Descriptors.s_coalescedSt
                             ? "hash each segment"
                             : null,
                 }) is { } replacement
-                    ? [Edit.Report(Descriptors.s_coalescedStream, buffer.Syntax.GetLocation(), buffer.Parent is IImplicitIndexerReferenceOperation or IArrayElementReferenceOperation && copied is not null
-                        ? Edit.Bound(buffer.Parent, $"{copied.ContainingType}.{copied.Name}({instance}.GetReadOnlySequence())") : [], replacement)]
+                && (buffer.Parent is IImplicitIndexerReferenceOperation or IArrayElementReferenceOperation && copied is not null
+                    ? Edit.Bound(buffer.Parent, $"{copied.ContainingType}.{copied.Name}({instance}.GetReadOnlySequence())") : []) is var copy
+                    ? [Edit.Report(Descriptors.s_coalescedStream, buffer.Syntax.GetLocation(), copy, replacement)]
                     : []),
         ];
     }

@@ -28,7 +28,7 @@ public sealed class QuantityProjectionRule() : RuleSource(Descriptors.s_quantity
                 && Projection(call) is { } member && Receiver(call) is { } receiver
                 && Same(read, builtIn.FindImplementationForInterfaceMember(value))
                 && !Quoted(reference)
-                    ? [Edit.Report(Descriptors.s_quantityProjection, reference.Syntax.GetLocation(), reference.Syntax.GetLocation(),
+                    ? [Edit.Report(Descriptors.s_quantityProjection, reference.Syntax.GetLocation(),
                         Edit.Call(receiver, member, [.. call.Arguments.Select(static argument => argument.Value).Where(argument => argument != receiver)]), member)]
                     : [])];
 

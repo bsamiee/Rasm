@@ -41,6 +41,7 @@
     <ItemGroup Label="Rule Pages">
         <Compile Include="$(MSBuildThisFileDirectory)RulePages.cs" />
         <AssemblyMetadata Include="Help" Value="$(RulePages)" />
+        <AssemblyMetadata Include="Category" Value="$(RuleFamily)" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">

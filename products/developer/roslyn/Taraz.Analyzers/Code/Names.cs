@@ -57,7 +57,7 @@ public sealed class QualifiedNameRule() : RuleSource(Descriptors.s_shadowedName,
                     (null, true, INamespaceSymbol space)
                         when !space.GetTypeMembers().Select(static member => member.Name).Intersect(model.LookupSymbols(node.SpanStart).Where(Sourced).Select(static symbol => symbol.Name), StringComparer.Ordinal).Any()
                         && !ambiguous.GetOrAdd(node.SyntaxTree, static _ => new(SymbolEqualityComparer.Default)).GetOrAdd(space, imported => imported.GetTypeMembers().Any(Ambiguous)) =>
-                        [Edit.Report(Descriptors.s_qualifiedName, node.GetLocation(), node.GetLocation(), $"global::{space.ToDisplayString()}.{right}", node, owner.ToDisplayString(), right)],
+                        [Edit.Report(Descriptors.s_qualifiedName, node.GetLocation(), $"global::{space.ToDisplayString()}.{right}", node, owner.ToDisplayString(), right)],
                     _ => [],
                 }
                 : [];
@@ -74,7 +74,7 @@ public sealed class QualifiedNameRule() : RuleSource(Descriptors.s_shadowedName,
                     qualified.FirstAncestorOrSelf<DocumentationCommentTriviaSyntax>()?.ParentTrivia.Token.SpanStart ?? qualified.SpanStart,
                     SyntaxFactory.ParseTypeName(qualified.Name.ToString()), SpeculativeBindingOption.BindAsTypeOrNamespace).Symbol is { } named
                     ? Same(analysis.SemanticModel.GetSymbolInfo(qualified, analysis.CancellationToken).Symbol, named)
-                        ? [Edit.Report(Descriptors.s_aliasQualifier, qualified.GetLocation(), qualified.GetLocation(), $"{qualified.Name}", qualified)]
+                        ? [Edit.Report(Descriptors.s_aliasQualifier, qualified.GetLocation(), $"{qualified.Name}", qualified)]
                         : named.DeclaringSyntaxReferences.Any(held => analysis.Compilation.ContainsSyntaxTree(held.SyntaxTree)) ? [Diagnostic.Create(Descriptors.s_aliasQualifier, qualified.GetLocation(), qualified)] : []
                     : []),
             new SyntaxRule([SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression], (node, analysis) => node switch {

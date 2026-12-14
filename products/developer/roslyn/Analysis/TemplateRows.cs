@@ -15,20 +15,20 @@ internal static class TemplateRows {
         """;
 
     internal static readonly ImmutableArray<SyntaxTree> s_trees = [
-        CSharpSyntaxTree.ParseText(Imports, new CSharpParseOptions(LanguageVersion.Preview)),
+        CSharpSyntaxTree.ParseText(Imports, new CSharpParseOptions(LanguageVersion.Preview), cancellationToken: CancellationToken.None),
         .. typeof(TemplateRows).Assembly.GetManifestResourceNames().Where(static name => name.EndsWith(".cs", StringComparison.Ordinal)).OrderBy(static name => name, StringComparer.Ordinal).Select(Parsed),
     ];
 
     internal static readonly ImmutableArray<(MethodDeclarationSyntax Method, DiagnosticDescriptor Rule)> s_rows = [
         .. from tree in s_trees
-           from method in tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
-           where method.AttributeLists.Count > 0
+           from method in tree.GetRoot(CancellationToken.None).DescendantNodes().OfType<MethodDeclarationSyntax>()
+           where method.AttributeLists.Any()
            select (method, Described(method)),
     ];
 
     private static SyntaxTree Parsed(string name) {
         using Stream stream = typeof(TemplateRows).Assembly.GetManifestResourceStream(name);
-        return CSharpSyntaxTree.ParseText(SourceText.From(stream), new CSharpParseOptions(LanguageVersion.Preview), name);
+        return CSharpSyntaxTree.ParseText(SourceText.From(stream), new CSharpParseOptions(LanguageVersion.Preview), name, CancellationToken.None);
     }
 
     private static DiagnosticDescriptor Described(MethodDeclarationSyntax method)

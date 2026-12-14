@@ -30,10 +30,9 @@ public sealed class TypeNameTextRule() : RuleSource(Descriptors.s_typeNameText) 
             || made.GetMembers(WellKnownMemberNames.ImplicitConversionName).OfType<IMethodSymbol>().Any(static conversion => conversion.Parameters is { Length: 1 } held && held[0].Type.SpecialType is SpecialType.System_String);
         bool Failure(IOperation value) => Inside<IThrowOperation>(value) || Ancestor<IArgumentOperation>(value, argument => argument.Parent is IInvocationOperation call && Among(call.TargetMethod, failures)) is not null;
         bool Typed(IOperation? receiver) => receiver is not null && type is not null && Derives(Stripped(receiver).Type, type);
-        ConcurrentDictionary<IOperation, ILookup<ISymbol?, IOperation>> references = [];
         IEnumerable<ControlFlow.Value> Reads(ISymbol symbol, ControlFlow.Value at, Func<ISymbol, ImmutableArray<IOperation>> bodies, CancellationToken token) {
             ImmutableArray<IOperation> uses = [.. (symbol is IParameterSymbol parameter ? bodies(parameter.ContainingSymbol) : [Root(at.Operation)])
-                .SelectMany(root => references.GetOrAdd(root, static held => held.DescendantsAndSelf().Where(static value => value is IParameterReferenceOperation or ILocalReferenceOperation).ToLookup(Variable, SymbolEqualityComparer.Default))[symbol.OriginalDefinition])];
+                .SelectMany(root => References(root, symbol.OriginalDefinition)).Distinct()];
             bool unchanged = !uses.Any(static used => Written(used) || used.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.RefKind: not RefKind.None } });
             return from used in uses
                    where !Written(used)
@@ -289,7 +288,7 @@ public sealed class BorrowedMemoryEscapeRule() : RuleSource(Descriptors.s_borrow
                 || Chain(returned.Parent, static parent => parent.Parent)
                     .TakeWhile(static parent => parent is not (ILocalFunctionOperation or IAnonymousFunctionOperation))
                     .OfType<IUsingOperation>().Any(scope => Same(Variable(Stripped(scope.Resources)), owner)
-                        && !scope.Body.Descendants().Any(operation => Same(Variable(operation), owner) && Written(operation))));
+                        && !References(scope, owner).Any(operation => Written(operation) && scope.Body.Syntax.Span.Contains(operation.Syntax.Span))));
         bool Owned(ControlFlow.Value owner, IReturnOperation returned, CancellationToken token)
             => ControlFlow.Trace<ControlFlow.Value, bool>([owner], current =>
                 Using(current.Operation, returned, token) ? ([], [true])
@@ -359,9 +358,8 @@ public sealed class AdvancedBufferViewRule() : RuleSource(Descriptors.s_advanced
                 IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }) => true,
             (null, null) => true,
             ( { } first, { } second) when Variable(first) is (ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol { RefKind: RefKind.None }) and var variable
-                && Same(variable, Variable(second)) => !body.Descendants().Any(operation => Same(variable, Variable(operation))
-                    && (Written(operation) || operation.Parent is IAddressOfOperation or ISimpleAssignmentOperation { IsRef: true }
-                        or IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.IsRef: true } })),
+                && Same(variable, Variable(second)) => !References(body, variable).Any(static operation => Written(operation)
+                    || operation.Parent is IAddressOfOperation or ISimpleAssignmentOperation { IsRef: true } or IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.IsRef: true } }),
             _ => false,
         };
 
@@ -440,8 +438,8 @@ public sealed class GraphPartitionRule() : RuleSource(Descriptors.s_graphPartiti
     }
 
     private static bool PartitionOnly(ILocalReferenceOperation target, IInvocationOperation result, IBlockOperation block, ImmutableArray<IMethodSymbol> vertices, ImmutableArray<IMethodSymbol> edges) {
-        ImmutableArray<IMethodSymbol?> population = [.. from read in Extent(block).Descendants().OfType<ILocalReferenceOperation>()
-            where read != target && Same(read.Local, target.Local)
+        ImmutableArray<IMethodSymbol?> population = [.. from read in References(block, target.Local)
+            where read != target
             select Consumer(read) is IInvocationOperation { Instance: { } receiver } call && Stripped(receiver) == read
                 && (call.Parent is ISimpleAssignmentOperation { Target: IDiscardOperation } discard ? discard.Parent : call.Parent) is IExpressionStatementOperation { Parent: var scope }
                 && scope == block && call.Syntax.SpanStart < result.Syntax.SpanStart

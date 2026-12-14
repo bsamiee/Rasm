@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Analyzer.Utilities;
@@ -65,7 +66,7 @@ public sealed class ResultLiftRule() : RuleSource(Descriptors.s_resultLift) {
                 from lift in Removable(scope.Key, calls, lifts, block.CancellationToken) ?? (lifts is [_] ? [] : lifts.Aggregate(ImmutableArray<Lift>.Empty,
                     (held, next) => Removable(scope.Key, calls, held.Add(next), block.CancellationToken) ?? held))
                 let site = lift.Operation.Syntax.GetLocation()
-                select Edit.Report(Descriptors.s_resultLift, site, site, $"{lift.Value}", lift.Operation.Syntax, lift.Value, lift.Target.ToDisplayString(s_shown)))];
+                select Edit.Report(Descriptors.s_resultLift, site, $"{lift.Value}", lift.Operation.Syntax, lift.Value, lift.Target.ToDisplayString(s_shown)))];
     }
 
     // --- [LIFTS]
@@ -241,9 +242,10 @@ public sealed class SeqSpreadRule() : RuleSource(Descriptors.s_seqSpread) {
             && (added.Length + 1 == collection.Elements.Length) && (collection.Elements[0] == copied || (added.Length is 1 && collection.Elements[1] == copied))
             && SymbolEqualityComparer.Default.Equals(spread.Type, collection.Type) && Variable(Stripped(spread)) is { } held && Stepped(collection, held)
             && (held is IParameterSymbol || (Consumer(collection) is ISimpleAssignmentOperation { Target: ILocalReferenceOperation target } && Same(target.Local, held)))
-                ? [Edit.Report(Descriptors.s_seqSpread, collection.Syntax.GetLocation(), collection.Syntax.GetLocation(), collection.Elements[0] == copied
-                    ? FormattableStringFactory.Create($"{{0}}{string.Concat(added.Select(static (_, index) => FormattableString.Invariant($".Add({{{index + 1}}})")))}", [spread, .. added])
-                    : $"{spread}.Cons({added[0]})", collection.Syntax, held.Name, added[0].Syntax)]
+            && (collection.Elements[0] == copied
+                ? FormattableStringFactory.Create($"{{0}}{string.Concat(added.Select(static (_, index) => $".Add({{{(index + 1).ToString(CultureInfo.InvariantCulture)}}})"))}", [spread, .. added])
+                : $"{spread}.Cons({added[0]})") is var grown
+                ? [Edit.Report(Descriptors.s_seqSpread, collection.Syntax.GetLocation(), grown, collection.Syntax, held.Name, added[0].Syntax)]
                 : [])];
     }
 }
@@ -400,9 +402,9 @@ public sealed class LiftedContinuationRule() : RuleSource(Descriptors.s_liftedCo
                         ($"{maps[0].Name}<{type}>({map.Continuation.ToString()[..(map.Lifted.SpanStart - map.Continuation.SpanStart)]}{held.Shown})",
                             Named(bind), [(map.Name, $"{maps[0].Name}<{map.Bound}>"), (step.Syntax.GetLocation(), $"{syntax}")]),
                     (INamedTypeSymbol, _, _, _) when Valued(held.Produced) && Variable(body) is { } value
-                        && step.Syntax is InvocationExpressionSyntax { Expression: var callee, ArgumentList.Arguments: [{ NameColon: null, Expression: var supplied }] }
-                        && !References(step, value).Any(static reference => (Semantics.Written(reference) || reference.Parent is IAddressOfOperation || reference.Syntax.Parent is RefExpressionSyntax)) =>
-                        ($"{callee}({syntax})", step.Syntax.GetLocation(), [(supplied.GetLocation(), $"{syntax}")]),
+                        && step.Syntax is InvocationExpressionSyntax { ArgumentList.Arguments: [{ NameColon: null, Expression: var supplied }] } lift
+                        && !References(step, value).Any(static reference => Semantics.Written(reference) || reference.Parent is IAddressOfOperation || reference.Syntax.Parent is RefExpressionSyntax) =>
+                        (lift.WithArgumentList(SyntaxFactory.ParseArgumentList($"({held.Shown})")).ToString(), step.Syntax.GetLocation(), [(supplied.GetLocation(), $"{syntax}")]),
                     _ => null,
                 }
                 : null;
@@ -422,11 +424,12 @@ public sealed class MapFlattenRule() : RuleSource(Descriptors.s_mapFlatten) {
             Parameterless(flatten) && Receiver(flatten) is { } receiver && Stripped(receiver) is IInvocationOperation map && Among(map.TargetMethod, maps)
             && map.Arguments.Where(argument => argument.Value != Receiver(map)).ToImmutableArray() is { Length: 1 } stepped
             && stepped[0].Parameter?.Type is INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 }
-                && Receiver(map) is { } source
-                ? [Edit.Report(Descriptors.s_mapFlatten, flatten.Syntax.GetLocation(), Edit.Bound(flatten, (Lambda(stepped[0].Value), stepped[0].Value.Syntax) switch {
-                    ({ Symbol.ReturnType: var bound }, SimpleLambdaExpressionSyntax { AttributeLists.Count: 0 } function) => $"{source}.Bind({function.Modifiers.ToString()} {bound} ({function.Parameter}) => {function.Body})",
-                    _ => Edit.Call(source, "Bind", stepped[0].Value),
-                }), flatten.Syntax)]
+            && Receiver(map) is { } source
+            && (Lambda(stepped[0].Value), stepped[0].Value.Syntax) switch {
+                ({ Symbol.ReturnType: var bound }, SimpleLambdaExpressionSyntax { AttributeLists.Count: 0 } function) => (FormattableString)$"{source}.Bind({function.Modifiers.ToString()} {bound} ({function.Parameter}) => {function.Body})",
+                _ => Edit.Call(source, "Bind", stepped[0].Value),
+            } is var joined
+                ? [Edit.Report(Descriptors.s_mapFlatten, flatten.Syntax.GetLocation(), Edit.Bound(flatten, joined), flatten.Syntax)]
                 : [])];
     }
 }
@@ -469,7 +472,7 @@ public sealed class CatchPredicateRule() : RuleSource(Descriptors.s_catchPredica
             && Evaluated(source, analysis.CancellationToken)
             && call.TargetMethod.Parameters[1].Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType: INamedTypeSymbol { TypeArguments: [var held, var result] } }
             && call.Arguments.OrderBy(static argument => argument.Syntax.SpanStart).ToImmutableArray() is [var first, var second]
-                ? [Edit.Report(Descriptors.s_catchPredicate, call.Syntax.GetLocation(), call.Syntax.GetLocation(),
+                ? [Edit.Report(Descriptors.s_catchPredicate, call.Syntax.GetLocation(),
                     $"{source} | {recovery.ContainingType}.@{recovery.Name}<{held}, {result}>({recovery.Parameters[first.Parameter!.Ordinal].Name}: {first.Value}, {recovery.Parameters[second.Parameter!.Ordinal].Name}: {second.Value})")]
                 : [])];
     }
@@ -524,7 +527,7 @@ public sealed class AtomUnderLockRule() : RuleSource(Descriptors.s_atomUnderLock
             => Fresh(value) || (Stripped(value) is ILocalReferenceOperation { Local: { RefKind: RefKind.None, DeclaringSyntaxReferences: [var declared] } local, SemanticModel: { } model }
                 && model.GetOperation(declared.GetSyntax(token), token) is IVariableDeclaratorOperation { Initializer.Value: var initializer }
                 && Fresh(initializer)
-                && References(value, local).Count(static held => held is ILocalReferenceOperation) == sites);
+                && References(value, local).Take(sites + 1).Count() == sites);
         IOperation? Scoped(IOperation resource)
             => (resource is IVariableDeclarationGroupOperation { Declarations: [{ Declarators: [{ Initializer.Value: var initial }] }] } ? initial : resource)
                 is IInvocationOperation { Instance: { } receiver } call && Among(call.TargetMethod, scopes) ? receiver : null;

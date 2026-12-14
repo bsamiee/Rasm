@@ -13,7 +13,6 @@ TRZ3027 | Code.CSharp | Error | IntegralParityRule
 TRZ3028 | Code.CSharp | Error | GraphPartitionRule
 TRZ3029 | Code.CSharp | Error | CoalescedStreamRule
 TRZ3030 | Code.CSharp | Error | WindowProjectionRule
-TRZ3031 | Code.CSharp | Error | ClockProjectionRule
 TRZ3032 | Code.CSharp | Error | TensorPredicateRule
 TRZ3033 | Code.CSharp | Error | QuantityProjectionRule
 TRZ3034 | Code.CSharp | Error | UuidNamespaceRule

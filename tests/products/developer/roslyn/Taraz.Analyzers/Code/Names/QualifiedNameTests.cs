@@ -127,6 +127,7 @@ public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameRul
                 }
                 """,
         };
+        test.TestState.AdditionalProjects["Dependency"].DocumentationMode = DocumentationMode.Parse;
         test.TestState.AdditionalProjects["Dependency"].Sources.Add("""
             namespace Vendor;
             public sealed class System;
@@ -148,6 +149,7 @@ public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameRul
                 }
                 """,
         };
+        test.TestState.AdditionalProjects["Dependency"].DocumentationMode = DocumentationMode.Parse;
         test.TestState.AdditionalProjects["Dependency"].Sources.Add("""
             namespace Vendor;
             public sealed class Cell;

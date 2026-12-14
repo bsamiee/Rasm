@@ -34,7 +34,7 @@ public sealed class UuidNamespaceRule() : RuleSource(Descriptors.s_uuidNamespace
             : [new Rule.Members<IInvocationOperation>([create!], (call, analysis) =>
                 Argument(call, 0) is { } supplied
                 && Namespace(Constant(Stripped(supplied), analysis.CancellationToken)) is { } id && canonical.TryGetValue(id, out string? member)
-                    ? [Edit.Report(Descriptors.s_uuidNamespace, supplied.Syntax.GetLocation(), supplied.Syntax.GetLocation(), $"{names}.{member}", uuid!.Name, names.Name, member)]
+                    ? [Edit.Report(Descriptors.s_uuidNamespace, supplied.Syntax.GetLocation(), $"{names}.{member}", uuid!.Name, names.Name, member)]
                     : [])];
 
         static IOperation Constant(IOperation value, CancellationToken token)

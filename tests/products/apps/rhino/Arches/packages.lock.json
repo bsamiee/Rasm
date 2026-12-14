@@ -268,6 +268,7 @@
           "Rasm.Drafting": "[0.1.0, )",
           "Rasm.Telemetry": "[0.1.0, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.5.0, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
@@ -329,6 +330,13 @@
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "xunit.v3.assert": "[4.0.4, )",
           "xunit.v3.extensibility.core": "[4.0.4, )"
+        }
+      },
+      "rasm.traversals": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "SuperLinq": "[6.5.0, )"
         }
       },
       "CommunityToolkit.HighPerformance": {

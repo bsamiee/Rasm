@@ -152,7 +152,7 @@ public sealed class ActiveDocumentRule() : RuleSource(Descriptors.s_activeDocume
                 && Ancestor<IOperation>(reference, static held => held is INameOfOperation or IAnonymousFunctionOperation or ILocalFunctionOperation) is null
                 && Fulfills(owner, Hosted) && owner.Parameters.FirstOrDefault(parameter => Same(parameter.Type, document)) is { } given
                 && !Compared(reference, given)
-                    ? [Edit.Report(Descriptors.s_activeDocument, reference.Syntax.GetLocation(), reference.Syntax.GetLocation(), $"{given.Name}", given.Name)]
+                    ? [Edit.Report(Descriptors.s_activeDocument, reference.Syntax.GetLocation(), $"{given.Name}", given.Name)]
                     : [])]
             : [];
     }
@@ -206,7 +206,7 @@ public sealed class ScriptRunnerRule() : RuleSource(Descriptors.s_scriptRunner, 
 public sealed class DisplayModeOverrideRule() : RuleSource(Descriptors.s_displayModeOverride) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
         => Members(HostTypes.For(compilation).ObjectAttributes, "SetDisplayModeOverride") is { IsEmpty: false } overrides
-            ? [new Rule.Members<IInvocationOperation>([.. overrides], (invocation, _) =>
+            ? [new Rule.Members<IInvocationOperation>([.. overrides], static (invocation, _) =>
                 !RhinoResults.Discarded(invocation)
                     ? [Diagnostic.Create(Descriptors.s_displayModeOverride, invocation.Syntax.GetLocation(), invocation.Syntax)]
                     : [])]
@@ -273,7 +273,7 @@ public sealed class DiscardedUndoSerialRule() : RuleSource(Descriptors.s_discard
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options)
         => Members(HostTypes.For(compilation).RhinoDoc, "BeginUndoRecord").Where(static method => method.Parameters is [{ Type.SpecialType: SpecialType.System_String }]).ToImmutableArray()
             is { IsEmpty: false } begins
-            ? [new Rule.Members<IInvocationOperation>([.. begins], (call, _) =>
+            ? [new Rule.Members<IInvocationOperation>([.. begins], static (call, _) =>
                 RhinoResults.Discarded(call)
                     ? [Diagnostic.Create(Descriptors.s_discardedUndoSerial, call.Syntax.GetLocation(), call.Syntax)]
                     : [])]
@@ -295,9 +295,9 @@ public sealed class EmptyStringDeleteRule() : RuleSource(Descriptors.s_emptyStri
                     IFieldReferenceOperation { Field: var field } => Among(field, empty),
                     _ => false,
                 })
-                    ? [Edit.Report(Descriptors.s_emptyStringDelete, call.Syntax.GetLocation(), Consumer(call) is IExpressionStatementOperation
-                        ? [(call.Syntax.GetLocation(), Edit.Call(table, "Delete", [.. Enumerable.Range(0, call.TargetMethod.Parameters.Length - 1).Select(at => Argument(call, at)!)]))]
-                        : [], table.Syntax, value.Syntax)]
+                && Edit.Call(table, "Delete", [.. Enumerable.Range(0, call.TargetMethod.Parameters.Length - 1).Select(at => Argument(call, at)!)]) is var deleted
+                    ? [Edit.Report(Descriptors.s_emptyStringDelete, call.Syntax.GetLocation(),
+                        [.. new[] { Consumer(call) }.OfType<IExpressionStatementOperation>().Select(_ => (call.Syntax.GetLocation(), deleted))], table.Syntax, value.Syntax)]
                     : [])]
             : [];
     }
@@ -491,8 +491,9 @@ public sealed class SingleFailureCodeRule() : RuleSource(Descriptors.s_singleFai
             && flow.Origins(ControlFlow.At(tested), analysis.CancellationToken) is [{ Operation: IInvocationOperation call }, ..] origins
             && origins.All(origin => origin.Operation is IInvocationOperation candidate && Among(candidate.TargetMethod, coded))
             && !CoversBoth(operation, code, equality, origins, analysis.CancellationToken)
-                ? [Edit.Report(Descriptors.s_singleFailureCode, operation.Syntax.GetLocation(), operation.Syntax.GetLocation(),
-                    $"{tested} {(equality ? "<" : ">=")} 0", call.TargetMethod.Name, code.Syntax)]
+            && (equality ? "<" : ">=") is var sign
+                ? [Edit.Report(Descriptors.s_singleFailureCode, operation.Syntax.GetLocation(),
+                    $"{tested} {sign} 0", call.TargetMethod.Name, code.Syntax)]
                 : [])];
     }
 }

@@ -46,7 +46,8 @@ public sealed class HostModeRule() : RuleSource(Descriptors.s_mainThreadDispatch
         ImmutableArray<ISymbol> unattended = Declared(compilation, "P:Rhino.RhinoApp.IsRunningUnattended");
         ImmutableArray<ISymbol> barsHeadless = [.. headless, .. unattended];
         ImmutableArray<ISymbol> barsBatch = [.. batch, .. unattended];
-        ImmutableArray<ISymbol> barsEither = [.. headless, .. batch, .. unattended];
+        ImmutableArray<ISymbol> oneMode = [.. headless, .. batch];
+        ImmutableArray<ISymbol> barsEither = [.. oneMode, .. unattended];
         ImmutableArray<IMethodSymbol> rhinoDispatchers = Members(host.RhinoApp, "InvokeOnUiThread", "InvokeAndWait");
         ImmutableArray<IMethodSymbol> etoDispatchers = Members(types.GetOrCreateTypeByMetadataName("Eto.Forms.Application"), "Invoke", "AsyncInvoke", "InvokeAsync");
         ImmutableArray<IMethodSymbol> dialogs = [
@@ -71,10 +72,9 @@ public sealed class HostModeRule() : RuleSource(Descriptors.s_mainThreadDispatch
                     _ => false,
                 }
                 && (dispatch ? Descriptors.s_mainThreadDispatch : Descriptors.s_unattendedDialog) is var descriptor
+                && (modal ? Root(call).Descendants().Where(probe => Target(probe) is { } read && Among(read, oneMode)).ToImmutableArray() : []) is var probes
                 ? [Edit.Report(descriptor, call.Syntax.GetLocation(),
-                    modal && Root(call).Descendants().Where(probe => Target(probe) is { } read && Among(read, [.. headless, .. batch])).ToImmutableArray() is [var partial]
-                        ? [(partial.Syntax.GetLocation(), (FormattableString)$"{host.RhinoApp}.IsRunningUnattended")]
-                        : [], Label(call.TargetMethod))]
+                    [.. probes.Where(_ => probes.Length is 1).Select(probe => (probe.Syntax.GetLocation(), (FormattableString)$"{host.RhinoApp}.IsRunningUnattended"))], Label(call.TargetMethod))]
                 : [];
 
             bool Covered(ImmutableArray<ISymbol> probes, bool expected)
