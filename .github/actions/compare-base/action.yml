@@ -1,7 +1,7 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Nx comparison base
-description: Sets NX_BASE and NX_HEAD to the changes since the calling job last passed before this commit, a pull request's merge base, or the first commit
+description: Sets NX_BASE to the last commit where the calling job passed, a pull request's merge base, or the first commit, and NX_HEAD to this commit
 
 # --- [RUNS] -----------------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ runs:
               shopt -s inherit_errexit
               pass() {
                   local page
-                  page=$(gh api graphql -F query="@${GITHUB_ACTION_PATH}/passes.graphql" -f owner="${GITHUB_REPOSITORY_OWNER}" -f name="${GITHUB_REPOSITORY#*/}" \
+                  page=$(gh api graphql -F query="@${GITHUB_ACTION_PATH}/last-pass.graphql" -f owner="${GITHUB_REPOSITORY_OWNER}" -f name="${GITHUB_REPOSITORY#*/}" \
                       -f head="${GITHUB_SHA}" -f job="${job}" ${1:+-f "cursor=$1"} --jq '
                           .data.repository.object.history
                           | first(

@@ -40,7 +40,7 @@ runs:
     using: composite
     steps:
         - id: nix
-          name: Set up Nix and the development shell
+          name: Set up Nix and development shell
           uses: bsamiee/Parametric_Forge/.github/actions/nix-env@c124941db176b8987e62f377768ea59935c5869e # main
           with:
               cache-access-key: ${{ inputs.cache-access-key }}

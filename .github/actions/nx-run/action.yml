@@ -7,7 +7,7 @@ description: Runs Nx commands as log sections with one line per task, and record
 
 inputs:
     runs:
-        description: One quoted title and shell-quoted command per line, skipping lines that end in an empty --projects=
+        description: Shell-quoted title and command per line, skipping a line whose --projects= is empty
         required: true
     keep-going:
         description: Run later commands after one fails

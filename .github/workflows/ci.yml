@@ -2,7 +2,7 @@
 
 name: CI
 description: Tests affected browser, Blender, Rhino, and Unreal Engine projects
-run-name: ${{ case(github.event_name == 'workflow_dispatch', format('Check {0}{1}{2}', github.ref_name, case(inputs.uncached == true, ' · uncached', ''), case(inputs.profile == true, ' · profiled', '')), '') }}
+run-name: ${{ case(github.event_name == 'workflow_dispatch', format('Test {0}{1}{2}', github.ref_name, case(inputs.uncached == true, ' · uncached', ''), case(inputs.profile == true, ' · profiled', '')), '') }}
 
 on:
     pull_request: {}
@@ -257,7 +257,7 @@ jobs:
     # --- [WINDOWS]
 
     windows-versions:
-        name: Windows versions
+        name: Windows tool versions
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-linux'].runner }}
         timeout-minutes: 5
         permissions:
@@ -353,7 +353,7 @@ jobs:
                       'Directory.Build.props', 'Directory.Packages.props', 'global.json', 'flake.lock') }}
                   path: *plugin-state
                   restore-keys: nx-plugins-v3-${{ matrix.system }}-${{ matrix.id }}-
-            - name: Wait for the pnpm store
+            - name: Wait for pnpm store
               wait: [pnpm]
             - name: Install Windows toolchain
               uses: $/.github/actions/windows-toolchain
@@ -368,12 +368,15 @@ jobs:
             - *affected
             # Rhino and build tools install after selection, as Nx hashes their versions even when every task restores from cache
             - id: rhino
-              name: Read Rhino major version
+              name: Find Rhino installer
               if: &tasks-run ${{ steps.affected.outputs.runs != '' && env.RHINO_LICENSED == 'true' }}
               run: |-
-                  major="$(dotnet msbuild Directory.Build.props -getProperty:RhinoSdkMajor -nologo | tr -d '\r\n')"
-                  printf 'major=%s\n' "${major:?Missing RhinoSdkMajor}" >> "${GITHUB_OUTPUT}"
-                  printf 'RHINO_RELEASE=%s release candidate\n' "${major}" >> "${GITHUB_ENV}"
+                  build="$(dotnet msbuild Directory.Build.props -getProperty:RhinoSdkBuild -nologo | tr -d '\r\n')"
+                  IFS=. read -r _ _ stamp _ <<< "${build:?Missing RhinoSdkBuild}"
+                  # McNeel files each build under the day its third field encodes as yyddd
+                  day="$(date -u -d "20${stamp:0:2}-01-01 +$((10#${stamp:2} - 1)) days" +%Y%m%d)"
+                  printf 'url=https://files.mcneel.com/dujour/exe/%s/rhino_%s.exe\n' "${day}" "${build}" >> "${GITHUB_OUTPUT}"
+                  printf 'RHINO_RELEASE=%s\n' "${build}" >> "${GITHUB_ENV}"
             - id: build-tools
               name: Restore build tools
               if: ${{ steps.affected.outputs.runs != '' && env.RHINO_LICENSED == 'true' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
@@ -388,8 +391,7 @@ jobs:
               uses: mcneel/setup-rhino3d@v4.0.0
               with:
                   email-address: ${{ secrets.RHINO_EMAIL }}
-                  major-version: ${{ steps.rhino.outputs.major }}
-                  release-version: rc
+                  download-url: ${{ steps.rhino.outputs.url }}
             - name: Wait for build tools
               wait: [build-tools]
             - name: Install build tools
@@ -462,7 +464,7 @@ jobs:
 
     # Each engine row compares with its own last pass, so every engine a project declares starts, and Nx selects its tasks
     engines:
-        name: Unreal versions
+        name: Unreal Engine versions
         if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 15

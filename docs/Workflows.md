@@ -27,7 +27,7 @@ Runner setup follows the toolchain each job uses.
 - HarfBuzz uses Binaryen 132 with Emscripten 6.0.9. Drop the `wasm` slice override when nixpkgs pairs matching releases
 - Windows toolchain setup installs Node, pnpm, and .NET, the frozen pnpm workspace, and `node_modules/.bin` on PATH before task selection
 - Windows build tools (LLVM, ClangSharp, icon tools) and Rhino install after selection when tasks run, as Nx hashes tool versions on cache hits, and one cache keyed by the pinned releases holds the build tools
-- Rhino installs the newest release candidate of the major `RhinoSdkLine` pins, and crash dump analysis installs `dotnet-dump` only when a dump exists
+- Rhino installs the exact build `RhinoSdkBuild` names, and crash dump analysis installs `dotnet-dump` only when a dump exists
 - Top-level `permissions: {}` leaves grants to jobs. Cache authentication and cloud identity use job-scoped OIDC where configured
 
 ## [03]-[CACHES]

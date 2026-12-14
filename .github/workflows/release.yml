@@ -282,7 +282,7 @@ jobs:
               if: ${{ fromJSON(needs.version.outputs.packages).darwin }}
               uses: $/.github/actions/apple-toolchain
             - *setup-release
-            - name: Wait for the pnpm store
+            - name: Wait for pnpm store
               wait: [pnpm]
             - name: Install workspace dependencies
               env:

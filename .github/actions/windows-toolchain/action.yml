@@ -28,6 +28,6 @@ runs:
           with:
               dotnet-version: ${{ join(fromJSON(inputs.versions).dotnet, fromJSON('"\n"')) }}
               skip-lts-prepass: true
-        - name: Install workspace packages
+        - name: Install JavaScript packages
           shell: pwsh
           run: pnpm install --frozen-lockfile && Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $env:GITHUB_WORKSPACE 'node_modules/.bin')

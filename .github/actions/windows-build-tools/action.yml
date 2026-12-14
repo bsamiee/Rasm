@@ -10,10 +10,10 @@ inputs:
         description: Releases as JSON, merged from flake outputs windows-toolchain and windows-ci
         required: true
     root:
-        description: Folder holding the tools, the path of their cache
+        description: Tools folder, also the cache path
         required: true
     restored:
-        description: Cache hit of the tools folder, true skipping the install
+        description: Whether the tools folder came from cache, which skips the install
         default: 'false'
 
 # --- [RUNS] -----------------------------------------------------------------------------
