@@ -66,10 +66,6 @@ def _writing(statement: Statement, /) -> bool:
             return False
 
 
-def _leaving(statement: Statement, /) -> bool:
-    return isinstance(statement, BreakStmt | ContinueStmt | PassStmt) or (isinstance(statement, ReturnStmt) and _stated(statement.expr))
-
-
 def _swallowing(kind: Expression | None, name: NameExpr | None, handler: Block, /) -> bool:
     """Whether a handler of a rejection does other work than passing, and neither raises nor reads the error."""
     return (
@@ -116,6 +112,7 @@ class ErrorSwallowedRejection(Rule):
                 f"`try` around `{file.line(written)}` discards the error a rejected value raises, validate values at construction or return the caught error as a typed failure holding it as cause",
             )
             for found in file.nodes(TryStmt)
-            if all(_writing(statement) or _leaving(statement) for statement in found.body.body) and any(map(_swallowing, found.types, found.vars, found.handlers))
+            if all(_writing(step) or isinstance(step, BreakStmt | ContinueStmt | PassStmt) or (isinstance(step, ReturnStmt) and _stated(step.expr)) for step in found.body.body)
+            and any(map(_swallowing, found.types, found.vars, found.handlers))
             for written in tuple(filter(_writing, found.body.body))[:1]
         )

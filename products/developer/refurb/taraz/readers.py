@@ -40,7 +40,7 @@ from mypy.util import correct_relative_import
 from .edits import Edit
 from .rules import File, Rule
 from .symbols import fullname, resolved
-from .traversal import evaluated, inert, walked
+from .traversal import inert, walked
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -202,7 +202,7 @@ class ErrorNameReaders(Rule):
                     and isinstance(declaration, NameExpr)
                     and isinstance(declaration.node, Var)
                     and inert(value)
-                    and (not _rebuilt(value) or any(found.node is declaration.node and found is not declaration for part in node.defs for found in evaluated(part, NameExpr)))
+                    and (not _rebuilt(value) or any(found.node is declaration.node and found is not declaration and found in file.outer for found in file.nodes(NameExpr)))
                     else (),
                 )
                 for (scope, name), declaration, value in declared

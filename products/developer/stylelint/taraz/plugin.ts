@@ -6,12 +6,14 @@ import { gridMinmax } from '#/rules/grid-minmax';
 import { noDuplicateRuleBodies } from '#/rules/no-duplicate-rule-bodies';
 import { noLogicalPhysicalTranslate } from '#/rules/no-logical-physical-translate';
 import { noNestedCalc } from '#/rules/no-nested-calc';
+import { noOverriddenDeclarations } from '#/rules/no-overridden-declarations';
 import { noRawTokenLiterals } from '#/rules/no-raw-token-literals';
 import { noRedundantReferences } from '#/rules/no-redundant-references';
 import { noRepeatedIfExpression } from '#/rules/no-repeated-if-expression';
 import { noUnknownReferences } from '#/rules/no-unknown-references';
 import { noVariantLadder } from '#/rules/no-variant-ladder';
 import { preferLightDark } from '#/rules/prefer-light-dark';
+import { preferShortFunctions } from '#/rules/prefer-short-functions';
 import { preferStatePseudoClass } from '#/rules/prefer-state-pseudo-class';
 import { requireEllipsisContract } from '#/rules/require-ellipsis-contract';
 import { requireLayer } from '#/rules/require-layer';
@@ -26,12 +28,14 @@ const plugins = [
     noDuplicateRuleBodies,
     noLogicalPhysicalTranslate,
     noNestedCalc,
+    noOverriddenDeclarations,
     noRawTokenLiterals,
     noRedundantReferences,
     noRepeatedIfExpression,
     noUnknownReferences,
     noVariantLadder,
     preferLightDark,
+    preferShortFunctions,
     preferStatePseudoClass,
     requireEllipsisContract,
     requireLayer,

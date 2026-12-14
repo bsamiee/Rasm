@@ -45,13 +45,17 @@ class Source(msgspec.Struct, frozen=True, dict=True):
         return ast.parse(self.text)
 
     @cached_property
-    def _spans(self) -> tuple[tuple[int, int], ...]:
-        return tuple(self.span(node) for node in ast.walk(self.tree) if isinstance(node, ast.expr | ast.stmt | ast.pattern))
+    def _spans(self) -> frozenset[tuple[int, int]]:
+        return frozenset(self.span(node) for node in ast.walk(self.tree) if isinstance(node, ast.expr | ast.stmt | ast.pattern))
 
     def covered(self, edit: Edit, /) -> tuple[int, int]:
         """Offsets of the smallest syntax node around an edit, as a typed node's span leaves out the parentheses of its first and last operands."""
         start, end = self.offset(*edit.start), self.offset(*edit.end)
-        return min(((first, last) for first, last in self._spans if first <= start and end <= last), key=lambda span: span[1] - span[0], default=(start, end))
+        return (
+            (start, end)
+            if (start, end) in self._spans
+            else min(((first, last) for first, last in self._spans if first <= start and end <= last), key=lambda span: span[1] - span[0], default=(start, end))
+        )
 
     def offset(self, line: int, column: int, /) -> int:
         """Offset of a line and column."""

@@ -1,6 +1,5 @@
 import { type ComponentValue, type FunctionNode, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenDelim, isTokenDimension } from '@csstools/css-tokenizer';
-import type { Lexer } from 'css-tree';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { Selector } from '#/ast/selector';
 import { Template } from '#/ast/template';
@@ -19,19 +18,11 @@ const SUBSTITUTIONS = new Set(['attr', 'env', 'var']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isSize =
-    (type: 'flex' | 'length', accepts: (size: number) => boolean) =>
-    (bindings: ReadonlyMap<string, { readonly nodes: readonly ComponentValue[] }>, lexer: Lexer): boolean => {
-        const [size] = Value.simplify(bindings.get(type)?.nodes ?? []);
-        return isTokenNode(size) && isTokenDimension(size.value) && accepts(size.value[4].value) && Value.matches(lexer, type, [size]);
-    };
+const flexible = Template.table<Message>([{ message: 'rejectedFlex', find: '@flex', replace: 'minmax(0, @flex)' }]);
 
-const flexible = Template.table<Message>([{ message: 'rejectedFlex', find: '@flex', replace: 'minmax(0, @flex)', where: isSize('flex', (size) => size >= 0) }]);
-
-const isFixed = isSize('length', (size) => size > 0);
 const repeated: typeof flexible = Template.table<Message>([
-    { message: 'rejectedAutoRepeat', find: 'minmax(@length, @declaration-value)', replace: 'minmax(min(100%, @length), @declaration-value)', where: isFixed },
-    { message: 'rejectedAutoRepeat', find: '@length', replace: 'min(100%, @length)', where: isFixed },
+    { message: 'rejectedAutoRepeat', find: 'minmax(@length, @declaration-value)', replace: 'minmax(min(100%, @length), @declaration-value)' },
+    { message: 'rejectedAutoRepeat', find: '@length', replace: 'min(100%, @length)' },
 ]);
 
 const alternatives = (fn: FunctionNode): readonly (readonly ComponentValue[])[] => [...(Value.isCall('if')(fn) ? Value.branches(fn).map(({ value }) => value) : []), ...(SUBSTITUTIONS.has(Value.callee(fn) ?? '') ? Array.fromNullishOr(Value.variable(fn).fallback) : [])];
@@ -52,15 +43,21 @@ const gridMinmax = LintRule.make(import.meta.url, {
         const axes = new Set(options.axes);
         const tracks = (value: Value, nodes: readonly ComponentValue[], rows = flexible): readonly ReturnType<typeof found>[] =>
             Value.significant(nodes).flatMap((node) =>
-                Option.match(rows(value, node, lexer), {
-                    onSome: ({ message, edits }) => [found(message, value.at(Value.span(node), edits), node.toString())],
-                    onNone: () => {
-                        const [first = [], list = []] = isFunctionNode(node) ? Value.args(node) : [];
-                        const floors = rows === repeated && Value.isCall('minmax')(node) ? [first] : [];
-                        const isAutomatic = Option.exists(Value.ident(Value.significant(first)[0]), (name) => AUTO_REPEAT.has(name));
-                        return Value.isCall('repeat')(node) ? tracks(value, list, isAutomatic ? repeated : flexible) : [...floors, ...(isFunctionNode(node) ? alternatives(node) : [])].flatMap((branch) => tracks(value, branch, rows));
-                    },
-                }),
+                rows(value, node, lexer).pipe(
+                    Option.filter(({ message, bindings }) => {
+                        const type = message === 'rejectedFlex' ? 'flex' : 'length';
+                        return Value.simplify(bindings.get(type)?.nodes ?? []).some((size) => isTokenNode(size) && isTokenDimension(size.value) && (type === 'flex' || size.value[4].value > 0) && Value.matches(lexer, type, [size]));
+                    }),
+                    Option.match({
+                        onSome: ({ message, edits }) => [found(message, value.at(Value.span(node), edits), node.toString())],
+                        onNone: () => {
+                            const [first = [], list = []] = isFunctionNode(node) ? Value.args(node) : [];
+                            const floors = rows === repeated && Value.isCall('minmax')(node) ? [first] : [];
+                            const isAutomatic = Option.exists(Value.ident(Value.significant(first)[0]), (name) => AUTO_REPEAT.has(name));
+                            return Value.isCall('repeat')(node) ? tracks(value, list, isAutomatic ? repeated : flexible) : [...floors, ...(isFunctionNode(node) ? alternatives(node) : [])].flatMap((branch) => tracks(value, branch, rows));
+                        },
+                    }),
+                ),
             );
         const shorthand = (value: Value, nodes: readonly ComponentValue[]): ReturnType<typeof tracks> => {
             const slash = nodes.findIndex((node) => isTokenNode(node) && isTokenDelim(node.value) && node.value[4].value === '/');

@@ -16,7 +16,6 @@ const INSET_KEYWORDS = new Set(['auto', 'initial', 'inherit', 'unset', 'revert',
 const INLINE_EDGE = /inline-(?:start|end)$/iu;
 const TRANSLATIONS = ['translate', 'transform'];
 const TRANSLATE_FUNCTIONS = new Set(['translate', 'translatex', 'translate3d']);
-const CONDITIONS = new Set(['media', 'supports', 'container']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -70,7 +69,7 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
                 const declarations = Sheet.declarations(rule);
                 const family = Selector.of(rule).canonical;
                 const guards = Sheet.guards(rule);
-                const inScope = ({ scope }: { readonly scope: readonly AtRule[] }): boolean => scope.every((guard) => guards.some((held) => held === guard || (CONDITIONS.has(guard.name.toLowerCase()) && held.name.toLowerCase() === guard.name.toLowerCase() && held.params === guard.params)));
+                const inScope = ({ scope }: { readonly scope: readonly AtRule[] }): boolean => scope.every((guard) => Sheet.isGuarded(guards, guard));
                 const outranks = (entry: Declaration, held: Declaration | undefined): boolean => held?.important !== true || entry.important === true;
                 const inset = declarations.some((decl) => INSET_PROPS.has(Sheet.property(decl)) && Value.significant(Value.of(decl).nodes).some((node) => !Option.exists(Value.ident(node), (ident) => INSET_KEYWORDS.has(ident))));
                 return (placed || inset ? (translated.get(rule) ?? []) : [])

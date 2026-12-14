@@ -54,7 +54,7 @@
         --scrim-bg: oklch(14.5% 0 0deg / 0.76);
         --scrim-opaque: oklch(14.5% 0 0deg);
         --scrim-pad: 10px;
-        --scrim-tint: linear-gradient(to bottom in oklab, transparent 0%, var(--scrim-bg) var(--scrim-pad), var(--scrim-opaque) 100%);
+        --scrim-tint: linear-gradient(in oklab, transparent 0%, var(--scrim-bg) var(--scrim-pad), var(--scrim-opaque) 100%);
         --scrim-blur: blur(8px);
         --tint: light-dark(oklch(16% 0 0deg / 0.08), oklch(100% 0 0deg / 0.1));
         --ease-move: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -211,7 +211,7 @@
             z-index: -1;
             content: var(--scrim-before, '');
             backdrop-filter: var(--scrim-blur);
-            mask-image: linear-gradient(to bottom, transparent, currentcolor 28%);
+            mask-image: linear-gradient(transparent, currentcolor 28%);
         }
     }
 

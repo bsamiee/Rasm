@@ -10,6 +10,8 @@ import { Source } from '#/ast/source';
 const SHADOW_PSEUDOS = new Set([':host', ':host-context', '::slotted']);
 const DIRECTION = new Set([':dir']);
 const DESCENT = new Set([' ', '>']);
+const MATCHES = new Set([':is', ':where']);
+const SAME_ELEMENT = new Set([...MATCHES, ':not']);
 const parser = selectorParser();
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -26,12 +28,8 @@ class Selector extends Source<Rule> {
     readonly offset = 0;
     #resolution?: { readonly parent: Option.Option<selectorParser.Root> | undefined; readonly ast: Option.Option<selectorParser.Root> };
 
-    protected get text(): string {
-        return Selector.#read(this.node);
-    }
-
-    protected set text(next: string) {
-        this.node.assign({ selector: next });
+    protected write(text: string): void {
+        this.node.assign({ selector: text });
     }
 
     static owner({ parent }: AtRule | Declaration | Rule): Option.Option<Rule> {
@@ -66,9 +64,8 @@ class Selector extends Source<Rule> {
     }
 
     static compound(node: selectorParser.Node): readonly selectorParser.Node[] {
-        const at = node.parent?.index(node) ?? 0;
-        const siblings = node.parent?.nodes ?? [node];
-        return siblings.slice(siblings.slice(0, at).findLastIndex(selectorParser.isCombinator) + 1, Option.getOrUndefined(Array.findFirstIndex(siblings, (part, index) => index > at && selectorParser.isCombinator(part))));
+        const parts = node.parent?.split(selectorParser.isCombinator) ?? [[node]];
+        return parts.filter((part) => part.includes(node)).flatMap((part) => part.filter((item) => !selectorParser.isCombinator(item)));
     }
 
     has(names: ReadonlySet<string>): boolean {
@@ -113,6 +110,40 @@ class Selector extends Source<Rule> {
             );
     }
 
+    // --- [ELEMENTS]
+
+    static #types(node: selectorParser.Node, scope?: ReadonlySet<string>): ReadonlySet<string> | undefined {
+        const outer = selectorParser.isNesting(node) ? scope : undefined;
+        const matched = Selector.isPseudo(node, MATCHES) ? Selector.#subjects(node.nodes, scope) : outer;
+        return selectorParser.isTag(node) ? new Set([node.value.toLowerCase()]) : matched;
+    }
+
+    static #subjects(list: readonly selectorParser.Selector[], scope?: ReadonlySet<string>): ReadonlySet<string> | undefined {
+        const subjects = list.map(({ nodes }) =>
+            common(
+                nodes
+                    .slice(-1)
+                    .flatMap(Selector.compound)
+                    .map((node) => Selector.#types(node, scope)),
+            ),
+        );
+        return subjects.length > 0 && subjects.every((types) => types !== undefined) ? new Set(subjects.flatMap((types) => [...types])) : undefined;
+    }
+
+    get subjects(): ReadonlySet<string> | undefined {
+        return this.resolved.pipe(
+            Option.map(({ nodes }) => Selector.#subjects(nodes)),
+            Option.getOrUndefined,
+        );
+    }
+
+    static elements(node: selectorParser.Node, scope?: ReadonlySet<string>): ReadonlySet<string> | undefined {
+        const compound = Selector.compound(node);
+        const outer = node.parent?.parent;
+        const isSubject = node.parent?.nodes.slice(-1).some((last) => compound.includes(last)) === true;
+        return common([...compound.map((part) => Selector.#types(part, scope)), isSubject && Selector.isPseudo(outer, SAME_ELEMENT) ? Selector.elements(outer, scope) : undefined]);
+    }
+
     // --- [CONTEXT]
 
     get refines(): boolean {
@@ -130,6 +161,8 @@ class Selector extends Source<Rule> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const common = (types: readonly (ReadonlySet<string> | undefined)[]): ReadonlySet<string> | undefined => types.filter((held) => held !== undefined).reduce<ReadonlySet<string> | undefined>((held, next) => held?.intersection(next) ?? next, undefined);
 
 const normalize = (text: string): string =>
     tokenize({ css: text })

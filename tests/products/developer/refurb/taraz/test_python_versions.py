@@ -125,7 +125,7 @@ REPAIRS = frozendict({
                 decode = staticmethod(partial(int, base=2))
         """),
     ),
-    "subscripted": ("View = memoryview[int]\n", "View = memoryview\n"),
+    "subscripted": ("View = memoryview[int]\n", "type View = memoryview[int]\n"),
 })
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

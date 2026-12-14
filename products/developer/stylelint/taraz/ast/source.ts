@@ -53,20 +53,14 @@ abstract class Source<N extends AtRule | Declaration | Rule> extends Data.Class<
 
     // --- [FIXES]
 
-    readonly #applied = new Set<Edit>();
+    #applied: readonly Edit[] = [];
 
-    protected abstract get text(): string;
-    protected abstract set text(next: string);
+    protected abstract write(text: string): void;
 
     edit(edits: readonly Edit[]): void {
-        const free = this.#applied.values().some((held) => edits.some(({ start, end }) => start < held.end && held.start < end)) ? [] : edits;
-        this.text = free.reduceRight((text, { start, end, text: insert }) => {
-            const shift = this.#applied.values().reduce((total, held) => (held.end <= start ? total + held.text.length - held.end + held.start : total), 0);
-            return `${text.slice(0, start + shift)}${insert}${text.slice(end + shift)}`;
-        }, this.text);
-        free.forEach((edit) => {
-            this.#applied.add(edit);
-        });
+        const isBlocked = this.#applied.some((held) => edits.some(({ start, end }) => start < held.end && held.start < end));
+        this.#applied = [...this.#applied, ...(isBlocked ? [] : edits)].toSorted((left, right) => left.start - right.start);
+        this.write(this.#applied.reduceRight((text, { start, end, text: insert }) => `${text.slice(0, start)}${insert}${text.slice(end)}`, this.source));
     }
 }
 

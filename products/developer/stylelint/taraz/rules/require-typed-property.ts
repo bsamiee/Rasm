@@ -1,6 +1,6 @@
 import { isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenDimension, isTokenIdent } from '@csstools/css-tokenizer';
-import { Array } from 'effect';
+import { Array, HashSet } from 'effect';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
@@ -49,7 +49,7 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
         ...[...new Set(sheet.declared('transition', 'transition-property').flatMap(({ parent }) => Array.fromNullishOr(parent)))]
             .flatMap((container) => Sheet.transitions(Sheet.declarations(container)))
             .flatMap(({ value, tokens }) =>
-                tokens.flatMap((token) => Array.fromOption(Value.dashed(token))).flatMap(({ name, span }) => (options.registeredProperties(name) || registry.typedProperties.has(name) ? [] : [found('untyped', value.at(span), name, value.node.type === 'decl' ? value.node.prop : value.node.name)])),
+                tokens.flatMap((token) => Array.fromOption(Value.dashed(token))).flatMap(({ name, span }) => (options.registeredProperties(name) || HashSet.has(registry.typedProperties, name) ? [] : [found('untyped', value.at(span), name, value.node.type === 'decl' ? value.node.prop : value.node.name)])),
             ),
     ],
 });

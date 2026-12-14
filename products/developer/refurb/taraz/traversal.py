@@ -1,7 +1,7 @@
 """Nodes of a mypy tree in visit order, through Refurb's visitor completed for the node kinds it omits and for operations nested past the recursion limit."""
 
 from collections.abc import Callable, Iterable, Iterator
-from functools import partial, reduce
+from functools import lru_cache, partial, reduce
 from itertools import chain
 from types import NoneType
 from typing import override
@@ -80,6 +80,7 @@ def descended[T](roots: Iterable[T], children: Callable[[T], Iterable[T]], /) ->
     return iter(Seq.unfold(lambda pending: NOTHING if pending is None else Some((pending[0], pushed(children(pending[0]), pending[1]))), pushed(roots, None)))
 
 
+@lru_cache(maxsize=1 << 16)
 def _held(node: Node, /) -> list[Node]:
     children = _Children()
     accept(node, _Opening(children))

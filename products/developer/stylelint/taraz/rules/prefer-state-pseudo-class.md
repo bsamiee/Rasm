@@ -4,27 +4,32 @@
 
 ## [01]-[REPORTS]
 
-Presence selectors report when the compound or nesting restricts every match to the listed elements in the HTML namespace. Declare the namespace as the stylesheet default or name it on the type selector.
+Presence selectors report when type selectors in the compound, its `:is()` lists, or the parent rule restrict every match to the listed elements.
 
 | [INDEX] | [ATTRIBUTE]  | [PSEUDO]    | [ELEMENTS]           |
 | :-----: | :----------- | :---------- | :------------------- |
 |  [01]   | `[open]`     | `:open`     | `details`, `dialog`  |
 |  [02]   | `[required]` | `:required` | `select`, `textarea` |
 
-Checkedness can change independently of `[checked]`. Controls without a `[disabled]` attribute can inherit `:disabled`.
+Attributes that match other states stay unreported:
+- `[open]` on a `select`, and `[required]` on an `input` whose type ignores it
+- `[checked]`, as checkedness changes independently of the attribute
+- `[disabled]`, as a control can inherit `:disabled` without the attribute
+- Elements of a foreign or unstated namespace (`svg|details`, `*|details`, a default `@namespace` other than HTML)
+- Rules inside `@supports selector()`, as they can serve browsers without the pseudo-class
 
 ## [02]-[EXAMPLES]
 
-```css
-@namespace "http://www.w3.org/1999/xhtml";
+Rejected:
 
+```css
 details[open] > summary { font-weight: 600; }
 :is(select, textarea)[required] { outline-width: 2px; }
 ```
 
-```css
-@namespace "http://www.w3.org/1999/xhtml";
+Fixed:
 
+```css
 details:open > summary { font-weight: 600; }
 :is(select, textarea):required { outline-width: 2px; }
 ```

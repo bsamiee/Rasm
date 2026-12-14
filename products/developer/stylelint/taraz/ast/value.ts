@@ -1,7 +1,7 @@
 import { calc, mathFunctionNames } from '@csstools/css-calc';
 import { type ColorData, color, SyntaxFlag } from '@csstools/css-color-parser';
 import { type ComponentValue, type FunctionNode, gatherNodeAncestry, isFunctionNode, isSimpleBlockNode, isTokenNode, isWhiteSpaceOrCommentNode, isWhitespaceNode, parseListOfComponentValues, sourceIndices, stringify } from '@csstools/css-parser-algorithms';
-import { isTokenColon, isTokenComma, isTokenDelim, isTokenDimension, isTokenIdent, isTokenSemicolon, tokenize, TokenType } from '@csstools/css-tokenizer';
+import { isTokenColon, isTokenComma, isTokenDelim, isTokenDimension, isTokenIdent, isTokenNumeric, isTokenSemicolon, tokenize, TokenType } from '@csstools/css-tokenizer';
 import { type CustomMedia, isCustomMedia, isMediaFeature, isMediaQueryInvalid, type MediaFeature, type MediaQuery, parseFromTokens } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
 import { Array, Option, Predicate, pipe, Record, Result } from 'effect';
@@ -16,6 +16,7 @@ type Read = { readonly name: string; readonly span: ReturnType<typeof Value.span
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BLANK = /^\s+$/u;
+const MAGNITUDE = /^[^%]*/u;
 const RANGE_DELIMS = new Set(['<', '>']);
 const DELIMITERS = { comma: isTokenComma, semicolon: isTokenSemicolon } as const;
 const COLOR_KINDS = {
@@ -40,17 +41,13 @@ class Value extends Source<AtRule | Declaration> {
         return parseListOfComponentValues(tokenize({ css }));
     }
 
-    protected get text(): string {
-        return Value.#read(this.node);
-    }
-
-    protected set text(next: string) {
-        this.node.assign(this.node.type === 'decl' ? { value: next } : { params: next });
+    protected write(text: string): void {
+        this.node.assign(this.node.type === 'decl' ? { value: text } : { params: text });
     }
 
     get offset(): number {
         const { node } = this;
-        return node.type === 'decl' ? [rawPart(node.raws['prop'], 'prefix'), rawPart(node.raws['prop'], 'raw', node.prop), rawPart(node.raws['prop'], 'suffix'), rawPart(node.raws, 'between', ':'), rawPart(node.raws.value, 'prefix')].join('').length : 1 + node.name.length + (node.raws.afterName?.length ?? 0);
+        return node.type === 'decl' ? `${node.prop}${node.raws.between ?? ':'}`.length : `@${node.name}${node.raws.afterName ?? ''}`.length;
     }
 
     static span(node: Parameters<typeof sourceIndices>[0]) {
@@ -107,7 +104,9 @@ class Value extends Source<AtRule | Declaration> {
     }
 
     static #spelling(token: ReturnType<ComponentValue['tokens']>[number]): string {
-        return isTokenIdent(token) ? token[4].value : token[1].replace(BLANK, ' ');
+        const unit = isTokenDimension(token) ? token[4].unit : token[1].replace(MAGNITUDE, '');
+        const word = isTokenIdent(token) ? token[4].value : token[1].replace(BLANK, ' ');
+        return isTokenNumeric(token) ? `${token[4].value}${unit}` : word;
     }
 
     // --- [TOKENS]
@@ -227,8 +226,6 @@ class Value extends Source<AtRule | Declaration> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isColon = (node: ComponentValue): boolean => isTokenNode(node) && isTokenColon(node.value);
-
-const rawPart = (raws: unknown, key: 'between' | 'prefix' | 'raw' | 'suffix', fallback = ''): string => (Predicate.isObject(raws) && key in raws && Predicate.isString(raws[key]) && raws[key].length > 0 ? raws[key] : fallback);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

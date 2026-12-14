@@ -83,10 +83,6 @@ def _defaults(declared: FuncDef | TypeInfo, /) -> Mapping[str, Expression]:
             return {}
 
 
-def _literal(value: Expression, /) -> bool:
-    return is_bool_literal(value) or is_none_literal(value) or isinstance(value.expr if isinstance(value, UnaryExpr) and value.op == "-" else value, IntExpr | FloatExpr | StrExpr | BytesExpr)
-
-
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
@@ -128,7 +124,18 @@ class ErrorRestatedDefault(Rule):
             cls.at(value, f"`{name}={stringify(value)}` restates the default `{declared.name}` declares, omit `{name}`", (Edit.of(value),))
             for call in file.nodes(CallExpr)
             if not any(kind.is_star() for kind in call.arg_kinds)
-            for stated in (tuple((name, value) for name, value in zip(call.arg_names, call.args) if name is not None and _literal(value)),)
+            for stated in (
+                tuple(
+                    (name, value)
+                    for name, value in zip(call.arg_names, call.args)
+                    if name is not None
+                    and (
+                        is_bool_literal(value)
+                        or is_none_literal(value)
+                        or isinstance(value.expr if isinstance(value, UnaryExpr) and value.op == "-" else value, IntExpr | FloatExpr | StrExpr | BytesExpr)
+                    )
+                ),
+            )
             if stated and (isinstance(declared := _declared(assigned, call.callee), TypeInfo) or (isinstance(declared, FuncDef) and declared in functions))
             for name, value in stated
             if is_equivalent(value, _defaults(declared).get(name))

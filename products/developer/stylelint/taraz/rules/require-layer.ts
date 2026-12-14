@@ -1,4 +1,4 @@
-import { Array, Effect, Hash, Option, Schema } from 'effect';
+import { Array, Effect, Hash, HashSet, Option, Schema } from 'effect';
 import { list } from 'postcss';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
@@ -25,27 +25,30 @@ const requireLayer = LintRule.make(import.meta.url, {
                 .slice(0, atRule.nodes === undefined ? undefined : 1)
                 .map((name) => ({ atRule, steps: Sheet.layerSteps(atRule, name), context: Sheet.ancestors(atRule).find((ancestor) => !Sheet.isAt('layer')(ancestor) || ancestor.params.length === 0) ?? root })),
         );
-        const missing = mentions.flatMap(({ steps, context }) => Array.fromOption(registry.unorderedLayer(steps)).map((layer) => ({ layer, context })));
+        const missing = mentions.flatMap(({ atRule, steps, context }) =>
+            Array.zip(steps, steps.slice(1))
+                .filter(([scope, layer]) => HashSet.has(registry.layerScopes, scope.segments) && !HashSet.has(registry.layers, layer.segments))
+                .slice(0, 1)
+                .map(([, { label }]) => ({ atRule, layer: label, context })),
+        );
         const settled = missing.every(({ context }) => context === root) || new Set(missing.map(({ layer }) => layer)).size === 1;
         const blocks = mentions.filter(({ atRule }) => atRule.nodes !== undefined);
         const statements = sheet.layerStatements.filter(({ parent, raws }) => parent === root && raws.params === undefined);
         return [
             ...sheet.rules.filter((rule) => Option.isNone(Selector.owner(rule)) && Sheet.layerOf(rule) === undefined && !Sheet.guards(rule).some(Sheet.isKeyframes)).map((rule) => found('unlayered', rule, rule.selector)),
-            ...blocks
-                .filter(({ atRule }) => !Sheet.guards(atRule).some((ancestor) => Sheet.isAt('layer')(ancestor) && ancestor.params.length === 0))
-                .flatMap(({ atRule, steps }) =>
-                    Array.fromOption(registry.unorderedLayer(steps)).map((layer) => {
-                        const order = statements.findLast(({ source }) => (source?.start?.offset ?? 0) < (atRule.source?.start?.offset ?? 0));
-                        const fix = order &&
-                            settled && {
-                                node: order,
-                                apply: () => {
-                                    order.assign({ params: Array.dedupe([...list.comma(order.params), layer]).join(', ') });
-                                },
-                            };
-                        return found('unordered', { ...Value.of(atRule).at({ start: 0, end: Value.of(atRule).source.length }), ...(fix && { fix }) }, layer);
-                    }),
-                ),
+            ...missing
+                .filter(({ atRule }) => atRule.nodes !== undefined && !Sheet.guards(atRule).some((ancestor) => Sheet.isAt('layer')(ancestor) && ancestor.params.length === 0))
+                .map(({ atRule, layer }) => {
+                    const order = statements.findLast(({ source }) => (source?.start?.offset ?? 0) < (atRule.source?.start?.offset ?? 0));
+                    const fix = order &&
+                        settled && {
+                            node: order,
+                            apply: () => {
+                                order.assign({ params: Array.dedupe([...list.comma(order.params), layer]).join(', ') });
+                            },
+                        };
+                    return found('unordered', { ...Value.of(atRule).at({ start: 0, end: Value.of(atRule).source.length }), ...(fix && { fix }) }, layer);
+                }),
             ...(options.noFragmentedLayers ? [...Map.groupBy(blocks, ({ steps }) => Hash.array(Array.lastNonEmpty(steps).segments)).values()] : []).flatMap((opened) =>
                 [...Map.groupBy(opened, ({ context }) => context).values()].flatMap((fragments) => {
                     const [first, ...others] = fragments;

@@ -29,7 +29,7 @@
 
         &[data-surface='glass'] {
             color: var(--glass-ink, var(--color-foreground));
-            background: linear-gradient(180deg, var(--glass-start, var(--color-elevated)), var(--glass-end, var(--color-panel)));
+            background: linear-gradient(var(--glass-start, var(--color-elevated)), var(--glass-end, var(--color-panel)));
             border: 1px solid var(--glass-hairline, var(--color-border));
             box-shadow:
                 inset 0 1px 0 0 var(--glass-specular, var(--color-border-subtle)),
@@ -61,7 +61,7 @@
         }
 
         &[data-scrim='top'] {
-            --scrim-bg: linear-gradient(180deg, var(--color-scrim), transparent);
+            --scrim-bg: linear-gradient(var(--color-scrim), transparent);
         }
 
         &[data-scrim='radial'] {

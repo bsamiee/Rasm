@@ -601,7 +601,6 @@ catalog:
     '@cloudflare/vitest-plugin': 1.11.3
     '@effect/doctest': 4.2.1
     '@effect/vitest': 4.2.1
-    '@morev/stylelint-testing-library': 1.2.0 # Vitest-native Stylelint 18 rule and option testing library with computeEditInfo and referenceFiles
     '@playwright/test': 1.66.0-alpha-2026-12-10
     '@testcontainers/clickhouse': 12.2.2
     '@testcontainers/postgresql': 12.2.2

@@ -5,10 +5,10 @@ from collections.abc import Iterable
 from typing import override, Self
 import weakref
 
-from mypy.nodes import CallExpr, DictExpr, Expression, GDEF, ListExpr, NameExpr, RefExpr
+from mypy.nodes import CallExpr, DictExpr, GDEF, ListExpr, NameExpr
 
 from .rules import File, Rule
-from .symbols import fullname
+from .symbols import fullname, resolved
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -19,20 +19,6 @@ _FACTORIES = frozenset(
         (collections.deque, collections.defaultdict, collections.OrderedDict, collections.Counter, collections.ChainMap, weakref.WeakValueDictionary, weakref.WeakKeyDictionary, weakref.WeakSet),
     )
 )
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _emptied(value: Expression, /) -> bool:
-    """Whether a value is an empty mutable collection or a mutable collection factory's result."""
-    match value:
-        case DictExpr(items=[]) | ListExpr(items=[]):
-            return True
-        case CallExpr(callee=RefExpr(fullname=name), args=arguments):
-            return name in _FACTORIES or (name in _EMPTIED and not arguments)
-        case _:
-            return False
-
 
 # --- [ERRORS] ---------------------------------------------------------------------------
 
@@ -64,5 +50,7 @@ class ErrorModuleCell(Rule):
         return (
             cls.at(found, f"`{file.line(found)}` holds process state in a module cell, yield state from a scope-owned resource and pass values to reading operations as arguments")
             for found, target, value in file.bindings
-            if value is not None and _emptied(value) and isinstance(target, NameExpr) and target.kind == GDEF and target.name != "__all__" and found not in file.local
+            for name in (resolved(value.callee) if isinstance(value, CallExpr) else "",)
+            if (isinstance(value, DictExpr | ListExpr) and not value.items) or name in _FACTORIES or (name in _EMPTIED and isinstance(value, CallExpr) and not value.args)
+            if isinstance(target, NameExpr) and target.kind == GDEF and target.name != "__all__" and found in file.outer
         )

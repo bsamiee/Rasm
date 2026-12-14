@@ -16,18 +16,6 @@ from .traversal import bound, walked
 
 _PARTIAL = fullname(partial)
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _partial(value: Expression, /) -> bool:
-    return isinstance(value, CallExpr) and (info := classed(value)) is not None and info.has_base(_PARTIAL)
-
-
-def _field(statement: AssignmentStmt, /) -> bool:
-    """Whether a record class takes an annotated name as a field."""
-    return statement.unanalyzed_type is not None and not any(isinstance(target, NameExpr) and isinstance(target.node, Var) and target.node.is_classvar for target in statement.lvalues)
-
-
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
@@ -78,12 +66,15 @@ class ErrorPartialAttribute(Rule):
                     return ()
 
         bodies = {
-            statement: found.info for found in sorted(file.nodes(ClassDef), key=lambda found: found.line) for statement in walked(found.defs, AssignmentStmt, Decorator) if statement not in file.local
+            statement: found.info for found in sorted(file.nodes(ClassDef), key=lambda found: found.line) for statement in walked(found.defs, AssignmentStmt, Decorator) if statement in file.outer
         }
         attributes = (
             (value, bodies[found].is_enum)
             for found, target, value in file.bindings
-            if value is not None and found in bodies and isinstance(target, NameExpr) and not ("dataclass" in bodies[found].metadata and _field(found))
+            if value is not None
+            and found in bodies
+            and isinstance(target, NameExpr)
+            and not ("dataclass" in bodies[found].metadata and found.unanalyzed_type is not None and not (isinstance(target.node, Var) and target.node.is_classvar))
         )
         decorated = (
             (head, True)
@@ -94,7 +85,12 @@ class ErrorPartialAttribute(Rule):
         )
         assigned = ((value, True) for _, target, value in file.bindings if value is not None and isinstance(target, MemberExpr) and owner(target.expr))
         called = ((value, True) for name, call in file.calls(("builtins.setattr", "builtins.type")) for value in installed(name, call))
-        partials = ((part, undecided) for value, undecided in chain(assigned, called, attributes) for part in bound((value,)) if _partial(part))
+        partials = (
+            (part, undecided)
+            for value, undecided in chain(assigned, called, attributes)
+            for part in bound((value,))
+            if isinstance(part, CallExpr) and (info := classed(part)) is not None and info.has_base(_PARTIAL)
+        )
         return (
             cls.at(
                 value,

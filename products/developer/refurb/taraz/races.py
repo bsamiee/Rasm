@@ -98,32 +98,6 @@ def _rewriting(target: Expression, path: Expression, /) -> bool:
             return same(target, path)
 
 
-def _operated(scopes: Iterable[Node], path: Expression, /) -> bool:
-    """Whether a resolved filesystem operation reads the tested path before an assignment changes it."""
-    found = tuple(chain.from_iterable(evaluated(scope, CallExpr, AssignmentStmt, AssignmentExpr) for scope in scopes))
-    changed = min(
-        (
-            (assignment.end_line or assignment.line, assignment.end_column or assignment.column)
-            for assignment in found
-            if not isinstance(assignment, CallExpr)
-            for target in (assignment.lvalues if isinstance(assignment, AssignmentStmt) else (assignment.target,))
-            if _rewriting(target, path)
-        ),
-        default=None,
-    )
-
-    def reading(call: CallExpr) -> bool:
-        match call:
-            case CallExpr(callee=MemberExpr(expr=receiver) as callee) if same(receiver, path):
-                return resolved(callee) in _METHODS
-            case CallExpr(callee=callee, args=[first, *_]) if same(first, path):
-                return resolved(callee) in _FUNCTIONS
-            case _:
-                return False
-
-    return any(reading(call) for call in found if isinstance(call, CallExpr) if changed is None or (call.line, call.column) < changed)
-
-
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
@@ -152,6 +126,31 @@ class ErrorRacingTest(Rule):
     def found(cls, file: File, /) -> Iterable[Self]:
         """Reports each test whose branch operates on the path it holds present, and each `if` leaving its block for an absent path its later siblings operate on."""
 
+        def operated(scopes: Iterable[Node], path: Expression) -> bool:
+            """Whether a resolved filesystem operation reads the tested path before an assignment changes it."""
+            found = tuple(chain.from_iterable(evaluated(scope, CallExpr, AssignmentStmt, AssignmentExpr) for scope in scopes))
+            changed = min(
+                (
+                    (assignment.end_line or assignment.line, assignment.end_column or assignment.column)
+                    for assignment in found
+                    if not isinstance(assignment, CallExpr)
+                    for target in (assignment.lvalues if isinstance(assignment, AssignmentStmt) else (assignment.target,))
+                    if _rewriting(target, path)
+                ),
+                default=None,
+            )
+
+            def reading(call: CallExpr) -> bool:
+                match call:
+                    case CallExpr(callee=MemberExpr(expr=receiver) as callee) if same(receiver, path):
+                        return resolved(callee) in _METHODS
+                    case CallExpr(callee=callee, args=[first, *_]) if same(first, path):
+                        return resolved(callee) in _FUNCTIONS
+                    case _:
+                        return False
+
+            return any(reading(call) for call in found if isinstance(call, CallExpr) if changed is None or (call.line, call.column) < changed)
+
         def exited(body: list[Statement]) -> Iterable[tuple[Node, Expression, tuple[Node, ...]]]:
             return (
                 (statement, path, tuple(body[index + 1 :]))
@@ -179,5 +178,5 @@ class ErrorRacingTest(Rule):
         )
         return (
             cls.at(site, f"Existence test on `{file.line(path)}` races the operation it guards, delete the test and run the operation as `catch(<callee>, exception=OSError)(<arguments>)`")
-            for site, path in dict.fromkeys((site, path) for site, path, scopes in guarded if _operated(scopes, path))
+            for site, path in dict.fromkeys((site, path) for site, path, scopes in guarded if operated(scopes, path))
         )

@@ -1,6 +1,6 @@
 import { isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenNumber, isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, HashSet, Option, Record, Schema, Struct } from 'effect';
 import type { Declaration } from 'postcss';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
@@ -16,12 +16,14 @@ const MESSAGES = {
     startingStyleDiscrete: (prop: string) => `@starting-style transitions discrete property "${prop}" without "allow-discrete"`,
     scrollStateWithoutContainer: () => `Unnamed @container scroll-state() has no matching "container-type: scroll-state" declaration`,
 } as const;
-const INERT = new Set(['none', 'normal', 'auto', 'fit-content', 'max-content', 'min-content', 'stretch', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
+const INERT = new Set(['none', 'normal', 'auto', 'fit-content', 'max-content', 'min-content', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
 const WORKAROUND_PSEUDOS = new Set(['::before', '::after', ':before', ':after']);
 const SIZE_PROPS = new Set(['inline-size', 'block-size', 'width', 'height', 'max-inline-size', 'max-block-size', 'max-width', 'max-height']);
 const DISCRETE_PROPS = new Set(['display', 'overlay', 'content-visibility']);
 const CONNECTIVES = new Set(['not', 'and', 'or']);
 const BACKDROP_ROOTS = new Set(['backdrop-filter', 'filter', 'mask', 'mask-image', 'mask-border', 'clip-path', 'mix-blend-mode']);
+const DOCUMENT = new Set([':root']);
+const AUTHOR_SIZED = new Set(['select']);
 const OPACITY = new Set(['opacity']);
 const HINTS: Record.ReadonlyRecord<string, ReadonlySet<string>> = { transition: OPACITY, 'transition-property': OPACITY, 'will-change': new Set([...BACKDROP_ROOTS, ...OPACITY]) };
 const ANIMATIONS = new Set(['animation', 'animation-name']);
@@ -61,7 +63,10 @@ const blinkCompositorTraps = LintRule.make(import.meta.url, {
                         });
                         return isolating === undefined ? [] : [found('nestedBackdropFilter', decl, isolating.prop)];
                     }),
-            shadowRootAtProperty: () => (sheet.shadow && (file === undefined || !options.allowSharedSheets(file)) ? sheet.at('property') : []).map((atRule) => found('shadowRootAtProperty', atRule, Option.getOrElse(Array.findFirst(Value.of(atRule).nodes, Value.dashed), () => ({ name: atRule.params.trim() })).name)),
+            shadowRootAtProperty: () =>
+                (sheet.shadow && (file === undefined || !options.allowSharedSheets(file)) && !sheet.rules.some((rule) => Selector.of(rule).has(DOCUMENT)) ? sheet.at('property') : []).map((atRule) =>
+                    found('shadowRootAtProperty', atRule, Option.getOrElse(Array.findFirst(Value.of(atRule).nodes, Value.dashed), () => ({ name: atRule.params.trim() })).name),
+                ),
             unboundedFieldSizing: () =>
                 sheet
                     .declared('field-sizing')
@@ -71,6 +76,7 @@ const blinkCompositorTraps = LintRule.make(import.meta.url, {
                             Option.exists(
                                 Selector.owner(decl),
                                 (owner) =>
+                                    Selector.of(owner).subjects?.isSubsetOf(AUTHOR_SIZED) !== true &&
                                     !sheet
                                         .related(owner)
                                         .element.flatMap(Sheet.declarations)
@@ -89,7 +95,7 @@ const blinkCompositorTraps = LintRule.make(import.meta.url, {
                         .map((name) => found('startingStyleDiscrete', atRule, name));
                 }),
             scrollStateWithoutContainer: () =>
-                [...new Set((registry.scrollStateContainer ? [] : sheet.calls('scroll-state')).map(({ value }) => value))].flatMap(({ node, nodes }) =>
+                [...new Set((HashSet.has(registry.containerTypes, 'scroll-state') ? [] : sheet.calls('scroll-state')).map(({ value }) => value))].flatMap(({ node, nodes }) =>
                     Sheet.isAt('container')(node) && Option.match(Value.ident(Value.significant(nodes)[0]), { onNone: () => true, onSome: (name) => CONNECTIVES.has(name) }) ? [found('scrollStateWithoutContainer', node)] : [],
                 ),
         } satisfies Record.ReadonlyRecord<keyof typeof MESSAGES, () => readonly ReturnType<typeof found>[]>;

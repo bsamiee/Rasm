@@ -7,7 +7,6 @@
         "#/*": "./*.ts"
     },
     "devDependencies": {
-        "@morev/stylelint-testing-library": "catalog:",
         "@types/node": "catalog:",
         "stylelint": "catalog:",
         "stylelint-taraz": "workspace:*",

@@ -1,6 +1,6 @@
 import { isFunctionNode } from '@csstools/css-parser-algorithms';
 import { Array, Filter, Option } from 'effect';
-import type { AtRule, Declaration, Rule } from 'postcss';
+import type { Declaration, Rule } from 'postcss';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -12,15 +12,12 @@ const OVERFLOW = new Set(['all', 'overflow', 'overflow-inline', 'overflow-block'
 const MODE = new Set(['all', 'writing-mode']);
 const VISIBLE = new Set(['initial', 'unset', 'visible']);
 const UNSCROLLED = new Set(['clip', 'visible']);
-const CONDITIONAL = new Set(['media', 'supports', 'container', 'starting-style']);
 const AXES = [
     { inline: 'overflow-x', block: 'overflow-y', modes: new Set(['horizontal-tb', 'initial', 'lr', 'lr-tb', 'rl', 'rl-tb']) },
     { inline: 'overflow-y', block: 'overflow-x', modes: new Set(['vertical-rl', 'vertical-lr', 'sideways-rl', 'sideways-lr', 'tb', 'tb-rl']) },
 ] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const hasGuard = (context: readonly AtRule[], guard: AtRule): boolean => context.some((other) => other === guard || (CONDITIONAL.has(guard.name.toLowerCase()) && other.name.toLowerCase() === guard.name.toLowerCase() && other.params === guard.params));
 
 const policy = (declarations: readonly Declaration[], physical: string, logical: string): string | undefined => {
     const selected = Sheet.winner(declarations, 'overflow', physical, logical);
@@ -46,15 +43,11 @@ const requireEllipsisContract = LintRule.make(import.meta.url, {
             .filter((decl) => Value.of(decl).idents.has('ellipsis') && !Sheet.guards(decl).some(Sheet.isKeyframes))
             .flatMap((decl) => {
                 const ancestors = Sheet.ancestors(decl);
-                const enclosing = Sheet.guards(decl);
                 const [inner, [owner]] = Array.span(ancestors, (node) => node.type !== 'rule');
                 const family = owner?.type === 'rule' ? Selector.of(owner).canonical : undefined;
                 const [comparable, uncertain] = Array.partition(
                     owner?.type === 'rule' ? sheet.related(owner).element : [],
-                    Filter.fromPredicate((rule: Rule) => {
-                        const context = Sheet.guards(rule);
-                        return Selector.of(rule).canonical === family && context.every((guard) => hasGuard(enclosing, guard)) && enclosing.every((guard) => hasGuard(context, guard) || CONDITIONAL.has(guard.name.toLowerCase()));
-                    }),
+                    Filter.fromPredicate((rule: Rule) => Selector.of(rule).canonical === family && Sheet.covers(rule, decl)),
                 );
                 const declarations = [...inner, ...comparable].flatMap(Sheet.declarations).toSorted((left, right) => (left.source?.start?.offset ?? 0) - (right.source?.start?.offset ?? 0));
                 const ineffective = ({ inline, block }: (typeof AXES)[number]): boolean => policy(declarations, inline, 'overflow-inline') === 'visible' && UNSCROLLED.has(policy(declarations, block, 'overflow-block') ?? '');

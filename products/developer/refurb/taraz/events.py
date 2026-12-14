@@ -30,22 +30,22 @@ _EVENTS = MappingProxyType({
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _logger(expression: Expression, /) -> bool:
-    """Whether an expression is a logger, through every binding chained on it."""
-    *_, root = descended((expression,), lambda bound: (bound.callee.expr,) if isinstance(bound, CallExpr) and isinstance(bound.callee, MemberExpr) and bound.callee.name in _BINDERS else ())
-    match root:
-        case CallExpr(callee=RefExpr(fullname=name)) if name in _FACTORIES:
-            return True
-        case CallExpr(callee=RefExpr(node=Var(type=CallableType() as signature, is_final=True))) if (factory := get_func_def(signature)) is not None and factory.fullname in _FACTORIES:
-            return True
-        case _:
-            return is_subclass(typed(root), *_LOGGERS)
-
-
 def _method(callee: Expression, names: Collection[str], /) -> str | None:
     """The logger method of the given names a callee reaches, directly or through a final alias."""
+
+    def logging(receiver: Expression) -> bool:
+        """Whether an expression is a logger, through every binding chained on it."""
+        *_, root = descended((receiver,), lambda held: (held.callee.expr,) if isinstance(held, CallExpr) and isinstance(held.callee, MemberExpr) and held.callee.name in _BINDERS else ())
+        match root:
+            case CallExpr(callee=RefExpr(fullname=name)) if name in _FACTORIES:
+                return True
+            case CallExpr(callee=RefExpr(node=Var(type=CallableType() as signature, is_final=True))) if (factory := get_func_def(signature)) is not None and factory.fullname in _FACTORIES:
+                return True
+            case _:
+                return is_subclass(typed(root), *_LOGGERS)
+
     match callee:
-        case MemberExpr(name=method, expr=receiver) if method in names and _logger(receiver):
+        case MemberExpr(name=method, expr=receiver) if method in names and logging(receiver):
             return method
         case RefExpr(node=Var(type=CallableType(is_bound=True) as signature, is_final=True)) if (
             isinstance(function := get_func_def(signature), FuncDef) and function.name in names and function.info is not FUNC_NO_INFO and any(base.fullname in _LOGGERS for base in function.info.mro)
@@ -69,18 +69,6 @@ def _slots(argument: Expression, kind: ArgKind, /) -> tuple[tuple[Expression, in
             return ((argument, 0, False),)
         case _:
             return ()
-
-
-def _formatted(event: Expression, /) -> bool:
-    match event:
-        case OpExpr(op="%" | "+", left=StrExpr(), right=StrExpr()):
-            return False
-        case OpExpr(op="%" | "+") | CallExpr(callee=RefExpr(fullname="builtins.str" | "builtins.repr" | "builtins.format")):
-            return True
-        case CallExpr(callee=MemberExpr(name="format" | "join", expr=receiver)):
-            return is_subclass(typed(receiver), fullname(str))
-        case _:
-            return False
 
 
 # --- [ERRORS] ---------------------------------------------------------------------------
@@ -113,6 +101,17 @@ class ErrorLostLogField(Rule):
     def found(cls, file: File, /) -> Iterable[Self]:
         """Reports each structlog call that loses a log field."""
 
+        def formatted(event: Expression) -> bool:
+            match event:
+                case OpExpr(op="%" | "+", left=StrExpr(), right=StrExpr()):
+                    return False
+                case OpExpr(op="%" | "+") | CallExpr(callee=RefExpr(fullname="builtins.str" | "builtins.repr" | "builtins.format")):
+                    return True
+                case CallExpr(callee=MemberExpr(name="format" | "join", expr=receiver)):
+                    return is_subclass(typed(receiver), fullname(str))
+                case _:
+                    return False
+
         def lost(call: CallExpr, method: str) -> Iterable[Self]:
             position = _EVENTS[method]
             slots = tuple(chain.from_iterable(map(_slots, call.args, call.arg_kinds)))
@@ -121,7 +120,7 @@ class ErrorLostLogField(Rule):
             named = (argument for argument, kind, name in zip(call.args, call.arg_kinds, call.arg_names) if kind is ArgKind.ARG_NAMED and name == "event")
             event = next((argument for (argument, count, _), start, settled in zip(slots, starts, exact) if settled and start <= position < start + count), next(named, None))
             return (
-                *((cls.at(event, f"`{method}` formats values into event text, pass each value as a keyword argument"),) if event is not None and _formatted(event) else ()),
+                *((cls.at(event, f"`{method}` formats values into event text, pass each value as a keyword argument"),) if event is not None and formatted(event) else ()),
                 *((cls.at(call.callee, f"`{method}` takes positional event arguments, pass each value as a keyword argument"),) if sum(count for _, count, _ in slots) > position + 1 else ()),
             )
 

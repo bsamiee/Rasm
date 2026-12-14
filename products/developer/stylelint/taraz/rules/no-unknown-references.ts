@@ -2,7 +2,7 @@ import { type ComponentValue, isFunctionNode, parseListOfComponentValues, string
 import { parseDashedFunctionArguments } from '@csstools/custom-function-parser';
 import { isMediaFeatureBoolean, type MediaFeature } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
-import { Array, Function, Graph, Match, Number, Option } from 'effect';
+import { Array, Function, Graph, HashSet, Match, Number, Option } from 'effect';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
@@ -73,7 +73,7 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
         const media = (value: Value, feature: MediaFeature) => {
             const name = feature.getName();
             const token = feature.getNameToken();
-            return name.startsWith('--') && !registry.customMedia.has(name) && !options.ignoreCustomMedia(name) ? [found('customMedia', value.at({ start: token[2], end: token[3] + 1 }), name)] : [];
+            return name.startsWith('--') && !HashSet.has(registry.customMedia, name) && !options.ignoreCustomMedia(name) ? [found('customMedia', value.at({ start: token[2], end: token[3] + 1 }), name)] : [];
         };
         const read = (value: Value, kind: 'var' | 'style', nodes = value.nodes): readonly ReturnType<typeof found>[] => {
             const owner = Sheet.isAt('function')(value.node) ? value.node : Option.getOrUndefined(Sheet.enclosingFunction(value.node));
@@ -81,7 +81,7 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
             const scope = owner === value.node ? definition?.parameters : definition?.locals;
             return Value.reads(nodes, {
                 kind,
-                property: ({ name, span }) => (registry.customProperties.has(name) || options.ignoreCustomProperties(name) || scope?.has(name) === true || (definition !== undefined && inherited(definition).has(name)) ? [] : [found('customProperty', value.at(span), name)]),
+                property: ({ name, span }) => (HashSet.has(registry.customProperties, name) || options.ignoreCustomProperties(name) || scope?.has(name) === true || (definition !== undefined && inherited(definition).has(name)) ? [] : [found('customProperty', value.at(span), name)]),
                 call: (fn): readonly ReturnType<typeof found>[] => {
                     const name = fn.getName();
                     const site = value.at(Value.span(fn));

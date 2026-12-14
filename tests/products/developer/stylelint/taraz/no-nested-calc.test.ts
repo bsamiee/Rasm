@@ -1,64 +1,28 @@
-import { harness } from '#/harness';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const message = (outer: string) => `Unexpected calc() inside ${outer}(); math functions take calc sums directly (taraz/no-nested-calc)`;
+import { testRule } from '#/harness';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-harness.createTestRule({ ruleName: 'taraz/no-nested-calc', computeEditInfo: true })({
-    description: 'removes calc wrappers without changing argument and fix boundaries',
-    config: true,
-    accept: [{ code: '.a{width: calc(1px + (2px * 3));}' }, { code: '.a{width: min((var(--terms)), 10px);}' }, { code: '.a{width: calc(var(--width, calc(3px)));}' }, { code: '.a{width: calc-size(auto, size + 1px);}' }],
-    reject: [
-        {
-            code: '.a{width: min(calc(var(--terms)), 10px);}',
-            fixed: '.a{width: min((var(--terms)), 10px);}',
-            message: message('min'),
-            line: 1,
-            column: 15,
-            endLine: 1,
-            endColumn: 33,
-            fix: { range: [14, 18], text: '' },
-        },
-        {
-            code: '.a{width: min(calc(1px)/*keep*/, calc(2px + calc(3px)));}',
+testRule('no-nested-calc', {
+    accept: {
+        'sums that already stand alone': ['.a{width: calc(1px + (2px * 3));}', '.a{width: min((var(--terms)), 10px);}', '.a{width: calc(var(--width, calc(3px)));}', '.a{width: calc-size(auto, size + 1px);}'],
+    },
+    reject: {
+        'a substitution keeps its group': { code: '.a{width: min(«calc(var(--terms))», 10px);}', text: 'Unexpected calc() inside min(); math functions take calc sums directly', fixed: '.a{width: min((var(--terms)), 10px);}' },
+        'nested wrappers around a comment': {
+            code: '.a{width: min(«calc(1px)»/*keep*/, «calc(2px + «calc(3px)»)»);}',
+            text: ['Unexpected calc() inside calc(); math functions take calc sums directly', 'Unexpected calc() inside min(); math functions take calc sums directly', 'Unexpected calc() inside min(); math functions take calc sums directly'],
             fixed: '.a{width: min(1px/*keep*/, 2px + (3px));}',
-            warnings: [
-                { message: message('calc'), line: 1, column: 45, endLine: 1, endColumn: 54, fix: { range: [44, 48], text: '' } },
-                { message: message('min'), line: 1, column: 15, endLine: 1, endColumn: 24 },
-                { message: message('min'), line: 1, column: 34, endLine: 1, endColumn: 55 },
-            ],
         },
-        {
-            code: '.a{width: max(1px, calc(5px),\n/* stylelint-disable-next-line taraz/no-nested-calc */\ncalc(6px));}',
-            fixed: '.a{width: max(1px, 5px,\n/* stylelint-disable-next-line taraz/no-nested-calc */\ncalc(6px));}',
-            message: message('max'),
-            line: 1,
-            column: 20,
-            endLine: 1,
-            endColumn: 29,
-            fix: { range: [19, 28], text: '5px' },
+        'a disabled line': {
+            code: `.a{width: max(1px, «calc(5px)»,
+/* stylelint-disable-next-line taraz/no-nested-calc */
+calc(6px));}`,
+            text: 'Unexpected calc() inside max(); math functions take calc sums directly',
+            fixed: `.a{width: max(1px, 5px,
+/* stylelint-disable-next-line taraz/no-nested-calc */
+calc(6px));}`,
         },
-        {
-            code: '.a{width: calc-size(auto, (calc(size + 1px)));}',
-            fixed: '.a{width: calc-size(auto, (size + 1px));}',
-            message: message('calc-size'),
-            line: 1,
-            column: 28,
-            endLine: 1,
-            endColumn: 44,
-            fix: { range: [27, 43], text: 'size + 1px' },
-        },
-        {
-            code: String.raw`@media (width < max(3px, ca\6c c(100px))) {.a{color: red}}`,
-            fixed: '@media (width < max(3px, 100px)) {.a{color: red}}',
-            message: message('max'),
-            line: 1,
-            column: 26,
-            endLine: 1,
-            endColumn: 40,
-            fix: { range: [25, 39], text: '100px' },
-        },
-    ],
+        'a grouped calc-size() sum': { code: '.a{width: calc-size(auto, («calc(size + 1px)»));}', text: 'Unexpected calc() inside calc-size(); math functions take calc sums directly', fixed: '.a{width: calc-size(auto, (size + 1px));}' },
+        'an escaped name in a media query': { code: String.raw`@media (width < max(3px, «ca\6c c(100px)»)) {.a{color: red}}`, text: 'Unexpected calc() inside max(); math functions take calc sums directly', fixed: '@media (width < max(3px, 100px)) {.a{color: red}}' },
+    },
 });

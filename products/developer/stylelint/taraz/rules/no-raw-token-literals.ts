@@ -33,7 +33,6 @@ const noRawTokenLiterals = LintRule.make(import.meta.url, {
         ignoreColorSyntaxes: Schema.Literals(Struct.keys(NATIVE)).pipe(Schema.Array, Schema.optionalKey),
     },
     check: ({ result, sheet, lexer, options: { tokenLayers, types: configured, allowRelativeColors, ignoreColorSyntaxes }, found }) => {
-        const layers = new Set(tokenLayers.map((layer) => layer.toLowerCase()));
         const types = Option.match(decodeCore(result.stylelint.config), { onNone: () => configured, onSome: ({ rules }) => rules[CORE_RULE][0] });
         const colors = types.includes(COLOR);
         const other = types.filter((type) => type !== COLOR);
@@ -62,7 +61,7 @@ const noRawTokenLiterals = LintRule.make(import.meta.url, {
                 return isRawToken || isRawCall ? [node] : ((isFunctionNode(node) ? OPAQUE[name]?.(node) : undefined) ?? inner).flatMap((parts) => literals(parts, source));
             });
         return sheet.customProperties
-            .filter((decl) => !Sheet.isWithinLayer(decl, layers))
+            .filter((decl) => !Sheet.isWithinLayer(decl, tokenLayers))
             .flatMap((decl) => {
                 const value = Value.of(decl);
                 return literals(value.nodes, value.source).map((node) => found('rejected', value.at(Value.span(node)), node.toString(), decl.prop));

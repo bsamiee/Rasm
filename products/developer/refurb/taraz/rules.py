@@ -20,7 +20,6 @@ from mypy.nodes import (
     Context,
     DictionaryComprehension,
     Expression,
-    FuncDef,
     GeneratorExpr,
     IfStmt,
     ListComprehension,
@@ -42,7 +41,7 @@ from .edits import Edit, rendered, Source
 from .patterns import matched, pattern, symbol
 from .project import Project, project
 from .symbols import resolved
-from .traversal import descended, paired, walked
+from .traversal import descended, evaluated, paired, walked
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -79,9 +78,9 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
         return {key: tuple(group) for key, group in groupby(sorted(self.nodes(CallExpr), key=name), key=name)}
 
     @cached_property
-    def local(self) -> frozenset[Node]:
-        """Nodes function bodies hold."""
-        return frozenset(chain.from_iterable(walked(function.body, Node) for function in self.nodes(FuncDef)))
+    def outer(self) -> frozenset[Node]:
+        """Nodes importing the module evaluates, outside every function body."""
+        return frozenset(evaluated(self.tree, Node))
 
     @cached_property
     def bindings(self) -> tuple[tuple[AssignmentStmt, Expression, Expression | None], ...]:

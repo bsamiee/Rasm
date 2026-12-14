@@ -66,18 +66,6 @@ def _loads(node: ast.AST, /) -> Iterator[ast.Name]:
             return chain.from_iterable(map(_loads, ast.iter_child_nodes(node)))
 
 
-def _exported(tree: ast.Module, /) -> tuple[str, ...]:
-    return tuple(
-        item.value
-        for statement in tree.body
-        if isinstance(statement, ast.Assign | ast.AnnAssign)
-        and any(isinstance(target, ast.Name) and target.id == "__all__" for target in (statement.targets if isinstance(statement, ast.Assign) else (statement.target,)))
-        and isinstance(statement.value, ast.List | ast.Tuple)
-        for item in statement.value.elts
-        if isinstance(item, ast.Constant) and isinstance(item.value, str)
-    )
-
-
 def _entries(root: Path, /) -> Iterator[tuple[str, str]]:
     """Modules and names the nearest manifest above a root starts as commands and entry points."""
     return (
@@ -93,36 +81,47 @@ def _entries(root: Path, /) -> Iterator[tuple[str, str]]:
     )
 
 
-def _members(nodes: tuple[ast.AST, ...], /) -> Iterator[str]:
-    """Private members read past a method's own receiver."""
-    own = frozenset(
-        read
-        for owner in nodes
-        if isinstance(owner, ast.ClassDef)
-        for method in owner.body
-        if isinstance(method, ast.FunctionDef | ast.AsyncFunctionDef)
-        if not any(isinstance(decorator, ast.Name) and decorator.id == "staticmethod" for decorator in method.decorator_list)
-        for receiver in (*method.args.posonlyargs, *method.args.args)[:1]
-        for statement in method.body
-        for read in ast.walk(statement)
-        if isinstance(read, ast.Attribute) and isinstance(read.value, ast.Name) and read.value.id == receiver.arg
-    )
-    return (read.attr for read in nodes if isinstance(read, ast.Attribute) and read not in own and read.attr.startswith("_") and not read.attr.endswith("_"))
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 @lru_cache(maxsize=1)
 def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str, ...], /) -> Project:
     """Reads the files one mypy build checks, once per build."""
+
+    def members(nodes: tuple[ast.AST, ...]) -> Iterator[str]:
+        """Private members read past a method's own receiver."""
+        own = frozenset(
+            read
+            for owner in nodes
+            if isinstance(owner, ast.ClassDef)
+            for method in owner.body
+            if isinstance(method, ast.FunctionDef | ast.AsyncFunctionDef)
+            if not any(isinstance(decorator, ast.Name) and decorator.id == "staticmethod" for decorator in method.decorator_list)
+            for receiver in (*method.args.posonlyargs, *method.args.args)[:1]
+            for statement in method.body
+            for read in ast.walk(statement)
+            if isinstance(read, ast.Attribute) and isinstance(read.value, ast.Name) and read.value.id == receiver.arg
+        )
+        return (read.attr for read in nodes if isinstance(read, ast.Attribute) and read not in own and read.attr.startswith("_") and not read.attr.endswith("_"))
+
     sources, _ = process_options(
         [*map(str, roots), *options, "--exclude", r".*\.pyi", "--explicit-package-bases", "--namespace-packages", "--allow-redefinition"], stdout=StringIO(), stderr=StringIO()
     )
     paths = {source.module: source.path for source in sources if source.path is not None}
     trees = {module: ast.parse(Path(path).read_bytes()) for module, path in paths.items()}
     nodes = {module: tuple(ast.walk(tree)) for module, tree in trees.items()}
-    exports = {module: _exported(tree) for module, tree in trees.items()}
+    exports = {
+        module: tuple(
+            item.value
+            for statement in tree.body
+            if isinstance(statement, ast.Assign | ast.AnnAssign)
+            and any(isinstance(target, ast.Name) and target.id == "__all__" for target in (statement.targets if isinstance(statement, ast.Assign) else (statement.target,)))
+            and isinstance(statement.value, ast.List | ast.Tuple)
+            for item in statement.value.elts
+            if isinstance(item, ast.Constant) and isinstance(item.value, str)
+        )
+        for module, tree in trees.items()
+    }
     statements = tuple(
         (module, alias, correct_relative_import(module, found.level, found.module or "", is_init_file(paths[module]))[0] if isinstance(found, ast.ImportFrom) else "")
         for module, parts in nodes.items()
@@ -173,7 +172,7 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
                 for key in ((source, name), *((f"{source}.{name}", exported) for exported in exports.get(f"{source}.{name}", ())))
             ),
         )),
-        members=MappingProxyType({name: frozenset(readers) for name, readers in _grouped((name, module) for module, parts in nodes.items() for name in _members(parts)).items()}),
+        members=MappingProxyType({name: frozenset(readers) for name, readers in _grouped((name, module) for module, parts in nodes.items() for name in members(parts)).items()}),
         spelled=frozenset(literal.rpartition(".")[2] for literal in literals),
     )
 

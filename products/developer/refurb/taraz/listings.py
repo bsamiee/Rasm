@@ -25,23 +25,23 @@ _WILDCARDS = frozenset("*?[")
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _single(call: CallExpr, owner: str, /) -> bool:
-    """Whether a pattern without wildcards names one path, `Path.glob` matching case as `case_sensitive` states."""
-    literal = next((value for name, value in zip(call.arg_names, call.args) if name in {None, "pattern", "pathname"}), None)
-    return (
-        owner in _PATTERNS
-        and isinstance(literal, StrExpr | BytesExpr)
-        and _WILDCARDS.isdisjoint(literal.value)
-        and (owner != _PATH_GLOB or all(is_true_literal(value) for name, value in zip(call.arg_names, call.args) if name == "case_sensitive"))
-    )
-
-
 def _listing(expression: Expression, /) -> Expression | None:
     """The listing an expression reads: itself, or the first one a generator or list comprehension iterates."""
+
+    def single(call: CallExpr, owner: str) -> bool:
+        """Whether a pattern without wildcards names one path, `Path.glob` matching case as `case_sensitive` states."""
+        literal = next((value for name, value in zip(call.arg_names, call.args) if name in {None, "pattern", "pathname"}), None)
+        return (
+            owner in _PATTERNS
+            and isinstance(literal, StrExpr | BytesExpr)
+            and _WILDCARDS.isdisjoint(literal.value)
+            and (owner != _PATH_GLOB or all(is_true_literal(value) for name, value in zip(call.arg_names, call.args) if name == "case_sensitive"))
+        )
+
     match expression:
         case GeneratorExpr(sequences=sequences) | ListComprehension(generator=GeneratorExpr(sequences=sequences)):
             return next(filter(None, map(_listing, sequences)), None)
-        case CallExpr(callee=callee) if (owner := resolved(callee)) in _LISTINGS and not _single(expression, owner):
+        case CallExpr(callee=callee) if (owner := resolved(callee)) in _LISTINGS and not single(expression, owner):
             return expression
         case _:
             return None

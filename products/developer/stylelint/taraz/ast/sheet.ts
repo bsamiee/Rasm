@@ -3,7 +3,7 @@ import { type FunctionNode, isTokenNode, parseListOfComponentValues } from '@css
 import { isTokenIdent, isTokenString } from '@csstools/css-tokenizer';
 import { parseFromTokens, parseFunctionParameters } from '@csstools/custom-function-parser';
 import { parseCustomMediaFromTokens } from '@csstools/media-query-list-parser';
-import { Array, Data, Function, HashSet, Match, Option } from 'effect';
+import { Array, Data, Function, HashSet, Match, Option, Reducer, Struct } from 'effect';
 import type { AnyNode, AtRule, ChildNode, Container, Declaration, Root, Rule } from 'postcss';
 import type { PostcssResult } from 'stylelint';
 import { Selector } from '#/ast/selector';
@@ -15,45 +15,13 @@ const KEYFRAMES = /^(?:-[a-z]+-)?keyframes$/iu;
 const SUBSTITUTIONS = new Set(['var', 'env', 'attr', 'if']);
 const POSSIBLY_DISCRETE = new Set(['allow-discrete', 'inherit', 'revert', 'revert-layer']);
 const IMPORT_CONDITIONS = new Set(['layer', 'supports']);
+const CONDITIONAL = new Set(['media', 'supports', 'container', 'starting-style']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Registry extends Data.Class<{
-    readonly customProperties: ReadonlySet<string>;
-    readonly typedProperties: ReadonlySet<string>;
-    readonly customMedia: ReadonlySet<string>;
-    readonly layers: HashSet.HashSet<readonly string[]>;
-    readonly layerScopes: HashSet.HashSet<readonly string[]>;
-    readonly scrollStateContainer: boolean;
-}> {
-    static of(sheet: Sheet): Registry {
-        const registrations = sheet.at('property').flatMap((property) => Array.fromOption(Sheet.registration(property)));
-        const order = sheet.layerStatements.flatMap((atRule) => Sheet.layerNames(Value.of(atRule)).map((name) => Sheet.layerSteps(atRule, name)));
-        return new Registry({
-            customProperties: new Set([...sheet.customProperties.filter((decl) => Option.isNone(Sheet.enclosingFunction(decl))).map(Sheet.property), ...registrations.flatMap(({ names }) => names)]),
-            typedProperties: new Set(registrations.filter(({ syntax }) => syntax !== undefined && syntax.text.length > 0 && syntax.text !== '*').flatMap(({ names }) => names)),
-            customMedia: new Set(sheet.at('custom-media').flatMap((atRule) => Array.fromOption(Sheet.customMedia(Value.of(atRule))).map((media) => media.getName()))),
-            layers: HashSet.fromIterable(order.flatMap((steps) => steps.slice(1).map(({ segments }) => segments))),
-            layerScopes: HashSet.fromIterable(order.flatMap((steps) => steps.slice(0, -1).map(({ segments }) => segments))),
-            scrollStateContainer: sheet.declared('container', 'container-type').some((decl) => Value.of(decl).idents.has('scroll-state')),
-        });
-    }
+const union = <A>(): Reducer.Reducer<HashSet.HashSet<A>> => Reducer.make<HashSet.HashSet<A>>(HashSet.union, HashSet.empty());
 
-    static merge(registries: readonly Registry[]): Registry {
-        return new Registry({
-            customProperties: new Set(registries.flatMap((entry) => [...entry.customProperties])),
-            typedProperties: new Set(registries.flatMap((entry) => [...entry.typedProperties])),
-            customMedia: new Set(registries.flatMap((entry) => [...entry.customMedia])),
-            layers: HashSet.fromIterable(registries.flatMap((entry) => [...entry.layers])),
-            layerScopes: HashSet.fromIterable(registries.flatMap((entry) => [...entry.layerScopes])),
-            scrollStateContainer: registries.some((entry) => entry.scrollStateContainer),
-        });
-    }
-
-    unorderedLayer(steps: ReturnType<typeof Sheet.layerSteps>): Option.Option<string> {
-        return Array.findFirst(Array.zip(steps, steps.slice(1)), ([scope, layer]) => HashSet.has(this.layerScopes, scope.segments) && !HashSet.has(this.layers, layer.segments)).pipe(Option.map(([, layer]) => layer.label));
-    }
-}
+const registries = Struct.makeReducer({ customProperties: union<string>(), typedProperties: union<string>(), customMedia: union<string>(), containerTypes: union<string>(), layers: union<readonly string[]>(), layerScopes: union<readonly string[]>() });
 
 class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly ChildNode[]; readonly revision: number }> {
     // --- [INDEX]
@@ -66,11 +34,21 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
         ),
     );
     static readonly #selectors = Function.memoize(({ rules }: Sheet) => Map.groupBy(rules, (rule) => Selector.of(rule).canonical));
-    static readonly #registry = Function.memoize(Registry.of);
-    static readonly #references = Function.memoize((roots: readonly Root[]) => Registry.merge(roots.map((root) => Sheet.index(root).registry)));
+    static readonly #registry = Function.memoize((sheet: Sheet): typeof registries.initialValue => {
+        const registrations = sheet.at('property').flatMap((property) => Array.fromOption(Sheet.registration(property)));
+        const order = sheet.layerStatements.flatMap((atRule) => Sheet.layerNames(Value.of(atRule)).map((name) => Sheet.layerSteps(atRule, name).map(({ segments }) => segments)));
+        return {
+            customProperties: HashSet.fromIterable([...sheet.customProperties.filter((decl) => Option.isNone(Sheet.enclosingFunction(decl))).map(Sheet.property), ...registrations.flatMap(({ names }) => names)]),
+            typedProperties: HashSet.fromIterable(registrations.filter(({ syntax }) => syntax !== undefined && syntax.text.length > 0 && syntax.text !== '*').flatMap(({ names }) => names)),
+            customMedia: HashSet.fromIterable(sheet.at('custom-media').flatMap((atRule) => Array.fromOption(Sheet.customMedia(Value.of(atRule))).map((media) => media.getName()))),
+            containerTypes: HashSet.fromIterable(sheet.declared('container', 'container-type').flatMap((decl) => [...Value.of(decl).idents])),
+            layers: HashSet.fromIterable(order.flatMap((steps) => steps.slice(1))),
+            layerScopes: HashSet.fromIterable(order.flatMap((steps) => steps.slice(0, -1))),
+        };
+    });
+    static readonly #references = Function.memoize((roots: readonly Root[]) => registries.combineAll(roots.map((root) => Sheet.index(root).registry)));
 
     readonly rules = this.nodes.filter((node) => node.type === 'rule');
-    readonly containers = [this.root, ...this.nodes.filter((node) => node.type === 'rule' || node.type === 'atrule')];
     readonly properties = [
         ...Map.groupBy(
             this.nodes.filter((node) => node.type === 'decl'),
@@ -96,12 +74,12 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
         return (container.nodes ?? []).flatMap((child) => ('nodes' in child ? [child, ...Sheet.descendants(child)] : [child]));
     }
 
-    get registry(): Registry {
+    get registry(): typeof registries.initialValue {
         return Sheet.#registry(this);
     }
 
-    resolve(references: readonly Root[]): Registry {
-        return Registry.merge([Sheet.#references(references), this.registry]);
+    resolve(references: readonly Root[]): Sheet['registry'] {
+        return registries.combine(Sheet.#references(references), this.registry);
     }
 
     declared(...properties: readonly string[]): readonly Declaration[] {
@@ -162,6 +140,20 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
 
     static guards(node: AtRule | Declaration | Rule): readonly AtRule[] {
         return Sheet.ancestors(node).filter((ancestor) => ancestor.type === 'atrule');
+    }
+
+    static isGuarded(guards: readonly AtRule[], by: AtRule): boolean {
+        return guards.some((guard) => guard === by || (Sheet.isConditional(by) && guard.name.toLowerCase() === by.name.toLowerCase() && guard.params === by.params));
+    }
+
+    static isConditional({ name }: AtRule): boolean {
+        return CONDITIONAL.has(name.toLowerCase());
+    }
+
+    static covers(outer: AtRule | Declaration | Rule, inner: AtRule | Declaration | Rule): boolean {
+        const wide = Sheet.guards(outer);
+        const narrow = Sheet.guards(inner);
+        return wide.every((guard) => Sheet.isGuarded(narrow, guard)) && narrow.every((guard) => Sheet.isGuarded(wide, guard) || Sheet.isConditional(guard));
     }
 
     related(rule: Rule): { readonly element: readonly Rule[]; readonly enclosing: readonly Rule[] } {
@@ -228,8 +220,8 @@ class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly C
         );
     }
 
-    static isWithinLayer(node: Declaration | Rule, layers: ReadonlySet<string>): boolean {
-        return layers.has(Sheet.layerOf(node)?.segments()[0]?.toLowerCase() ?? '');
+    static isWithinLayer(node: Declaration | Rule, layers: readonly string[]): boolean {
+        return layers.includes(Sheet.layerOf(node)?.segments()[0] ?? '');
     }
 
     // --- [REGISTRATIONS]

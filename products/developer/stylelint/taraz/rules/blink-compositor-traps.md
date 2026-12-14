@@ -13,6 +13,8 @@ Cases, each named by its option:
 
 Backdrop roots include active `filter`, `mask`, `clip-path`, `backdrop-filter`, `mix-blend-mode`, opacity below 1, and `will-change` naming those properties. Nested selectors must target descendants of the backdrop root. [Backdrop roots](https://drafts.csswg.org/filter-effects-2/#BackdropRoot)
 
+Sheets that also select `:root` serve the document and stay unreported under `shadowRootAtProperty`, as does a `select` under `unboundedFieldSizing`, its options bounding it.
+
 Reach covers the stylesheet and its Stylelint `referenceFiles`.
 
 ## [02]-[OPTIONS]

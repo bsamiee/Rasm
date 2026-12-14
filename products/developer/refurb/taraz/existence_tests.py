@@ -58,15 +58,6 @@ def _generator(expression: Expression | None, /) -> GeneratorExpr | None:
             return None
 
 
-def _counted(count: Expression, /) -> Expression | None:
-    """The collection a count builds, or the generator `sum` adds one for each item of."""
-    match captured(count, "sum(items)"):
-        case GeneratorExpr(left_expr=left) as generator if (isinstance(left, IntExpr) and left.value == 1) or is_true_literal(left):
-            return generator
-        case _:
-            return held if (held := captured(count, "len(items)")) is not None and _built(held) else None
-
-
 def _unobserved(generator: GeneratorExpr, /) -> bool:
     """Whether stopping early shows: each source is a collection, whose iteration leaves nothing consumed, and each element and condition is inert."""
     return (
@@ -116,6 +107,14 @@ class ErrorMaterializedTest(Rule):
             )
             return frozenset(chain.from_iterable(walked(part, ComparisonExpr) for part in filter(None, parts)))
 
+        def counted(count: Expression) -> Expression | None:
+            """The collection a count builds, or the generator `sum` adds one for each item of."""
+            match captured(count, "sum(items)"):
+                case GeneratorExpr(left_expr=left) as generator if (isinstance(left, IntExpr) and left.value == 1) or is_true_literal(left):
+                    return generator
+                case _:
+                    return held if (held := captured(count, "len(items)")) is not None and _built(held) else None
+
         def indexed(part: Expression) -> bool:
             """Whether a comprehension iterates one named source."""
             match part:
@@ -149,7 +148,7 @@ class ErrorMaterializedTest(Rule):
         members = tuple(
             (found, member(held["items"])) for found, held in file.matches("item in items", "item not in items") if _built(held["items"]) and not (indexed(held["items"]) and found in repeated())
         )
-        counts = ((found, existing(found, held, "" if populated else "not ")) for found, count, populated in populations(file) if (held := _counted(count)) is not None)
+        counts = ((found, existing(found, held, "" if populated else "not ")) for found, count, populated in populations(file) if (held := counted(count)) is not None)
         truths = ((found, existing(coerced.get(found, found), found, "")) for found in file.truths if _built(found))
         return (
             cls.at(

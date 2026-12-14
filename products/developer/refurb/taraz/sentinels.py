@@ -104,5 +104,5 @@ class ErrorIdentitySentinel(Rule):
         return (
             cls.at(found, f"`{file.line(target)}` is a sentinel that marks absence by identity, use `Option[<T>]` with `Nothing`, and `<T> | None` or `UnsetType = UNSET` on fields msgspec decodes")
             for found, target, value in file.bindings
-            if value is not None and isinstance(target, NameExpr) and any(map(sentinel, bound((value,)))) and found not in file.local
+            if value is not None and isinstance(target, NameExpr) and any(map(sentinel, bound((value,)))) and found in file.outer
         )

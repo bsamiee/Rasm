@@ -61,11 +61,10 @@ const noVariantLadder = LintRule.make(import.meta.url, {
         includeNthOfType: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
         tokenLayers: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['tokens']))),
     },
-    check: ({ sheet, options, found }) => {
-        const layers = new Set(options.tokenLayers.map((layer) => layer.toLowerCase()));
-        return [...Map.groupBy(sheet.rules, ({ parent }) => parent).values()].flatMap((rules) => {
+    check: ({ sheet, options, found }) =>
+        [...Map.groupBy(sheet.rules, ({ parent }) => parent).values()].flatMap((rules) => {
             const families = Map.groupBy(
-                rules.filter((rule) => !Sheet.isWithinLayer(rule, layers)).flatMap((rule) => Selector.of(rule).families((node) => selectVariant(node, options.includeNthOfType))),
+                rules.filter((rule) => !Sheet.isWithinLayer(rule, options.tokenLayers)).flatMap((rule) => Selector.of(rule).families((node) => selectVariant(node, options.includeNthOfType))),
                 ({ family }) => family,
             );
             return [...families].flatMap(([family, members]) => {
@@ -144,8 +143,7 @@ const noVariantLadder = LintRule.make(import.meta.url, {
                     }),
                 ];
             });
-        });
-    },
+        }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
