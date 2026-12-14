@@ -85,7 +85,7 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
         Close: () => input.abort(),
         Reveal: () => {
             surface.inert = false;
-            frame.focus();
+            frame.contentWindow?.focus();
         },
         Theme: ({ css }: typeof Message.HostIn.cases.Theme.Type) => applyCss(css),
         Var: ({ name, value }: typeof Message.HostIn.cases.Var.Type) => surface.style.setProperty(name, value),
