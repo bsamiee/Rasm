@@ -21,3 +21,7 @@ import { Schema } from 'effect';
 
 Schema.Union([Schema.String, Schema.Unknown]);
 ```
+
+## [04]-[FIX]
+
+Editors suggest moving the catch-all schema behind the last reachable member.

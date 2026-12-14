@@ -27,7 +27,9 @@ struct Grip {
 
 auto sample(const Reader& reader, const rasm_rhino_rail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void;
 
-auto ruler_curve_of(const Reader& reader, const rasm_rhino_ruler& ruler) -> std::unique_ptr<ON_Curve>;
+auto track_of(const Reader& reader, const rasm_rhino_rail& rail) -> std::optional<Track>;
+
+auto ruler_curve_of(const Reader& reader, const rasm_rhino_ruler& ruler, const Track& track) -> std::unique_ptr<ON_Curve>;
 
 auto marks_of(const Reader& reader, std::uint32_t primitive, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks&;
 

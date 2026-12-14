@@ -16,7 +16,7 @@ use rustc_middle::mir::FakeReadCause;
 use rustc_middle::ty;
 
 use crate::template::{Rewrite, Templates};
-use crate::{collects_vec, signature, uses_global_allocator};
+use crate::{collects_vec, receiver_and_arguments, signature, uses_global_allocator};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -47,10 +47,9 @@ rewrites! {
             alloc::string::String::from_utf8_lossy(&bytes).into(),
         ] if last_read => ::std::string::String::from_utf8_lossy_owned(bytes);
     }
-    MANUAL_MAP_OR_DEFAULT: "`Option::map_or_else` calls building an empty `Vec` or `String`, or calling `Default::default`, for `None`" {
+    MANUAL_MAP_OR_DEFAULT: "`Option::map_or_else` calls building an empty `Vec` or calling `Default::default` for `None`" {
         "`map_or_else` names the constructor of a default value" (value: core::option::Option, map) [
             value.map_or_else(alloc::vec::Vec::new, map),
-            value.map_or_else(alloc::string::String::new, map),
             value.map_or_else(core::default::Default::default, map),
         ] if typed => value.map_or_default(map);
     }
@@ -115,13 +114,6 @@ impl<'tcx> Delegate<'tcx> for Borrows {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fn receiver<'tcx>(call: &'tcx Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {
-    match call.kind {
-        ExprKind::MethodCall(_, receiver, ..) | ExprKind::Call(_, [receiver, ..]) => Some(receiver),
-        _ => None,
-    }
-}
-
 fn last_read<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
     let typeck = cx.typeck_results();
     if let &[bytes] = holes
@@ -161,7 +153,7 @@ fn same_set<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx
     let typeck = cx.typeck_results();
     let collected = typeck.expr_ty(expr);
     holes.iter().all(|set| typeck.expr_ty_adjusted(set).peel_refs() == collected)
-        && receiver(expr).and_then(|cloned| fn_def_id(cx, cloned)).is_some_and(|clone| {
+        && receiver_and_arguments(expr).and_then(|(_, cloned, _)| fn_def_id(cx, cloned)).is_some_and(|clone| {
             clone.is_diag_item(cx, sym::iter_cloned)
                 || matches!(collected.kind(), ty::Adt(_, arguments) if cx.tcx.lang_items().get(LangItem::TrivialClone).is_some_and(|trivial| implements_trait(cx, arguments.type_at(0), trivial, &[])))
         })
@@ -169,7 +161,9 @@ fn same_set<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx
 
 fn indexed<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tcx Expr<'tcx>]) -> bool {
     !matches!(holes, [_, Expr { kind: ExprKind::Closure(closure), .. }] if matches!(cx.tcx.hir_body(closure.body).params, [parameter] if matches!(parameter.pat.kind, PatKind::Wild)))
-        && receiver(expr).and_then(|mapped| get_iterator_item_ty(cx, cx.typeck_results().expr_ty(mapped))).is_some_and(|item| collects_vec(cx, item, cx.typeck_results().expr_ty(expr)))
+        && receiver_and_arguments(expr)
+            .and_then(|(_, mapped, _)| get_iterator_item_ty(cx, cx.typeck_results().expr_ty(mapped)))
+            .is_some_and(|item| collects_vec(cx, item, cx.typeck_results().expr_ty(expr)))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

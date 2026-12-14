@@ -73,7 +73,7 @@ public sealed record GroupRow(Seq<Row> Rows) : IRow<GroupRow> {
         => from first in latest
            let stored = scope.Settings.Map(node => Preference.Setting(node.Child("Groups"), label.English, first.Expanded, hidden: true))
            from expanded in stored.Map(static held => held.Read).IfNone(IO.pure(first.Expanded))
-           from table in RowTable.Made(scope)
+           from table in RowTable.Made(latest.Map(static current => current.Rows), scope)
            from header in use(() => new Label { Text = label.Local, VerticalAlignment = VerticalAlignment.Center })
            from expander in use(
                () => new Expander { Header = header, Content = table.View, Expanded = expanded },
@@ -81,7 +81,7 @@ public sealed record GroupRow(Seq<Row> Rows) : IRow<GroupRow> {
                    (held.Content, held.Header) = (null, null);
                    held.Dispose();
                })
-           let filled = when(IO.lift(() => expander.Expanded), latest.Bind(current => table.Show(current.Rows))).As()
+           let filled = when(IO.lift(() => expander.Expanded), table.Show).As()
            from toggled in Subscriptions.Inline<EventArgs>(h => expander.ExpandedChanged += h, h => expander.ExpandedChanged -= h)
                .Attach(_ => filled >> stored.Traverse(held => IO.lift(() => expander.Expanded).Bind(held.Write)).As().Map(unit))
            select new RowCells(expander, filled);

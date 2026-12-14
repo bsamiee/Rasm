@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -128,7 +129,10 @@ auto restore(List& list) noexcept -> void {
 auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void { list.revision += std::exchange(list.marked[part], marked) == marked ? 0U : 1U; }
 
 auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
-    std::ranges::for_each(indices_of(list.rows->parts), [&](std::uint32_t part) { record(list, part, state_of(list, part, list.interaction), state_of(list, part, next), now); });
+    const std::span<const rasm_rhino_part> parts = list.rows->parts;
+    const std::array touched{list.interaction.held(), list.interaction.hovered, next.held(), next.hovered};
+    const auto regrouped = [&](std::uint32_t part) { return std::ranges::contains(touched | std::views::join, parts[part].group, [parts](std::uint32_t held) { return parts[held].group; }); };
+    std::ranges::for_each(indices_of(parts) | std::views::filter(regrouped), [&](std::uint32_t part) { record(list, part, state_of(list, part, list.interaction), state_of(list, part, next), now); });
     list.revision += std::exchange(list.interaction, next) == next ? 0U : 1U;
     settle(list);
 }

@@ -14,7 +14,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::middle::region::{Scope, ScopeData};
 use rustc_middle::ty::{self, UpvarCapture};
 
-use crate::{Access, access, emit, expanded_externally, impl_owner, item_path, paths};
+use crate::{Access, access, emit, expanded_externally, impl_owner, item_path, paths, receiver_and_arguments};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -139,10 +139,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let drains = operands.iter().filter_map(|operand| {
                 let drain = expr_or_init(cx, operand);
                 let method = *self.drains.get(&fn_def_id(cx, drain)?)?;
-                let receiver = |call: &'tcx Expr<'tcx>| match call.kind {
-                    ExprKind::MethodCall(_, source, ..) | ExprKind::Call(_, [source, ..]) => Some(expr_or_init(cx, source)),
-                    _ => None,
-                };
+                let receiver = |call: &'tcx Expr<'tcx>| receiver_and_arguments(call).map(|(_, source, _)| expr_or_init(cx, source));
                 let built = iter::successors(receiver(drain), |source| fn_def_id(cx, source).filter(|adapter| self.adapters.contains(adapter)).and_then(|_| receiver(source))).last()?;
                 let subscribed = match built.kind {
                     ExprKind::Call(_, [subscribed]) => Some(subscribed),

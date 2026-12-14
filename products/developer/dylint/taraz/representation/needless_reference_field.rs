@@ -14,12 +14,9 @@ use crate::{Access, access, accessed_field, derived_impl, emit, expanded_externa
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Default)]
-pub(crate) struct Pass {
+lint!(|_, _| Pass {
     fields: FxIndexMap<LocalDefId, Option<(DefId, Vec<Span>)>>,
-}
-
-lint!(default Pass; NEEDLESS_REFERENCE_FIELD: "shared reference fields read only to copy one field of their referent");
+}; NEEDLESS_REFERENCE_FIELD: "shared reference fields read only to copy one field of their referent");
 
 struct LifetimeUses {
     single: FxHashMap<LocalDefId, Option<HirId>>,

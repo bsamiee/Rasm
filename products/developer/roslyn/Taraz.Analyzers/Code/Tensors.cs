@@ -70,8 +70,8 @@ public sealed class TensorPredicateRule() : RuleSource(Descriptors.s_tensorPredi
                 _ => null,
             }) is { } suffix
                 ? [Edit.Report(Descriptors.s_tensorPredicate, Named(call), (suffix, values) switch {
-                    ("", IInvocationOperation { Instance: { } span }) => [(call.Syntax.GetLocation(), $"{tensor!}.{native}({span})")],
-                    ("", IArrayCreationOperation array) => [(call.Syntax.GetLocation(), $"{tensor!}.{native}({array})")],
+                    ("", IInvocationOperation { Instance: { } span }) => [(call.Syntax.GetLocation(), $"{tensor}.{native}({span})")],
+                    ("", IArrayCreationOperation array) => [(call.Syntax.GetLocation(), $"{tensor}.{native}({array})")],
                     _ => [],
                 }, native, suffix)]
                 : [];

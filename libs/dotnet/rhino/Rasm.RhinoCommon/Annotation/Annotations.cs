@@ -51,7 +51,7 @@ public static class Annotations {
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe void ReceiveFonts(void* context, rasm_rhino_document_text* candidates, nuint count, uint missing)
         => DocumentRows.Receive(context, () => new MissingFontReading(Some(missing),
-            toSeq(new ReadOnlySpan<rasm_rhino_document_text>(candidates, checked((int)count)).ToArray()).Map(DocumentRows.Text).Strict()));
+            LanguageExt.Seq.createRange(new ReadOnlySpan<rasm_rhino_document_text>(candidates, checked((int)count))).Map(DocumentRows.Text).Strict()));
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<TextMesh> MeshText(Font font, string text, double height, double tolerance)

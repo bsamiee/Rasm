@@ -188,7 +188,7 @@ public static class Layouts {
                        .Bind(Fin<Guid> (_) => Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition, Transform.Identity, attributes))));
                })).Map(unit)).As()
            from purged in Products.Each(stale.Map(static mark => mark.Key).Distinct().Map(key => IO.lift(() => Optional(doc.InstanceDefinitions.Find(key))
-               .Filter(static unused => unused.GetReferences(0).Length is 0)
+               .Filter(static unused => !unused.InUse(0))
                .Iter(unused => doc.InstanceDefinitions.Delete(unused.Index, deleteReferences: false, quiet: true)))))
            select unit;
 
@@ -214,7 +214,7 @@ public static class Layouts {
                 var placed => new DrawnMark(
                     stream => stream.Text(nameof(FrameMark.Label)).Id(state.Lettering.Id).Number(placed.Height).Text(label.Text).Number(placed.Center.X).Number(placed.Center.Y),
                     None,
-                    () => Conversions.Required(TextEntity.Create(label.Text, new Plane(placed.Center, Vector3d.XAxis, Vector3d.YAxis), state.Lettering, wrapped: false, rectWidth: 0, rotationRadians: 0))
+                    () => Conversions.Required(TextEntity.Create(label.Text, Plane.WorldXY with { Origin = placed.Center }, state.Lettering, wrapped: false, rectWidth: 0, rotationRadians: 0))
                         .Map(entity => {
                             (entity.Justification, entity.TextHeight) = (TextJustification.MiddleCenter, placed.Height);
                             return (GeometryBase)entity;

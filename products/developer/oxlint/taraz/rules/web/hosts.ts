@@ -106,7 +106,7 @@ const hosts = Rule.family(import.meta.url, {
                         const binding = origin === undefined ? undefined : Scopes.resolve(sourceCode, origin);
                         const definition = Scopes.definition(binding)?.node;
                         const direct = Nodes.isCallable(definition) ? definition : origin;
-                        const stable = binding?.references.some((reference) => !reference.init && reference.isWrite()) !== true;
+                        const stable = binding === undefined || Scopes.isFixed(binding);
                         const named = stable && direct?.type === 'Identifier' ? (binding ?? direct.name) : undefined;
                         const primitive = Scopes.value(sourceCode, options);
                         const object = operation.add && options !== undefined && primitive === undefined ? options : undefined;

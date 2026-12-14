@@ -333,6 +333,7 @@ where T: Copy {
     (listed(item), item)
 }
 
+//~v manual_map_or_default
 fn repeated<T: Copy>(item: T, levels: usize) -> Vec<T> { levels.checked_sub(1).map_or_else(Vec::new, |rest| [vec![item], repeated(item, rest)].concat()) } //~ single_reader
 
 fn tripled<T: Copy>(item: T) -> Vec<T> { repeated(item, 3) }

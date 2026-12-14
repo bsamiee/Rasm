@@ -30,7 +30,7 @@ internal sealed record Fog(NoiseSource Noise, float Variation, UnitsNet.Length S
 
     public static Seq<(string Name, Func<Fog, Fog> Look)> Looks { get; } = [(nameof(Haze), static _ => Haze)];
 
-    public static Seq<GuideRole> Guides(Fog state) => state.Attenuation.IsSome ? [GuideRole.Depth] : [];
+    public static StageNeeds Needs(Fog state) => new() { Guides = state.Attenuation.IsSome ? [GuideRole.Depth] : [] };
 
     public static Fin<Option<PixelPass>> Pass(Fog state, PixelPass input, PassContext context)
         => from colors in RampTables.Of(state.Colors, context.Working)

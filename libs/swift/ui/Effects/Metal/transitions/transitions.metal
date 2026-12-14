@@ -48,16 +48,15 @@ struct Layer_sources {
             const uint index = (at.y * extent.x + at.x) * 2U;
             return index + 1U < count ? float2(samples[index], samples[index + 1U]) : float2(0.0F);
         };
-        return float4(
-            metal::mix(metal::mix(sample(first), sample(uint2(second.x, first.y)), blend.x), metal::mix(sample(uint2(first.x, second.y)), sample(second), blend.x), blend.y), 0.0F, 1.0F);
+        return float4(metal::mix(metal::mix(sample(first), sample(uint2(second.x, first.y)), blend.x), metal::mix(sample(uint2(first.x, second.y)), sample(second), blend.x), blend.y), 0.0F, 1.0F);
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <auto& Step, bool Bounded, typename Image>
-static inline auto paired_layer(
-    const float2 position, const shader_paired_transition_uniforms uniforms, const Layer_sources<Image> sources, const device half4* const palette, const bool themed) -> half4 {
+static inline auto paired_layer(const float2 position, const shader_paired_transition_uniforms uniforms, const Layer_sources<Image> sources, const device half4* const palette, const bool themed)
+    -> half4 {
     const float4 bounds = sources.bounds;
     const Pair_location location{swiftui_normalized_uv(position, bounds), metal::max(bounds.zw, 1e-4F), bounds.zw, float2(sources.destination.get_width(), sources.destination.get_height())};
     const auto applied = [&]() {
@@ -229,21 +228,39 @@ template <auto& Step, bool Bounded = true>
     return paired_layer<Step, Bounded>(position, uniforms, sources, palette, colors >= 4);
 }
 
-template [[host_name("transition_linear_crossfade_clear")]] [[stitchable]] decltype(transition_to_clear<pair_linear_crossfade<Layer_sources<Cleared_image>>>) transition_to_clear<pair_linear_crossfade<Layer_sources<Cleared_image>>>;
-template [[host_name("transition_map_wipe_clear")]] [[stitchable]] decltype(transition_to_clear<pair_map_wipe<Layer_sources<Cleared_image>>>) transition_to_clear<pair_map_wipe<Layer_sources<Cleared_image>>>;
-template [[host_name("transition_container_morph_clear")]] [[stitchable]] decltype(transition_to_clear<pair_container_morph<Layer_sources<Cleared_image>>, false>) transition_to_clear<pair_container_morph<Layer_sources<Cleared_image>>, false>;
-template [[host_name("transition_displace_crossfade_clear")]] [[stitchable]] decltype(transition_to_clear<pair_displace_crossfade<Layer_sources<Cleared_image>>>) transition_to_clear<pair_displace_crossfade<Layer_sources<Cleared_image>>>;
-template [[host_name("transition_cross_zoom_clear")]] [[stitchable]] decltype(transition_to_clear<pair_cross_zoom<Layer_sources<Cleared_image>>>) transition_to_clear<pair_cross_zoom<Layer_sources<Cleared_image>>>;
-template [[host_name("transition_whip_pan_clear")]] [[stitchable]] decltype(transition_to_clear<pair_whip_pan<Layer_sources<Cleared_image>>>) transition_to_clear<pair_whip_pan<Layer_sources<Cleared_image>>>;
-template [[host_name("transition_page_curl_clear")]] [[stitchable]] decltype(transition_to_clear<pair_page_curl<Layer_sources<Cleared_image>>>) transition_to_clear<pair_page_curl<Layer_sources<Cleared_image>>>;
-template [[host_name("transition_tile_flip_clear")]] [[stitchable]] decltype(transition_to_clear<pair_tile_flip<Layer_sources<Cleared_image>>>) transition_to_clear<pair_tile_flip<Layer_sources<Cleared_image>>>;
-template [[host_name("transition_panel_fold_clear")]] [[stitchable]] decltype(transition_to_clear<pair_panel_fold<Layer_sources<Cleared_image>>>) transition_to_clear<pair_panel_fold<Layer_sources<Cleared_image>>>;
-template [[host_name("transition_linear_crossfade_image")]] [[stitchable]] decltype(transition_to_image<pair_linear_crossfade<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_linear_crossfade<Layer_sources<metal::texture2d<half>>>>;
-template [[host_name("transition_map_wipe_image")]] [[stitchable]] decltype(transition_to_image<pair_map_wipe<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_map_wipe<Layer_sources<metal::texture2d<half>>>>;
-template [[host_name("transition_container_morph_image")]] [[stitchable]] decltype(transition_to_image<pair_container_morph<Layer_sources<metal::texture2d<half>>>, false>) transition_to_image<pair_container_morph<Layer_sources<metal::texture2d<half>>>, false>;
-template [[host_name("transition_displace_crossfade_image")]] [[stitchable]] decltype(transition_to_image<pair_displace_crossfade<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_displace_crossfade<Layer_sources<metal::texture2d<half>>>>;
-template [[host_name("transition_cross_zoom_image")]] [[stitchable]] decltype(transition_to_image<pair_cross_zoom<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_cross_zoom<Layer_sources<metal::texture2d<half>>>>;
-template [[host_name("transition_whip_pan_image")]] [[stitchable]] decltype(transition_to_image<pair_whip_pan<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_whip_pan<Layer_sources<metal::texture2d<half>>>>;
-template [[host_name("transition_page_curl_image")]] [[stitchable]] decltype(transition_to_image<pair_page_curl<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_page_curl<Layer_sources<metal::texture2d<half>>>>;
-template [[host_name("transition_tile_flip_image")]] [[stitchable]] decltype(transition_to_image<pair_tile_flip<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_tile_flip<Layer_sources<metal::texture2d<half>>>>;
-template [[host_name("transition_panel_fold_image")]] [[stitchable]] decltype(transition_to_image<pair_panel_fold<Layer_sources<metal::texture2d<half>>>>) transition_to_image<pair_panel_fold<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_linear_crossfade_clear")]] [[stitchable]] decltype(transition_to_clear<pair_linear_crossfade<Layer_sources<Cleared_image>>>)
+    transition_to_clear<pair_linear_crossfade<Layer_sources<Cleared_image>>>;
+template [[host_name(
+    "transition_map_wipe_clear")]] [[stitchable]] decltype(transition_to_clear<pair_map_wipe<Layer_sources<Cleared_image>>>) transition_to_clear<pair_map_wipe<Layer_sources<Cleared_image>>>;
+template [[host_name("transition_container_morph_clear")]] [[stitchable]] decltype(transition_to_clear<pair_container_morph<Layer_sources<Cleared_image>>, false>)
+    transition_to_clear<pair_container_morph<Layer_sources<Cleared_image>>, false>;
+template [[host_name("transition_displace_crossfade_clear")]] [[stitchable]] decltype(transition_to_clear<pair_displace_crossfade<Layer_sources<Cleared_image>>>)
+    transition_to_clear<pair_displace_crossfade<Layer_sources<Cleared_image>>>;
+template [[host_name(
+    "transition_cross_zoom_clear")]] [[stitchable]] decltype(transition_to_clear<pair_cross_zoom<Layer_sources<Cleared_image>>>) transition_to_clear<pair_cross_zoom<Layer_sources<Cleared_image>>>;
+template [[host_name(
+    "transition_whip_pan_clear")]] [[stitchable]] decltype(transition_to_clear<pair_whip_pan<Layer_sources<Cleared_image>>>) transition_to_clear<pair_whip_pan<Layer_sources<Cleared_image>>>;
+template [[host_name(
+    "transition_page_curl_clear")]] [[stitchable]] decltype(transition_to_clear<pair_page_curl<Layer_sources<Cleared_image>>>) transition_to_clear<pair_page_curl<Layer_sources<Cleared_image>>>;
+template [[host_name(
+    "transition_tile_flip_clear")]] [[stitchable]] decltype(transition_to_clear<pair_tile_flip<Layer_sources<Cleared_image>>>) transition_to_clear<pair_tile_flip<Layer_sources<Cleared_image>>>;
+template [[host_name(
+    "transition_panel_fold_clear")]] [[stitchable]] decltype(transition_to_clear<pair_panel_fold<Layer_sources<Cleared_image>>>) transition_to_clear<pair_panel_fold<Layer_sources<Cleared_image>>>;
+template [[host_name("transition_linear_crossfade_image")]] [[stitchable]] decltype(transition_to_image<pair_linear_crossfade<Layer_sources<metal::texture2d<half>>>>)
+    transition_to_image<pair_linear_crossfade<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_map_wipe_image")]] [[stitchable]] decltype(transition_to_image<pair_map_wipe<Layer_sources<metal::texture2d<half>>>>)
+    transition_to_image<pair_map_wipe<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_container_morph_image")]] [[stitchable]] decltype(transition_to_image<pair_container_morph<Layer_sources<metal::texture2d<half>>>, false>)
+    transition_to_image<pair_container_morph<Layer_sources<metal::texture2d<half>>>, false>;
+template [[host_name("transition_displace_crossfade_image")]] [[stitchable]] decltype(transition_to_image<pair_displace_crossfade<Layer_sources<metal::texture2d<half>>>>)
+    transition_to_image<pair_displace_crossfade<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_cross_zoom_image")]] [[stitchable]] decltype(transition_to_image<pair_cross_zoom<Layer_sources<metal::texture2d<half>>>>)
+    transition_to_image<pair_cross_zoom<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_whip_pan_image")]] [[stitchable]] decltype(transition_to_image<pair_whip_pan<Layer_sources<metal::texture2d<half>>>>)
+    transition_to_image<pair_whip_pan<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_page_curl_image")]] [[stitchable]] decltype(transition_to_image<pair_page_curl<Layer_sources<metal::texture2d<half>>>>)
+    transition_to_image<pair_page_curl<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_tile_flip_image")]] [[stitchable]] decltype(transition_to_image<pair_tile_flip<Layer_sources<metal::texture2d<half>>>>)
+    transition_to_image<pair_tile_flip<Layer_sources<metal::texture2d<half>>>>;
+template [[host_name("transition_panel_fold_image")]] [[stitchable]] decltype(transition_to_image<pair_panel_fold<Layer_sources<metal::texture2d<half>>>>)
+    transition_to_image<pair_panel_fold<Layer_sources<metal::texture2d<half>>>>;

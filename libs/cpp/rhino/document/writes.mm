@@ -75,8 +75,7 @@ extern "C" rasm_rhino_status rasm_rhino_document_file_write(uint32_t document, c
                 ON_UUID format = ON_nil_uuid;
                 unsigned int index = 0;
                 const bool has_exporter = CRhinoFileWriteOptions::GetFileTypeIdAndIndexFromFileName(target_path, format, index) && !ON_UuidIsNil(format);
-                static_cast<void>(!has_exporter || request.SetFileTypeIdAndIndex(format, index));
-                return require(request.SetFileName(target_path), Refusal::invalid).and_then([&] {
+                return require((!has_exporter || request.SetFileTypeIdAndIndex(format, index)) && request.SetFileName(target_path), Refusal::invalid).and_then([&] {
                     CRhinoFileWriteOptions actual;
                     const bool accepted = found.WriteFile(std::move(request), actual);
                     return write_facts(actual, actual_path, actual_reason).transform([accepted](rasm_rhino_document_write facts) {

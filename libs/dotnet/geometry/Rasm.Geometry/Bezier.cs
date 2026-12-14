@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -147,7 +148,7 @@ internal sealed record BernsteinBasis(int Degree) {
     private readonly ImmutableArray<double> _signs = [.. Enumerable.Range(0, Degree + 2).Select(static term => 1d - (2d * (term & 1)))];
     private readonly ImmutableArray<double> _positive = [.. Enumerable.Repeat(1d, Degree + 1)];
 
-    public bool Equals(BernsteinBasis? other) => other?.Degree == Degree;
+    public bool Equals([NotNullWhen(true)] BernsteinBasis? other) => other?.Degree == Degree;
     public override int GetHashCode() => Degree;
 
     internal ReadOnlySpan<double> At(double at, Span<double> scratch) {

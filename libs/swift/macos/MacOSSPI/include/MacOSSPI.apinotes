@@ -29,7 +29,7 @@ Tags:
   EnumKind: CFOptions
 - Name: skylight_space_backend
   SwiftName: SkyLightSpaceBackend
-  EnumKind: CFEnum
+  EnumKind: CFClosedEnum
 - Name: skylight_unmanaged_space
   SwiftName: SkyLightUnmanagedSpace
   Fields:
@@ -136,8 +136,3 @@ Functions:
   SwiftName: 'setSkyLightSpacesVisibility(connection:spaces:count:visible:)'
 - Name: skylight_window_spaces_copy
   SwiftName: 'copySkyLightWindowSpaces(connection:windows:count:options:backend:)'
-Globals:
-- Name: spi_weak_ls_copy_meta_application_information_item
-  SwiftName: _LSCopyMetaApplicationInformationItem
-- Name: spi_weak_slps_set_front_process_with_options
-  SwiftName: _SLPSSetFrontProcessWithOptions

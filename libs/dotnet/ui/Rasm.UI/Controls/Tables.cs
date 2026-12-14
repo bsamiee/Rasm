@@ -42,9 +42,6 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
 
     // --- [STATE]
 
-    private static readonly HashSet<StyleState> s_ascending = [StyleState.Selected];
-    private static readonly HashSet<StyleState> s_descending = [StyleState.Descending];
-
     public HashSet<Key> Realized { get; init; }
     public Seq<ColumnSort> Sort { get; init; }
     public Option<Func<Edit<Seq<ColumnSort>>, IO<Unit>>> Sorted { get; init; }
@@ -85,7 +82,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
     // --- [ROWS]
 
     private Seq<Row<Either<IGrouping<Key, TRow>, TRow>>> Flattened(Seq<Column<TRow>> shown, Func<TRow, bool> kept, CultureInfo culture) {
-        Seq<Func<Seq<TRow>, Seq<TRow>>> orders = Sort.Rev().Choose(entry => shown.Find(column => column.Key == entry.Column).Bind(column =>
+        Seq<Func<IOrderedEnumerable<TRow>, IOrderedEnumerable<TRow>>> orders = Sort.Choose(entry => shown.Find(column => column.Key == entry.Column).Bind(column =>
             column.Order.Map(order => Ordered(entry, static row => row, order))
             || column.Text.Map(text => Ordered(entry, row => culture.CompareInfo.GetSortKey(text(row), CompareOptions.NumericOrdering), SortKey.Compare)))).Strict();
         Seq<TRow> current = Sorted(Rows.Current.IfNone([]));
@@ -94,12 +91,10 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
             item => item.Match(Left: static group => toSeq(group), Right: row => Children.Map(children => Sorted(children(row))).IfNone([])).Map(static row => Either.Right<IGrouping<Key, TRow>, TRow>(row)),
             Itemized, item => !Filter.Terms.IsEmpty || Open.Contains(Itemized(item)), item => item.ToOption().Exists(kept));
 
-        Seq<TRow> Sorted(Seq<TRow> rows) => orders.Fold(rows, static (held, order) => order(held));
+        Seq<TRow> Sorted(Seq<TRow> rows) => orders.IsEmpty ? rows : toSeq(orders.Fold(rows.OrderBy(static _ => 0), static (held, order) => order(held)));
 
-        static Func<Seq<TRow>, Seq<TRow>> Ordered<TOrder>(ColumnSort entry, Func<TRow, TOrder> key, Comparison<TOrder> compare) {
-            System.Collections.Generic.Comparer<TOrder> comparer = System.Collections.Generic.Comparer<TOrder>.Create(compare);
-            return entry.Descending ? rows => toSeq(rows.OrderByDescending(key, comparer)) : rows => toSeq(rows.OrderBy(key, comparer));
-        }
+        static Func<IOrderedEnumerable<TRow>, IOrderedEnumerable<TRow>> Ordered<TOrder>(ColumnSort entry, Func<TRow, TOrder> key, Comparison<TOrder> compare)
+            => rows => rows.CreateOrderedEnumerable(key, System.Collections.Generic.Comparer<TOrder>.Create(compare), entry.Descending);
     }
 
     private Key Itemized(Either<IGrouping<Key, TRow>, TRow> item) => item.Match(Left: static group => group.Key, Right: Keyed);
@@ -118,17 +113,15 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
                 Right: datum => gutter(numbers.Find(row.Key)) + shown.Map((column, index) => Cell(column, datum, index is 0 ? lead : [], culture)))) {
                 Key = row.Key,
             }.Grown;
-            Accessible accessible = new() { Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.Row, Expanded = row.Open };
-            return Moved.Match(
-                Some: moved => new View.Flex(PhysicalAxis.Vertical, [line]) {
-                    Accessible = accessible,
-                    Drop = new Drop((transfer, target, placement) =>
-                        from keys in Optional(transfer as Transfer.Keys)
-                        from over in target
-                        from effect in moved(keys.Paths.Choose(static path => path.Last), over, placement)
-                        select effect) { Nests = Children.IsSome },
-                }.Grown,
-                None: () => line with { Accessible = accessible });
+            return Moved.Map(moved => new View.Flex(PhysicalAxis.Vertical, [line]) {
+                Drop = new Drop((transfer, target, placement) =>
+                    from keys in Optional(transfer as Transfer.Keys)
+                    from over in target
+                    from effect in moved(keys.Paths.Choose(static path => path.Last), over, placement)
+                    select effect) { Nests = Children.IsSome },
+            }.Grown).IfNone(line) with {
+                Accessible = new Accessible { Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.Row, Expanded = row.Open },
+            };
         }
 
         return new View.Scroll(PhysicalAxis.Vertical, Row.Drawn(rows, Choice, Lined, Realized) with {
@@ -169,9 +162,8 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
         Seq<View> heads = shown.Map<View>(column => Head(column, culture));
         View Lined(Seq<View> cells)
             => new View.Flex(PhysicalAxis.Horizontal, gutter(None) + cells) { Role = StyleRole.ListRow, Width = Sizing.Grow.Unit, Accessible = new Accessible { Role = AccessRole.Row } };
-        Option<Key> lead = Sort.Head.Map(static entry => entry.Column);
         return Sorted.IsSome || Arranged.IsSome
-            ? new View.Overlay(new Part.Choice(keys, new Selection.Many(toHashSet(Sort.Map(static entry => entry.Column))) { Anchor = lead }, edit => Sorted.Filter(_ => edit.Phase == EditPhase.Commit).Match(
+            ? new View.Overlay(new Part.Choice(keys, new Selection.Many(toHashSet(Sort.Map(static entry => entry.Column))) { Anchor = Sort.Head.Map(static entry => entry.Column) }, edit => Sorted.Filter(_ => edit.Phase == EditPhase.Commit).Match(
                 Some: sorted => sorted(edit.Map(next => Ranked(next, keys)).As()),
                 None: static () => IO.pure(unit))) {
                 Reorder = Arranged.Map(arranged => Arranging<Seq<Key>>(arranged, order => order.Choose(toHashMap(Columns.Map(static column => (column.Key, column))).Find) + Columns.Filter(static column => column.Hidden))),
@@ -230,7 +222,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
 
     // --- [ARRANGEMENT]
 
-    private HashSet<StyleState> Direction(Key key) => Sort.Find(entry => entry.Column == key).Map(static entry => entry.Descending ? s_descending : s_ascending).IfNone([]);
+    private HashSet<StyleState> Direction(Key key) => toHashSet(Sort.Find(entry => entry.Column == key).Map(static entry => entry.Descending ? StyleState.Descending : StyleState.Selected).ToSeq());
 
     private Seq<ColumnSort> Cycled(Key key)
         => Sort.Find(entry => entry.Column == key).Match(

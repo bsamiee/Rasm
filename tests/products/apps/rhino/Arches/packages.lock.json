@@ -290,7 +290,6 @@
           "Rasm.Geometry": "[0.1.0, )",
           "Rasm.RhinoCommon": "[0.1.0, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
-          "Silk.NET.Maths": "[2.23.0, )",
           "SuperLinq": "[6.5.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
@@ -681,12 +680,6 @@
         "requested": "[2.5.0, )",
         "resolved": "2.5.0",
         "contentHash": "sG+mrPpXwxlXknRK5VqWUGiOmDACa9X+3ftlkQIMgOZUqxVOQSe0+HIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
-      },
-      "Silk.NET.Maths": {
-        "type": "CentralTransitive",
-        "requested": "[2.23.0, )",
-        "resolved": "2.23.0",
-        "contentHash": "r8PdIVzME8EH0qAgbmRPO87I4GfgR2j8TofT7EMuRJDf1QluoQwnVypDoFJjQ2ZBSRsGYk5unYxxogI05Ogsmw=="
       },
       "SuperLinq": {
         "type": "CentralTransitive",

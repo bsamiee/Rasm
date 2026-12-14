@@ -37,7 +37,7 @@ public sealed partial class MetalTests {
         Vector4[] pixels = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
         Assert.AreEqual(0f, pixels[0].X, 1e-4f);
         toSeq(pixels).Iter(static pixel => {
-            Assert.IsTrue(float.IsFinite(pixel.X) && float.IsFinite(pixel.Y) && float.IsFinite(pixel.Z));
+            Assert.IsTrue(Vector3.AllWhereAllBitsSet(Vector3.IsFinite(pixel.AsVector3())));
             Assert.AreEqual(pixel.X, pixel.Y, 2e-3f);
             Assert.AreEqual(pixel.X, pixel.Z, 2e-3f);
             Assert.AreEqual(1f, pixel.W, 1e-4f);
@@ -186,7 +186,7 @@ public sealed partial class MetalTests {
             command.WaitUntilCompleted();
             Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
             Vector4 pixel = Read(output, extent)[0];
-            Assert.IsTrue(float.IsFinite(pixel.X) && float.IsFinite(pixel.Y) && float.IsFinite(pixel.Z));
+            Assert.IsTrue(Vector3.AllWhereAllBitsSet(Vector3.IsFinite(pixel.AsVector3())));
         });
     }
 

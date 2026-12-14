@@ -313,8 +313,7 @@ auto pick_sample(
         return reader.rows().primitives[primitive].shape.visit(Overloaded{
             [&](const rasm_rhino_geometry_primitive& row) {
                 const Geometry& geometry = reader.rows().geometries[row.geometry];
-                // Lights draw a symbol past their bounding box
-                const bool reachable = std::holds_alternative<std::shared_ptr<const ON_Light>>(geometry) || near();
+                const bool reachable = geometry.visit(Overloaded{[](const std::shared_ptr<const ON_Light>&) static { return true; }, [&near](const auto&) { return near(); }});
                 const auto picked = [&](const CRhinoPickContext& local) {
                     return nearer(traced(local), built.solid && built.solid->form ? pick_form(local, *built.solid, built.filled, reader) : pick_geometry(local, geometry));
                 };

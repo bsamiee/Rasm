@@ -4,14 +4,14 @@ Forwarding property, read member at its uses.
 
 ## [01]-[RULE]
 
-| [INDEX] | [FIELD]  | [VALUE]              |
-| :-----: | :------- | :------------------- |
-|  [01]   | Name     | `ForwardingProperty` |
-|  [02]   | Category | `Code.CSharp`        |
-|  [03]   | Severity | Error                |
-|  [04]   | Analyzer | `SingleReaderRule`   |
-|  [05]   | Code fix | None                 |
-|  [06]   | Reported | Compilation end      |
+| [INDEX] | [FIELD]  | [VALUE]                     |
+| :-----: | :------- | :-------------------------- |
+|  [01]   | Name     | `ForwardingProperty`        |
+|  [02]   | Category | `Code.CSharp`               |
+|  [03]   | Severity | Error                       |
+|  [04]   | Analyzer | `SingleReaderRule`          |
+|  [05]   | Code fix | None                        |
+|  [06]   | Reported | At the end of a compilation |
 
 ## [02]-[REFUSES]
 

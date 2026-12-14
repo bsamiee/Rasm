@@ -23,3 +23,7 @@ import { Option } from 'effect';
 
 const label = Option.match(found, { onNone: () => 'none', onSome: ({ name }) => name });
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` writes the `match`, `getOrUndefined`, or `getOrNull` call when each arm reads the subject through its payload alone.

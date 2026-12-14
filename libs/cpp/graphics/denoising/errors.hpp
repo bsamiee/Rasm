@@ -21,13 +21,14 @@
 
 struct rasm_metal_error {
     std::string message{};
+    bool owned{true};
 };
 
 namespace graphics::denoising {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-inline constexpr rasm_metal_error out_of_memory_error{.message = "out of memory"};
+inline constexpr rasm_metal_error out_of_memory_error{.message = "out of memory", .owned = false};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

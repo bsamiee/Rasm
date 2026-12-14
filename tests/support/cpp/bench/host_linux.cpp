@@ -10,6 +10,7 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -75,9 +76,33 @@ auto kibibytes_at(const std::filesystem::path& path, std::string_view key) -> st
     return found && stream >> kib ? std::optional{kib * 1024.0} : std::nullopt;
 }
 
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
+
+class Thread_meter final {
+public:
+    Thread_meter();
+    Thread_meter(Thread_meter&&) = delete;
+    auto operator=(Thread_meter&&) -> Thread_meter& = delete;
+    ~Thread_meter();
+
+    auto sample() noexcept -> Reading;
+
+private:
+    struct Event {
+        Quantity quantity;
+        int descriptor;
+    };
+
+    struct Package {
+        std::filesystem::path path;
+        std::uint64_t range;
+        std::uint64_t last{};
+        std::uint64_t microjoules{};
+    };
+
+    std::vector<Event> events_{};
+    std::vector<Package> packages_{};
+};
 
 Thread_meter::Thread_meter() {
     std::ranges::for_each(hardware_events, [this](const Hardware_event& event) {
@@ -85,36 +110,40 @@ Thread_meter::Thread_meter() {
         descriptor >= 0 ? events_.push_back({.quantity = event.quantity, .descriptor = descriptor}) : void();
     });
     std::error_code unlisted;
-    packages_ = std::filesystem::directory_iterator{"/sys/class/powercap", unlisted} | std::views::transform([](const auto& entry) {
-        const auto& path = entry.path();
-        const auto energy = path / "energy_uj";
-        const auto range = read_meter(path / "max_energy_range_uj");
-        const auto last = read_meter(energy);
-        return read_meter<std::string>(path / "name").value_or("").starts_with("package-") && range && *range > 0U && last ? std::optional{Package{.path = energy, .range = *range, .last = *last}}
-                                                                                                                           : std::nullopt;
-    }) | std::views::join | std::ranges::to<std::vector>();
+    packages_ = std::filesystem::directory_iterator{"/sys/class/powercap", unlisted}
+                | std::views::transform([](const auto& entry) {
+                      const auto& path = entry.path();
+                      const auto energy = path / "energy_uj";
+                      const auto range = read_meter(path / "max_energy_range_uj");
+                      const auto last = read_meter(energy);
+                      return read_meter<std::string>(path / "name").value_or("").starts_with("package-") && range && *range > 0U && last
+                                 ? std::optional{Package{.path = energy, .range = *range, .last = *last}}
+                                 : std::nullopt;
+                  })
+                | std::views::join
+                | std::ranges::to<std::vector>();
 }
 
 Thread_meter::~Thread_meter() {
     std::ranges::for_each(events_ | std::views::reverse, [](const Event& event) { close(event.descriptor); });
 }
 
-// Counts scale by the share of the window the kernel scheduled their group for, an unscheduled group reading NaN
 auto Thread_meter::sample() noexcept -> Reading {
     Group_counts counts{};
     const bool read = !events_.empty() && ::read(events_.front().descriptor, &counts, sizeof(counts)) > 0 && counts.count == events_.size();
     const double scale = !read ? std::numeric_limits<double>::quiet_NaN() : counts.enabled == counts.running ? 1.0 : static_cast<double>(counts.enabled) / static_cast<double>(counts.running);
     const auto counted = std::ranges::fold_left(std::views::zip(events_, counts.values), Reading{}, [scale](Reading held, const auto& entry) {
         const auto& [event, value] = entry;
-        return held.with({{event.quantity, static_cast<double>(value) * scale}});
+        return held.with(event.quantity, static_cast<double>(value) * scale);
     });
     std::ranges::for_each(packages_, [](Package& package) {
         const auto now = read_meter(package.path).value_or(package.last);
         package.microjoules += (now + package.range - std::exchange(package.last, now)) % package.range;
     });
-    return packages_.empty() ? counted
-                             : counted.with({{Quantity::energy_nj,
-                                   1000.0 * static_cast<double>(std::ranges::fold_left(packages_ | std::views::transform(&Package::microjoules), std::uint64_t{}, std::plus{}))}});
+    const auto microjoules = std::ranges::fold_left(packages_ | std::views::transform(&Package::microjoules), std::uint64_t{}, std::plus{});
+    return packages_.empty() ? counted : counted.with(Quantity::energy_nj, 1000.0 * static_cast<double>(microjoules));
+}
+
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -123,11 +152,17 @@ auto thermal_state() noexcept -> std::string_view { return "nominal"; }
 
 auto prepare_host() -> void { benchmark::AddCustomContext("perf_event_paranoid", read_meter<std::string>("/proc/sys/kernel/perf_event_paranoid").value_or("absent")); }
 
+auto thread_meter() -> std::function<Reading()> {
+    return [meter = std::make_shared<Thread_meter>()] { return meter->sample(); };
+}
+
 auto reset_footprint() noexcept -> void { std::ofstream{"/proc/self/clear_refs"} << "5\n"; }
 
 auto footprint() noexcept -> Reading {
     constexpr auto unread = std::numeric_limits<double>::quiet_NaN();
-    return {{Quantity::footprint_bytes, kibibytes_at("/proc/self/smaps_rollup", "Pss:").value_or(unread)}, {Quantity::resident_peak_bytes, kibibytes_at("/proc/self/status", "VmHWM:").value_or(unread)}};
+    return Reading{}
+        .with(Quantity::footprint_bytes, kibibytes_at("/proc/self/smaps_rollup", "Pss:").value_or(unread))
+        .with(Quantity::resident_peak_bytes, kibibytes_at("/proc/self/status", "VmHWM:").value_or(unread));
 }
 
 }

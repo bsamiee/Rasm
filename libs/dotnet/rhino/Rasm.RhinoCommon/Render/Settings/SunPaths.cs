@@ -34,7 +34,7 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
            let noons = Enumerable.Range(0, days).Select(row => (Row: row, Declination: sky[(row * Hours) + (Hours / 2)] * axis)).ToImmutableArray()
            let covered = Band(sky, noons.MaxBy(static noon => noon.Declination).Row, noons.MinBy(static noon => noon.Declination).Row)
            let corners = toSeq(covered.Flatten().Distinct()).Strict()
-           let slots = corners.Map(static (corner, slot) => (Corner: corner, Slot: slot)).ToFrozenDictionary(static row => row.Corner, static row => row.Slot)
+           let slots = corners.Map(static (corner, slot) => (Corner: corner, Slot: slot)).ToDictionary(static row => row.Corner, static row => row.Slot)
            select new SunPaths(
                toMap(toSeq(Enumerable.Range(0, Hours)).Map(hour => (
                    LocalTime.Midnight.PlusHours(hour),

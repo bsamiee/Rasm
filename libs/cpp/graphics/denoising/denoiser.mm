@@ -60,7 +60,6 @@ struct Filter_shape {
     rasm_metal_denoise_flags flags;
     bool albedo;
     bool normal;
-    bool in_place;
 
     auto operator==(const Filter_shape&) const -> bool = default;
 };
@@ -180,7 +179,6 @@ auto decode_request(const rasm_metal_denoise_request& request) -> std::expected<
                                .flags = request.flags,
                                .albedo = images[2] != nil,
                                .normal = images[3] != nil,
-                               .in_place = images[1] == images[0] || images[1] == images[2] || images[1] == images[3],
                            },
                        .kind = *kind,
                        .layout = *layout,
@@ -257,7 +255,7 @@ extern "C" uint64_t rasm_metal_denoiser_interface_digest() noexcept { return RAS
 extern "C" const char* rasm_metal_error_message_read(const rasm_metal_error* _Nullable error) noexcept { return error != nullptr ? error->message.c_str() : ""; }
 
 extern "C" void rasm_metal_error_destroy(const rasm_metal_error* _Nullable error) noexcept {
-    const std::unique_ptr<const rasm_metal_error> owned{error != &graphics::denoising::out_of_memory_error ? error : nullptr};
+    const std::unique_ptr<const rasm_metal_error> owned{error != nullptr && error->owned ? error : nullptr};
 }
 
 extern "C" rasm_metal_status rasm_metal_denoiser_create(

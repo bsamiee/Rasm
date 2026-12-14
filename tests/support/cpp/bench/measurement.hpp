@@ -9,20 +9,17 @@
 #include <span>
 #include <string_view>
 
-#include "bench/host.hpp"
 #include "bench/reading.hpp"
 
 namespace rasm::bench {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-// JSON fields the decoder reads for a counter: `unit`, `budget`, `polarity`, and `sampling`
 struct Metric {
     std::string_view name;
     std::string_view classification;
 };
 
-// Entry point's choices for the whole process
 struct Process {
     bool counting;
     std::chrono::steady_clock::time_point (*now)() noexcept;
@@ -30,7 +27,6 @@ struct Process {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-// Timing processes read the thread's counters, and counting processes the allocations and events of the whole process
 class Measurement final {
 public:
     explicit Measurement(benchmark::State& state [[clang::lifetimebound]]);
@@ -47,17 +43,22 @@ public:
         resume();
     }
 
-    auto finish() -> void;
+    template <typename Result>
+    auto finish(Result result) -> Result {
+        publish();
+        return result;
+    }
 
-    static inline Process process{};
+    static Process process;
 
 private:
-    auto sample() noexcept -> Reading;
-    auto pause() noexcept -> void;
-    auto resume() noexcept -> void;
+    auto publish() -> void;
+    auto sample() const -> Reading;
+    auto pause() -> void;
+    auto resume() -> void;
 
     benchmark::State& state_;
-    Thread_meter meter_{};
+    std::function<Reading()> meter_;
     bool counting_;
     std::string_view thermal_;
     Reading overhead_;

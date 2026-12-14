@@ -23,7 +23,7 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
 
     public static DictionaryOwner Of<TOwner>(IO<TOwner> acquire, Option<Func<TOwner, IO<Unit>>> commit = default) where TOwner : CommonObject
         => new(
-            acquire.Map(static owner => owner.UserDictionary),
+            acquire.Map(ArchivableDictionaries.Held),
             edit =>
                 from owner in acquire
                 from edited in IO.lift(edit(owner.UserDictionary))
@@ -57,17 +57,14 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
             newer: static (_, newer) => Some(newer.Raw));
 
     public Fin<StoredRecord<T>> FromDictionary(ArchivableDictionary stored)
-        => (stored.Version - Version) switch {
-            0 => Decode(stored).Map(Hold),
-            > 0 => new StoredRecord<T>.Newer(stored),
-            -1 => Upgrade.Match(Some: upgrade => upgrade.Read(stored).Map(Hold), None: static () => new StoredRecord<T>.Absent()),
-            _ => new StoredRecord<T>.Absent(),
-        };
+        => stored.Version > Version
+            ? new StoredRecord<T>.Newer(stored)
+            : (stored.Version == Version ? Some(Decode) : Upgrade.Filter(_ => stored.Version == Version - 1).Map(static upgrade => upgrade.Read)).Match(
+                Some: read => read(stored).Map(static StoredRecord<T> (value) => new StoredRecord<T>.Decoded(value)),
+                None: static () => new StoredRecord<T>.Absent());
 
     public Error Refusal(ArchivableDictionary stored)
         => Fault.Of(RhinoReason.Unreadable, (Name, Stored: stored.Version, Current: Version));
-
-    private static StoredRecord<T> Hold(T value) => new StoredRecord<T>.Decoded(value);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -157,6 +154,13 @@ public static class ArchivableDictionaries {
     }
 
     // --- [USER_DICTIONARY]
+
+    private static readonly Lazy<Guid> s_attached = new(static () => {
+        using LineCurve fresh = new();
+        return fresh.UserDictionary.ParentUserData.GetType().GUID;
+    });
+
+    internal static ArchivableDictionary Held(CommonObject owner) => owner.UserData.Contains(s_attached.Value) ? owner.UserDictionary : new ArchivableDictionary();
 
     public static IO<Unit> Replace(DictionaryOwner owner, ArchivableDictionary source)
         => owner.Edit(target => ignore(target.ReplaceContentsWith(source.Clone())));

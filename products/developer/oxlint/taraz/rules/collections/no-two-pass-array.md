@@ -39,3 +39,7 @@ Array.filterMap(xs, readResult);
 Number.ReducerMax.combineAll(numbers);
 new Map(Iterator.from(keys).map((key) => [key, key] as const));
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` writes `Array.filterMap` for `Array.map` followed by `Array.getSuccesses`, and `Iterator.from` for a spread read by a `Map` or `Set` constructor. Editors suggest iterator passes for adjacent `filter` and `map` calls, as callbacks then run interleaved.

@@ -5,8 +5,8 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
-use super::{UntypedKind, failing, failure_cause, receiver_and_arguments, singular, unread, untyped_kind};
-use crate::{constructed, emit, expanded_externally, impl_owner, is_error, result_parts};
+use super::{UntypedKind, failing, failure_cause, singular, unread, untyped_kind};
+use crate::{constructed, emit, expanded_externally, impl_owner, is_error, receiver_and_arguments, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -17,7 +17,6 @@
 #include "rhino/core/decoding.hpp"
 #include "rhino/core/interop.hpp"
 #include "rhino/core/status.hpp"
-#include "rhino/document/objects.hpp"
 #include "rhino/modeling/cages.h"
 
 namespace rasm::rhino::modeling {
@@ -45,7 +44,7 @@ struct Selected_object {
 auto control_in(unsigned int serial, std::predicate<const CRhinoMorphControl&, const ON_MorphControl&> auto matches) -> std::optional<const CRhinoMorphControl&> {
     CRhinoObjectIterator objects{serial, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
     objects.SetObjectFilter(ON::morph_control_object);
-    const auto found = std::ranges::find_if(document::objects_in(objects), [&](const CRhinoObject& candidate) {
+    const auto found = std::ranges::find_if(objects_in(objects), [&](const CRhinoObject& candidate) {
         const auto* const located = CRhinoMorphControl::Cast(&candidate);
         const auto* const control = located != nullptr ? located->Control() : nullptr;
         return control != nullptr && std::invoke(matches, *located, *control);
@@ -165,7 +164,7 @@ auto capture(const CRhinoMorphControl& original, const ON_MorphControl& resting,
 auto selection_in(unsigned int serial) -> std::vector<Selected_object> {
     CRhinoObjectIterator objects{serial, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
     objects.EnableSelectedFilter(BOOL32{1}, BOOL32{1});
-    return document::objects_in(objects) | std::views::transform([](const CRhinoObject& object) static {
+    return objects_in(objects) | std::views::transform([](const CRhinoObject& object) static {
         Selected_object row{.id = object.ModelObjectId(), .selected = object.IsSelected(), .parts = {}};
         object.GetSelectedSubObjects(row.parts);
         return row;

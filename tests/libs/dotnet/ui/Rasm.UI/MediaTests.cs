@@ -103,8 +103,8 @@ public sealed class MediaTests {
         Material.Drawn valid = Material.Drawn.Validated(
             "uniform float2 size; uniform float time; layout(color) uniform half4 tint; half4 main(float2 p) { return tint; }",
             colors: HashMap<string, ColorValue>(("tint", new ColorValue.Fixed(Css.White)))).ThrowIfFail();
-        Assert.True(valid.Timed);
-        Assert.False(valid.Pointing);
+        Assert.True(valid.Inputs.Timed);
+        Assert.False(valid.Inputs.Pointing);
 
         Expect.FailedReason(Filter.Convolve.Validated(new SKSizeI(3, 3), [1f, 2f], 1f, 0f), UIReason.Range);
         Expect.FailedReason(Filter.Convolve.Validated(new SKSizeI(0, 3), [], 1f, 0f), UIReason.Range);

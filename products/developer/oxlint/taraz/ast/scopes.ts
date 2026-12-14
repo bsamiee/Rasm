@@ -76,16 +76,12 @@ const Scopes = {
         const alias = parent?.type === 'VariableDeclarator' && parent.id.type === 'Identifier' && parent.init === node && parent.parent.type === 'VariableDeclaration' && (parent.parent.kind === 'const' || parent.parent.kind === 'let') ? parent : undefined;
         const declaration = node.type === 'FunctionDeclaration' ? node : alias;
         const declared = declaration === undefined ? [] : sourceCode.getDeclaredVariables(declaration);
-        return [
-            node,
-            ...(wrapper ? Scopes.uses(sourceCode, parent) : []),
-            ...declared.filter(({ identifiers, references }) => identifiers.some((identifier) => identifier === declaration?.id) && references.every((reference) => reference.init || !reference.isWrite())).flatMap((binding) => Scopes.reads(binding).flatMap((read) => Scopes.uses(sourceCode, read))),
-        ];
+        return [node, ...(wrapper ? Scopes.uses(sourceCode, parent) : []), ...declared.filter((variable) => variable.identifiers.some((identifier) => identifier === declaration?.id) && Scopes.isFixed(variable)).flatMap((binding) => Scopes.reads(binding).flatMap((read) => Scopes.uses(sourceCode, read)))];
     },
     definition: (variable: Variable | undefined): Definition | undefined => variable?.defs.find(({ node }) => node.type !== 'TSTypeAliasDeclaration' && node.type !== 'TSInterfaceDeclaration') ?? variable?.defs[0],
     initializer: (sourceCode: SourceCode, node: ESTree.Node): ESTree.Node | undefined => {
-        const held = Scopes.definition(Scopes.resolve(sourceCode, node))?.node;
-        return held?.type === 'VariableDeclarator' && held.id.type === 'Identifier' && held.parent.type === 'VariableDeclaration' && held.parent.kind === 'const' ? (held.init ?? undefined) : undefined;
+        const held = Nodes.constant(Scopes.definition(Scopes.resolve(sourceCode, node))?.node);
+        return held?.id.type === 'Identifier' ? (held.init ?? undefined) : undefined;
     },
     origin: (sourceCode: SourceCode, node: ESTree.Node | null | undefined, mode: 'value' | 'unescaped' = 'value'): ESTree.Node | undefined => {
         const read = (value: ESTree.Node, seen: ReadonlySet<ESTree.Node>): ESTree.Node | undefined => {
@@ -113,8 +109,7 @@ const Scopes = {
         const built = member === undefined ? undefined : ARRAY_BUILDERS.get(member.name);
         const converted = member?.name === 'fromIterable' && arity === 1;
         const independentlyOwned = input?.type === 'NewExpression' && ['Set', 'Map'].some((name) => Scopes.isGlobal(sourceCode, input.callee, name));
-        const annotation = mode === 'fresh' ? undefined : Scopes.definition(Scopes.resolve(sourceCode, subject))?.name.typeAnnotation?.typeAnnotation;
-        const type = annotation?.type === 'TSTypeOperator' && annotation.operator === 'readonly' ? annotation.typeAnnotation : annotation;
+        const type = mode === 'fresh' ? undefined : Nodes.mutable(Scopes.annotation(sourceCode, subject));
         const named = type?.type === 'TSTypeReference' && type.typeName.type === 'Identifier' ? type.typeName.name : undefined;
         return (
             (!awaited && value?.type === 'ArrayExpression') ||
@@ -126,6 +121,7 @@ const Scopes = {
             ((named === 'Array' || named === 'ReadonlyArray') && !Scopes.binds(sourceCode.getScope(subject), named))
         );
     },
+    native: (sourceCode: SourceCode, callee: ESTree.Node | null | undefined, names: ReadonlySet<string>): callee is ESTree.MemberExpression => callee?.type === 'MemberExpression' && names.has(Nodes.key(callee) ?? '') && Scopes.array(sourceCode, callee.object),
     property: (sourceCode: SourceCode, node: ESTree.Node | null | undefined, name: string): ESTree.Node | null | undefined => {
         const read = (value: ESTree.Node | null | undefined, seen: ReadonlySet<ESTree.Node>): ESTree.Node | null | undefined => {
             const object = Scopes.origin(sourceCode, value, 'unescaped');
@@ -193,8 +189,8 @@ const Scopes = {
     },
     isFixed: (variable: Variable | undefined): variable is Variable => variable?.references.every((reference) => reference.init || !reference.isWrite()) === true,
     bound: (sourceCode: SourceCode, init: ESTree.Node | null | undefined): Variable | undefined => {
-        const declarator = init?.parent;
-        return declarator?.type === 'VariableDeclarator' && declarator.init === init && declarator.id.type === 'Identifier' && declarator.parent.type === 'VariableDeclaration' && declarator.parent.kind === 'const' ? sourceCode.getDeclaredVariables(declarator)[0] : undefined;
+        const declarator = Nodes.constant(init?.parent);
+        return declarator?.init === init && declarator?.id.type === 'Identifier' ? sourceCode.getDeclaredVariables(declarator)[0] : undefined;
     },
     annotation: (sourceCode: SourceCode, node: ESTree.Node | undefined): ESTree.TSType | undefined => (node === undefined ? undefined : Nodes.annotation(Scopes.definition(Scopes.resolve(sourceCode, node))?.name)),
     isModuleLevel: ({ scope }: Variable): boolean => scope.type === 'module' || scope.type === 'global',

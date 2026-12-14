@@ -15,7 +15,7 @@ public static class Handles {
 
     public static WidgetStyle Diamond { get; } = new() { Point = PointStyle.DiamondControlPoint };
 
-    private static readonly Primitive s_origin = new Primitive.Path(new Place(0d, 0d, 0d));
+    private static readonly Primitive s_origin = new Primitive.Path(Place.Origin);
 
     // --- [GRIPS]
 
@@ -52,34 +52,31 @@ public static class Handles {
     private static Seq<Part> Travel(Part grip, Motion motion, Scalar engaged, Seq<Motion> outer, Option<(Scalar Low, Scalar High)> limit)
         => motion.By.Measure.Components is [var component] && Lined(motion)
             ? Seq(
-                (limit | Bounded(component.Range)).Map(bounds => Guide(grip, outer, engaged, Span(grip, motion, component, bounds), Stop(grip, motion, component, bounds.Low), Stop(grip, motion, component, bounds.High))),
-                component.Range.Rest.Map(rest => Guide(grip, outer, engaged, Stop(grip, motion, component, rest)) with { Role = WidgetRole.Tick }),
+                (limit | Bounded(component.Range)).Map(bounds => Guide(grip, outer, engaged, Traced(grip, motion, component, bounds.Low, bounds.High), Traced(grip, motion, component, bounds.Low), Traced(grip, motion, component, bounds.High))),
+                component.Range.Rest.Map(rest => Guide(grip, outer, engaged, Traced(grip, motion, component, rest)) with { Role = WidgetRole.Tick }),
                 component.Range.Rest.Map(rest => Guide(grip, grip.Motions, 1d - motion.By[0].Is(rest), s_origin) with { Role = WidgetRole.Modified, Frame = grip.Frame }),
-                component.Soft.Map(soft => Guide(grip, outer, motion.By[0] < soft.Min, Span(grip, motion, component, (soft.Min, motion.By[0])))),
-                component.Soft.Map(soft => Guide(grip, outer, motion.By[0] > soft.Max, Span(grip, motion, component, (motion.By[0], soft.Max))))).Somes()
+                component.Soft.Map(soft => Guide(grip, outer, motion.By[0] < soft.Min, Traced(grip, motion, component, soft.Min, motion.By[0]))),
+                component.Soft.Map(soft => Guide(grip, outer, motion.By[0] > soft.Max, Traced(grip, motion, component, motion.By[0], soft.Max)))).Somes()
             : [];
 
     private static Part Guide(Part grip, Seq<Motion> motions, Scalar shown, params Seq<Primitive> primitives)
         => new(primitives) { Role = WidgetRole.Guide, Group = Some(grip), Motions = motions, Shown = Some(shown) };
 
-    private static Primitive Span(Part grip, Motion motion, MeasureComponent component, (Scalar Low, Scalar High) bounds)
+    private static Primitive Traced(Part grip, Motion motion, MeasureComponent component, params Seq<Scalar> values)
         => motion.Switch(
-            (Grip: grip, Component: component, Bounds: bounds),
-            translate: static (state, held) =>
-                (Primitive)new Primitive.Path(Displaced(held.Plane, held.Axes, Mapped(held, state.Component, state.Bounds.Low)), Displaced(held.Plane, held.Axes, Mapped(held, state.Component, state.Bounds.High))),
-            rotate: static (state, held) => new Primitive.Sector(Turned(held.Plane, held.Axes), Radius(state.Grip, held), Mapped(held, state.Component, state.Bounds.Low), Mapped(held, state.Component, state.Bounds.High)) {
-                Origin = Some(Center(held)),
+            (Grip: grip, Component: component, Values: values, Placed: values.Map(value => Mapped(motion, component, value)).Strict()),
+            translate: static (state, held) => (Primitive)new Primitive.Path(state.Placed.Map(at => Place.On(Across(held.Plane, held.Axes), 0d, 0d, at)).Strict()),
+            rotate: static (state, held) => {
+                (Plane plane, Place center) = (Across(held.Plane, held.Axes), held.Origin.IfNone((Place)held.Plane.Origin));
+                Scalar radius = Place.Of(state.Grip).Distance(center);
+                return state.Placed is [var from, var to]
+                    ? (Primitive)new Primitive.Sector(plane, radius, from, to) { Origin = Some(center) }
+                    : new Primitive.Path(state.Placed.Map(at => center.Around(plane, radius, at)).Strict());
             },
-            scale: static (state, held) => new Primitive.Path(Scaled(state.Grip, held, state.Component, state.Bounds.Low), Scaled(state.Grip, held, state.Component, state.Bounds.High)),
-            along: static (state, held) => new Primitive.Ruler(held.Rail, []) { Drawn = Some(state.Bounds), Labeled = false });
-
-    private static Primitive Stop(Part grip, Motion motion, MeasureComponent component, Scalar value)
-        => motion.Switch(
-            (Grip: grip, Component: component, Value: value),
-            translate: static (state, held) => (Primitive)new Primitive.Path(Displaced(held.Plane, held.Axes, Mapped(held, state.Component, state.Value))),
-            rotate: static (state, held) => new Primitive.Path(Center(held).Around(Turned(held.Plane, held.Axes), Radius(state.Grip, held), Mapped(held, state.Component, state.Value))),
-            scale: static (state, held) => new Primitive.Path(Scaled(state.Grip, held, state.Component, state.Value)),
-            along: static (state, held) => new Primitive.Ruler(held.Rail, [new Graduation(1d, 1, state.Component.Format) { Marks = [state.Value] }]) { Drawn = Some((state.Value, state.Value)), Labeled = false });
+            scale: static (state, held) => new Primitive.Path(state.Placed.Map(at => ((Place)held.Plane.Origin).Toward(Place.Of(state.Grip), at / Mapped(held, state.Component, held.By[0]))).Strict()),
+            along: static (state, held) => new Primitive.Ruler(held.Rail, state.Values is [var stop] ? [new Graduation(1d, 1, state.Component.Format) { Marks = [stop] }] : []) {
+                Drawn = Some((state.Values[0], state.Values[^1])), Labeled = false,
+            });
 
     // --- [MAPS]
 
@@ -87,24 +84,9 @@ public static class Handles {
         => range.Low > double.MinValue && range.High < double.MaxValue ? Some<(Scalar Low, Scalar High)>((range.Low, range.High)) : None;
 
     private static Scalar Mapped(Motion motion, MeasureComponent component, Scalar value)
-        => motion.Spans.Head.Map(span => span.From + ((span.To - span.From) * Fraction(component, value))).IfNone(value);
+        => motion.Spans.Head.Map(span => span.From + ((span.To - span.From) * component.Fraction(value, new Interval(component.Range.Low, component.Range.High)))).IfNone(value);
 
-    private static Scalar Fraction(MeasureComponent component, Scalar value)
-        => component.Range.Scale == NumberScale.Logarithmic
-            ? (value / component.Range.Low).Logarithm(component.Range.High / component.Range.Low)
-            : (value - component.Range.Low) / (component.Range.High - component.Range.Low);
-
-    private static Place Center(Motion.Rotate rotation) => rotation.Origin.IfNone((Place)rotation.Plane.Origin);
-
-    private static Scalar Radius(Part grip, Motion.Rotate rotation) => Place.Of(grip).Distance(Center(rotation));
-
-    private static Place Scaled(Part grip, Motion.Scale scale, MeasureComponent component, Scalar value)
-        => ((Place)scale.Plane.Origin).Toward(Place.Of(grip), Mapped(scale, component, value) / Mapped(scale, component, scale.By[0]));
-
-    private static Place Displaced(Plane plane, Axes axes, Scalar displacement)
-        => Place.On(plane, axes == Axes.X ? displacement : 0d, axes == Axes.Y ? displacement : 0d, axes == Axes.Z ? displacement : 0d);
-
-    private static Plane Turned(Plane plane, Axes axes)
+    internal static Plane Across(Plane plane, Axes axes)
         => axes == Axes.X ? new Plane(plane.Origin, plane.YAxis, plane.ZAxis) : axes == Axes.Y ? new Plane(plane.Origin, plane.ZAxis, plane.XAxis) : plane;
 
     private static bool Lined(Motion motion)

@@ -81,6 +81,18 @@ internal static unsafe class DocumentRows {
     internal static void Receive<T>(void* context, Func<T> decode) where T : notnull
         => GCHandle<StrongBox<Fin<T>>>.FromIntPtr((nint)context).Target.Value = Try.lift(decode).Run();
 
+    internal static Fin<Seq<T>> Rows<TRow, T>(object subject, Func<Seq<TRow>, Seq<T>> decode, Func<nint, rasm_rhino_status> entry) where TRow : unmanaged {
+        StrongBox<Fin<Seq<T>>> result = new(Fault.Of(RhinoReason.Missing, subject));
+        using GCHandle<Action<nint, nuint>> retained = new((rows, count) =>
+            result.Value = Try.lift(() => decode(LanguageExt.Seq.createRange(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)))).Strict()).Run());
+        return entry(GCHandle<Action<nint, nuint>>.ToIntPtr(retained)).ToFin(subject, unit).Bind(_ => result.Value!);
+    }
+
+    internal static void Deliver(void* context, void* rows, nuint count) => GCHandle<Action<nint, nuint>>.FromIntPtr((nint)context).Target((nint)rows, count);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    internal static void Delivered(void* context, void* rows, nuint count) => Deliver(context, rows, count);
+
     internal static string Text(rasm_rhino_document_text value) => value.count is 0 ? "" : new((char*)value.units, 0, checked((int)value.count));
 }
 
@@ -176,19 +188,19 @@ public static class Documents {
 
     // --- [ARRIVALS]
 
-    public static readonly HostEvent<uint> Arrived =
+    private static readonly HostEvent<uint> s_opening =
         Subscriptions.Merged(
             Subscriptions.On<DocumentEventArgs>(static h => RhinoDoc.NewDocument += h, static h => RhinoDoc.NewDocument -= h).Choose(static args => Some(args.DocumentSerialNumber)),
             Subscriptions.On<DocumentOpenEventArgs>(static h => RhinoDoc.EndOpenDocument += h, static h => RhinoDoc.EndOpenDocument -= h)
-                .Choose(static args => Conversions.Present(!args.Merge && !args.Reference, args.DocumentSerialNumber))) switch {
-                    var arrivals => arrivals with {
-                        Attach = deliver =>
-                            from attached in arrivals.Attach(deliver)
-                            from opened in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()))
-                            from delivered in Products.Each(opened.Map(doc => IO.pure(doc.RuntimeSerialNumber).Bind(deliver)))
-                            select unit,
-                    },
-                };
+                .Choose(static args => Conversions.Present(!args.Merge && !args.Reference, args.DocumentSerialNumber)));
+
+    public static readonly HostEvent<uint> Arrived = s_opening with {
+        Attach = static deliver =>
+            from attached in s_opening.Attach(deliver)
+            from opened in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()))
+            from delivered in Products.Each(opened.Map(doc => IO.pure(doc.RuntimeSerialNumber).Bind(deliver)))
+            select unit,
+    };
 
     public static IO<Unit> Following(Func<RhinoDoc, IO<Unit>> follow)
         => from scope in IO.env
@@ -214,12 +226,8 @@ public static class Documents {
             .Choose(Save);
 
     private static Option<DocumentSave> Save(DocumentSaveEventArgs args)
-        => Optional(args.Document).Map(doc => OperatingSystem.IsMacOSVersionAtLeast(27)
-            ? NativeSave(doc, args.FileName).ToOption().IfNone(() => Reported(doc, args))
-            : Reported(doc, args));
-
-    private static DocumentSave Reported(RhinoDoc doc, DocumentSaveEventArgs args)
-        => new(doc, new SaveDestination.Reported(args.FileName), Automatic: false, args.ExportSelected, Batch: false, None, None);
+        => Optional(args.Document).Map(doc => (OperatingSystem.IsMacOSVersionAtLeast(27) ? NativeSave(doc, args.FileName).ToOption() : None)
+            .IfNone(() => new(doc, new SaveDestination.Reported(args.FileName), Automatic: false, args.ExportSelected, Batch: false, None, None)));
 
     [SupportedOSPlatform("macos")]
     private static unsafe Fin<DocumentSave> NativeSave(RhinoDoc doc, string reported) {

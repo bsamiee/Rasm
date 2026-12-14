@@ -1,0 +1,11 @@
+language: csharplang
+severity: error
+rule:
+    kind: comment
+    pattern: $COMMENT
+    not: { regex: '^// --- \[[0-9A-Z_]+\](?: -+)?\r?$' }
+transform:
+    LINE: { replace: { source: $COMMENT, replace: '(?s)^//.*$', by: '' } }
+    GAP: { replace: { source: $LINE, replace: '(?s)^/\*.*$', by: ' ' } }
+message: '`$COMMENT` restates or annotates code, delete it, and keep comments to `// --- [LABEL]` section and subsection dividers'
+fix: $GAP

@@ -25,4 +25,4 @@ export const a = (size: { readonly width: number }) => size.width * 2 + 'x';
 
 ## [04]-[FIX]
 
-Editors can move a plain literal into its reader. When moving a computed value, check its timing, scope, and contextual type.
+`oxlint --fix` moves a plain literal into its reader. When moving a computed value, check its timing, scope, and contextual type.

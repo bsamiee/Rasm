@@ -21,3 +21,7 @@ names.filter((name, index) => names.indexOf(name) === index);
 const names = ['a', 'b', 'a'];
 [...new Set(names)];
 ```
+
+## [04]-[FIX]
+
+Editors suggest `[...new Set(items)]` for `indexOf` filters. `Set` keeps the first occurrence and treats `NaN` as equal to itself.

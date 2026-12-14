@@ -8,54 +8,43 @@ use clippy_utils::{fn_def_id, get_parent_expr, peel_blocks, peel_hir_expr_while,
 use itertools::Itertools as _;
 use rustc_ast::LitKind;
 use rustc_attr_ir::lang_items::LangItem;
-use rustc_data_structures::fx::{FxBuildHasher, FxHashMap, FxHashSet, FxIndexMap, FxIndexSet};
+use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexMap, FxIndexSet};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
 use rustc_hir::{BinOpKind, Expr, ExprKind, LetStmt, MatchSource, Node, Pat, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, AdtDef, Ty, TyCtxt};
+use rustc_middle::ty::{self, AdtDef, Ty};
 use rustc_span::{Span, Spanned, Symbol};
 
 use super::text_view;
-use crate::{Access, Place, Shared, access, associated_trait, constructed, emit, expanded_externally, exported, fn_item_value, impl_owner, in_test, is_text, literal_or_const, paths, place, resolve};
+use crate::{Access, Place, access, associated_trait, constructed, emit, expanded_externally, exported, fn_item_value, impl_owner, in_test, is_text, literal_or_const, paths, place, resolve};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    collections: FxHashSet<DefId>,
-    interned: FxHashMap<DefId, &'static str>,
-    branches: FxIndexMap<Place, (Vec<Span>, FxIndexSet<Symbol>)> = FxIndexMap::with_hasher(FxBuildHasher),
-    written: FxHashMap<Place, Option<FxIndexSet<Symbol>>> = FxHashMap::with_hasher(FxBuildHasher),
-    keyed: FxIndexMap<Place, (Vec<Span>, FxIndexSet<Symbol>)> = FxIndexMap::with_hasher(FxBuildHasher),
-}
-
-lint! {
-    Pass;
+lint!(|tcx, _| Pass {
+    collections: FxHashSet<DefId> = [sym::HashMap, sym::BTreeMap, sym::HashSet, sym::BTreeSet]
+        .into_iter()
+        .filter_map(|collection| tcx.get_diagnostic_item(collection))
+        .chain(paths(tcx, PathNS::Type, &["indexmap::IndexMap", "indexmap::IndexSet"]))
+        .collect(),
+    interned: FxHashMap<DefId, &'static str> = resolve(
+        tcx,
+        PathNS::Value,
+        &[
+            ("xot::Xot::uri_str", "look up the URI through `Xot::namespace` and compare the ID from `Xot::namespace_for_name`"),
+            ("xot::Xot::namespace_str", "look up the URI through `Xot::namespace` and compare its `NamespaceId`"),
+            ("xot::Xot::prefix_str", "look up the prefix through `Xot::prefix` and compare its `PrefixId`"),
+        ],
+    ),
+    branches: FxIndexMap<Place, (Vec<Span>, FxIndexSet<Symbol>)>,
+    written: FxHashMap<Place, Option<FxIndexSet<Symbol>>>,
+    keyed: FxIndexMap<Place, (Vec<Span>, FxIndexSet<Symbol>)>,
+};
     STRINGLY_TYPED_VALUE:
         "text fields, statics, parameters, and locals branched on by string literal, text-keyed maps and sets addressed by literal keys, and interned XML namespaces and prefixes compared by text",
-}
+);
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        Self {
-            collections: [sym::HashMap, sym::BTreeMap, sym::HashSet, sym::BTreeSet]
-                .into_iter()
-                .filter_map(|collection| tcx.get_diagnostic_item(collection))
-                .chain(paths(tcx, PathNS::Type, &["indexmap::IndexMap", "indexmap::IndexSet"]))
-                .collect(),
-            interned: resolve(
-                tcx,
-                PathNS::Value,
-                &[
-                    ("xot::Xot::uri_str", "look up the URI through `Xot::namespace` and compare the ID from `Xot::namespace_for_name`"),
-                    ("xot::Xot::namespace_str", "look up the URI through `Xot::namespace` and compare its `NamespaceId`"),
-                    ("xot::Xot::prefix_str", "look up the prefix through `Xot::prefix` and compare its `PrefixId`"),
-                ],
-            ),
-            ..
-        }
-    }
-
     fn write<'tcx>(&mut self, cx: &LateContext<'tcx>, written: Place, value: Option<&'tcx Expr<'tcx>>) {
         if value.is_none_or(|value| is_text(cx, cx.typeck_results().expr_ty(value))) {
             let closed = self.written.entry(written).or_insert_with(|| Some(FxIndexSet::default()));

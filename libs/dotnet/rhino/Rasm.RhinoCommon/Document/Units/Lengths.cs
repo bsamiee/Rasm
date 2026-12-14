@@ -32,7 +32,7 @@ public sealed partial class Tolerances {
 [ValueObject<UnitsNet.Length>(SkipFactoryMethods = true, KeyMemberName = nameof(UnitsNet.Length), KeyMemberAccessModifier = AccessModifier.Public, KeyMemberKind = MemberKind.Property)]
 public sealed partial class Resolution {
     public static Fin<Resolution> Validated(UnitsNet.Length length)
-        => Fault.Unless(QuantityValue.IsFinite(length.Value) && length > UnitsNet.Length.Zero, RhinoReason.OutOfRange, length).Map(_ => new Resolution(length));
+        => Fault.Unless(QuantityValue.IsFinite(length.Value) && QuantityValue.IsPositive(length.Value), RhinoReason.OutOfRange, length).Map(_ => new Resolution(length));
 
     public static Resolution Of(DistanceDisplayMode display, int precision, LengthUnit spaceUnit)
         => new(display switch {
@@ -79,19 +79,18 @@ public sealed partial class UnitsAndTolerances {
 public sealed partial class Space {
     public static readonly Space Model = new(
         nameof(Model),
-        static doc => Tolerances.Validated(doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians)
-            .Bind(tolerances => UnitsAndTolerances.Validated(doc.ModelUnits, tolerances, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision))
-            .ThrowIfFail(),
+        static doc => Held(doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision),
         static (doc, value) => (doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision) =
             (value.Tolerances.Absolute, value.Tolerances.Relative, value.Tolerances.Angle, value.Display, value.Precision));
 
     public static readonly Space Page = new(
         nameof(Page),
-        static doc => Tolerances.Validated(doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians)
-            .Bind(tolerances => UnitsAndTolerances.Validated(doc.PageUnits, tolerances, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision))
-            .ThrowIfFail(),
+        static doc => Held(doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision),
         static (doc, value) => (doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision) =
             (value.Tolerances.Absolute, value.Tolerances.Relative, value.Tolerances.Angle, value.Display, value.Precision));
+
+    private static UnitsAndTolerances Held(LengthUnit units, double absolute, double relative, double angle, DistanceDisplayMode display, int precision)
+        => Tolerances.Validated(absolute, relative, angle).Bind(tolerances => UnitsAndTolerances.Validated(units, tolerances, display, precision)).ThrowIfFail();
 
     public string Name { get; }
 

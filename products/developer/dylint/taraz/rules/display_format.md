@@ -16,4 +16,4 @@ fn kind(error: &io::Error) -> String { format!("{}", error.kind()) }
 fn kind(error: &io::Error) -> String { error.kind().to_string() }
 ```
 
-- `cargo dylint --fix` applies the rewrite outside macro output
+- `cargo dylint --fix` applies the rewrite in crates linking `std`, and `no_std` crates get it as help

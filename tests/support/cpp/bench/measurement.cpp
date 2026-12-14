@@ -86,8 +86,9 @@ auto address_of(const rasm_bench_site& site) -> std::string {
 }
 
 auto call_sites(double iterations) -> std::string {
-    auto sites = std::views::indices(rasm_bench_site_capacity + 1UZ) | std::views::transform(rasm_bench_ledger_site) | std::views::filter([](const rasm_bench_site& site) static { return site.count > 0U; })
-                 | std::ranges::to<std::vector>();
+    auto sites = std::views::indices(rasm_bench_site_capacity + 1UZ) | std::views::transform(rasm_bench_ledger_site) | std::views::filter([](const rasm_bench_site& site) static {
+        return site.count > 0U;
+    }) | std::ranges::to<std::vector>();
     std::ranges::sort(sites, std::greater{}, &rasm_bench_site::bytes);
     return std::format("{:n:s}", sites | std::views::transform([iterations](const rasm_bench_site& site) {
         return std::format("{} {:g} allocations {:g} bytes", address_of(site), static_cast<double>(site.count) / iterations, static_cast<double>(site.bytes) / iterations);
@@ -98,45 +99,46 @@ auto call_sites(double iterations) -> std::string {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+constinit Process Measurement::process{};
+
 Measurement::Measurement(benchmark::State& state)
-    : state_{state}, counting_{process.counting && state.thread_index() == 0}, thermal_{thermal_state()}, overhead_{Reading::none()}, total_{Reading::none()} {
+    : state_{state}, meter_{thread_meter()}, counting_{process.counting && state.thread_index() == 0}, thermal_{thermal_state()}, overhead_{Reading::none()}, total_{Reading::none()} {
     counting_ ? rasm_bench_ledger_clear() : void();
     const auto first = sample();
     overhead_ = overhead_.after(first, sample(), Reading::none());
     resume();
 }
 
-auto Measurement::sample() noexcept -> Reading {
+auto Measurement::sample() const -> Reading {
     const auto counted = [this] {
         const auto ledger = rasm_bench_ledger_read();
-        return footprint().with({
-            {Quantity::alloc_count, ledger.alloc_count},
-            {Quantity::alloc_bytes, ledger.alloc_bytes},
-            {Quantity::live_bytes, ledger.live_bytes},
-            {Quantity::peak_bytes, ledger.peak_bytes},
-            {Quantity::lock_contention, ledger.lock_contention},
-            {Quantity::objc_retain, ledger.objc_retain},
-            {Quantity::objc_release, ledger.objc_release},
-            {Quantity::objc_autorelease, ledger.objc_autorelease},
-            {Quantity::objc_msg_send, ledger.objc_msg_send},
-            {Quantity::process_share, 1.0 / state_.threads()},
-        });
+        return footprint()
+            .with(Quantity::alloc_count, ledger.alloc_count)
+            .with(Quantity::alloc_bytes, ledger.alloc_bytes)
+            .with(Quantity::live_bytes, ledger.live_bytes)
+            .with(Quantity::peak_bytes, ledger.peak_bytes)
+            .with(Quantity::lock_contention, ledger.lock_contention)
+            .with(Quantity::objc_retain, ledger.objc_retain)
+            .with(Quantity::objc_release, ledger.objc_release)
+            .with(Quantity::objc_autorelease, ledger.objc_autorelease)
+            .with(Quantity::objc_msg_send, ledger.objc_msg_send)
+            .with(Quantity::process_share, 1.0 / state_.threads());
     };
-    return (counting_ ? counted() : meter_.sample()).with({{Quantity::iterations, static_cast<double>(state_.iterations())}});
+    return (counting_ ? counted() : meter_()).with(Quantity::iterations, static_cast<double>(state_.iterations()));
 }
 
-auto Measurement::resume() noexcept -> void {
+auto Measurement::resume() -> void {
     counting_ ? reset_footprint() : void();
     began_ = sample();
     counting_ ? rasm_bench_ledger_start() : void();
 }
 
-auto Measurement::pause() noexcept -> void {
+auto Measurement::pause() -> void {
     counting_ ? rasm_bench_ledger_stop() : void();
     total_ = total_.after(began_, sample(), overhead_);
 }
 
-auto Measurement::finish() -> void {
+auto Measurement::publish() -> void {
     constexpr double settled_cycles = 100'000.0;
     constexpr double minimum_performance_share = 0.98;
     pause();
@@ -144,7 +146,10 @@ auto Measurement::finish() -> void {
     std::ranges::for_each(published | std::views::filter([&](const Published& row) { return std::isfinite(value_of(row)); }),
         [&](const Published& row) { state_.counters[std::string{row.metric.name}] = benchmark::Counter{value_of(row), benchmark::Counter::kAvgThreads}; });
     const std::array defects{
-        Defect{.present = state_.threads() == 1 && total_[Quantity::cycles] > settled_cycles && total_[Quantity::performance_cycles] < minimum_performance_share * total_[Quantity::cycles], .reason = "an efficiency core ran part of the loop"},
+        Defect{
+            .present = state_.threads() == 1 && total_[Quantity::cycles] > settled_cycles && total_[Quantity::performance_cycles] < minimum_performance_share * total_[Quantity::cycles],
+            .reason = "an efficiency core ran part of the loop",
+        },
         Defect{.present = std::isfinite(began_[Quantity::cycles]) && !std::isfinite(total_[Quantity::cycles]), .reason = "the host stopped counting during the loop"},
         Defect{.present = !counting_ && thermal_state() != thermal_, .reason = "thermal state changed during the loop"},
     };

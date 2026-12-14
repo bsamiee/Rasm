@@ -29,3 +29,7 @@ export class Store {
 ```
 
 Consumers use `typeof Store.Names.Type` for decoded inputs.
+
+## [04]-[FIX]
+
+`oxlint --fix` writes `typeof` at the only reader of the alias and removes the alias.

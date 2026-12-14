@@ -24,3 +24,7 @@ import { Effect } from 'effect';
 Effect.logInfo('started').pipe(Effect.annotateLogs({ port }));
 Effect.logError('failed', cause);
 ```
+
+## [04]-[FIX]
+
+Editors suggest a unary callback for an indexed traversal and `Cause.fail(error)` for a typed failure.

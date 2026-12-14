@@ -93,7 +93,7 @@ public sealed class HandlesTests {
     // --- [FIXTURES]
 
     private static Seq<DeclaredProperty<ArchState>> Declared(ArchState state)
-        => Hosts.Declare(state, UnitsAndTolerances.Validated(LengthUnit.Meters, Tolerances.Validated(0.001, 0.01, Math.PI / 180d).ThrowIfFail(), DistanceDisplayMode.Decimal, 3).ThrowIfFail(), ArchHandles.Of);
+        => Hosts.Declare(state, UnitsAndTolerances.Validated(LengthUnit.Meters, Tolerances.Validated(0.001, 0.01, double.DegreesToRadians(1d)).ThrowIfFail(), DistanceDisplayMode.Decimal, 3).ThrowIfFail(), ArchHandles.Of);
 
     private static ArchState State(Arch type, ArchForm form, bool keyed)
         => new(ArchChoice.First(type), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail(), 5d, form,

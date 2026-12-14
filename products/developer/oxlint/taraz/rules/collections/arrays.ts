@@ -25,7 +25,8 @@ const stringParts = (sourceCode: SourceCode, expression: ESTree.Node): number | 
     return total ?? substitutions ?? (typeof Scopes.value(sourceCode, node)?.value === 'string' ? 0 : undefined);
 };
 
-const consumesKey = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
+const consumesKey = (sourceCode: SourceCode, key: ESTree.Node): boolean => {
+    const node = Nodes.outer(key);
     const { parent } = node;
     const call = parent?.type === 'CallExpression' ? parent : undefined;
     const [first, second] = call?.arguments ?? [];
@@ -52,8 +53,7 @@ const consumesKey = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
         (annotation?.type === 'TSTypeReference' && annotation.typeName.type === 'Identifier' && /^(?:Readonly)?(?:Map|Set)$/u.test(annotation.typeName.name) && !Scopes.binds(sourceCode.getScope(annotation), annotation.typeName.name)) ||
         (owner?.type === 'NewExpression' && owner.arguments[0] === entries && Scopes.isGlobal(sourceCode, owner.callee, 'Set')) ||
         (entries?.elements[0] === node && owner?.type === 'ArrayExpression' && owner.parent.type === 'NewExpression' && owner.parent.arguments[0] === owner && Scopes.isGlobal(sourceCode, owner.parent.callee, 'Map')) ||
-        Scopes.reads(Scopes.bound(sourceCode, node)).some((use) => use.range[0] >= node.range[1] && consumesKey(sourceCode, use)) ||
-        (parent !== null && Nodes.unwrap(parent) === Nodes.unwrap(node) && consumesKey(sourceCode, parent))
+        Scopes.reads(Scopes.bound(sourceCode, node)).some((use) => use.range[0] >= node.range[1] && consumesKey(sourceCode, use))
     );
 };
 

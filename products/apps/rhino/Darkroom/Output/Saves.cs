@@ -38,22 +38,14 @@ internal sealed partial class SavedChannel {
             reader.Naming.Depth(plane), new ExrLayer<PixelPass>("InverseDepth", new PixelPass.Positional(plane, new PositionalOperation.Reciprocal()), ExrChannels.Z)));
     public static readonly SavedChannel Normals = new(RenderWindow.StandardChannels.NormalXYZ, "Normal", None, associated: false,
         static (name, plane, reader, camera) => Seq(reader.Naming.Normals(name, plane, camera.Filter(_ => reader.View))));
-    public static readonly SavedChannel Albedo = new(RenderWindow.StandardChannels.AlbedoRGB, "DiffCol", None, associated: false,
-        static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.Rgb)));
-    public static readonly SavedChannel MaterialIds = new(RenderWindow.StandardChannels.MaterialIds, "IndexMA",
-        Some<Func<RhinoDoc, Func<ushort, bool>, Seq<IdentitySource>>>(static (document, shown) => toSeq(document.RenderMaterials)
-            .Map(static material => (Id: (ushort)(material.RenderHash & IdMask), Material: material)).Filter(owner => shown(owner.Id)).Map(static owner => {
-                using Material simulated = owner.Material.ToMaterial(RenderTexture.TextureGeneration.Skip);
-                return new IdentitySource(owner.Id, Conversions.Present(owner.Material.Name), Light(simulated.DiffuseColor));
-            }).Strict()),
-        associated: false,
-        static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.V)));
-    public static readonly SavedChannel ObjectIds = new(RenderWindow.StandardChannels.ObjectIds, "IndexOB",
-        Some<Func<RhinoDoc, Func<ushort, bool>, Seq<IdentitySource>>>(static (document, shown) => toSeq(document.Objects.GetObjectList(ObjectType.AnyObject))
-            .Map(static found => (Id: (ushort)(RhinoMath.CRC32(0u, found.Id.ToByteArray()) & IdMask), found.Attributes)).Filter(owner => shown(owner.Id))
-            .Map(owner => new IdentitySource(owner.Id, Conversions.Present(owner.Attributes.Name), Light(owner.Attributes.DrawColor(document)))).Strict()),
-        associated: false,
-        static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.V)));
+    public static readonly SavedChannel Albedo = Plain(RenderWindow.StandardChannels.AlbedoRGB, "DiffCol", ExrChannels.Rgb);
+    public static readonly SavedChannel MaterialIds = Plain(RenderWindow.StandardChannels.MaterialIds, "IndexMA", ExrChannels.V, static document => toSeq(document.RenderMaterials)
+        .Map(static material => (material.RenderHash, fun(() => {
+            using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);
+            return (material.Name, simulated.DiffuseColor);
+        }))));
+    public static readonly SavedChannel ObjectIds = Plain(RenderWindow.StandardChannels.ObjectIds, "IndexOB", ExrChannels.V, static document => toSeq(document.Objects.GetObjectList(ObjectType.AnyObject))
+        .Map(found => (RhinoMath.CRC32(0u, found.Id.ToByteArray()), fun(() => (found.Attributes.Name, found.Attributes.DrawColor(document))))));
     public static readonly SavedChannel WireframePoints = Wireframe(RenderWindow.StandardChannels.WireframePointsRGBA);
     public static readonly SavedChannel WireframeIsocurves = Wireframe(RenderWindow.StandardChannels.WireframeIsocurvesRGBA);
     public static readonly SavedChannel WireframeCurves = Wireframe(RenderWindow.StandardChannels.WireframeCurvesRGBA);
@@ -61,17 +53,18 @@ internal sealed partial class SavedChannel {
 
     public string PartName { get; }
 
-    public Option<Func<RhinoDoc, Func<ushort, bool>, Seq<IdentitySource>>> Sources { get; }
+    public Option<Func<RhinoDoc, Seq<(uint Hash, Func<(string? Name, Color Color)> Shown)>>> Sources { get; }
 
     private readonly bool _associated;
 
     [UseDelegateFromConstructor]
     public partial Seq<ExrLayer<PixelPass>> Layers(string name, PixelPass plane, LayerReader reader, Option<Camera> camera);
 
-    private static SavedChannel Wireframe(RenderWindow.StandardChannels channel)
-        => new(channel, channel.ToString(), None, associated: true, static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.Rgba)));
+    private static SavedChannel Wireframe(RenderWindow.StandardChannels channel) => Plain(channel, channel.ToString(), ExrChannels.Rgba);
 
-    private static Vector3 Light(Color color) => ChainScene.Working.Gamut.Linear(new Unicolour(ColourSpace.Rgb255, color.R, color.G, color.B)).AsVector3();
+    private static SavedChannel Plain(
+        RenderWindow.StandardChannels channel, string part, ExrChannels layout, Func<RhinoDoc, Seq<(uint Hash, Func<(string? Name, Color Color)> Shown)>>? sources = null)
+        => new(channel, part, Optional(sources), associated: layout == ExrChannels.Rgba, (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, layout)));
 
     // --- [PLANES]
 
@@ -84,10 +77,13 @@ internal sealed partial class SavedChannel {
     // --- [IDENTITIES]
 
     public Fin<Seq<IdentitySource>> Identified(RhinoDoc doc, SaveSource source, PixelFrame ids)
-        => Sources.Traverse(sources => source.Cropped(ids).Map(static crop => Present(crop.Pixels)).Map(present =>
-            toSeq(sources(doc, id => present[id]).GroupBy(static owner => owner.Id).OrderBy(static owners => owners.Key).Select(static owners => owners.First() with {
-                Name = Conversions.Present(string.Join(", ", owners.SelectMany(static owner => owner.Name.ToSeq()))),
-            })).Strict())).As().Map(static found => found.IfNone([]));
+        => Sources.Traverse(sources => source.Cropped(ids).Map(static crop => Present(crop.Pixels)).Map(present => toSeq(
+            sources(doc).AsEnumerable().Select(static owner => (Id: (ushort)(owner.Hash & IdMask), owner.Shown)).Where(owner => present[owner.Id])
+                .GroupBy(static owner => owner.Id, static owner => owner.Shown()).OrderBy(static owners => owners.Key)
+                .Select(static owners => (Names: owners.SelectMany(static owner => Conversions.Present(owner.Name).ToSeq()), owners.First().Color) switch {
+                    var (names, color) => new IdentitySource(
+                        owners.Key, Conversions.Present(string.Join(", ", names)), ChainScene.Working.Gamut.Linear(new Unicolour(ColourSpace.Rgb255, color.R, color.G, color.B)).AsVector3()),
+                })).Strict())).As().Map(static found => found.IfNone([]));
 
     private static bool[] Present(ReadOnlyMemory2D<Vector4> ids) {
         bool[] present = new bool[ushort.MaxValue + 1];

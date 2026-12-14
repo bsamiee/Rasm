@@ -107,7 +107,7 @@ public struct FinishingStipple: Equatable, Sendable {
             SIMD4(min(radius.lowerBound, maximumRadius), min(radius.upperBound, maximumRadius), 0, 0), FinishingPass.premultiplied(ink, context), FinishingPass.premultiplied(paper, context)
         ])
         let dotGrid = Pass.Grid.threads(MTLSize(width: dotCount, height: 1, depth: 1))
-        let initialize = EffectLibrary.seed("finishing_stipple_initialize", buffers: [.buffer(allocation.positions), parameters], arguments: allocation.arguments)
+        let initialize = EffectLibrary.seed("finishing_stipple_initialize", arguments: allocation.arguments, buffers: [.buffer(allocation.positions), parameters])
         let scatter: [Pass] = [
             Pass.fill(cells, range: 0..<cells.length, value: .max), EffectLibrary.pass("finishing_stipple_stamp", buffers: [.buffer(cells), .buffer(allocation.positions), parameters], grid: dotGrid),
             EffectLibrary.pass("finishing_stipple_cells", textures: [seedTarget], buffers: [.buffer(cells)])

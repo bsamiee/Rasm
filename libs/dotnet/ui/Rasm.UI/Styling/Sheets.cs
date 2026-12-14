@@ -69,7 +69,6 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly ColorValue s_panelText = Chrome(StyleRole.Panel, Channel.Text);
     private static readonly ColorValue s_toolbarFill = Chrome(StyleRole.Toolbar, Channel.Fill);
     private static readonly ColorValue s_chosen = Chrome(StyleRole.Button, Channel.Fill, state: StyleState.Selected);
-    private static readonly ColorValue s_clear = Chrome(StyleRole.Button, Channel.Fill, state: StyleState.Borderless);
     private static readonly ColorValue s_focusTint = Chrome(StyleRole.FocusRing, Channel.Stroke);
     private static readonly ColorValue s_inherited = new ColorValue.Current(Channel.Text);
     private static readonly ColorValue s_secondary = s_inherited with { Alpha = new Fraction(0.6f) };
@@ -105,18 +104,15 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     public static StyleSheet Empty { get; } = new(HashMap<StyleRole, ViewStyle>());
 
-    private static readonly Seq<Stroke> s_strokeless = Seq<Stroke>();
     private static readonly Seq<Stroke> s_edged = [new Stroke(new ColorValue.Current(Channel.Stroke))];
     private static readonly Shape s_pill = new Shape.Capsule();
     private static readonly Seq<Shadow> s_contact = [new Shadow(Fixed(Css.Black, 0.2f), Blur: 1f) { Y = 0.5f }];
-    private static readonly ViewStyle s_outlined = new() { Fills = Seq<Material>(), Strokes = Seq(new Stroke(s_panelText)), Text = s_panelText };
-    private static readonly ViewStyle s_frosted = new() { Fills = Seq(s_frost, new Material.Solid(new ColorValue.Current(Channel.Fill) { Alpha = new Fraction(0.6f) })), Strokes = s_strokeless };
-    private static readonly ViewStyle s_flat = new() { Strokes = s_strokeless };
+    private static readonly ViewStyle s_outlined = ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_panelText)), Text = s_panelText };
+    private static readonly ViewStyle s_flat = new() { Strokes = Seq<Stroke>() };
+    private static readonly ViewStyle s_frosted = s_flat with { Fills = Seq(s_frost, new Material.Solid(new ColorValue.Current(Channel.Fill) { Alpha = new Fraction(0.6f) })) };
     private static readonly ViewStyle s_hueless = new() { Fills = Solid(Greyed(new ColorValue.Current(Channel.Fill))) };
-    private static readonly ViewStyle s_huelessStates = s_hueless with {
-        StateLayers = toHashMap(toSeq(Interaction.Items).Choose(static interaction => interaction.Emphasis.Map(_ => (interaction, (ColorValue)Greyed(new ColorValue.Current(Channel.Fill) { Interaction = interaction }))))),
-    };
-    private static readonly ViewStyle s_wellSelection = new() { Fills = Solid(Fixed(Css.White, 0.39f)), Strokes = s_strokeless };
+    private static readonly ViewStyle s_huelessStates = s_hueless with { StateLayers = Layered(static (interaction, _) => Greyed(new ColorValue.Current(Channel.Fill) { Interaction = interaction })) };
+    private static readonly ViewStyle s_wellSelection = s_flat with { Fills = Solid(Fixed(Css.White, 0.39f)) };
     private static readonly ViewStyle s_ringed = new() { Strokes = Seq(new Stroke(s_focusTint)) };
     private static readonly ViewStyle s_lined = new() { Strokes = Seq(new Stroke(new ColorValue.Current(Channel.Stroke)) { Cap = SKStrokeCap.Butt }) };
     private static readonly ViewStyle s_raised = ViewStyle.Unpainted with {
@@ -133,8 +129,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly HashMap<StyleState, ViewStyle> s_signaled = Signals(static signal => new ViewStyle { Text = Signal(signal) });
 
     public static StyleSheet Base { get; } = new(HashMap(
-        (StyleRole.Panel, new ViewStyle {
-            Strokes = s_strokeless,
+        (StyleRole.Panel, s_flat with {
             Metrics = HashMap((Metric.Inset, 8f), (Metric.Gap, 6f)),
             States = HashMap(
                 (StyleState.Glass, s_frosted),
@@ -187,7 +182,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         }),
         (StyleRole.Toggle, new ViewStyle {
             Transition = s_eased,
-            StateLayers = StateLayers(s_fieldFill, s_panelText),
+            StateLayers = Between(s_fieldFill, s_panelText),
             Metrics = HashMap((Metric.Extent, Metric.Icon.Default), (Metric.Radius, Corner - 2f)),
             States = HashMap((StyleState.Selected, s_flat), (StyleState.Mixed, s_flat)),
         }),
@@ -205,12 +200,9 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         }),
         (StyleRole.Segment, s_flat with {
             Metrics = HashMap((Metric.Inset, 2f), (Metric.Gap, 2f), (Metric.Radius, Corner)),
-            Within = HashMap((StyleRole.Button, new ViewStyle {
-                Fills = Solid(s_clear),
-                Strokes = s_strokeless,
-                StateLayers = HashMap<Interaction, ColorValue>(
-                    (Interaction.Hover, Chrome(StyleRole.Button, Channel.Fill, state: StyleState.Borderless, interaction: Interaction.Hover)),
-                    (Interaction.Pressed, Chrome(StyleRole.Button, Channel.Fill, state: StyleState.Borderless, interaction: Interaction.Pressed))),
+            Within = HashMap((StyleRole.Button, s_flat with {
+                Fills = Solid(Chrome(StyleRole.Button, Channel.Fill, state: StyleState.Borderless)),
+                StateLayers = Layered(static (interaction, _) => Chrome(StyleRole.Button, Channel.Fill, state: StyleState.Borderless, interaction: interaction)),
                 Metrics = HashMap((Metric.Radius, Corner - 2f)),
                 States = HashMap((StyleState.Selected, new ViewStyle { Fills = Solid(s_chosen), Shadows = s_contact })) + s_edits,
             })),
@@ -236,23 +228,17 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Metrics = HashMap((Metric.Extent, 4f)),
             States = HashMap((StyleState.Busy, new ViewStyle { Fills = Seq(s_shimmer) })),
         }),
-        (StyleRole.Span, new ViewStyle {
-            Fills = Solid(s_toolbarFill), Strokes = s_strokeless, Text = s_panelText, Metrics = HashMap((Metric.Reach, 4f), (Metric.Radius, 2f)),
-        }),
+        (StyleRole.Span, s_flat with { Fills = Solid(s_toolbarFill), Text = s_panelText, Metrics = HashMap((Metric.Reach, 4f), (Metric.Radius, 2f)) }),
         (StyleRole.Ring, s_outlined with { Metrics = HashMap((Metric.Extent, 12f), (Metric.Reach, 6f)) }),
         (StyleRole.Needle, s_outlined with { Metrics = HashMap((Metric.Stroke, 2f), (Metric.Reach, 6f)) }),
-        (StyleRole.Stop, new ViewStyle {
+        (StyleRole.Stop, s_outlined with {
             Fills = Solid(s_panelFill),
-            Strokes = Seq(new Stroke(s_panelText)),
-            Text = s_panelText,
             Metrics = HashMap((Metric.Extent, 10f), (Metric.Reach, 6f)),
             States = HashMap((StyleState.Selected, new ViewStyle { Fills = Solid(s_panelText), Text = s_panelFill })),
         }),
-        (StyleRole.Handle, new ViewStyle {
+        (StyleRole.Handle, s_outlined with {
             Fills = Solid(s_fieldFill),
-            Strokes = Seq(new Stroke(s_panelText)),
-            Text = s_panelText,
-            StateLayers = StateLayers(s_fieldFill, s_panelText),
+            StateLayers = Between(s_fieldFill, s_panelText),
             Transition = s_underdamped,
             Metrics = HashMap((Metric.Extent, 8f), (Metric.Reach, 6f)),
             States = HashMap((StyleState.Modified, new ViewStyle { Fills = Solid(s_accent) })),
@@ -287,8 +273,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Strong, ViewStyle.Unpainted with { Face = s_semiBold }),
         (StyleRole.Link, ViewStyle.Unpainted with { Face = new TextFace { Underline = UnderlineStyle.Gapped } }),
         (StyleRole.Stat, ViewStyle.Unpainted with { Face = s_semiBold.Combine(TextFace.Tabular), Metrics = HashMap((Metric.FontSize, 2.15f)), States = s_signaled }),
-        (StyleRole.ListRow, new ViewStyle {
-            Strokes = s_strokeless,
+        (StyleRole.ListRow, s_flat with {
             Transition = s_underdamped,
             Metrics = HashMap((Metric.Extent, Control), (Metric.Inset, 6f), (Metric.Gap, 6f)),
             States = HashMap((StyleState.Neutral, s_huelessStates)) + s_edits + s_signaled,
@@ -376,7 +361,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
                     Fills = Solid(s_wellFill),
                     Strokes = Seq(new Stroke(Fixed(Css.White, 0.75f))),
                     Text = s_wellText,
-                    StateLayers = StateLayers(s_wellFill, Fixed(Css.White, 1f)),
+                    StateLayers = Between(s_wellFill, Fixed(Css.White, 1f)),
                     Transition = s_underdamped,
                 }),
                 (StyleRole.Grid, Ruled(0.2f, 0.4f)),
@@ -428,8 +413,10 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             States = HashMap((StyleState.IncreaseContrast, new ViewStyle { Strokes = Seq(new Stroke(Fixed(Css.White, enhanced)) { Cap = SKStrokeCap.Butt }) })),
         };
 
-    private static HashMap<Interaction, ColorValue> StateLayers(ColorValue from, ColorValue to)
-        => toHashMap(toSeq(Interaction.Items).Choose(interaction => interaction.Emphasis.Map(emphasis => (interaction, (ColorValue)new ColorValue.Mixed(from, to, emphasis) { Space = ColourSpace.Rgb }))));
+    private static HashMap<Interaction, ColorValue> Layered(Func<Interaction, Fraction, ColorValue> color)
+        => toHashMap(toSeq(Interaction.Items).Choose(interaction => interaction.Emphasis.Map(emphasis => (interaction, color(interaction, emphasis)))));
+
+    private static HashMap<Interaction, ColorValue> Between(ColorValue from, ColorValue to) => Layered((_, emphasis) => new ColorValue.Mixed(from, to, emphasis) { Space = ColourSpace.Rgb });
 
     private static HashMap<StyleState, ViewStyle> Emphasized(ViewStyle style) => HashMap((StyleState.Selected, style), (StyleState.Highlighted, style));
 

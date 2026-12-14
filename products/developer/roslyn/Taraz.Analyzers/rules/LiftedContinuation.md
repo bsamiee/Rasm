@@ -10,7 +10,7 @@
 |  [02]   | Category | `Code.LanguageExt`               |
 |  [03]   | Severity | Error                            |
 |  [04]   | Analyzer | `LiftedContinuationRule`         |
-|  [05]   | Code fix | `LanguageExtCodeFix`             |
+|  [05]   | Code fix | `TarazCodeFix`                   |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 
 ## [02]-[REFUSES]

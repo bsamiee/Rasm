@@ -35,3 +35,7 @@ element.addEventListener('keydown', ({ key }) => {
     }
 });
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` writes one ternary for branches that each return or `yield*` a single value, and `Effect.void` for a missing Effect branch. Comments between the branches stop the fix.

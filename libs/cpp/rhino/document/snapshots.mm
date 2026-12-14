@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -10,6 +9,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -25,112 +25,80 @@ namespace rasm::rhino::document {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Client_row {
-    rasm_rhino_uuid id;
-    Text_pool::Slice name;
-    Text_pool::Slice category;
-    bool enabled;
-    bool partial;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto require_snapshot(const CRhinoDocProperties& properties, const ON_wString& name) -> std::expected<void, Refusal> {
-    return require(!name.IsEmpty() && properties.SnapshotLookUp(name), Refusal::missing);
-}
 
 auto snapshot_at(std::uint32_t serial, const ON_wString& name) -> std::expected<std::reference_wrapper<const CRhinoDocProperties>, Refusal> {
     return document_of(serial).and_then([&name](const CRhinoDoc& found) {
         const auto& properties = found.Properties();
-        return require_snapshot(properties, name).transform([&] { return std::cref(properties); });
+        return require(!name.IsEmpty() && properties.SnapshotLookUp(name), Refusal::missing).transform([&] { return std::cref(properties); });
     });
 }
 
-auto rename_snapshot(CRhinoDocProperties& properties, const ON_wString& name, const ON_wString& renamed) -> std::expected<void, Refusal> {
-    return require(!renamed.IsEmpty() && !properties.SnapshotLookUp(renamed), Refusal::declined).and_then([&] {
-        properties.RenameSnapshot(name, renamed);
-        const bool stored = std::ranges::any_of(std::views::indices(properties.SnapshotCount()), [&](auto index) {
-            ON_wString held;
-            return properties.SnapshotAt(static_cast<int>(index), held) && held.CompareOrdinal(renamed, false) == 0;
+auto clients_of(const rasm_rhino_snapshot_change& change) -> std::expected<std::optional<ON_SimpleArray<ON_UUID>>, Refusal> {
+    return change.selected_clients == 0U ? std::expected<std::optional<ON_SimpleArray<ON_UUID>>, Refusal>{}
+                                         : elements_of(change.clients, change.client_count)
+                                               .and_then([](std::span<const rasm_rhino_uuid> ids) static { return simple_array_of(ids, std::bit_cast<ON_UUID, rasm_rhino_uuid>); })
+                                               .transform([](ON_SimpleArray<ON_UUID> ids) static { return std::optional{std::move(ids)}; });
+}
+
+auto save_snapshot(CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change& change) -> std::expected<void, Refusal> {
+    return clients_of(change).and_then([&](const auto& clients) { return require(clients ? properties.SaveSnapshot(name, *clients) : properties.SaveSnapshot(name), Refusal::declined); });
+}
+
+auto restore_snapshot(CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change& change) -> std::expected<void, Refusal> {
+    return clients_of(change).and_then([&, skip_animation = change.animate == 0U, skip_warning = change.warn_unsaved == 0U](const auto& clients) {
+        return require(clients ? properties.RestoreSnapshot(name, *clients, skip_animation, skip_warning) : properties.RestoreSnapshot(name, skip_animation, skip_warning), Refusal::declined);
+    });
+}
+
+auto rename_snapshot(CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change& change) -> std::expected<void, Refusal> {
+    return present(static_cast<const ON_wString*>(change.key), Refusal::invalid).and_then([&](const ON_wString& renamed) {
+        return require(!renamed.IsEmpty() && !properties.SnapshotLookUp(renamed), Refusal::declined).and_then([&] {
+            properties.RenameSnapshot(name, renamed);
+            const bool stored = std::ranges::any_of(std::views::indices(properties.SnapshotCount()), [&](auto index) {
+                ON_wString held;
+                return properties.SnapshotAt(static_cast<int>(index), held) && held.CompareOrdinal(renamed, false) == 0;
+            });
+            return require(stored && !properties.SnapshotLookUp(name), Refusal::declined);
         });
-        return require(stored && !properties.SnapshotLookUp(name), Refusal::declined);
     });
 }
 
-auto for_clients(const rasm_rhino_snapshot_change& change, std::predicate<> auto every, std::predicate<const ON_SimpleArray<ON_UUID>&> auto selected) -> std::expected<void, Refusal> {
-    return change.selected_clients == 0U
-               ? require(std::invoke(every), Refusal::declined)
-               : elements_of(change.clients, change.client_count)
-                     .and_then([](std::span<const rasm_rhino_uuid> ids) static { return simple_array_of(ids, [](rasm_rhino_uuid id) static { return std::bit_cast<ON_UUID>(id); }); })
-                     .and_then([&](const ON_SimpleArray<ON_UUID>& ids) { return require(std::invoke(selected, ids), Refusal::declined); });
+auto delete_snapshot(CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change&) -> std::expected<void, Refusal> {
+    return require(properties.DeleteSnapshot(name), Refusal::declined);
+}
+
+auto set_user_text(CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change& change) -> std::expected<void, Refusal> {
+    return present(static_cast<const ON_wString*>(change.key), Refusal::invalid).and_then([&, value = static_cast<const ON_wString*>(change.value)](const ON_wString& label) {
+        return require(properties.SnapshotsSetUserString(name, label, value == nullptr ? nullptr : value->Array()), Refusal::declined);
+    });
+}
+
+template <bool (CRhinoDocProperties::*Enable)(const wchar_t*, const ON_UUID&, bool)>
+auto enable_client(CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change& change) -> std::expected<void, Refusal> {
+    return require(std::invoke(Enable, properties, name, std::bit_cast<ON_UUID>(change.client), change.enabled != 0U), Refusal::declined);
 }
 
 constexpr Correspondence snapshot_changes{
-    Row{
-        .encoded = rasm_rhino_snapshot_operation_save,
-        .decoded = +[](CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change& change) static -> std::expected<void, Refusal> {
-            return for_clients(change, [&] { return properties.SaveSnapshot(name); }, [&](const ON_SimpleArray<ON_UUID>& clients) { return properties.SaveSnapshot(name, clients); });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_snapshot_operation_restore,
-        .decoded = +[](CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change& change) static -> std::expected<void, Refusal> {
-            const bool skip_animation = change.animate == 0U;
-            const bool skip_warning = change.warn_unsaved == 0U;
-            return require_snapshot(properties, name).and_then([&] {
-                return for_clients(
-                    change,
-                    [&] { return properties.RestoreSnapshot(name, skip_animation, skip_warning); },
-                    [&](const ON_SimpleArray<ON_UUID>& clients) { return properties.RestoreSnapshot(name, clients, skip_animation, skip_warning); });
-            });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_snapshot_operation_rename,
-        .decoded = +[](CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change& change) static -> std::expected<void, Refusal> {
-            return require_snapshot(properties, name).and_then([&] { return present(static_cast<const ON_wString*>(change.key), Refusal::invalid); }).and_then([&](const ON_wString& renamed) {
-                return rename_snapshot(properties, name, renamed);
-            });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_snapshot_operation_delete,
-        .decoded = +[](CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change&) static -> std::expected<void, Refusal> {
-            return require_snapshot(properties, name).and_then([&] { return require(properties.DeleteSnapshot(name), Refusal::declined); });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_snapshot_operation_user_text,
-        .decoded = +[](CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change& change) static -> std::expected<void, Refusal> {
-            const auto* const value = static_cast<const ON_wString*>(change.value);
-            return require_snapshot(properties, name).and_then([&] { return present(static_cast<const ON_wString*>(change.key), Refusal::invalid); }).and_then([&](const ON_wString& label) {
-                return require(properties.SnapshotsSetUserString(name, label, value == nullptr ? nullptr : value->Array()), Refusal::declined);
-            });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_snapshot_operation_client_enabled,
-        .decoded = +[](CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change& change) static -> std::expected<void, Refusal> {
-            return require_snapshot(properties, name).and_then([&] {
-                return require(properties.SnapshotsEnableClient(name, std::bit_cast<ON_UUID>(change.client), change.enabled != 0U), Refusal::declined);
-            });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_snapshot_operation_client_partial,
-        .decoded = +[](CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change& change) static -> std::expected<void, Refusal> {
-            return require_snapshot(properties, name).and_then([&] {
-                return require(properties.SnapshotsEnableClientForPartialRestore(name, std::bit_cast<ON_UUID>(change.client), change.enabled != 0U), Refusal::declined);
-            });
-        },
-    },
+    Row{.encoded = rasm_rhino_snapshot_operation_save, .decoded = &save_snapshot},
+    Row{.encoded = rasm_rhino_snapshot_operation_restore, .decoded = &restore_snapshot},
+    Row{.encoded = rasm_rhino_snapshot_operation_rename, .decoded = &rename_snapshot},
+    Row{.encoded = rasm_rhino_snapshot_operation_delete, .decoded = &delete_snapshot},
+    Row{.encoded = rasm_rhino_snapshot_operation_user_text, .decoded = &set_user_text},
+    Row{.encoded = rasm_rhino_snapshot_operation_client_enabled, .decoded = &enable_client<&CRhinoDocProperties::SnapshotsEnableClient>},
+    Row{.encoded = rasm_rhino_snapshot_operation_client_partial, .decoded = &enable_client<&CRhinoDocProperties::SnapshotsEnableClientForPartialRestore>},
 };
 
 static_assert(snapshot_changes.rows.size() == magic_enum::enum_count<rasm_rhino_snapshot_operation>());
 
-auto client_rows(const CRhinoDocProperties& properties, const ON_wString& name, Text_pool& pool) -> std::expected<std::vector<Client_row>, Refusal> {
+auto change_snapshot(CRhinoDoc& found, const ON_wString& name, const rasm_rhino_snapshot_change& change) -> std::expected<void, Refusal> {
+    auto& properties = found.Properties();
+    return snapshot_changes.decode(change.operation).and_then([&](auto apply) {
+        return require(change.operation == rasm_rhino_snapshot_operation_save || properties.SnapshotLookUp(name), Refusal::missing).and_then([&] { return apply(properties, name, change); });
+    });
+}
+
+auto client_rows(const CRhinoDocProperties& properties, const ON_wString& name, Text_arena& arena) -> std::expected<std::vector<rasm_rhino_snapshot_client>, Refusal> {
     ON_SimpleArray<ON_UUID> clients;
     return require(properties.SnapshotsClients(name, clients), Refusal::declined).transform([&] {
         return clients | std::views::transform([&](const ON_UUID& id) {
@@ -142,32 +110,28 @@ auto client_rows(const CRhinoDocProperties& properties, const ON_wString& name, 
             properties.SnapshotsClientCategory(id, category);
             properties.SnapshotsIsClientEnabled(name, id, enabled);
             properties.SnapshotsIsClientEnabledForPartialRestore(name, id, partial);
-            return Client_row{.id = std::bit_cast<rasm_rhino_uuid>(id), .name = pool.add(title), .category = pool.add(category), .enabled = enabled, .partial = partial};
+            return rasm_rhino_snapshot_client{
+                .id = std::bit_cast<rasm_rhino_uuid>(id),
+                .name = arena.text_of(title),
+                .category = arena.text_of(category),
+                .enabled = static_cast<std::uint8_t>(enabled),
+                .partial = static_cast<std::uint8_t>(partial),
+                .reserved = {},
+            };
         }) | std::ranges::to<std::vector>();
     });
 }
 
 constexpr auto valid_size(long width, long height) noexcept -> bool { return width > 0 && height > 0 && width <= std::numeric_limits<std::int32_t>::max() / height; }
 
-auto opaque_pixel(const CRhinoDib& image, long column, long row) -> std::uint32_t {
-    int red{};
-    int green{};
-    int blue{};
-    return image.GetPixel(column, row, red, green, blue) ? 0xFF000000U | (static_cast<std::uint32_t>(red) << 16U) | (static_cast<std::uint32_t>(green) << 8U) | static_cast<std::uint32_t>(blue) : 0U;
-}
-
-auto read_pixels(const CRhinoDib& image, std::span<std::uint32_t> pixels) -> void {
+auto read_pixels(const CRhinoDib& image) -> std::unique_ptr<std::uint32_t[]> {
     const auto width = static_cast<std::size_t>(image.Width());
     const auto height = static_cast<std::size_t>(image.Height());
     const auto stride = static_cast<std::size_t>(image.ScanWidth());
-    const auto* const bits = image.ComponentOrder() == CRhinoDib::ComponentOrders::BGRA && image.ColorDepth() == 32 ? image.FindDIBBits() : nullptr;
-    std::ranges::for_each(std::views::indices(height), [&](std::size_t row) {
-        const auto source = height - 1U - row;
-        const auto line = pixels.subspan(row * width, width);
-        bits != nullptr ? static_cast<void>(std::memcpy(line.data(), bits + source * stride, line.size_bytes()))
-                        : static_cast<void>(std::ranges::transform(
-                              std::views::indices(width), line.begin(), [&](std::size_t column) { return opaque_pixel(image, static_cast<long>(column), static_cast<long>(source)); }));
-    });
+    auto pixels = std::make_unique_for_overwrite<std::uint32_t[]>(width * height);
+    std::ranges::for_each(std::views::indices(height),
+        [&, bits = image.FindDIBBits()](std::size_t row) { std::memcpy(pixels.get() + (row * width), bits + ((height - 1U - row) * stride), width * sizeof(std::uint32_t)); });
+    return pixels;
 }
 
 }
@@ -216,9 +180,7 @@ extern "C" rasm_rhino_status rasm_rhino_document_snapshot_change(uint32_t docume
     const auto named = change == nullptr ? std::nullopt : borrowed(static_cast<const ON_wString*>(change->name));
     return boundary(
         [document](const rasm_rhino_snapshot_change& held, const ON_wString& name) {
-            return require(!name.IsEmpty(), Refusal::invalid).and_then([&] {
-                return build_from([&](CRhinoDoc& found, auto change_to) { return change_to(found.Properties(), name, held); }, document_of(document), snapshot_changes.decode(held.operation));
-            });
+            return require(!name.IsEmpty(), Refusal::invalid).and_then([&] { return document_of(document).and_then([&](CRhinoDoc& found) { return change_snapshot(found, name, held); }); });
         },
         borrowed(change),
         named);
@@ -240,22 +202,10 @@ extern "C" rasm_rhino_status rasm_rhino_document_snapshot_clients_read(
     uint32_t document, const void* name, void* context, void (*receive)(void*, const rasm_rhino_snapshot_client* _Nullable, size_t)) noexcept {
     return boundary(
         [=](auto& deliver, const ON_wString& named) {
-            Text_pool pool;
-            return snapshot_at(document, named)
-                .and_then([&](const CRhinoDocProperties& properties) { return client_rows(properties, named, pool); })
-                .transform([&](const std::vector<Client_row>& clients) {
-                    const auto rows = clients | std::views::transform([&pool](const Client_row& client) {
-                        return rasm_rhino_snapshot_client{
-                            .id = client.id,
-                            .name = pool.text_of(client.name),
-                            .category = pool.text_of(client.category),
-                            .enabled = static_cast<std::uint8_t>(client.enabled),
-                            .partial = static_cast<std::uint8_t>(client.partial),
-                            .reserved = {},
-                        };
-                    }) | std::ranges::to<std::vector>();
-                    deliver(context, rows.data(), rows.size());
-                });
+            Text_arena arena;
+            return snapshot_at(document, named).and_then([&](const CRhinoDocProperties& properties) { return client_rows(properties, named, arena); }).transform([&](const auto& rows) {
+                deliver(context, rows.data(), rows.size());
+            });
         },
         borrowed(receive),
         borrowed(static_cast<const ON_wString*>(name)));
@@ -270,10 +220,9 @@ extern "C" rasm_rhino_status rasm_rhino_document_snapshot_thumbnail_read(
                 .and_then([&] { return snapshot_at(document, named); })
                 .and_then([&](const CRhinoDocProperties& properties) { return require(properties.SnapshotGetThumbnail(named, ON_2iSize{width, height}, image), Refusal::missing); })
                 .and_then([&] { return require(valid_size(image.Width(), image.Height()), Refusal::out_of_range); })
+                .and_then([&] { return require(image.IncreaseColorDepth(32) && image.FindDIBBits() != nullptr, Refusal::declined); })
                 .transform([&] {
-                    const auto count = static_cast<std::size_t>(image.Width() * image.Height());
-                    const auto pixels = std::make_unique_for_overwrite<std::uint32_t[]>(count);
-                    read_pixels(image, {pixels.get(), count});
+                    const auto pixels = read_pixels(image);
                     const rasm_rhino_snapshot_thumbnail result{.pixels = pixels.get(), .width = static_cast<std::int32_t>(image.Width()), .height = static_cast<std::int32_t>(image.Height())};
                     deliver(context, &result);
                 });
@@ -289,12 +238,10 @@ extern "C" rasm_rhino_status rasm_rhino_document_snapshot_text_read(
             return snapshot_at(document, named).transform([&](const CRhinoDocProperties& properties) {
                 ON_ClassArray<ON_UserString> strings;
                 properties.SnapshotsGetUserStrings(named, strings);
-                Text_pool pool;
-                const auto slices =
-                    strings | std::views::transform([&pool](const ON_UserString& row) { return std::pair{pool.add(row.m_key), pool.add(row.m_string_value)}; }) | std::ranges::to<std::vector>();
-                const auto rows = slices
-                                  | std::views::transform([&pool](const auto& row) { return rasm_rhino_snapshot_text{.key = pool.text_of(row.first), .value = pool.text_of(row.second)}; })
-                                  | std::ranges::to<std::vector>();
+                Text_arena arena;
+                const auto rows = strings | std::views::transform([&arena](const ON_UserString& row) {
+                    return rasm_rhino_snapshot_text{.key = arena.text_of(row.m_key), .value = arena.text_of(row.m_string_value)};
+                }) | std::ranges::to<std::vector>();
                 deliver(context, rows.data(), rows.size());
             });
         },

@@ -72,7 +72,8 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
     const auto pull = [&](const float4 other) {
         const float2 delta = other.xy - motion.xy;
         const float squared = metal::length_squared(delta);
-        return squared < flock.radius * flock.radius ? float4(flock.alignment * (other.zw - motion.zw) + (flock.cohesion - flock.separation / metal::max(squared, 1.0F)) * delta, 1.0F, 0.0F) : float4(0.0F);
+        return squared < flock.radius * flock.radius ? float4(flock.alignment * (other.zw - motion.zw) + (flock.cohesion - flock.separation / metal::max(squared, 1.0F)) * delta, 1.0F, 0.0F)
+                                                     : float4(0.0F);
     };
     const auto gathered = [&](const auto& self, const uint index, const uint end, const float4 sum) -> float4 { return index < end ? self(self, index + 1U, end, sum + pull(neighbors[index])) : sum; };
     const auto row = [&](const int step) __attribute__((always_inline)) {

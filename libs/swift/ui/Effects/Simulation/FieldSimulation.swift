@@ -4,7 +4,7 @@ public import Rendering
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct LiquifyStroke: Equatable, Sendable {
+public struct LiquifyStroke: BitwiseCopyable, Equatable, Sendable {
     public let center: SIMD2<Float>
     public let translation: SIMD2<Float>
     public let radius: Float
@@ -81,7 +81,7 @@ public enum FieldSimulation: Sendable {
         let nextDye = field.textures[6]
         let forces = SIMD2(fluid.buoyancy, fluid.swirl)
         let swirls = fluid.swirl != 0
-        let initialization = [velocity, pressure, dye].map { texture in EffectLibrary.seed("field_zero", textures: [texture], arguments: field.seeds) }
+        let initialization = [velocity, pressure, dye].map { texture in EffectLibrary.seed("field_zero", arguments: field.seeds, textures: [texture]) }
         let vorticity = swirls ? [EffectLibrary.pass("field_fluid_vorticity", textures: [divergence, velocity])] : []
         let sweeps = relaxations(sweeps: fluid.pressureIterations, over: max(destination.width, destination.height)).enumerated().map { half, relaxation in
             EffectLibrary.pass(
@@ -101,7 +101,6 @@ public enum FieldSimulation: Sendable {
         try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds, preserving: [(nextDye, dye)])
     }
 
-    /// Chebyshev over-relaxation per red-black half sweep, bounded to the wavelengths the sweeps can reach
     private static func relaxations(sweeps: Int, over extent: Int) -> [Float] {
         let halves = 2 * sweeps
         let radius = min(cos(.pi / Float(extent + 1)), 1 / cosh(3 / Float(halves)))
@@ -118,7 +117,7 @@ public enum FieldSimulation: Sendable {
         let held = field.textures[0]
         let displaced = field.textures[1]
         let passes = [
-            EffectLibrary.seed("field_zero", textures: [held], arguments: field.seeds),
+            EffectLibrary.seed("field_zero", arguments: field.seeds, textures: [held]),
             EffectLibrary.pass(
                 "field_liquify_render", textures: [destination, displaced, held, source],
                 buffers: [.array(strokes.isEmpty ? [LiquifyStroke(center: .zero, radius: 1)] : strokes), .value(UInt32(strokes.count))])
@@ -139,7 +138,7 @@ public enum FieldSimulation: Sendable {
         let substeps = Int(min(max(1, (deltaTime * wave.speed / 0.7).rounded(.up)), Float(min(wave.maximumSubsteps, 1 << 20))))
         let stepDelta = deltaTime / Float(substeps)
         let inputs: [Pass.Argument] = [.value(wave.speed), .value(stepDelta), .value(wave.damping)]
-        let seed = EffectLibrary.seed("field_wave_seed", textures: [levels[0], initialElevation], arguments: field.seeds)
+        let seed = EffectLibrary.seed("field_wave_seed", arguments: field.seeds, textures: [levels[0], initialElevation])
         let integrate = (0..<substeps).map { n in EffectLibrary.pass("field_wave_equation", textures: [levels[(n + 1) % 2], levels[n % 2], forcing], buffers: inputs) }
         let latest = levels[substeps % 2]
         let preserve = substeps.isMultiple(of: 2) ? [] : [(latest, levels[0])]

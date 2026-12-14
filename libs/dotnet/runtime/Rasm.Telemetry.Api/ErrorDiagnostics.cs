@@ -58,22 +58,11 @@ public static partial class ErrorDiagnostics {
     // --- [RECORDS]
 
     extension(ILogger logger) {
-        public Unit Failed(Error error, [CallerMemberName] string member = "") {
-            Action<ILogger, string, Error> record = (error.IsCancellation, logger.IsEnabled(LogLevel.Error)) switch {
-                (true, _) => static (log, name, _) => Canceled(log, name),
-                (false, false) => static (_, _, failure) => Marked(Activity.Current, failure),
-                (false, true) => static (log, name, failure) => {
-                    (Option<Exception> thrown, string stated) = Parts(failure);
-                    Marked(Activity.Current, failure);
-                    Action<ILogger, string, string, string, Exception?> emit = stated.Length is 0
-                        ? static (target, operation, errorType, _, exception) => Threw(target, operation, errorType, exception)
-                        : Failure;
-                    emit(log, name, ErrorType(failure), stated, thrown.ValueUnsafe());
-                },
+        public Unit Failed(Error error, [CallerMemberName] string member = "")
+            => error.IsCancellation ? fun(() => Canceled(logger, member))() : (Marked(Activity.Current, error), Parts(error)) switch {
+                (_, (var thrown, "")) => fun(() => Threw(logger, member, ErrorType(error), thrown.ValueUnsafe()))(),
+                (_, var (thrown, stated)) => fun(() => Failure(logger, member, ErrorType(error), stated, thrown.ValueUnsafe()))(),
             };
-            record(logger, member, error);
-            return unit;
-        }
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{CodeFunctionName} failed with {ErrorType}: {ErrorMessage}")]

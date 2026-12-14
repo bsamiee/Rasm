@@ -71,7 +71,6 @@ struct Cell_frame {
     static auto preserve(const CRhinoDisplayPipeline& pipeline) {
         const auto before = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
         const auto enclosing = resolve(pipeline, before);
-        // A detached draw advances the SDK serial inside the enclosing host frame.
         return boost::scope::make_scope_exit([id = pipeline.RuntimeSerialNumber(), before, enclosing] noexcept {
             const auto after = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
             composed = after != before ? std::optional{Cell_frame{.pipeline = id, .detached = after, .host = enclosing}} : composed;
@@ -333,7 +332,7 @@ private:
         };
         const auto stacked = [&] {
             const Reader initial = reader.at(Source::initial);
-            const auto ghost = [&] { return Layer{.reader = initial, .placed = canvas.prefix * part_frame_of(initial, canvas.view), .look = fade(look, row.ghosted_opacity)}; };
+            const auto ghost = [&] { return Layer{.reader = initial, .placed = canvas.prefix * part_frame_of(initial, canvas.view).sized, .look = fade(look, row.ghosted_opacity)}; };
             const auto focus = [&] { return Layer{.reader = reader, .placed = placed, .look = look_with(reader, part.style, rasm_rhino_style_state_focused, now)}; };
             return std::array{
                 list_.get().interaction.held() == reader.part() && row.ghosted_opacity > 0.0 ? std::optional{ghost()} : std::nullopt,

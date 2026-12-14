@@ -105,7 +105,6 @@ public struct MultitouchPolicy: Codable, Equatable, Sendable {
     public static let `default` = Self()
 
     public var supportedFingerCounts: Set<Int> = [2, 3, 4, 5]
-    /// The first eligible gesture wins. An omitted order uses pinch, rotation, then swipe.
     public var recognitionOrder: [Gesture]?
     public var swipeThreshold = Defaults.standard.swipeThreshold
     public var pinchThreshold = Defaults.standard.pinchThreshold

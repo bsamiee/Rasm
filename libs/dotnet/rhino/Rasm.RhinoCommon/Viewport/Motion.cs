@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.UI;
 using Rhino;
+using Rhino.Display;
 using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Viewport;
@@ -38,7 +39,7 @@ public sealed record CameraMove(ViewportSet Viewports, CameraPose To, NodaTime.D
             select unit).OnUiThread();
 }
 
-internal sealed record ViewportMotion(ViewportRef Row, CameraPose Opening, Fin<Func<double, Fin<CameraPose>>> Path) {
+internal sealed record ViewportMotion(ViewportRef Row, CameraPose Opening, Func<double, Fin<CameraPose>> Path) {
     public CameraPose Shown { get; init; } = Opening;
     public uint Written { get; init; } = Row.Viewport.ChangeCounter;
 }
@@ -96,7 +97,7 @@ internal sealed record Motion(RhinoDoc Document, CameraMove Move, Func<Sink<Noda
     private IO<Reduced<Unit>> Show(MotionState state, Reduced<double> sample)
         => from shown in Commits.WithinRedraw(Document, Move.Redraw, Uncommitted(
             state.Viewports.Filter(static leg => leg.Row.Viewport.ChangeCounter == leg.Written).TraverseM(leg =>
-                from pose in IO.lift(() => leg.Path.Bind(path => path(sample.Value)))
+                from pose in IO.lift(() => leg.Path(sample.Value))
                 from written in Written(leg.Row, pose)
                 select leg with { Shown = pose, Written = leg.Row.Viewport.ChangeCounter }).As()))
            from updated in Transition(held => held with {
@@ -120,9 +121,10 @@ public sealed class MotionHandle {
         => from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
            from moved in _motion.Transition(state => state.Phase is Phase.Paused ? state with { Phase = new Phase.Running(scope), Last = None } : state)
            from started in moved.Prior.Phase.Switch(
-               (Motion: _motion, Scope: scope),
+               (Motion: _motion, Scope: scope, moved.Next.Viewports),
                running: static (state, _) => IO.lift(state.Scope.Dispose),
-               paused: static (state, _) => state.Motion.Frames(state.Motion.Ticks.Sink).Scoped(state.Scope)
+               paused: static (state, _) => (state.Viewports.TraverseM(static leg => use(() => new RhinoViewDynamicChange(leg.Row.View))).As().OnUiThread()
+                       >> state.Motion.Frames(state.Motion.Ticks.Sink)).Scoped(state.Scope)
                    .Catch(error => state.Motion.Halt() >> IO.fail<Unit>(error)).As(),
                stopped: static (state, _) => IO.lift(state.Scope.Dispose) >> IO.fail<Unit>(Errors.Cancelled))
            select unit;

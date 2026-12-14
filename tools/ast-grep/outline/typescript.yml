@@ -253,7 +253,10 @@ rewriters:
       fix: $DECORATED$ABSTRACTEDclass $NAME$GENERICS $EXTENDED
     - { id: body, rule: { kind: class_body, inside: { kind: class, field: body } }, fix: '{…}' }
     - id: expressed
-      rule: { any: [{ kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, kind: class, matches: form } }] } }, { regex: '^default$', inside: { kind: export_statement, any: [{ has: { field: value, kind: class, matches: form } }, { has: { field: declaration, kind: abstract_class_declaration, matches: form } }] } }] }
+      rule:
+          any:
+              - { kind: identifier, inside: { kind: variable_declarator, field: name, all: [{ matches: typed }, { has: { field: value, kind: class, matches: form } }] } }
+              - { regex: '^default$', inside: { kind: export_statement, any: [{ has: { field: value, kind: class, matches: form } }, { has: { field: declaration, kind: abstract_class_declaration, matches: form } }] } }
       transform:
           DECORATED: { rewrite: { source: $FIRSTDECORATOR, rewriters: [decorators] } }
           ABSTRACTED: { replace: { source: $ABSTRACT, replace: $, by: ' ' } }
@@ -334,7 +337,10 @@ utils:
     shaped:
         any:
             - { kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }
-            - { kind: call_expression, all: [{ has: { field: function, pattern: $CALLEE } }, { has: { field: arguments, any: [{ has: { matches: first, kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }, all: [{ matches: after }, { matches: later }] }, { has: { matches: first, pattern: $REFERENCE } }] } }] }
+            - kind: call_expression
+              all:
+                  - { has: { field: function, pattern: $CALLEE } }
+                  - { has: { field: arguments, any: [{ has: { matches: first, kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }, all: [{ matches: after }, { matches: later }] }, { has: { matches: first, pattern: $REFERENCE } }] } }
     owned-value:
         any:
             - { inside: { kind: 'variable_declarator, export_statement, extends_clause, public_field_definition, pair', field: value, stopBy: { not: { kind: 'as_expression, satisfies_expression, parenthesized_expression, non_null_expression' } } } }
@@ -503,7 +509,10 @@ utils:
     shaped:
         any:
             - { kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }
-            - { kind: call_expression, all: [{ has: { field: function, pattern: $CALLEE } }, { has: { field: arguments, any: [{ has: { matches: first, kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }, all: [{ matches: after }, { matches: later }] }, { has: { matches: first, pattern: $REFERENCE } }] } }] }
+            - kind: call_expression
+              all:
+                  - { has: { field: function, pattern: $CALLEE } }
+                  - { has: { field: arguments, any: [{ has: { matches: first, kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }, all: [{ matches: after }, { matches: later }] }, { has: { matches: first, pattern: $REFERENCE } }] } }
 rule:
     any:
         - { kind: 'function_declaration, generator_function_declaration, function_signature', matches: top, has: { field: name, matches: named } }

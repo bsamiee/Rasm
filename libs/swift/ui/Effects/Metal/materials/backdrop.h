@@ -56,7 +56,6 @@ static inline auto color_field(const Backdrop backdrop) -> float4 {
     const float3 head = rgb_to_oklab(backdrop.words[8].rgb);
     const float reference = metal::precise::atan2(head.z, head.y);
     const float aspect = backdrop.extent.x / backdrop.extent.y;
-    const auto finished = [](const metal::float2x4 state) { return state; };
     const auto composite = [&](const auto& self, const metal::float2x4 sum, const uint index) -> metal::float2x4 {
         const float4 color = backdrop.words[8U + 2U * index];
         const float distance = metal::length_squared((backdrop.uv - backdrop.words[7U + 2U * index].xy) * float2(aspect, 1.0F));
@@ -64,7 +63,7 @@ static inline auto color_field(const Backdrop backdrop) -> float4 {
         const float3 polar = polar_lab(rgb_to_oklab(color.rgb), reference);
         const float4 moments = float4(polar.x, polar.y, polar.z * polar.y, color.a) * weight;
         const metal::float2x4 next = sum + metal::float2x4(moments, float4(weight, weight * polar.y, 0.0F, 0.0F));
-        return index + 1U < count ? self(self, next, index + 1U) : finished(next);
+        return index + 1U < count ? self(self, next, index + 1U) : next;
     };
     const auto result = composite(composite, metal::float2x4(float4(0.0F), float4(0.0F)), 0U);
     const float normalization = result[1].x;
@@ -181,7 +180,8 @@ static inline auto silk_folds(const Backdrop backdrop) -> float4 {
     const float2 slope = (float2(ridge(plane + float2(shift, 0.0F)), ridge(plane + float2(0.0F, shift))) - height) * backdrop.first.z / shift;
     const float3 normal = safe_normalize(float3(-slope, 1.0F));
     const float4 shade = perceptual_mix(backdrop.low, backdrop.high, 0.5F + 0.4F * height);
-    const Surface_lighting silk{normal, safe_normalize(float3(1.0F, 0.0F, slope.x)), shade.rgb, float3(0.0F, 0.0F, 1.0F), 0.41F, 0.0F, 0.68F, 0.0F, 0.28F, backdrop.second.x, 0.0F, 1.0F, 1.0F, 0.0F};
+    const Surface_lighting silk{
+        normal, safe_normalize(float3(1.0F, 0.0F, slope.x)), shade.rgb, float3(0.0F, 0.0F, 1.0F), 0.41F, 0.0F, 0.68F, 0.0F, 0.28F, backdrop.second.x, float4(0.0F, 1.0F, 1.0F, 0.0F)};
     const float3 glint = lit_lobe(surface_lobes(silk), float4(-0.32F, -0.22F, 0.91F, 0.45F));
     return float4(shade.rgb * 0.76F + metal::min(glint * backdrop.second.y, 0.55F), shade.a);
 }

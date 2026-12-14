@@ -36,10 +36,9 @@ public abstract partial record CameraLens {
                 },
                 twoPoint: static (near, far) => {
                     Func<double, Angle> turned = Turned(near.Angle, far.Angle);
-                    double swept = Vector3d.VectorAngle(near.Up, far.Up);
-                    Vector3d crossed = Vector3d.CrossProduct(near.Up, far.Up);
-                    Vector3d axis = crossed.IsTiny() ? new Plane(Point3d.Origin, near.Up).XAxis : crossed;
-                    return progress => new TwoPoint(turned(progress), Transform.Rotation(progress * swept, axis, Point3d.Origin) * near.Up);
+                    _ = Transform.Rotation(near.Up, far.Up, Point3d.Origin).GetQuaternion(out Quaternion tilt);
+                    Func<double, Quaternion> tilted = Shortest(Quaternion.Identity, tilt);
+                    return progress => new TwoPoint(turned(progress), tilted(progress).Rotate(near.Up));
                 })
             .IfNone(() => progress => progress > 0d ? to : this);
 
@@ -47,6 +46,9 @@ public abstract partial record CameraLens {
         (double start, double end) = (from.Radians.ToDouble(), to.Radians.ToDouble());
         return progress => Angle.FromRadians(Quantities.Exact(double.Lerp(start, end, progress)));
     }
+
+    internal static Func<double, Quaternion> Shortest(Quaternion from, Quaternion to)
+        => ((from.Conjugate * to).A < 0d ? to * -1d : to) switch { var near => progress => Quaternion.Slerp(from, near, progress) };
 }
 
 public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
@@ -55,33 +57,30 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
 
     public bool Matches(CameraPose other, Tolerances tolerances)
         => tolerances.Matches(Frame, other.Frame)
-        && Target.DistanceTo(other.Target) <= tolerances.Absolute
+        && (Target - other.Target).SquareLength <= tolerances.Absolute * tolerances.Absolute
         && Lens.Paired(
                 other.Lens,
                 parallel: (near, far) => Math.Abs(near.Extent - far.Extent) <= tolerances.Absolute,
-                perspective: (near, far) => Math.Abs((near.Angle - far.Angle).Radians.ToDouble()) <= tolerances.Angle,
-                twoPoint: (near, far) => Math.Abs((near.Angle - far.Angle).Radians.ToDouble()) <= tolerances.Angle && Vector3d.VectorAngle(near.Up, far.Up) <= tolerances.Angle)
+                perspective: (near, far) => near.Angle.Equals(far.Angle, Angle.FromRadians(Quantities.Exact(tolerances.Angle))),
+                twoPoint: (near, far) => near.Angle.Equals(far.Angle, Angle.FromRadians(Quantities.Exact(tolerances.Angle))) && near.Up.IsParallelTo(far.Up, tolerances.Angle) is 1)
             .IfNone(noneValue: false);
 
     // --- [INTERPOLATION]
 
-    public Fin<Func<double, Fin<CameraPose>>> Toward(CameraPose to)
-        => (Local, to.Local).Apply((near, far) => {
-            (Quaternion start, Quaternion end) = (Quaternion.Rotation(Plane.WorldXY, Frame), Quaternion.Rotation(Plane.WorldXY, to.Frame));
-            (Line aims, Line offsets) = (new Line(Target, to.Target), new Line(near, far));
-            Func<double, CameraLens> lens = Lens.Toward(to.Lens);
-            return fun((double progress) => Fault.Unless(Quaternion.Slerp(start, end, progress).GetRotation(out Plane turned), RhinoReason.Invalid, progress).Map(_ => {
-                Plane aimed = new(aims.PointAt(progress), turned.XAxis, turned.YAxis);
-                Point3d offset = offsets.PointAt(progress);
-                return new CameraPose(new Plane(aimed.PointAt(offset.X, offset.Y, offset.Z), turned.XAxis, turned.YAxis), aimed.Origin, lens(progress));
-            }));
-        }).As();
+    public Func<double, Fin<CameraPose>> Toward(CameraPose to) {
+        (Point3d near, Point3d far) = (Local, to.Local);
+        Func<double, Quaternion> turn = CameraLens.Shortest(Quaternion.Rotation(Plane.WorldXY, Frame), Quaternion.Rotation(Plane.WorldXY, to.Frame));
+        Func<double, CameraLens> lens = Lens.Toward(to.Lens);
+        return progress => Fault.Unless(turn(progress).GetRotation(out Plane turned), RhinoReason.Invalid, progress).Map(_ => {
+            Plane aimed = turned with { Origin = Target + (progress * (to.Target - Target)) };
+            return new CameraPose(aimed with { Origin = aimed.PointAt(double.Lerp(near.X, far.X, progress), double.Lerp(near.Y, far.Y, progress), double.Lerp(near.Z, far.Z, progress)) }, aimed.Origin, lens(progress));
+        });
+    }
 
     public Fin<Seq<CameraPose>> Frames(CameraPose to, int count, Func<double, double> progress)
-        => Toward(to).Bind(at => toSeq(Enumerable.Range(0, int.Max(count, 1))).Traverse(frame => at(progress(count > 1 ? frame / (double)(count - 1) : 1d))).As());
+        => Toward(to) switch { var at => toSeq(Enumerable.Range(0, int.Max(count, 1))).Traverse(frame => at(progress(count > 1 ? frame / (double)(count - 1) : 1d))).As() };
 
-    private Fin<Point3d> Local
-        => Fault.Unless(new Plane(Target, Frame.XAxis, Frame.YAxis).RemapToPlaneSpace(Frame.Origin, out Point3d local), RhinoReason.Invalid, Frame.Origin).Map(_ => local);
+    private Point3d Local => Transform.PlaneToPlane(Frame with { Origin = Target }, Plane.WorldXY) * Frame.Origin;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

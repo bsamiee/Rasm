@@ -19,7 +19,6 @@ const OPEN = new Map([
     ['worker_threads', ['BroadcastChannel', 'MessageChannel', 'Worker']],
 ]);
 const HOSTS = ['AudioContext', 'BroadcastChannel', 'EventSource', 'MessageChannel', 'RTCPeerConnection', 'SharedWorker', 'WebSocket', 'WebTransport', 'Worker'];
-const CONSTRUCTORS = { Effect: ['cached'], Cache: ['make', 'makeWith'] };
 const ROOTS = { ManagedRuntime: ['make'], Layer: ['launch'] };
 const PROVIDERS = { Layer: ['effect', 'sync', 'succeed'], Effect: ['provideService', 'provideServiceEffect'] };
 
@@ -50,21 +49,21 @@ const resources = Rule.family(import.meta.url, {
             const opens = (imported !== undefined && OPEN.get(imported.source)?.includes(imported.name) === true) || (constructor && resource !== undefined && (HOSTS.some((name) => Scopes.isGlobal(sourceCode, resource, name)) || Members.is(sourceCode, member, { Effect: ['acquireDisposable'] })));
             const standalone = direct && call !== undefined && value === origin && !Scopes.uses(sourceCode, call).some(({ parent }) => parent?.type === 'CallExpression' && Members.isCore(sourceCode, parent.callee, ACQUIRE));
             const eager = direct ? standalone : immediate || (callback !== undefined && origin !== undefined && !Nodes.contains(callback, origin));
-            return value !== undefined && eager && opens ? [{ node: value, messageId: direct ? 'escape' : 'eager', to: value !== origin ? undefined : Edits.rewrite(sourceCode, acquire, { 'Effect.succeed($resource)': 'Effect.sync(() => $resource)' }) }] : [];
+            return value !== undefined && eager && opens ? [{ node: value, messageId: direct ? 'escape' : 'eager', to: value === origin ? Edits.rewrite(sourceCode, acquire, { 'Effect.succeed($resource)': 'Effect.sync(() => $resource)' }) : undefined }] : [];
         },
     },
     'no-single-read-cache': {
         type: 'suggestion',
         description: 'Report a newly created cache that has one immediate read and cannot serve another request',
         messages: { single: { fix: 'This cache is created and read once in the same execution. Run the lookup directly, or acquire the cache where repeated reads can share it' } },
-        uses: CONSTRUCTORS,
+        uses: { Effect: ['cached'], Cache: ['make', 'makeWith'] },
         member: (named, { sourceCode }) => {
             const built = Nodes.call(named) ?? named;
             const isCachedEffect = Members.is(sourceCode, named, { Effect: ['cached'] });
             const next = Pipes.next(sourceCode, built);
             const result = Pipes.result(sourceCode, built);
             const declaration = result.parent?.type === 'YieldExpression' ? result.parent.parent : null;
-            const variable = declaration?.type === 'VariableDeclarator' && declaration.id.type === 'Identifier' && declaration.parent.type === 'VariableDeclaration' && declaration.parent.kind === 'const' ? sourceCode.getDeclaredVariables(declaration)[0] : undefined;
+            const variable = Scopes.bound(sourceCode, declaration === null ? undefined : result.parent);
             const reads = variable?.references.filter((reference) => reference.isRead()) ?? [];
             const use = reads.length === 1 ? reads[0]?.identifier : undefined;
             const get = use === undefined || isCachedEffect ? undefined : Pipes.next(sourceCode, use);
@@ -99,27 +98,24 @@ const resources = Rule.family(import.meta.url, {
                     });
                 return annotated || (constructs && stages.slice(1).every((step) => Members.isCore(sourceCode, Nodes.head(step), { Layer: ['provide', 'provideMerge', 'merge', 'fresh', 'orDie'] }))) ? [{ node, messageId: 'alias' }] : [];
             },
-            Program: (_, { sourceCode, filename }) =>
-                /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(filename)
-                    ? []
-                    : Members.uses(sourceCode, PROVIDERS)
-                          .filter((member) => Members.isCore(sourceCode, member, PROVIDERS))
-                          .flatMap((member) => {
-                              const boundary = Nodes.closest(member, (site): site is typeof site => Nodes.isCallable(site) || (site.type === 'CallExpression' && Members.isCore(sourceCode, site.callee, ROOTS)));
-                              const program = boundary?.parent;
-                              const assembled = program?.type === 'CallExpression' && Members.isCore(sourceCode, program.callee, { Effect: ['gen'] }) ? Pipes.next(sourceCode, program) : undefined;
-                              const unwrapped = assembled !== undefined && Members.isCore(sourceCode, assembled.callee, { Layer: ['unwrap'] }) ? assembled.node : undefined;
-                              const root = boundary?.type === 'CallExpression' || (unwrapped !== undefined && Members.isCore(sourceCode, Pipes.next(sourceCode, unwrapped)?.callee, ROOTS));
-                              const call = Nodes.call(member);
-                              const value = call?.arguments.length === 1 ? Nodes.call(call)?.arguments[0] : call?.arguments.at(-1);
-                              const lazy = Members.of(sourceCode, member)?.name === 'sync';
-                              const factory = value?.type === 'CallExpression' ? value.callee : undefined;
-                              const constructor = lazy ? value : factory;
-                              const specifier = constructor?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, constructor))?.node : undefined;
-                              const imported = specifier?.type === 'ImportSpecifier' ? specifier : undefined;
-                              const name = imported === undefined ? undefined : Exports.name(imported.imported);
-                              return !root && constructor !== undefined && imported?.parent.type === 'ImportDeclaration' && name !== undefined && /^make[A-Z]/u.test(name) && /^(?:\.\.?|#)\//u.test(imported.parent.source.value) ? [{ node: constructor, messageId: 'layer', data: { name } }] : [];
-                          }),
+        },
+        uses: PROVIDERS,
+        member: (member, { sourceCode, filename }) => {
+            const isSource = !/\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(filename) && Members.isCore(sourceCode, member, PROVIDERS);
+            const boundary = Nodes.closest(member, (site): site is typeof site => Nodes.isCallable(site) || (site.type === 'CallExpression' && Members.isCore(sourceCode, site.callee, ROOTS)));
+            const program = boundary?.parent;
+            const assembled = program?.type === 'CallExpression' && Members.isCore(sourceCode, program.callee, { Effect: ['gen'] }) ? Pipes.next(sourceCode, program) : undefined;
+            const unwrapped = assembled !== undefined && Members.isCore(sourceCode, assembled.callee, { Layer: ['unwrap'] }) ? assembled.node : undefined;
+            const root = boundary?.type === 'CallExpression' || (unwrapped !== undefined && Members.isCore(sourceCode, Pipes.next(sourceCode, unwrapped)?.callee, ROOTS));
+            const call = Nodes.call(member);
+            const value = call?.arguments.length === 1 ? Nodes.call(call)?.arguments[0] : call?.arguments.at(-1);
+            const lazy = Members.of(sourceCode, member)?.name === 'sync';
+            const factory = value?.type === 'CallExpression' ? value.callee : undefined;
+            const constructor = lazy ? value : factory;
+            const specifier = constructor?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, constructor))?.node : undefined;
+            const imported = specifier?.type === 'ImportSpecifier' ? specifier : undefined;
+            const name = imported === undefined ? undefined : Exports.name(imported.imported);
+            return isSource && !root && constructor !== undefined && imported?.parent.type === 'ImportDeclaration' && name !== undefined && /^make[A-Z]/u.test(name) && /^(?:\.\.?|#)\//u.test(imported.parent.source.value) ? [{ node: constructor, messageId: 'layer', data: { name } }] : [];
         },
     },
 });

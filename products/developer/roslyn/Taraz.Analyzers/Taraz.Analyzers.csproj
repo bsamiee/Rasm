@@ -14,10 +14,6 @@
         <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="none" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../Taraz.Analyzers.CodeFixes/Taraz.Analyzers.CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="CodeFix" PrivateAssets="all" />
-    </ItemGroup>
-
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="PackAnalyzerDependencyGroup" BeforeTargets="PackAnalyzers">

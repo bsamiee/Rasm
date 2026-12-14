@@ -26,14 +26,11 @@ use crate::{constructed, derived_impl, emit, expanded_externally, impl_owner, is
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Default)]
-pub(crate) struct Pass<'tcx> {
+lint!(|_, _| Pass<'tcx> {
     bodies: Bodies<'tcx>,
-}
-
-lint!(default Pass<'_>;
+};
     DUPLICATE_BODY: "functions and methods that repeat the body and signature of another function",
-    PARAMETERIZABLE_BODY: "functions that repeat another function's body with other literals or constants, or with one other type"
+    PARAMETERIZABLE_BODY: "functions that repeat another function's body with other literals or constants, or with one other type",
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

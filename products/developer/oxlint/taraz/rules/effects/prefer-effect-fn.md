@@ -26,3 +26,7 @@ const read = Effect.fn('read')(function* (id: string) {
     return yield* lookup(id);
 }, Effect.scoped);
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` rewrites arrow functions without a return type whose span options and later steps read none of their parameters.

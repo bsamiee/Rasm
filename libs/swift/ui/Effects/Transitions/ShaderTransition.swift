@@ -37,8 +37,6 @@ public struct ShaderTransition: Transition, Equatable, Sendable {
 
     public nonisolated init(_ kind: Kind) { self.kind = kind }
 
-    /// During removal the wipe starts at `edge`, resolved in the current layout direction. Insertion reverses the same path.
-    /// The peak refraction is in points. Feather and meniscus are half-widths along the wipe axis.
     public nonisolated static func liquidWipe(
         edge: Edge = .leading, amplitude: CGFloat = 0.06, refraction: CGFloat = 8, feather: WipeWidth = .fraction(0.04), meniscus: WipeWidth = .fraction(1.0 / 24.0)
     ) -> Self { Self(.liquidWipe(edge: edge, amplitude: amplitude, refraction: refraction, feather: feather, meniscus: meniscus)) }

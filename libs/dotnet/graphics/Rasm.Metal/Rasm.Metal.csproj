@@ -42,6 +42,10 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
     </ItemGroup>
 
+    <ItemGroup Label="Mathematics">
+        <PackageReference Include="MathNet.Numerics" />
+    </ItemGroup>
+
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
     </ItemGroup>

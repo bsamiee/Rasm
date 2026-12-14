@@ -59,21 +59,6 @@ auto power_source() -> std::string_view {
 
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-// The kernel fills one row per performance level, the fastest first, and leaves the rest zero
-auto Thread_meter::sample() noexcept -> Reading {
-    constexpr int time_energy_cpi_per_level = 6;
-    std::array<Level_counts, 8> levels{};
-    const bool read = thread_selfcounts(time_energy_cpi_per_level, levels.data(), sizeof(levels)) == 0;
-    const auto total = [&levels](auto member) { return static_cast<double>(std::ranges::fold_left(levels | std::views::transform(member), std::uint64_t{}, std::plus{})); };
-    const double cycles = total(&Level_counts::cycles);
-    return read && cycles > 0.0 ? Reading{{Quantity::instructions, total(&Level_counts::instructions)}, {Quantity::cycles, cycles},
-                                      {Quantity::performance_instructions, static_cast<double>(levels.front().instructions)},
-                                      {Quantity::performance_cycles, static_cast<double>(levels.front().cycles)}, {Quantity::energy_nj, total(&Level_counts::energy_nj)}}
-                                : Reading{};
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto thermal_state() noexcept -> std::string_view {
@@ -81,6 +66,7 @@ auto thermal_state() noexcept -> std::string_view {
         NSProcessInfoThermalState state;
         std::string_view name;
     };
+
     constexpr std::array rows{
         Row{.state = NSProcessInfoThermalStateNominal, .name = "nominal"},
         Row{.state = NSProcessInfoThermalStateFair, .name = "fair"},
@@ -89,6 +75,23 @@ auto thermal_state() noexcept -> std::string_view {
     };
     const auto* const row = std::ranges::find(rows, Process_info::shared.thermalState, &Row::state);
     return row == rows.end() ? "unknown" : row->name;
+}
+
+auto thread_meter() -> std::function<Reading()> {
+    return [] static {
+        constexpr int time_energy_cpi_per_level = 6;
+        std::array<Level_counts, 8> levels{};
+        const bool read = thread_selfcounts(time_energy_cpi_per_level, levels.data(), sizeof(levels)) == 0;
+        const auto total = [&levels](auto member) { return static_cast<double>(std::ranges::fold_left(levels | std::views::transform(member), std::uint64_t{}, std::plus{})); };
+        const double cycles = total(&Level_counts::cycles);
+        return read && cycles > 0.0 ? Reading{}
+                                          .with(Quantity::instructions, total(&Level_counts::instructions))
+                                          .with(Quantity::cycles, cycles)
+                                          .with(Quantity::performance_instructions, static_cast<double>(levels.front().instructions))
+                                          .with(Quantity::performance_cycles, static_cast<double>(levels.front().cycles))
+                                          .with(Quantity::energy_nj, total(&Level_counts::energy_nj))
+                                    : Reading{};
+    };
 }
 
 auto prepare_host() -> void {
@@ -104,8 +107,9 @@ auto footprint() noexcept -> Reading {
     std::array<rusage_info_t, sizeof(rusage_info_v6) / sizeof(rusage_info_t)> interval{};
     rusage usage{};
     const bool measured = proc_pid_rusage(getpid(), RUSAGE_INFO_V6, interval.data()) == 0 && getrusage(RUSAGE_SELF, &usage) == 0;
-    return measured ? Reading{{Quantity::footprint_bytes, static_cast<double>(std::bit_cast<rusage_info_v6>(interval).ri_interval_max_phys_footprint)},
-                          {Quantity::resident_peak_bytes, static_cast<double>(usage.ru_maxrss)}}
+    return measured ? Reading{}
+                          .with(Quantity::footprint_bytes, static_cast<double>(std::bit_cast<rusage_info_v6>(interval).ri_interval_max_phys_footprint))
+                          .with(Quantity::resident_peak_bytes, static_cast<double>(usage.ru_maxrss))
                     : Reading{};
 }
 

@@ -4,13 +4,11 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-namespace {
-
 constexpr constant uint luma_max_simdgroups = 32U;
-
-}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -21,8 +19,7 @@ constexpr constant uint luma_max_simdgroups = 32U;
     const uint lane [[thread_index_in_simdgroup]],
     const uint simd_idx [[simdgroup_index_in_threadgroup]],
     const uint simd_count [[simdgroups_per_threadgroup]]) {
-    threadgroup float2 tg_partials[luma_max_simdgroups];
-
+    threadgroup float2 partials[luma_max_simdgroups];
     const uint2 extent = uint2(source.get_width(), source.get_height());
     const auto read = [&](const uint2 at) {
         const float4 pixel = source.read(at);
@@ -41,19 +38,15 @@ constexpr constant uint luma_max_simdgroups = 32U;
     };
     const float2 moment = metal::all(controls.xy == extent) ? read(gid) : bounded();
 
-    const float2 sg_sum = metal::simd_sum(moment);
-    if (lane == 0U) {
-        tg_partials[simd_idx] = sg_sum;
-    }
+    const float2 partial = metal::simd_sum(moment);
+    lane == 0U ? static_cast<void>(partials[simd_idx] = partial) : static_cast<void>(0);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
 
-    if (simd_idx == 0U) {
-        const float2 total = metal::simd_sum(lane < simd_count ? tg_partials[lane] : float2(0.0F));
-        if (lane == 0U && total.x > 0.0F) {
-            metal::atomic_fetch_add_explicit(&result.sum_luma, total.x, metal::memory_order_relaxed);
-        }
-        if (lane == 0U && total.y > 0.0F) {
-            metal::atomic_fetch_add_explicit(&result.sum_weight, total.y, metal::memory_order_relaxed);
-        }
-    }
+    const float2 total = metal::simd_sum(lane < simd_count ? partials[lane] : float2(0.0F));
+    const bool publishing = simd_idx == 0U && lane == 0U;
+    const auto publish = [&](device metal::atomic_float& sum, const float part) {
+        return publishing && part > 0.0F ? static_cast<void>(metal::atomic_fetch_add_explicit(&sum, part, metal::memory_order_relaxed)) : static_cast<void>(0);
+    };
+    publish(result.sum_luma, total.x);
+    publish(result.sum_weight, total.y);
 }

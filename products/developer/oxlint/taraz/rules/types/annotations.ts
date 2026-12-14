@@ -28,9 +28,7 @@ const annotations = Rule.family(import.meta.url, {
         check: {
             VariableDeclarator: (node) => {
                 const type = node.id.typeAnnotation?.typeAnnotation;
-                return node.parent.type === 'VariableDeclaration' && node.parent.kind === 'const' && (type?.type === 'TSUnknownKeyword' || type?.type === 'TSObjectKeyword') && (node.init?.type === 'ObjectExpression' || node.init?.type === 'ArrayExpression')
-                    ? [{ node: type, messageId: 'erased', to: (fixer: Fixer) => fixer.remove(type.parent) }]
-                    : [];
+                return Nodes.constant(node) !== undefined && (type?.type === 'TSUnknownKeyword' || type?.type === 'TSObjectKeyword') && (node.init?.type === 'ObjectExpression' || node.init?.type === 'ArrayExpression') ? [{ node: type, messageId: 'erased', to: (fixer: Fixer) => fixer.remove(type.parent) }] : [];
             },
         },
     },

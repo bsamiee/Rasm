@@ -77,7 +77,7 @@ public abstract partial record ImageFile {
 
         public override IO<Unit> Write(FileMetadata metadata, Stream stream)
             => IO.lift(Fin<byte[]> (environment) => SourceData(environment.Token)).Bind(block =>
-                Strips<Vector4, Straight>(stream, _merged, _format.Depth, StripCoding.Deflated, metadata, [.. RgbFields(_encoding, metadata), (ImageSourceData, [block.Length, block])], s_sourceField));
+                Strips<Vector4, Straight>(stream, _merged, _format.Depth, Compression.ADOBE_DEFLATE, metadata, [.. RgbFields(_encoding, metadata), (ImageSourceData, [block.Length, block])], s_sourceField));
 
         private static int Counted(Seq<DocumentLayer> layers)
             => layers.Sum(static layer => layer.Switch(raster: static _ => 1, folder: static folder => 2 + Counted(folder.Children)));

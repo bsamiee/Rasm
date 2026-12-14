@@ -24,3 +24,7 @@ import { Layer, Logger } from 'effect';
 Layer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson, Logger.tracerLogger]));
 Layer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson], { mergeWithExisting: true }));
 ```
+
+## [04]-[FIX]
+
+Editors suggest `mergeWithExisting: true` for a `Logger.layer` call without options.

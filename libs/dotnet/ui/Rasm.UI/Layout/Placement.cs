@@ -52,16 +52,11 @@ internal abstract partial record LayoutNode {
 
     internal bool Layered => Settled.Exists(static held => held.Layered);
 
-    internal SKRect LocalSubtreeBounds {
-        get {
-            SKRect reach = SubtreeBounds;
-            return SKRect.Create(reach.Location - Frame.Location, reach.Size);
-        }
-    }
+    internal SKRect LocalSubtreeBounds => Place.Absolute(SubtreeBounds, SKPoint.Empty - Frame.Location);
 
     internal Seq<LayoutNode> Preorder => toSeq(SuperEnumerable.TraverseDepthFirst(this, static held => held.Children));
 
-    internal bool Timed => (View.Role.IsSome && Style.Timed) || View.Animated;
+    internal bool Timed => (View.Role.IsSome && Style.Inputs.Timed) || View.Animated;
 
     internal Option<Matrix4x4> Transform => View.Transform.Map(turn => Turned(turn, Vector2.Zero));
 
@@ -108,16 +103,15 @@ internal abstract partial record LayoutNode {
                 capsule: static (held, _) => Corners.Round(float.Min(held.Layout.Frame.Width, held.Layout.Frame.Height) / 2f))).Fitted(Frame.Size);
         Option<(Corners Corners, SKRect Frame)> inner = (HasBackground ? Some((Corners: corners, Frame)) : background).Map(held => (held.Corners, Frame: Place.Absolute(held.Frame, SKPoint.Empty - Frame.Location)));
         Seq<(LayoutNode Was, LayoutNode Now)> children = Children.Map(child => (Was: child, Now: child.Within(inner))).Strict();
-        Seq<LayoutNode> spilling = children.Map(static child => child.Now).Filter(child => !View.Clips(child.View)).Strict();
-        float reach = Style.Metrics[Metric.Reach] + Style.HalfStroke;
+        float touch = Style.Metrics[Metric.Reach] + Style.HalfStroke;
+        (SKRect Reach, SKRect Touch) spilled = children.Map(static child => child.Now).Filter(child => !View.Clips(child.View)).Fold((Reach: Painted, Touch: SKRect.Inflate(Painted, touch, touch)), (held, child) => (
+            Joined(held.Reach, Place.Absolute(child.SubtreeBounds, Frame.Location)),
+            Joined(held.Touch, Place.Absolute(child.View.Transform.Map(turn => ((SKMatrix44)child.Turned(turn, child.Frame.Location)).Matrix.MapRect(child.Touch)).IfNone(child.Touch), Frame.Location))));
         return this with {
             Corners = corners,
             Children = children.Map(static child => child.Now).Strict(),
             Members = Members.Map((member, index) => children.At(index).Filter(child => ReferenceEquals(child.Was, member)).Map(static child => child.Now).IfNone(member)).Strict(),
-            Settled = (background,
-                spilling.Fold(Painted, (held, child) => Joined(held, Place.Absolute(child.SubtreeBounds, Frame.Location))),
-                spilling.Fold(SKRect.Inflate(Painted, reach, reach), (held, child) => Joined(held, Place.Absolute(child.View.Transform.Map(turn => ((SKMatrix44)child.Turned(turn, child.Frame.Location)).Matrix.MapRect(child.Touch)).IfNone(child.Touch), Frame.Location))),
-                !Layers.IsEmpty || children.Exists(static child => child.Now.Layered)),
+            Settled = (background, spilled.Reach, spilled.Touch, !Layers.IsEmpty || children.Exists(static child => child.Now.Layered)),
         };
     }
 

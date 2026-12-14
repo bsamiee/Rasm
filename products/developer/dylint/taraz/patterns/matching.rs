@@ -20,7 +20,7 @@ use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
 use rustc_span::Symbol;
 
 use crate::macros::has_temporary_drop;
-use crate::{Gate, emit, expanded_externally, in_test, path, suggest};
+use crate::{Gate, emit, expanded_externally, in_test, path, receiver_and_arguments, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -75,10 +75,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             })
             .then_some(())?;
             let (value, pattern) = matched(condition).map(|(value, arm)| (value, Either::Left(arm))).or_else(|| {
-                let receiver = match condition.kind {
-                    ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver]) => Some(receiver),
-                    _ => None,
-                }?;
+                let (_, receiver, _) = receiver_and_arguments(condition)?;
                 let method = fn_def_id(cx, condition)?;
                 let pattern = match cx.tcx.item_name(method) {
                     sym::is_some => Some((sym::Some, "(_)")),
@@ -118,7 +115,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 };
                 let name = cx.tcx.item_name(replacement);
                 let help = format!("assert `{pattern}` through `core::{name}!`{gate}, retaining custom messages");
-                let mut applicability = if matches!(gate, Gate::Open) { Applicability::MachineApplicable } else { Applicability::MaybeIncorrect };
+                let mut applicability = gate.applicability();
                 let (value, _) = snippet_with_context(cx, value.span, call.span.ctxt(), "..", &mut applicability);
                 let tested = walk_span_to_context(condition.span, call.span.ctxt()).filter(|tested| call.span.contains(*tested));
                 match tested.and_then(|tested| Some((tested, snippet_opt(cx, call.span.with_hi(tested.lo()))?.split_once('!')?.1.to_owned(), snippet_opt(cx, call.span.with_lo(tested.hi()))?))) {

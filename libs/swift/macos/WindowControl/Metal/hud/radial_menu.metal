@@ -5,7 +5,6 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/primitives.h"
 #include "overlay_frame.h"
-#include "overlays.h"
 
 #pragma METAL fp math_mode(relaxed)
 #pragma METAL fp contract(on)
@@ -33,12 +32,7 @@ static inline auto radial_menu_morph(const overlay_radial_menu_uniforms uniforms
     const float half_turns = 2.0F * float((vertex_id >> 1U) % count) / float(count);
     const float radius = metal::select(outer_bound / metal::cospi(1.0F / float(count)), inner_bound, bool(vertex_id & 1U));
     const float2 pixel = uniforms.center + float2(metal::sinpi(half_turns), -metal::cospi(half_turns)) * radius;
-    return Overlay_vertex_out{
-        overlay_to_ndc(pixel, uniforms.viewport.inv_size),
-        pixel,
-        0U,
-        uniforms.viewport.inv_pixel_scale,
-    };
+    return overlay_vertex(pixel, 0U, uniforms.viewport);
 }
 
 [[fragment]] auto window_control_radial_menu_fragment(const Overlay_vertex_out in [[stage_in]], constant overlay_radial_menu_uniforms& uniforms [[buffer(0)]]) -> half4 {
@@ -55,7 +49,9 @@ static inline auto radial_menu_morph(const overlay_radial_menu_uniforms uniforms
 
     const float outer_r = uniforms.outer_radius;
     const float inner_r = uniforms.inner_radius;
-    const auto edge = [&, blend = circle_blend](const float radius, const float corner) { return metal::mix(sdf_continuous_squircle(offset, float2(radius), corner), radial_dist - radius, blend); };
+    const auto edge = [&, blend = circle_blend](const float radius, const float corner) __attribute__((always_inline)) {
+        return blend < 1.0F ? metal::mix(sdf_continuous_squircle(offset, float2(radius), corner), radial_dist - radius, blend) : radial_dist - radius;
+    };
     const float d_outer = edge(outer_r, uniforms.corner_radius);
     const float d_inner = fill_ring ? -1e6F : -edge(inner_r, uniforms.corner_radius * safe_div(inner_r, outer_r));
     const float ring_sdf = metal::max(d_outer, d_inner);
@@ -66,7 +62,7 @@ static inline auto radial_menu_morph(const overlay_radial_menu_uniforms uniforms
     const half center_fill = half(sdf_aa_fill(radial_dist - uniforms.commit_radius, aa)) * half(center_selected);
     const half center_ring = half(sdf_aa_stroke(deadzone_d, uniforms.border_width, aa)) * half(uniforms.deadzone_radius > 0.0F);
 
-    const float2 dir = safe_normalize(offset);
+    const float2 dir = safe_div(offset, float2(radial_dist));
     const float cos_delta = metal::dot(dir, uniforms.sector_axis);
     const float sector_edge = cos_delta - uniforms.sector_cosine;
     const float sector_aa = metal::max(0.5F * metal::fwidth(cos_delta), FLT_EPSILON);

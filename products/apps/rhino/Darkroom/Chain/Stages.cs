@@ -15,18 +15,16 @@ internal interface IPixelStage<TSelf> where TSelf : IPixelStage<TSelf> {
 
     public static virtual Seq<(string Name, Func<TSelf, TSelf> Look)> Looks => [];
 
-    public static virtual Seq<GuideRole> Guides(TSelf state) => [];
-
-    public static virtual Seq<Guid> Lights(TSelf state) => [];
-
-    public static virtual StageFiles Files(TSelf state) => new();
+    public static virtual StageNeeds Needs(TSelf state) => new();
 
     public static virtual PassContext Continued(TSelf state, float mix, PassContext context) => context;
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record StageFiles {
+internal sealed record StageNeeds {
+    public Seq<GuideRole> Guides { get; init; }
+    public Seq<Guid> Lights { get; init; }
     public Seq<string> Images { get; init; }
     public Seq<string> Luts { get; init; }
 }

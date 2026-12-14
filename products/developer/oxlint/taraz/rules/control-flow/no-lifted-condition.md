@@ -24,3 +24,7 @@ yield* (count > 1 ? run : Effect.void);
 ready ? Option.some(value) : Option.none();
 Effect.when(run, isReady);
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` writes the ternary when the condition and the value it guards are both names.

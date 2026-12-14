@@ -28,13 +28,13 @@ public static class Session {
         public JoinableTaskFactory Starting { get; } = Pending.Context.CreateFactory(Pending);
     }
 
-    private static readonly Lazy<JoinableTaskContext> s_threading = new(static () => new JoinableTaskContext());
+    private static readonly Lazy<Fin<JoinableTaskContext>> s_threading = new(static () => new JoinableTaskContext());
     private static readonly Atom<(Option<Bound> Current, Option<Bound> Closing)> s_state = Atom((Current: Option<Bound>.None, Closing: Option<Bound>.None));
 
     private static IO<JoinableTaskContext> Threading
-        => IO.liftVAsync(static async environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
+        => IO.liftVAsync(static async environment => (s_threading.IsValueCreated || RhinoApp.IsOnMainThread
             ? s_threading.Value
-            : await Application.Instance.InvokeAsync(static () => s_threading.Value).WaitAsync(environment.Token).ConfigureAwait(false));
+            : await Application.Instance.InvokeAsync(static () => s_threading.Value).WaitAsync(environment.Token).ConfigureAwait(false)).ThrowIfFail());
 
     public static Option<PlugIn> BoundPlugIn => s_state.Value.Current.Bind(static bound => bound.Host.ToOption());
 
@@ -167,7 +167,7 @@ public static class Session {
 
     extension<T>(IO<T> effect) {
         public IO<T> OnUiThread()
-            => IO.liftVAsync(environment => s_threading.IsValueCreated && s_threading.Value.IsOnMainThread ? effect.RunAsync(environment) : SwitchedAsync(effect, environment));
+            => IO.liftVAsync(environment => s_threading.IsValueCreated && s_threading.Value.Exists(static held => held.IsOnMainThread) ? effect.RunAsync(environment) : SwitchedAsync(effect, environment));
 
         public IO<T> Scoped(EnvIO scope) => IO.liftVAsync(_ => effect.RunAsync(scope));
 

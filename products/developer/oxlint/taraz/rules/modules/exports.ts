@@ -89,25 +89,14 @@ const exports = Rule.family(import.meta.url, {
                         Exports.list(sourceCode).some((entry) => !entry.typeOnly && entry.declared === definition.node) &&
                         (!Nodes.isClass(declared) || !declared.body.body.some((member) => 'static' in member && member.static && Nodes.key(member) === projected && !Exports.isPublic(member)));
                     const [first, another] = Scopes.reads(variable);
-                    const declarator =
-                        isOwned &&
-                        value.type === 'Identifier' &&
-                        definition.node.type === 'VariableDeclarator' &&
-                        definition.node.parent.type === 'VariableDeclaration' &&
-                        definition.node.parent.kind === 'const' &&
-                        definition.node.id.type === 'Identifier' &&
-                        (definition.node.id.typeAnnotation ?? null) === null &&
-                        first === value &&
-                        another === undefined &&
-                        !Exports.has(sourceCode, definition.node)
-                            ? definition.node
-                            : undefined;
+                    const constant = isOwned && value.type === 'Identifier' && first === value && another === undefined ? Nodes.constant(owner) : undefined;
+                    const declarator = constant?.id.type === 'Identifier' && (constant.id.typeAnnotation ?? null) === null && !Exports.has(sourceCode, constant) ? constant : undefined;
                     const init = declarator?.init ?? undefined;
                     const sharesScope = declarator !== undefined && sourceCode.getScope(value) === sourceCode.getScope(declarator);
                     const isCallable = init !== undefined && Nodes.isCallable(Nodes.unwrap(init));
                     const sameName = value.type === 'Identifier' && value.name === key;
                     const next = declarator !== undefined && node.type === 'Property' && !node.computed && node.parent.type === 'ObjectExpression' ? Nodes.closest(node, Nodes.is('VariableDeclarator')) : undefined;
-                    const object = next?.init?.type === 'TSAsExpression' && next.init.typeAnnotation.type === 'TSTypeReference' && next.init.typeAnnotation.typeName.type === 'Identifier' && next.init.typeAnnotation.typeName.name === 'const' ? next.init.expression : next?.init;
+                    const object = next?.init?.type === 'TSAsExpression' && Nodes.isConst(next.init.typeAnnotation) ? next.init.expression : next?.init;
                     const declaration = declarator?.parent;
                     const statement = next?.parent;
                     const isFirstInitializer =
@@ -156,7 +145,7 @@ const exports = Rule.family(import.meta.url, {
                 const worker = handler !== undefined || (objects !== undefined && body.some((node) => node.type === 'ExportDefaultDeclaration'));
                 const copied = Exports.list(sourceCode).flatMap(({ node, declared, binding, typeOnly }) => {
                     const bindingNode = binding?.identifiers[0];
-                    const init = declared?.type === 'VariableDeclarator' && declared.parent.type === 'VariableDeclaration' && declared.parent.kind === 'const' ? declared.init : undefined;
+                    const init = Nodes.constant(declared)?.init;
                     const unpacked = declared?.type === 'VariableDeclarator' && declared.id.type === 'ObjectPattern' && declared.id.properties.some((property) => property.type === 'Property' && property.value === bindingNode && Nodes.key(property) !== undefined);
                     const value = typeOnly ? undefined : Scopes.origin(sourceCode, node.type === 'ExportDefaultDeclaration' ? node.declaration : init);
                     const direct = value?.type === 'MemberExpression' && !value.optional && Nodes.key(value) !== undefined;
@@ -176,8 +165,8 @@ const exports = Rule.family(import.meta.url, {
         messages: { second: '`{{name}}` adds a second export beside `{{first}}`. Keep the implementation private and let the owner provide its behavior' },
         check: {
             Program: (_, { sourceCode }) => {
-                const exports = Exports.list(sourceCode);
-                const groups = Map.groupBy(exports.length < 2 ? [] : exports, ({ name }) => name);
+                const listed = Exports.list(sourceCode);
+                const groups = Map.groupBy(listed.length < 2 ? [] : listed, ({ name }) => name);
                 const owned = Array.from(groups.values(), (group) => group.find(({ typeOnly }) => !typeOnly) ?? group[0]).filter((entry) => entry !== undefined);
                 const related = new Map<(typeof owned)[number], ReadonlySet<ESTree.Node>>();
                 const contract = (entry: (typeof owned)[number]) =>

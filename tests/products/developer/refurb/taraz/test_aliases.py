@@ -55,6 +55,22 @@ CASES = frozendict(
         type Input = str | bytes
     """),
 )
+REPAIRS = frozendict(
+    relayed=(
+        dedent("""\
+            from math import floor
+
+            _down = floor
+
+            print(_down(1.5), _down(2.5))
+        """),
+        dedent("""\
+            from math import floor
+
+            print(floor(1.5), floor(2.5))
+        """),
+    )
+)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -62,3 +78,8 @@ CASES = frozendict(
 def test_only_bindings_relaying_an_existing_declaration_report(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """Reports each relay and accepts ownership, deferred types, and snapshots."""
     assert unmatched[case] == ((), ())
+
+
+def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
+    """Each read of a private relay names the declaration it relays."""
+    assert repaired[repair] == REPAIRS[repair][1]

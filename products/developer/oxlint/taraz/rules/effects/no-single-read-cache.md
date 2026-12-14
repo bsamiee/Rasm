@@ -27,3 +27,7 @@ const cached = Effect.gen(function* () {
     return { load, digest: Effect.map(load, hash) };
 });
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` removes `Effect.cached` where `Effect.flatten` reads it at once.

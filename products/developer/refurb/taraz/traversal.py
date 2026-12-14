@@ -140,8 +140,8 @@ def paired(target: Expression, value: Expression | None, /) -> tuple[tuple[Expre
 
 
 def fields(node: Node, /) -> tuple[object, ...]:
-    """Values a node states, in the order its class patterns bind them, with the asynchronous flags mypy leaves out."""
-    return (*(getattr(node, name) for name in getattr(node, "__match_args__", ())), *getattr(node, "is_async", ()))
+    """Values a node states, in the order its class patterns bind them, with the asynchronous flags mypy leaves out, less its own note that a starred item may stand there."""
+    return (node.expr,) if isinstance(node, StarExpr) else (*(getattr(node, name) for name in getattr(node, "__match_args__", ())), *getattr(node, "is_async", ()))
 
 
 def same(left: object, right: object, /) -> bool:

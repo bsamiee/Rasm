@@ -228,8 +228,7 @@ internal sealed class PaintCache : IDisposable {
         Seq<((LayoutNode Layout, GlyphSource Source) Shown, Fin<LoadedMedia> Media)> arts = (
             from layout in drawn
             from source in (layout.View.SwitchPartially(@default: static _ => Seq<GlyphSource>(), glyph: static glyph => Seq(glyph.Art))
-                + layout.Style.Fills.Bind(static fill => fill.Arts)
-                + layout.Style.Filters.Bind(static filter => filter.Arts)
+                + layout.Style.Inputs.Arts
                 + layout.View.Traced.ToSeq().Bind(static figure => figure.Art).Map(static marker => marker.Art)).Distinct()
             let under = layout.Inner.Background
             let theme = layout.Cascade.Theme
@@ -248,7 +247,7 @@ internal sealed class PaintCache : IDisposable {
         return (arts.Traverse(static held => held.Media).As(), images.Traverse(static held => held.Frames).As(), outlines.Traverse(static held => held).As()).Apply((loaded, _, _) => {
             HashMap<(LayoutNode Layout, GlyphSource Source), LoadedMedia> art = toHashMap(arts.Map(static held => held.Shown).Zip(loaded));
             Animated = toSeq((toSeq(art.Filter(static shown => shown.Animated).Keys).Map(static shown => shown.Layout.Path) + images.Filter(static held => held.Frames.Exists(static frames => frames.Animated)).Map(static held => held.Path)).Distinct()).Strict();
-            _retained = (scene, left, scale, toHashSet(drawn.Filter(static layout => layout.Timed || layout.Style.Pointing).Map(static layout => layout.Path) + Animated), art);
+            _retained = (scene, left, scale, toHashSet(drawn.Filter(static layout => layout.Timed || layout.Style.Inputs.Pointing).Map(static layout => layout.Path) + Animated), art);
             return unit;
         }).As();
     }

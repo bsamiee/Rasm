@@ -1,54 +1,22 @@
 language: swiftlang
 severity: error
 utils:
-    fold:
-        kind: navigation_expression
-        has: { field: suffix, has: { field: suffix, regex: '^reduce$' } }
-    seed:
-        kind: value_argument
-        nthChild: 1
-        not: { has: { kind: value_argument_label } }
-    seeded:
-        kind: value_arguments
-        all:
-            - has: { matches: seed }
-            - not: { has: { kind: value_argument, nthChild: { position: 2, ofRule: { kind: value_argument } } } }
+    fold: { kind: navigation_expression, regex: '\.reduce$' }
+    seed: { kind: value_argument, nthChild: 1, not: { has: { kind: value_argument_label } } }
+    seeded: { kind: value_arguments, has: { matches: seed }, not: { has: { kind: value_argument, nthChild: { position: 2, ofRule: { kind: value_argument } } } } }
     fold-closure:
         kind: lambda_literal
         any:
-            - inside:
-                  kind: call_suffix
-                  all:
-                      - has: { matches: seeded }
-                      - inside: { kind: call_expression, has: { nthChild: 1, matches: fold } }
-            - inside:
-                  kind: call_suffix
-                  not: { has: { kind: value_arguments } }
-                  inside:
-                      kind: call_expression
-                      has:
-                          nthChild: 1
-                          kind: call_expression
-                          all:
-                              - has: { nthChild: 1, matches: fold }
-                              - has: { kind: call_suffix, has: { matches: seeded } }
-            - inside:
-                  kind: value_argument
-                  field: value
-                  inside:
-                      kind: value_arguments
-                      has: { matches: seed }
-                      inside: { kind: call_suffix, inside: { kind: call_expression, has: { nthChild: 1, matches: fold } } }
-    copied:
-        kind: additive_expression
-        all:
-            - has: { field: op, regex: '^\+$' }
-            - any:
-                  - all: [{ has: { field: lhs, kind: simple_identifier, pattern: $ACC } }, { has: { field: rhs, kind: array_literal } }]
-                  - all: [{ has: { field: lhs, kind: array_literal } }, { has: { field: rhs, kind: simple_identifier, pattern: $ACC } }]
+            - inside: { kind: call_suffix, has: { matches: seeded }, inside: { kind: call_expression, has: { nthChild: 1, matches: fold } } }
+            - inside: { kind: call_suffix, not: { has: { kind: value_arguments } }, inside: { kind: call_expression, has: { nthChild: 1, kind: call_expression, all: [{ has: { nthChild: 1, matches: fold } }, { has: { kind: call_suffix, has: { matches: seeded } } }] } } }
+            - inside: { kind: value_argument, field: value, inside: { kind: value_arguments, has: { matches: seed }, inside: { kind: call_suffix, inside: { kind: call_expression, has: { nthChild: 1, matches: fold } } } } }
 rule:
+    kind: additive_expression
     all:
-        - matches: copied
+        - has: { field: op, regex: '^\+$' }
+        - any:
+              - all: [{ has: { field: lhs, kind: simple_identifier, pattern: $ACC } }, { has: { field: rhs, kind: array_literal } }]
+              - all: [{ has: { field: lhs, kind: array_literal } }, { has: { field: rhs, kind: simple_identifier, pattern: $ACC } }]
         - any:
               - inside:
                     stopBy: { matches: swift-function-scope }

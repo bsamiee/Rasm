@@ -313,7 +313,7 @@ auto place(ON_3dPoint point) -> rasm_rhino_place { return {.x = {.constant = poi
 
 auto placement(ON_3dPoint origin) -> Placement {
     const ON_Xform frame = ON_Xform::TranslationTransformation(origin - ON_3dPoint::Origin);
-    return {.xform = frame, .sized = frame, .inverse = frame.Inverse(), .origin = origin, .shown = 1.0, .opacity = 1.0, .copies = 1U, .visible = true};
+    return {{.xform = frame, .sized = frame, .inverse = frame.Inverse(), .origin = origin, .ahead = true}, 1.0, 1.0, 1U, rasm_rhino_style_state_idle, true};
 }
 
 auto picking_list(const CRhinoViewport& viewport, std::span<const ON_3dPoint> origins, rasm_rhino_place point = {}) -> std::unique_ptr<List> {
@@ -427,8 +427,8 @@ TEST_CASE("Failure saving a frame unwinds only resources already acquired", "[un
     const auto result = push(pipeline,
         {
             .depth = rasm::rhino::viewport::Depth_buffer::clear_and_restore,
-            .back_buffer = rasm::rhino::viewport::Back_buffer::save_and_restore,
-            .color_writing = rasm::rhino::viewport::Color_writing::disabled,
+            .saves_back_buffer = true,
+            .writes_color = false,
         });
     CHECK_THAT(result, expected_refusal(rasm::rhino::Refusal::unsupported));
     CHECK(driver.balanced());

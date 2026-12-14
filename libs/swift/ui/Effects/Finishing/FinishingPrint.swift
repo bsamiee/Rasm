@@ -77,8 +77,8 @@ extension FinishingPass {
         let pigment = try allocator.makeTexture(width: output.width, height: output.height, pixelFormat: .rgba16Float, label: "Finishing.WatercolorPigment")
         let values = [SIMD4(max(0, edgeDarkening), max(0, bleed), max(0, granulation), max(0, bloom)), SIMD4(max(2, flattenRadius + 2 * max(0, bleed)), Float(bitPattern: seed), paperRepeat, 0)]
         let stages = [
-            EffectLibrary.pass(regions == nil ? "finishing_wash_flatten" : "finishing_wash_flatten_regions", textures: [pigment, source] + regionInputs, buffers: [.value(0.5 * flattenRadius)]),
-            EffectLibrary.pass(regions == nil ? "finishing_watercolor" : "finishing_watercolor_regions", textures: [output, pigment, paperHeight] + regionInputs, buffers: [.array(values)])
+            EffectLibrary.pass("finishing_wash_flatten", textures: [pigment, source, regions], buffers: [.value(0.5 * flattenRadius)]),
+            EffectLibrary.pass("finishing_watercolor", textures: [output, pigment, paperHeight, regions], buffers: [.array(values)])
         ]
         try EffectLibrary.encode(stages, into: &graph)
     }

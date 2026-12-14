@@ -181,6 +181,28 @@ CASES = frozendict(
             return await fetch(path)
     """),
 )
+REPAIRS = frozendict(
+    copied=(
+        dedent("""\
+            def widened(value: int) -> int:
+                total = value * 2
+                return total + 1
+
+            def _grown(size: int) -> int:
+                count = size * 2
+                return count + 1
+
+            print(widened(1), _grown(2), _grown(3))
+        """),
+        dedent("""\
+            def widened(value: int) -> int:
+                total = value * 2
+                return total + 1
+
+            print(widened(1), widened(2), widened(3))
+        """),
+    )
+)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -188,3 +210,8 @@ CASES = frozendict(
 def test_duplicates(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """Reports renamed copies while preserving different operations, types, defaults and captures."""
     assert unmatched[case] == ((), ())
+
+
+def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
+    """Each read of a private copy names the original."""
+    assert repaired[repair] == REPAIRS[repair][1]

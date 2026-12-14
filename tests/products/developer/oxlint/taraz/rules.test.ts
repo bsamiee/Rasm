@@ -45,7 +45,8 @@ const CASES: Record.ReadonlyRecord<
         ],
         invalid: [
             {
-                code: `import { a as b } from 'x';\nconst { left: first } = pair;\nconst c = first;\nexport { c as d };`, output: `import { a } from 'x';\nconst { left } = pair;\nconst c = left;\nexport { c as d };`,
+                code: `import { a as b } from 'x';\nconst { left: first } = pair;\nconst c = first;\nexport { c as d };`,
+                output: `import { a } from 'x';\nconst { left } = pair;\nconst c = left;\nexport { c as d };`,
                 errors: [
                     ['aliased', 1],
                     ['aliased', 2],
@@ -113,7 +114,8 @@ const CASES: Record.ReadonlyRecord<
         ],
         invalid: [
             {
-                code: `const LABEL = 'x';\nconst twice = (n: number) => n * 2;\ntype Size = { readonly width: number };\nexport const a = (size: Size) => twice(size.width) + LABEL;`, output: `const twice = (n: number) => n * 2;\ntype Size = { readonly width: number };\nexport const a = (size: Size) => twice(size.width) + 'x';`,
+                code: `const LABEL = 'x';\nconst twice = (n: number) => n * 2;\ntype Size = { readonly width: number };\nexport const a = (size: Size) => twice(size.width) + LABEL;`,
+                output: `const twice = (n: number) => n * 2;\ntype Size = { readonly width: number };\nexport const a = (size: Size) => twice(size.width) + 'x';`,
                 errors: [
                     ['singleUse', 1],
                     ['singleUse', 2],
@@ -133,7 +135,8 @@ const CASES: Record.ReadonlyRecord<
             { code: `connect()\nconst label = 'x';\n[1].map(() => label);`, errors: [['singleUse', 2, null]] },
             { code: 'const label = `x`;\nconnect()\nlabel.trim();', errors: [['singleUse', 1, null]] },
             {
-                code: `const __proto__ = null;\nconsume({ __proto__ });`, output: `consume({ ['__proto__']: null });`,
+                code: `const __proto__ = null;\nconsume({ __proto__ });`,
+                output: `consume({ ['__proto__']: null });`,
                 errors: [['singleUse', 1]],
             },
             {
@@ -279,14 +282,16 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             {
-                code: `import { Array } from 'effect';\nconst roots = new Set(['a', 'b']);\nnew Map([...roots].map((root) => [root, root] as const));\nnew Set([...roots].map((root, index) => root + index));`, output: `import { Array } from 'effect';\nconst roots = new Set(['a', 'b']);\nnew Map(Iterator.from(roots).map((root) => [root, root] as const));\nnew Set(Iterator.from(roots).map((root, index) => root + index));`,
+                code: `import { Array } from 'effect';\nconst roots = new Set(['a', 'b']);\nnew Map([...roots].map((root) => [root, root] as const));\nnew Set([...roots].map((root, index) => root + index));`,
+                output: `import { Array } from 'effect';\nconst roots = new Set(['a', 'b']);\nnew Map(Iterator.from(roots).map((root) => [root, root] as const));\nnew Set(Iterator.from(roots).map((root, index) => root + index));`,
                 errors: [
                     ['iterator', 3],
                     ['iterator', 4],
                 ],
             },
             {
-                code: `import { Array, pipe } from 'effect';\nArray.getSuccesses(Array.map(xs, read));\n(Array.sort(list, order) as readonly Item[])[0];\npipe(list, Array.sort(order)).at(-1);\nMath.max(...numbers);\nglobalThis.Math.min(0, ...numbers);\nMath.max(...[0, ...numbers]);`, output: `import { Array, pipe } from 'effect';\nArray.filterMap(xs, read);\n(Array.sort(list, order) as readonly Item[])[0];\npipe(list, Array.sort(order)).at(-1);\nMath.max(...numbers);\nglobalThis.Math.min(0, ...numbers);\nMath.max(...[0, ...numbers]);`,
+                code: `import { Array, pipe } from 'effect';\nArray.getSuccesses(Array.map(xs, read));\n(Array.sort(list, order) as readonly Item[])[0];\npipe(list, Array.sort(order)).at(-1);\nMath.max(...numbers);\nglobalThis.Math.min(0, ...numbers);\nMath.max(...[0, ...numbers]);`,
+                output: `import { Array, pipe } from 'effect';\nArray.filterMap(xs, read);\n(Array.sort(list, order) as readonly Item[])[0];\npipe(list, Array.sort(order)).at(-1);\nMath.max(...numbers);\nglobalThis.Math.min(0, ...numbers);\nMath.max(...[0, ...numbers]);`,
                 errors: [
                     ['resultPass', 2],
                     ['sorted', 3],
@@ -419,21 +424,27 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             {
-                code: `export const f = (x: number) => {\nif (x > 1) { return 1; }\nreturn 2;\n};\nelement.addEventListener('click', () => {\nif (busy) { return; }\nrun();\n});`, output: `export const f = (x: number) => {\nreturn x > 1 ? 1 : 2;\n};\nelement.addEventListener('click', () => {\nif (busy) { return; }\nrun();\n});`,
+                code: `export const f = (x: number) => {\nif (x > 1) { return 1; }\nreturn 2;\n};\nelement.addEventListener('click', () => {\nif (busy) { return; }\nrun();\n});`,
+                output: `export const f = (x: number) => {\nreturn x > 1 ? 1 : 2;\n};\nelement.addEventListener('click', () => {\nif (busy) { return; }\nrun();\n});`,
                 errors: [
                     ['value', 2],
                     ['host', 6],
                 ],
             },
             {
-                code: `import { Effect } from 'effect';\nexport const f = Effect.fnUntraced(function* (dryRun: boolean) {\nif (dryRun) { return yield* Effect.log('dry'); }\nif (changed) { yield* write; }\n});\nexport const g = Effect.sync(() => {\nif (ready) { start(); }\n});`, output: `import { Effect } from 'effect';\nexport const f = Effect.fnUntraced(function* (dryRun: boolean) {\nif (dryRun) { return yield* Effect.log('dry'); }\nyield* changed ? write : Effect.void;\n});\nexport const g = Effect.sync(() => {\nif (ready) { start(); }\n});`,
+                code: `import { Effect } from 'effect';\nexport const f = Effect.fnUntraced(function* (dryRun: boolean) {\nif (dryRun) { return yield* Effect.log('dry'); }\nif (changed) { yield* write; }\n});\nexport const g = Effect.sync(() => {\nif (ready) { start(); }\n});`,
+                output: `import { Effect } from 'effect';\nexport const f = Effect.fnUntraced(function* (dryRun: boolean) {\nif (dryRun) { return yield* Effect.log('dry'); }\nyield* changed ? write : Effect.void;\n});\nexport const g = Effect.sync(() => {\nif (ready) { start(); }\n});`,
                 errors: [
                     ['effect', 3],
                     ['effect', 4],
                 ],
             },
             { code: `import { Effect } from 'effect';\nif (import.meta.main) { run(Effect.succeed(1)); } else { load(); }`, errors: [['effect', 2]] },
-            { code: `import { Deferred } from 'effect';\nexport const choose = () => { if (Deferred.isDoneUnsafe(ready)) { return 'ready'; } return 'waiting'; };`, output: `import { Deferred } from 'effect';\nexport const choose = () => { return Deferred.isDoneUnsafe(ready) ? 'ready' : 'waiting'; };`, errors: [['value', 2]] },
+            {
+                code: `import { Deferred } from 'effect';\nexport const choose = () => { if (Deferred.isDoneUnsafe(ready)) { return 'ready'; } return 'waiting'; };`,
+                output: `import { Deferred } from 'effect';\nexport const choose = () => { return Deferred.isDoneUnsafe(ready) ? 'ready' : 'waiting'; };`,
+                errors: [['value', 2]],
+            },
             { code: `import { Deferred } from 'effect';\nregister({ onAdd: () => { if (ready()) { run(Deferred.succeed(opened, true)); } } });`, errors: [['effect', 2]] },
             { code: `const visit = (items: readonly Item[]) => items.forEach((item) => {\nif (item.ok) { report(item); }\n});`, errors: [['traversal', 2]] },
             { code: `import { Array } from 'effect';\nArray.forEach(items, (item) => {\nif (item.ok) { report(item); }\n});`, errors: [['traversal', 3]] },
@@ -509,7 +520,8 @@ const CASES: Record.ReadonlyRecord<
         ],
         invalid: [
             {
-                code: `import { Effect } from 'effect';\nfunction* f() {\n    yield* Effect.when(fail, Effect.succeed(a > 1));\n    yield* fail.pipe(Effect.when(Effect.succeed(b)));\n}`, output: `import { Effect } from 'effect';\nfunction* f() {\n    yield* a > 1 ? fail : Effect.void;\n    yield* b ? fail : Effect.void;\n}`,
+                code: `import { Effect } from 'effect';\nfunction* f() {\n    yield* Effect.when(fail, Effect.succeed(a > 1));\n    yield* fail.pipe(Effect.when(Effect.succeed(b)));\n}`,
+                output: `import { Effect } from 'effect';\nfunction* f() {\n    yield* a > 1 ? fail : Effect.void;\n    yield* b ? fail : Effect.void;\n}`,
                 errors: [
                     ['when', 3],
                     ['when', 4],
@@ -599,7 +611,8 @@ const CASES: Record.ReadonlyRecord<
         ],
         invalid: [
             {
-                code: `import { Option, pipe } from 'effect';\nOption.fromNullishOr(value ?? null);\npipe(input ?? undefined, Option.fromNullishOr);`, output: `import { Option } from 'effect';\nOption.fromNullishOr(value ?? null);\nOption.fromNullishOr(input);`,
+                code: `import { Option, pipe } from 'effect';\nOption.fromNullishOr(value ?? null);\npipe(input ?? undefined, Option.fromNullishOr);`,
+                output: `import { Option } from 'effect';\nOption.fromNullishOr(value ?? null);\nOption.fromNullishOr(input);`,
                 errors: [
                     ['coalesce', 2],
                     ['coalesce', 3],
@@ -754,7 +767,8 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             {
-                code: `import { b, Owner } from 'x';\nconst a = () => 1;\nconst X = {\n    a,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };`, output: `import { b, Owner } from 'x';\nconst X = {\n    a: () => 1,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };`,
+                code: `import { b, Owner } from 'x';\nconst a = () => 1;\nconst X = {\n    a,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };`,
+                output: `import { b, Owner } from 'x';\nconst X = {\n    a: () => 1,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };`,
                 errors: [
                     ['local', 4],
                     ['imported', 5],
@@ -772,7 +786,8 @@ const CASES: Record.ReadonlyRecord<
                 errors: [['forwarded', 2, null]],
             },
             {
-                code: `const inputChannels = readChannels();\nexport const transform = { inputChannels, profile: updateProfile() };`, output: `export const transform = { inputChannels: readChannels(), profile: updateProfile() };`,
+                code: `const inputChannels = readChannels();\nexport const transform = { inputChannels, profile: updateProfile() };`,
+                output: `export const transform = { inputChannels: readChannels(), profile: updateProfile() };`,
                 errors: [['local', 2]],
             },
             {
@@ -784,7 +799,8 @@ const CASES: Record.ReadonlyRecord<
                 errors: [['local', 2, null]],
             },
             {
-                code: `const inputChannels = (prepare(), readChannels());\nexport const transform = { inputChannels };`, output: `export const transform = { inputChannels: (prepare(), readChannels()) };`,
+                code: `const inputChannels = (prepare(), readChannels());\nexport const transform = { inputChannels };`,
+                output: `export const transform = { inputChannels: (prepare(), readChannels()) };`,
                 errors: [['local', 2]],
             },
         ],
@@ -800,8 +816,14 @@ const CASES: Record.ReadonlyRecord<
             `import { Layer, Logger } from 'effect'; import { OtelTracer } from '@effect/opentelemetry'; Layer.mergeAll(OtelTracer.layerGlobal, Logger.layer([]), Logger.layer([Logger.tracerLogger]));`,
         ],
         invalid: [
-            { code: `import { Layer, Logger } from 'effect';\nimport { OtelTracer } from '@effect/opentelemetry';\nLayer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson]));`, errors: [['dropped', 3, [{ messageId: 'dropped', output: `import { Layer, Logger } from 'effect';\nimport { OtelTracer } from '@effect/opentelemetry';\nLayer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson], { mergeWithExisting: true }));` }]]] },
-            { code: `import { Layer, Logger } from 'effect';\nimport { OtlpTracer } from 'effect/observability';\nconst tracer = OtlpTracer.layer(options);\nLogger.layer([]).pipe(Layer.merge(tracer));`, errors: [['dropped', 4, [{ messageId: 'dropped', output: `import { Layer, Logger } from 'effect';\nimport { OtlpTracer } from 'effect/observability';\nconst tracer = OtlpTracer.layer(options);\nLogger.layer([], { mergeWithExisting: true }).pipe(Layer.merge(tracer));` }]]] },
+            {
+                code: `import { Layer, Logger } from 'effect';\nimport { OtelTracer } from '@effect/opentelemetry';\nLayer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson]));`,
+                errors: [['dropped', 3, [{ messageId: 'dropped', output: `import { Layer, Logger } from 'effect';\nimport { OtelTracer } from '@effect/opentelemetry';\nLayer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson], { mergeWithExisting: true }));` }]]],
+            },
+            {
+                code: `import { Layer, Logger } from 'effect';\nimport { OtlpTracer } from 'effect/observability';\nconst tracer = OtlpTracer.layer(options);\nLogger.layer([]).pipe(Layer.merge(tracer));`,
+                errors: [['dropped', 4, [{ messageId: 'dropped', output: `import { Layer, Logger } from 'effect';\nimport { OtlpTracer } from 'effect/observability';\nconst tracer = OtlpTracer.layer(options);\nLogger.layer([], { mergeWithExisting: true }).pipe(Layer.merge(tracer));` }]]],
+            },
         ],
     },
     'prefer-tagged-handler': {
@@ -848,18 +870,37 @@ const CASES: Record.ReadonlyRecord<
         ],
         invalid: [
             {
-                code: `import { Schema as S } from 'effect';\nconst Event = S.Union([S.TaggedStruct('Read', { id: S.Number }), S.TaggedStruct('Write', {})]);\ntype Result = { readonly '_tag': 'Left'; readonly value: number } | { readonly _tag: 'Right' };`, output: `import { Schema as S } from 'effect';\nconst Event = S.TaggedUnion({ Read: { id: S.Number }, Write: {} });\ntype Result = { readonly '_tag': 'Left'; readonly value: number } | { readonly _tag: 'Right' };`,
+                code: `import { Schema as S } from 'effect';\nconst Event = S.Union([S.TaggedStruct('Read', { id: S.Number }), S.TaggedStruct('Write', {})]);\ntype Result = { readonly '_tag': 'Left'; readonly value: number } | { readonly _tag: 'Right' };`,
+                output: `import { Schema as S } from 'effect';\nconst Event = S.TaggedUnion({ Read: { id: S.Number }, Write: {} });\ntype Result = { readonly '_tag': 'Left'; readonly value: number } | { readonly _tag: 'Right' };`,
                 errors: [
                     ['schema', 2],
                     ['data', 3],
                 ],
             },
-            { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x = { _tag: 'Idle' } satisfies typeof State.Type;`, errors: [['construct', 1, [{ messageId: 'construct', output: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x = State.cases['Idle'].make({}) satisfies typeof State.Type;` }]]] },
-            { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const fresh = (): typeof State.Type => ({ _tag: 'Idle' });`, errors: [['construct', 1, [{ messageId: 'construct', output: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const fresh = (): typeof State.Type => (State.cases['Idle'].make({}));` }]]] },
-            { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function fresh(): typeof State.Type { return { _tag: 'Idle' }; }`, errors: [['construct', 1, [{ messageId: 'construct', output: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function fresh(): typeof State.Type { return State.cases['Idle'].make({}); }` }]]] },
-            { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x: typeof State.Type = { _tag: 'Idle' };`, errors: [['construct', 1, [{ messageId: 'construct', output: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x: typeof State.Type = State.cases['Idle'].make({});` }]]] },
-            { code: `import { TaggedUnion } from 'effect/Schema'; const State = TaggedUnion({ Idle: {} }); const ready = (s: typeof State.Type) => 'Idle' !== s['_tag'];`, errors: [['guard', 1, [{ messageId: 'guard', output: `import { TaggedUnion } from 'effect/Schema'; const State = TaggedUnion({ Idle: {} }); const ready = (s: typeof State.Type) => !State.guards["Idle"](s);` }]]] },
-            { code: `import { Data } from 'effect'; type Event = Data.TaggedEnum<{ Sent: {} }>; const Events = Data.taggedEnum<Event>(); const sent: Event = { _tag: 'Sent' };`, errors: [['construct', 1, [{ messageId: 'construct', output: `import { Data } from 'effect'; type Event = Data.TaggedEnum<{ Sent: {} }>; const Events = Data.taggedEnum<Event>(); const sent: Event = Events['Sent']();` }]]] },
+            {
+                code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x = { _tag: 'Idle' } satisfies typeof State.Type;`,
+                errors: [['construct', 1, [{ messageId: 'construct', output: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x = State.cases['Idle'].make({}) satisfies typeof State.Type;` }]]],
+            },
+            {
+                code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const fresh = (): typeof State.Type => ({ _tag: 'Idle' });`,
+                errors: [['construct', 1, [{ messageId: 'construct', output: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const fresh = (): typeof State.Type => (State.cases['Idle'].make({}));` }]]],
+            },
+            {
+                code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function fresh(): typeof State.Type { return { _tag: 'Idle' }; }`,
+                errors: [['construct', 1, [{ messageId: 'construct', output: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function fresh(): typeof State.Type { return State.cases['Idle'].make({}); }` }]]],
+            },
+            {
+                code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x: typeof State.Type = { _tag: 'Idle' };`,
+                errors: [['construct', 1, [{ messageId: 'construct', output: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x: typeof State.Type = State.cases['Idle'].make({});` }]]],
+            },
+            {
+                code: `import { TaggedUnion } from 'effect/Schema'; const State = TaggedUnion({ Idle: {} }); const ready = (s: typeof State.Type) => 'Idle' !== s['_tag'];`,
+                errors: [['guard', 1, [{ messageId: 'guard', output: `import { TaggedUnion } from 'effect/Schema'; const State = TaggedUnion({ Idle: {} }); const ready = (s: typeof State.Type) => !State.guards['Idle'](s);` }]]],
+            },
+            {
+                code: `import { Data } from 'effect'; type Event = Data.TaggedEnum<{ Sent: {} }>; const Events = Data.taggedEnum<Event>(); const sent: Event = { _tag: 'Sent' };`,
+                errors: [['construct', 1, [{ messageId: 'construct', output: `import { Data } from 'effect'; type Event = Data.TaggedEnum<{ Sent: {} }>; const Events = Data.taggedEnum<Event>(); const sent: Event = Events['Sent']();` }]]],
+            },
             { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function read(s: typeof State.Type) { switch (s._tag) { case 'Idle': return 1; } }`, errors: [['guard', 1]] },
         ],
     },
@@ -906,7 +947,8 @@ const CASES: Record.ReadonlyRecord<
         ],
         invalid: [
             {
-                code: `import { Effect as Fx } from 'effect';\nconst read = id => Fx.gen(function* () { return yield* find(id); }).pipe(Fx.scoped, Fx.withSpan('read', { attributes: { id } }));\nfunction send() { return Fx.withSpan(Fx.gen(function* () { yield* io; }), 'send'); }\nconst parse = text => Fx.gen(function* () { return yield* read(text); }).pipe(Fx.map(decode), Fx.withSpan('parse'));`, output: `import { Effect as Fx } from 'effect';\nconst read = id => Fx.gen(function* () { return yield* find(id); }).pipe(Fx.scoped, Fx.withSpan('read', { attributes: { id } }));\nfunction send() { return Fx.withSpan(Fx.gen(function* () { yield* io; }), 'send'); }\nconst parse = Fx.fn('parse')(function* (text) { return yield* read(text); }, Fx.map(decode));`,
+                code: `import { Effect as Fx } from 'effect';\nconst read = id => Fx.gen(function* () { return yield* find(id); }).pipe(Fx.scoped, Fx.withSpan('read', { attributes: { id } }));\nfunction send() { return Fx.withSpan(Fx.gen(function* () { yield* io; }), 'send'); }\nconst parse = text => Fx.gen(function* () { return yield* read(text); }).pipe(Fx.map(decode), Fx.withSpan('parse'));`,
+                output: `import { Effect as Fx } from 'effect';\nconst read = id => Fx.gen(function* () { return yield* find(id); }).pipe(Fx.scoped, Fx.withSpan('read', { attributes: { id } }));\nfunction send() { return Fx.withSpan(Fx.gen(function* () { yield* io; }), 'send'); }\nconst parse = Fx.fn('parse')(function* (text) { return yield* read(text); }, Fx.map(decode));`,
                 errors: [
                     ['span', 2],
                     ['span', 3],
@@ -970,8 +1012,16 @@ const CASES: Record.ReadonlyRecord<
         ],
         invalid: [
             { code: `import { Schema, Effect } from 'effect'; Schema.Literal('A').pipe(Schema.withConstructorDefault(Effect.succeed('A' as const)));`, output: `import { Schema } from 'effect'; Schema.tag('A');`, errors: [['tag', 1]] },
-            { code: `import { pipe } from 'effect'; import { Literal, withConstructorDefault } from 'effect/Schema'; import { succeed } from 'effect/Effect'; const value = 5; pipe(Literal(value), withConstructorDefault(succeed(5)), map);`, output: `import { Schema, pipe } from 'effect';   const value = 5; pipe(Schema.tag(value), map);`, errors: [['tag', 1]] },
-            { code: `import { Schema, Effect } from 'effect'; Schema.Literal(1).pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1 as const)));`, output: `import { Schema, Effect } from 'effect'; Schema.withDecodingDefaultKey(Schema.tag(1), Effect.succeed(1));`, errors: [['tag', 1]] },
+            {
+                code: `import { pipe } from 'effect'; import { Literal, withConstructorDefault } from 'effect/Schema'; import { succeed } from 'effect/Effect'; const value = 5; pipe(Literal(value), withConstructorDefault(succeed(5)), map);`,
+                output: `import { Schema, pipe } from 'effect';   const value = 5; pipe(Schema.tag(value), map);`,
+                errors: [['tag', 1]],
+            },
+            {
+                code: `import { Schema, Effect } from 'effect'; Schema.Literal(1).pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1 as const)));`,
+                output: `import { Schema, Effect } from 'effect'; Schema.withDecodingDefaultKey(Schema.tag(1), Effect.succeed(1));`,
+                errors: [['tag', 1]],
+            },
             { code: `import { Schema, Effect } from 'effect';\nSchema.withConstructorDefault(Effect.succeed('A' as const))(Schema.Literal('A'));`, output: `import { Schema } from 'effect';\nSchema.tag('A');`, errors: [['tag', 2]] },
             { code: `import { Schema, Effect } from 'effect';\nconst version = 0x10n;\nSchema.Literal(version).pipe(Schema.withConstructorDefault(Effect.succeed(16n)));`, output: `import { Schema } from 'effect';\nconst version = 0x10n;\nSchema.tag(version);`, errors: [['tag', 3]] },
         ],
@@ -1037,10 +1087,26 @@ const CASES: Record.ReadonlyRecord<
             {
                 code: `import { Effect, Console, Array } from 'effect'; Effect.findFirst(xs, Console.log);\nArray.takeWhile(console.log);\nEffect.tapErrorTag('Failed', e => Effect.logError(e));\nEffect.catchTags({ Failed: e => Effect.logWarning('load', e) });`,
                 errors: [
-                    ['index', 1, [{ messageId: 'index', output: `import { Effect, Console, Array } from 'effect'; Effect.findFirst(xs, (item) => Console.log(item));\nArray.takeWhile(console.log);\nEffect.tapErrorTag('Failed', e => Effect.logError(e));\nEffect.catchTags({ Failed: e => Effect.logWarning('load', e) });` }]],
-                    ['index', 2, [{ messageId: 'index', output: `import { Effect, Console, Array } from 'effect'; Effect.findFirst(xs, Console.log);\nArray.takeWhile((item) => console.log(item));\nEffect.tapErrorTag('Failed', e => Effect.logError(e));\nEffect.catchTags({ Failed: e => Effect.logWarning('load', e) });` }]],
-                    ['failure', 3, [{ messageId: 'failure', output: `import { Array, Cause, Console, Effect } from 'effect'; Effect.findFirst(xs, Console.log);\nArray.takeWhile(console.log);\nEffect.tapErrorTag('Failed', e => Effect.logError(Cause.fail(e)));\nEffect.catchTags({ Failed: e => Effect.logWarning('load', e) });` }]],
-                    ['failure', 4, [{ messageId: 'failure', output: `import { Array, Cause, Console, Effect } from 'effect'; Effect.findFirst(xs, Console.log);\nArray.takeWhile(console.log);\nEffect.tapErrorTag('Failed', e => Effect.logError(e));\nEffect.catchTags({ Failed: e => Effect.logWarning('load', Cause.fail(e)) });` }]],
+                    [
+                        'index',
+                        1,
+                        [{ messageId: 'index', output: `import { Effect, Console, Array } from 'effect'; Effect.findFirst(xs, (item) => Console.log(item));\nArray.takeWhile(console.log);\nEffect.tapErrorTag('Failed', e => Effect.logError(e));\nEffect.catchTags({ Failed: e => Effect.logWarning('load', e) });` }],
+                    ],
+                    [
+                        'index',
+                        2,
+                        [{ messageId: 'index', output: `import { Effect, Console, Array } from 'effect'; Effect.findFirst(xs, Console.log);\nArray.takeWhile((item) => console.log(item));\nEffect.tapErrorTag('Failed', e => Effect.logError(e));\nEffect.catchTags({ Failed: e => Effect.logWarning('load', e) });` }],
+                    ],
+                    [
+                        'failure',
+                        3,
+                        [{ messageId: 'failure', output: `import { Array, Cause, Console, Effect } from 'effect'; Effect.findFirst(xs, Console.log);\nArray.takeWhile(console.log);\nEffect.tapErrorTag('Failed', e => Effect.logError(Cause.fail(e)));\nEffect.catchTags({ Failed: e => Effect.logWarning('load', e) });` }],
+                    ],
+                    [
+                        'failure',
+                        4,
+                        [{ messageId: 'failure', output: `import { Array, Cause, Console, Effect } from 'effect'; Effect.findFirst(xs, Console.log);\nArray.takeWhile(console.log);\nEffect.tapErrorTag('Failed', e => Effect.logError(e));\nEffect.catchTags({ Failed: e => Effect.logWarning('load', Cause.fail(e)) });` }],
+                    ],
                 ],
             },
 
@@ -1064,10 +1130,26 @@ const CASES: Record.ReadonlyRecord<
             {
                 code: `import { Effect as Fx, Console, Array, pipe } from 'effect';\nFx.forEach(lines, Console.log, { discard: true });\npipe(lines, Fx.forEach(Fx.logInfo, opts));\nconst emit = Console.warn; Array.map(rows, emit);\n[1, 2].forEach(console.log);`,
                 errors: [
-                    ['index', 2, [{ messageId: 'index', output: `import { Effect as Fx, Console, Array, pipe } from 'effect';\nFx.forEach(lines, (item) => Console.log(item), { discard: true });\npipe(lines, Fx.forEach(Fx.logInfo, opts));\nconst emit = Console.warn; Array.map(rows, emit);\n[1, 2].forEach(console.log);` }]],
-                    ['index', 3, [{ messageId: 'index', output: `import { Effect as Fx, Console, Array, pipe } from 'effect';\nFx.forEach(lines, Console.log, { discard: true });\npipe(lines, Fx.forEach((item) => Fx.logInfo(item), opts));\nconst emit = Console.warn; Array.map(rows, emit);\n[1, 2].forEach(console.log);` }]],
-                    ['index', 4, [{ messageId: 'index', output: `import { Effect as Fx, Console, Array, pipe } from 'effect';\nFx.forEach(lines, Console.log, { discard: true });\npipe(lines, Fx.forEach(Fx.logInfo, opts));\nconst emit = Console.warn; Array.map(rows, (item) => emit(item));\n[1, 2].forEach(console.log);` }]],
-                    ['index', 5, [{ messageId: 'index', output: `import { Effect as Fx, Console, Array, pipe } from 'effect';\nFx.forEach(lines, Console.log, { discard: true });\npipe(lines, Fx.forEach(Fx.logInfo, opts));\nconst emit = Console.warn; Array.map(rows, emit);\n[1, 2].forEach((item) => console.log(item));` }]],
+                    [
+                        'index',
+                        2,
+                        [{ messageId: 'index', output: `import { Effect as Fx, Console, Array, pipe } from 'effect';\nFx.forEach(lines, (item) => Console.log(item), { discard: true });\npipe(lines, Fx.forEach(Fx.logInfo, opts));\nconst emit = Console.warn; Array.map(rows, emit);\n[1, 2].forEach(console.log);` }],
+                    ],
+                    [
+                        'index',
+                        3,
+                        [{ messageId: 'index', output: `import { Effect as Fx, Console, Array, pipe } from 'effect';\nFx.forEach(lines, Console.log, { discard: true });\npipe(lines, Fx.forEach((item) => Fx.logInfo(item), opts));\nconst emit = Console.warn; Array.map(rows, emit);\n[1, 2].forEach(console.log);` }],
+                    ],
+                    [
+                        'index',
+                        4,
+                        [{ messageId: 'index', output: `import { Effect as Fx, Console, Array, pipe } from 'effect';\nFx.forEach(lines, Console.log, { discard: true });\npipe(lines, Fx.forEach(Fx.logInfo, opts));\nconst emit = Console.warn; Array.map(rows, (item) => emit(item));\n[1, 2].forEach(console.log);` }],
+                    ],
+                    [
+                        'index',
+                        5,
+                        [{ messageId: 'index', output: `import { Effect as Fx, Console, Array, pipe } from 'effect';\nFx.forEach(lines, Console.log, { discard: true });\npipe(lines, Fx.forEach(Fx.logInfo, opts));\nconst emit = Console.warn; Array.map(rows, emit);\n[1, 2].forEach((item) => console.log(item));` }],
+                    ],
                 ],
             },
             { code: `import { Effect } from 'effect';\nEffect.logInfo('started', { port });`, errors: [['field', 2]] },
@@ -1100,7 +1182,8 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             {
-                code: `import { Array, Effect, Stream } from 'effect';\nEffect.map(Stream.runCollect(s), (rows) => rows.length);\ns.pipe(Stream.runCollect, Effect.map(Array.join('')));\nfunction* f() { return [...(yield* Stream.runCollect(s))]; }`, output: `import { Array, Effect, Stream } from 'effect';\nStream.runCount(s);\ns.pipe(Stream.runCollect, Effect.map(Array.join('')));\nfunction* f() { return yield* Stream.runCollect(s); }`,
+                code: `import { Array, Effect, Stream } from 'effect';\nEffect.map(Stream.runCollect(s), (rows) => rows.length);\ns.pipe(Stream.runCollect, Effect.map(Array.join('')));\nfunction* f() { return [...(yield* Stream.runCollect(s))]; }`,
+                output: `import { Array, Effect, Stream } from 'effect';\nStream.runCount(s);\ns.pipe(Stream.runCollect, Effect.map(Array.join('')));\nfunction* f() { return yield* Stream.runCollect(s); }`,
                 errors: [
                     ['folded', 2],
                     ['folded', 3],
@@ -1108,7 +1191,8 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             {
-                code: `import { Stream as S, pipe } from 'effect';\nconst ticks = S.tick(10);\npipe(ticks, S.map(read), S.take(Infinity), S.runCollect);\nS.runCollect(S.take(S.iterate(1, next), Number.POSITIVE_INFINITY));\nS.fromEventListener(target, 'change').pipe(S.takeWhile(() => true), S.runCollect);\nfunction* f() { return Array.from(yield* rows.pipe(S.runCollect)); }`, output: `import { Stream as S, pipe } from 'effect';\nconst ticks = S.tick(10);\npipe(ticks, S.map(read), S.take(Infinity), S.runCollect);\nS.runCollect(S.take(S.iterate(1, next), Number.POSITIVE_INFINITY));\nS.fromEventListener(target, 'change').pipe(S.takeWhile(() => true), S.runCollect);\nfunction* f() { return yield* rows.pipe(S.runCollect); }`,
+                code: `import { Stream as S, pipe } from 'effect';\nconst ticks = S.tick(10);\npipe(ticks, S.map(read), S.take(Infinity), S.runCollect);\nS.runCollect(S.take(S.iterate(1, next), Number.POSITIVE_INFINITY));\nS.fromEventListener(target, 'change').pipe(S.takeWhile(() => true), S.runCollect);\nfunction* f() { return Array.from(yield* rows.pipe(S.runCollect)); }`,
+                output: `import { Stream as S, pipe } from 'effect';\nconst ticks = S.tick(10);\npipe(ticks, S.map(read), S.take(Infinity), S.runCollect);\nS.runCollect(S.take(S.iterate(1, next), Number.POSITIVE_INFINITY));\nS.fromEventListener(target, 'change').pipe(S.takeWhile(() => true), S.runCollect);\nfunction* f() { return yield* rows.pipe(S.runCollect); }`,
                 errors: [
                     ['unbounded', 3],
                     ['unbounded', 4],
@@ -1242,7 +1326,16 @@ const CASES: Record.ReadonlyRecord<
                 errors: [
                     ['pathname', 2],
                     ['pathname', 3],
-                    ['pathname', 4, [{ messageId: 'pathname', output: `import { readFile } from 'node:fs/promises';\nconst url = import.meta.url; readFile(url.slice(7));\nconst file = url.replace('file://', ''); readFile(file);\nreadFile(new URL(import.meta.url));\nconst href = new URL('./data', import.meta.url).href; readFile(href.substring(7));` }]],
+                    [
+                        'pathname',
+                        4,
+                        [
+                            {
+                                messageId: 'pathname',
+                                output: `import { readFile } from 'node:fs/promises';\nconst url = import.meta.url; readFile(url.slice(7));\nconst file = url.replace('file://', ''); readFile(file);\nreadFile(new URL(import.meta.url));\nconst href = new URL('./data', import.meta.url).href; readFile(href.substring(7));`,
+                            },
+                        ],
+                    ],
                     ['pathname', 5],
                 ],
             },
@@ -1256,8 +1349,26 @@ const CASES: Record.ReadonlyRecord<
             {
                 code: `import { URL } from 'node:url';\nimport { readFile } from 'node:fs/promises';\nimport * as fs from 'node:fs';\nconst file = new URL('file:///a%20b');\nreadFile(file.pathname);\nfs.readFileSync(new URL('./c', import.meta.url).pathname);\nconst label = file.origin + file.pathname;`,
                 errors: [
-                    ['pathname', 5, [{ messageId: 'pathname', output: `import { URL } from 'node:url';\nimport { readFile } from 'node:fs/promises';\nimport * as fs from 'node:fs';\nconst file = new URL('file:///a%20b');\nreadFile(file);\nfs.readFileSync(new URL('./c', import.meta.url).pathname);\nconst label = file.origin + file.pathname;` }]],
-                    ['pathname', 6, [{ messageId: 'pathname', output: `import { URL } from 'node:url';\nimport { readFile } from 'node:fs/promises';\nimport * as fs from 'node:fs';\nconst file = new URL('file:///a%20b');\nreadFile(file.pathname);\nfs.readFileSync(new URL('./c', import.meta.url));\nconst label = file.origin + file.pathname;` }]],
+                    [
+                        'pathname',
+                        5,
+                        [
+                            {
+                                messageId: 'pathname',
+                                output: `import { URL } from 'node:url';\nimport { readFile } from 'node:fs/promises';\nimport * as fs from 'node:fs';\nconst file = new URL('file:///a%20b');\nreadFile(file);\nfs.readFileSync(new URL('./c', import.meta.url).pathname);\nconst label = file.origin + file.pathname;`,
+                            },
+                        ],
+                    ],
+                    [
+                        'pathname',
+                        6,
+                        [
+                            {
+                                messageId: 'pathname',
+                                output: `import { URL } from 'node:url';\nimport { readFile } from 'node:fs/promises';\nimport * as fs from 'node:fs';\nconst file = new URL('file:///a%20b');\nreadFile(file.pathname);\nfs.readFileSync(new URL('./c', import.meta.url));\nconst label = file.origin + file.pathname;`,
+                            },
+                        ],
+                    ],
                     ['origin', 7],
                 ],
             },
@@ -1265,7 +1376,16 @@ const CASES: Record.ReadonlyRecord<
                 code: `import { pathToFileURL } from 'node:url';\nimport * as fs from 'node:fs';\nconst native = fs;\nconst path = pathToFileURL(source).pathname;\nconst move = native.promises.rename;\nmove(path, new URL('child', 'file:///tmp/').pathname);\nfs.copyFileSync(from, path);\nnative.link(from, path, done);`,
                 errors: [
                     ['pathname', 6],
-                    ['pathname', 6, [{ messageId: 'pathname', output: `import { pathToFileURL } from 'node:url';\nimport * as fs from 'node:fs';\nconst native = fs;\nconst path = pathToFileURL(source).pathname;\nconst move = native.promises.rename;\nmove(path, new URL('child', 'file:///tmp/'));\nfs.copyFileSync(from, path);\nnative.link(from, path, done);` }]],
+                    [
+                        'pathname',
+                        6,
+                        [
+                            {
+                                messageId: 'pathname',
+                                output: `import { pathToFileURL } from 'node:url';\nimport * as fs from 'node:fs';\nconst native = fs;\nconst path = pathToFileURL(source).pathname;\nconst move = native.promises.rename;\nmove(path, new URL('child', 'file:///tmp/'));\nfs.copyFileSync(from, path);\nnative.link(from, path, done);`,
+                            },
+                        ],
+                    ],
                     ['pathname', 7],
                     ['pathname', 8],
                 ],
@@ -1280,9 +1400,36 @@ const CASES: Record.ReadonlyRecord<
             {
                 code: `import { createReadStream, existsSync } from 'node:fs'; import { mkdtempDisposable } from 'node:fs/promises'; import { pathToFileURL } from 'node:url';\ncreateReadStream(new URL('data #1', import.meta.url).pathname);\nmkdtempDisposable(new URL('file:///tmp/session%20').pathname);\nexistsSync(pathToFileURL(name).pathname);`,
                 errors: [
-                    ['pathname', 2, [{ messageId: 'pathname', output: `import { createReadStream, existsSync } from 'node:fs'; import { mkdtempDisposable } from 'node:fs/promises'; import { pathToFileURL } from 'node:url';\ncreateReadStream(new URL('data #1', import.meta.url));\nmkdtempDisposable(new URL('file:///tmp/session%20').pathname);\nexistsSync(pathToFileURL(name).pathname);` }]],
-                    ['pathname', 3, [{ messageId: 'pathname', output: `import { createReadStream, existsSync } from 'node:fs'; import { mkdtempDisposable } from 'node:fs/promises'; import { pathToFileURL } from 'node:url';\ncreateReadStream(new URL('data #1', import.meta.url).pathname);\nmkdtempDisposable(new URL('file:///tmp/session%20'));\nexistsSync(pathToFileURL(name).pathname);` }]],
-                    ['pathname', 4, [{ messageId: 'pathname', output: `import { createReadStream, existsSync } from 'node:fs'; import { mkdtempDisposable } from 'node:fs/promises'; import { pathToFileURL } from 'node:url';\ncreateReadStream(new URL('data #1', import.meta.url).pathname);\nmkdtempDisposable(new URL('file:///tmp/session%20').pathname);\nexistsSync(pathToFileURL(name));` }]],
+                    [
+                        'pathname',
+                        2,
+                        [
+                            {
+                                messageId: 'pathname',
+                                output: `import { createReadStream, existsSync } from 'node:fs'; import { mkdtempDisposable } from 'node:fs/promises'; import { pathToFileURL } from 'node:url';\ncreateReadStream(new URL('data #1', import.meta.url));\nmkdtempDisposable(new URL('file:///tmp/session%20').pathname);\nexistsSync(pathToFileURL(name).pathname);`,
+                            },
+                        ],
+                    ],
+                    [
+                        'pathname',
+                        3,
+                        [
+                            {
+                                messageId: 'pathname',
+                                output: `import { createReadStream, existsSync } from 'node:fs'; import { mkdtempDisposable } from 'node:fs/promises'; import { pathToFileURL } from 'node:url';\ncreateReadStream(new URL('data #1', import.meta.url).pathname);\nmkdtempDisposable(new URL('file:///tmp/session%20'));\nexistsSync(pathToFileURL(name).pathname);`,
+                            },
+                        ],
+                    ],
+                    [
+                        'pathname',
+                        4,
+                        [
+                            {
+                                messageId: 'pathname',
+                                output: `import { createReadStream, existsSync } from 'node:fs'; import { mkdtempDisposable } from 'node:fs/promises'; import { pathToFileURL } from 'node:url';\ncreateReadStream(new URL('data #1', import.meta.url).pathname);\nmkdtempDisposable(new URL('file:///tmp/session%20').pathname);\nexistsSync(pathToFileURL(name));`,
+                            },
+                        ],
+                    ],
                 ],
             },
             {
@@ -1390,9 +1537,21 @@ const CASES: Record.ReadonlyRecord<
         ],
         invalid: [
             { code: `import { Effect } from 'effect';\nconst open = Effect.sync(load);\nEffect.gen(function* () { const row = yield* open; return row.count; });`, output: `import { Effect } from 'effect';\nconst open = Effect.sync(load);\nEffect.map(open, (row) => row.count);`, errors: [['project', 3]] },
-            { code: `import { gen, sync } from 'effect/Effect';\nconst open = sync(load);\nuse(gen(function* () { const { count } = yield* open; return { count }; }));`, output: `import * as Effect from 'effect/Effect';\nimport { sync } from 'effect/Effect';\nconst open = sync(load);\nuse(Effect.map(open, ({ count }) => ({ count })));`, errors: [['project', 3]] },
-            { code: `import * as FX from 'effect/Effect';\nfunction project() { const open = FX.sync(load);\nreturn FX.gen(function* () { const row = yield* open; return row; }); }`, output: `import * as FX from 'effect/Effect';\nfunction project() { const open = FX.sync(load);\nreturn open; }`, errors: [['identity', 3]] },
-            { code: `import { Effect } from 'effect';\nfunction project(open: Effect.Effect<Row>) { return Effect.gen(function* () { const row = yield* open; return row.count; }); }`, output: `import { Effect } from 'effect';\nfunction project(open: Effect.Effect<Row>) { return Effect.map(open, (row) => row.count); }`, errors: [['project', 2]] },
+            {
+                code: `import { gen, sync } from 'effect/Effect';\nconst open = sync(load);\nuse(gen(function* () { const { count } = yield* open; return { count }; }));`,
+                output: `import * as Effect from 'effect/Effect';\nimport { sync } from 'effect/Effect';\nconst open = sync(load);\nuse(Effect.map(open, ({ count }) => ({ count })));`,
+                errors: [['project', 3]],
+            },
+            {
+                code: `import * as FX from 'effect/Effect';\nfunction project() { const open = FX.sync(load);\nreturn FX.gen(function* () { const row = yield* open; return row; }); }`,
+                output: `import * as FX from 'effect/Effect';\nfunction project() { const open = FX.sync(load);\nreturn open; }`,
+                errors: [['identity', 3]],
+            },
+            {
+                code: `import { Effect } from 'effect';\nfunction project(open: Effect.Effect<Row>) { return Effect.gen(function* () { const row = yield* open; return row.count; }); }`,
+                output: `import { Effect } from 'effect';\nfunction project(open: Effect.Effect<Row>) { return Effect.map(open, (row) => row.count); }`,
+                errors: [['project', 2]],
+            },
         ],
     },
     'no-run-outside-program': {
@@ -1423,7 +1582,8 @@ const CASES: Record.ReadonlyRecord<
         ],
         invalid: [
             {
-                code: `import { Cache, Effect } from 'effect';\nfunction* pass() { const load = yield* work.pipe(Effect.cached); return yield* load; }\nconst direct = Effect.flatten(Effect.cached(work));\nfunction* lookup() { const cache = yield* Cache.make(options); return yield* Cache.get(cache, key); }`, output: `import { Cache, Effect } from 'effect';\nfunction* pass() { const load = yield* work.pipe(Effect.cached); return yield* load; }\nconst direct = work;\nfunction* lookup() { const cache = yield* Cache.make(options); return yield* Cache.get(cache, key); }`,
+                code: `import { Cache, Effect } from 'effect';\nfunction* pass() { const load = yield* work.pipe(Effect.cached); return yield* load; }\nconst direct = Effect.flatten(Effect.cached(work));\nfunction* lookup() { const cache = yield* Cache.make(options); return yield* Cache.get(cache, key); }`,
+                output: `import { Cache, Effect } from 'effect';\nfunction* pass() { const load = yield* work.pipe(Effect.cached); return yield* load; }\nconst direct = work;\nfunction* lookup() { const cache = yield* Cache.make(options); return yield* Cache.get(cache, key); }`,
                 errors: [
                     ['single', 2],
                     ['single', 3],
@@ -1461,17 +1621,62 @@ const CASES: Record.ReadonlyRecord<
             {
                 code: `import { Effect } from 'effect'; import { URL } from 'node:url';\nEffect.promise(() => fetch(new URL(endpoint)));\nEffect.promise(() => fetch(URL.parse(endpoint)!));\nconst request = (url: URL) => Effect.promise(() => fetch(url));\nEffect.promise(signal => fetch(endpoint, { signal: [signal, external][1] })).pipe(Effect.timeout(100));`,
                 errors: [
-                    ['dropped', 2, [{ messageId: 'dropped', output: `import { Effect } from 'effect'; import { URL } from 'node:url';\nEffect.promise((signal) => fetch(new URL(endpoint), { signal }));\nEffect.promise(() => fetch(URL.parse(endpoint)!));\nconst request = (url: URL) => Effect.promise(() => fetch(url));\nEffect.promise(signal => fetch(endpoint, { signal: [signal, external][1] })).pipe(Effect.timeout(100));` }]],
-                    ['dropped', 3, [{ messageId: 'dropped', output: `import { Effect } from 'effect'; import { URL } from 'node:url';\nEffect.promise(() => fetch(new URL(endpoint)));\nEffect.promise((signal) => fetch(URL.parse(endpoint)!, { signal }));\nconst request = (url: URL) => Effect.promise(() => fetch(url));\nEffect.promise(signal => fetch(endpoint, { signal: [signal, external][1] })).pipe(Effect.timeout(100));` }]],
-                    ['dropped', 4, [{ messageId: 'dropped', output: `import { Effect } from 'effect'; import { URL } from 'node:url';\nEffect.promise(() => fetch(new URL(endpoint)));\nEffect.promise(() => fetch(URL.parse(endpoint)!));\nconst request = (url: URL) => Effect.promise((signal) => fetch(url, { signal }));\nEffect.promise(signal => fetch(endpoint, { signal: [signal, external][1] })).pipe(Effect.timeout(100));` }]],
+                    [
+                        'dropped',
+                        2,
+                        [
+                            {
+                                messageId: 'dropped',
+                                output: `import { Effect } from 'effect'; import { URL } from 'node:url';\nEffect.promise((signal) => fetch(new URL(endpoint), { signal }));\nEffect.promise(() => fetch(URL.parse(endpoint)!));\nconst request = (url: URL) => Effect.promise(() => fetch(url));\nEffect.promise(signal => fetch(endpoint, { signal: [signal, external][1] })).pipe(Effect.timeout(100));`,
+                            },
+                        ],
+                    ],
+                    [
+                        'dropped',
+                        3,
+                        [
+                            {
+                                messageId: 'dropped',
+                                output: `import { Effect } from 'effect'; import { URL } from 'node:url';\nEffect.promise(() => fetch(new URL(endpoint)));\nEffect.promise((signal) => fetch(URL.parse(endpoint)!, { signal }));\nconst request = (url: URL) => Effect.promise(() => fetch(url));\nEffect.promise(signal => fetch(endpoint, { signal: [signal, external][1] })).pipe(Effect.timeout(100));`,
+                            },
+                        ],
+                    ],
+                    [
+                        'dropped',
+                        4,
+                        [
+                            {
+                                messageId: 'dropped',
+                                output: `import { Effect } from 'effect'; import { URL } from 'node:url';\nEffect.promise(() => fetch(new URL(endpoint)));\nEffect.promise(() => fetch(URL.parse(endpoint)!));\nconst request = (url: URL) => Effect.promise((signal) => fetch(url, { signal }));\nEffect.promise(signal => fetch(endpoint, { signal: [signal, external][1] })).pipe(Effect.timeout(100));`,
+                            },
+                        ],
+                    ],
                     ['timeout', 5],
                 ],
             },
             {
                 code: `import { Effect, pipe } from 'effect';\nEffect.tryPromise(() => globalThis.fetch('https://example.test'));\nEffect.timeout(Effect.promise((signal) => { observe(signal); return fetch('https://example.test'); }), '2 seconds');\npipe(Effect.promise(() => fetch('https://example.test', { signal: external })), Effect.map(convert), Effect.timeoutOption('2 seconds'));\nEffect.promise((signal = external) => fetch('https://example.test', { signal }));`,
                 errors: [
-                    ['dropped', 2, [{ messageId: 'dropped', output: `import { Effect, pipe } from 'effect';\nEffect.tryPromise((signal) => globalThis.fetch('https://example.test', { signal }));\nEffect.timeout(Effect.promise((signal) => { observe(signal); return fetch('https://example.test'); }), '2 seconds');\npipe(Effect.promise(() => fetch('https://example.test', { signal: external })), Effect.map(convert), Effect.timeoutOption('2 seconds'));\nEffect.promise((signal = external) => fetch('https://example.test', { signal }));` }]],
-                    ['timeout', 3, [{ messageId: 'timeout', output: `import { Effect, pipe } from 'effect';\nEffect.tryPromise(() => globalThis.fetch('https://example.test'));\nEffect.timeout(Effect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal }); }), '2 seconds');\npipe(Effect.promise(() => fetch('https://example.test', { signal: external })), Effect.map(convert), Effect.timeoutOption('2 seconds'));\nEffect.promise((signal = external) => fetch('https://example.test', { signal }));` }]],
+                    [
+                        'dropped',
+                        2,
+                        [
+                            {
+                                messageId: 'dropped',
+                                output: `import { Effect, pipe } from 'effect';\nEffect.tryPromise((signal) => globalThis.fetch('https://example.test', { signal }));\nEffect.timeout(Effect.promise((signal) => { observe(signal); return fetch('https://example.test'); }), '2 seconds');\npipe(Effect.promise(() => fetch('https://example.test', { signal: external })), Effect.map(convert), Effect.timeoutOption('2 seconds'));\nEffect.promise((signal = external) => fetch('https://example.test', { signal }));`,
+                            },
+                        ],
+                    ],
+                    [
+                        'timeout',
+                        3,
+                        [
+                            {
+                                messageId: 'timeout',
+                                output: `import { Effect, pipe } from 'effect';\nEffect.tryPromise(() => globalThis.fetch('https://example.test'));\nEffect.timeout(Effect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal }); }), '2 seconds');\npipe(Effect.promise(() => fetch('https://example.test', { signal: external })), Effect.map(convert), Effect.timeoutOption('2 seconds'));\nEffect.promise((signal = external) => fetch('https://example.test', { signal }));`,
+                            },
+                        ],
+                    ],
                     ['timeout', 4],
                     ['defaulted', 5],
                 ],
@@ -1481,14 +1686,32 @@ const CASES: Record.ReadonlyRecord<
                 errors: [
                     ['dropped', 4],
                     ['timeout', 5],
-                    ['dropped', 6, [{ messageId: 'dropped', output: `import { Effect } from 'effect';\nimport * as fs from 'node:fs/promises';\nimport { setTimeout as wait } from 'node:timers/promises';\nEffect.promise(() => fs.readFile(path, 'utf-8'));\nEffect.timeoutOption('2 seconds')(Effect.promise(() => wait(50)));\nconst load = (url: string) => Effect.promise((signal) => fetch(url, { signal }));` }]],
+                    [
+                        'dropped',
+                        6,
+                        [
+                            {
+                                messageId: 'dropped',
+                                output: `import { Effect } from 'effect';\nimport * as fs from 'node:fs/promises';\nimport { setTimeout as wait } from 'node:timers/promises';\nEffect.promise(() => fs.readFile(path, 'utf-8'));\nEffect.timeoutOption('2 seconds')(Effect.promise(() => wait(50)));\nconst load = (url: string) => Effect.promise((signal) => fetch(url, { signal }));`,
+                            },
+                        ],
+                    ],
                 ],
             },
             {
                 code: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch('https://example.test', { ...{ signal }, ...known, signal: undefined }));\nEffect.promise(() => fetch(new Request('https://example.test')));\nEffect.promise((...signals) => fetch('https://example.test', { signal: signals[0] }));`,
                 errors: [
                     ['dropped', 2],
-                    ['dropped', 3, [{ messageId: 'dropped', output: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch('https://example.test', { ...{ signal }, ...known, signal: undefined }));\nEffect.promise((signal) => fetch(new Request('https://example.test'), { signal }));\nEffect.promise((...signals) => fetch('https://example.test', { signal: signals[0] }));` }]],
+                    [
+                        'dropped',
+                        3,
+                        [
+                            {
+                                messageId: 'dropped',
+                                output: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch('https://example.test', { ...{ signal }, ...known, signal: undefined }));\nEffect.promise((signal) => fetch(new Request('https://example.test'), { signal }));\nEffect.promise((...signals) => fetch('https://example.test', { signal: signals[0] }));`,
+                            },
+                        ],
+                    ],
                     ['defaulted', 4],
                 ],
             },
@@ -1498,14 +1721,32 @@ const CASES: Record.ReadonlyRecord<
                     ['dropped', 2],
                     ['timeout', 3],
                     ['defaulted', 4],
-                    ['timeout', 6, [{ messageId: 'timeout', output: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch(new Request('https://example.test', { signal }), { signal: null }));\nEffect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal: AbortSignal.timeout(5_000) }); }).pipe(Effect.timeout(100));\nEffect.promise((signal = fallback) => { const current = signal; const owner = current; return fetch('https://example.test', { signal: owner }); });\nconst short = Effect.timeout(10);\nshort(Effect.promise((signal) => fetch('https://example.test', { signal })));` }]],
+                    [
+                        'timeout',
+                        6,
+                        [
+                            {
+                                messageId: 'timeout',
+                                output: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch(new Request('https://example.test', { signal }), { signal: null }));\nEffect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal: AbortSignal.timeout(5_000) }); }).pipe(Effect.timeout(100));\nEffect.promise((signal = fallback) => { const current = signal; const owner = current; return fetch('https://example.test', { signal: owner }); });\nconst short = Effect.timeout(10);\nshort(Effect.promise((signal) => fetch('https://example.test', { signal })));`,
+                            },
+                        ],
+                    ],
                 ],
             },
             {
                 code: `import { Effect } from 'effect';\nimport { promises } from 'node:fs';\nimport { scheduler } from 'node:timers/promises';\nfunction raw() { return promises.readFile(path); }\nEffect.tryPromise({ try: raw, catch: wrap });\nEffect.promise(() => scheduler.wait(50));\nEffect.raceFirst(Effect.succeed('stop'), Effect.promise(() => fetch('https://example.test', { signal: external })));`,
                 errors: [
                     ['dropped', 4],
-                    ['dropped', 6, [{ messageId: 'dropped', output: `import { Effect } from 'effect';\nimport { promises } from 'node:fs';\nimport { scheduler } from 'node:timers/promises';\nfunction raw() { return promises.readFile(path); }\nEffect.tryPromise({ try: raw, catch: wrap });\nEffect.promise((signal) => scheduler.wait(50, { signal }));\nEffect.raceFirst(Effect.succeed('stop'), Effect.promise(() => fetch('https://example.test', { signal: external })));` }]],
+                    [
+                        'dropped',
+                        6,
+                        [
+                            {
+                                messageId: 'dropped',
+                                output: `import { Effect } from 'effect';\nimport { promises } from 'node:fs';\nimport { scheduler } from 'node:timers/promises';\nfunction raw() { return promises.readFile(path); }\nEffect.tryPromise({ try: raw, catch: wrap });\nEffect.promise((signal) => scheduler.wait(50, { signal }));\nEffect.raceFirst(Effect.succeed('stop'), Effect.promise(() => fetch('https://example.test', { signal: external })));`,
+                            },
+                        ],
+                    ],
                     ['timeout', 7],
                 ],
             },
@@ -1521,7 +1762,10 @@ const CASES: Record.ReadonlyRecord<
         ],
         invalid: [
             { code: `import { Schema } from 'effect';\nclass Missing extends Schema.TaggedError<Missing>()('Missing', {}) {}`, errors: [['suffix', 2, [{ messageId: 'suffix', output: `import { Schema } from 'effect';\nclass MissingError extends Schema.TaggedError<MissingError>()('Missing', {}) {}` }]]] },
-            { code: `import * as Runtime from 'effect';\nconst Base = Runtime.Schema.TaggedError<Missing>()('Missing', {});\nclass Missing extends Base {}`, errors: [['suffix', 3, [{ messageId: 'suffix', output: `import * as Runtime from 'effect';\nconst Base = Runtime.Schema.TaggedError<MissingError>()('Missing', {});\nclass MissingError extends Base {}` }]]] },
+            {
+                code: `import * as Runtime from 'effect';\nconst Base = Runtime.Schema.TaggedError<Missing>()('Missing', {});\nclass Missing extends Base {}`,
+                errors: [['suffix', 3, [{ messageId: 'suffix', output: `import * as Runtime from 'effect';\nconst Base = Runtime.Schema.TaggedError<MissingError>()('Missing', {});\nclass MissingError extends Base {}` }]]],
+            },
         ],
     },
     'no-catch-all-before-union-member': {
@@ -1537,8 +1781,14 @@ const CASES: Record.ReadonlyRecord<
         ],
         invalid: [
             { code: `import { Schema } from 'effect';\nSchema.Union([Schema.Unknown, Schema.String]);`, errors: [['shadowed', 2, [{ messageId: 'shadowed', output: `import { Schema } from 'effect';\nSchema.Union([Schema.String, Schema.Unknown]);` }]]] },
-            { code: `import { Schema } from 'effect';\nconst members = [Schema.Void, Schema.DateTimeUtcFromString] as const;\nSchema.Union(members, { mode: 'anyOf' });`, errors: [['shadowed', 2, [{ messageId: 'shadowed', output: `import { Schema } from 'effect';\nconst members = [Schema.DateTimeUtcFromString, Schema.Void] as const;\nSchema.Union(members, { mode: 'anyOf' });` }]]] },
-            { code: `import { Schema } from 'effect';\nconst Fallback = Schema.Unknown;\nSchema.Union([Fallback, Schema.Array(Schema.String)]);`, errors: [['shadowed', 3, [{ messageId: 'shadowed', output: `import { Schema } from 'effect';\nconst Fallback = Schema.Unknown;\nSchema.Union([Schema.Array(Schema.String), Fallback]);` }]]] },
+            {
+                code: `import { Schema } from 'effect';\nconst members = [Schema.Void, Schema.DateTimeUtcFromString] as const;\nSchema.Union(members, { mode: 'anyOf' });`,
+                errors: [['shadowed', 2, [{ messageId: 'shadowed', output: `import { Schema } from 'effect';\nconst members = [Schema.DateTimeUtcFromString, Schema.Void] as const;\nSchema.Union(members, { mode: 'anyOf' });` }]]],
+            },
+            {
+                code: `import { Schema } from 'effect';\nconst Fallback = Schema.Unknown;\nSchema.Union([Fallback, Schema.Array(Schema.String)]);`,
+                errors: [['shadowed', 3, [{ messageId: 'shadowed', output: `import { Schema } from 'effect';\nconst Fallback = Schema.Unknown;\nSchema.Union([Schema.Array(Schema.String), Fallback]);` }]]],
+            },
             { code: `import { Schema } from 'effect';\nSchema.Union([...[Schema.Unknown], Schema.DateTimeUtcFromString]);`, errors: [['shadowed', 2, [{ messageId: 'shadowed', output: `import { Schema } from 'effect';\nSchema.Union([...[Schema.DateTimeUtcFromString], Schema.Unknown]);` }]]] },
             { code: `import { Schema } from 'effect';\nSchema.Union([Schema.Unknown, ...[Schema.String]]);`, errors: [['shadowed', 2, [{ messageId: 'shadowed', output: `import { Schema } from 'effect';\nSchema.Union([Schema.String, ...[Schema.Unknown]]);` }]]] },
         ],
@@ -1639,10 +1889,26 @@ const CASES: Record.ReadonlyRecord<
                 code: `import { Schema } from 'effect';\nclass Names extends Schema.Opaque<Names>()(Schema.Struct({ key: Schema.String })) {}\nexport class Owner { static readonly Names = Names; static read(names: Names) { return names.key; } }`,
                 errors: [['forwarded', 3]],
             },
-            { code: `import { Schema } from 'effect';\nclass Owner { static readonly Row = Schema.Struct({}); }\ntype Input = typeof Owner.Row.Type;\nconst read = (row: Input) => row;`, output: `import { Schema } from 'effect';\nclass Owner { static readonly Row = Schema.Struct({}); }\nconst read = (row: typeof Owner.Row.Type) => row;`, errors: [['paired', 3]] },
-            { code: `import { Schema } from 'effect';\nconst Model = Schema.Struct({}).annotate({});\ntype Input = typeof Model.Type;\nconst read = (row: Input) => row;`, output: `import { Schema } from 'effect';\nconst Model = Schema.Struct({}).annotate({});\nconst read = (row: typeof Model.Type) => row;`, errors: [['paired', 3]] },
-            { code: `import { Schema } from 'effect';\nconst Modes = Schema.Literals(['left', 'right']);\ntype Modes = (typeof Modes)['Type'];\nconst left = Modes.make('left');\nconst right = Modes.make('right');\nexport const read = (mode: Modes) => mode === left ? right : left;`, output: `import { Schema } from 'effect';\nconst Modes = Schema.Literals(['left', 'right']);\nconst left = Modes.make('left');\nconst right = Modes.make('right');\nexport const read = (mode: typeof Modes.Type) => mode === left ? right : left;`, errors: [['paired', 3]] },
-            { code: `import { Schema } from 'effect';\nconst Row = Schema.TaggedUnion({ Data: { id: Schema.String } });\ntype Event = typeof Row.cases.Data.Type;\nexport const read = (row: Event) => row.id;`, output: `import { Schema } from 'effect';\nconst Row = Schema.TaggedUnion({ Data: { id: Schema.String } });\nexport const read = (row: typeof Row.cases.Data.Type) => row.id;`, errors: [['paired', 3]] },
+            {
+                code: `import { Schema } from 'effect';\nclass Owner { static readonly Row = Schema.Struct({}); }\ntype Input = typeof Owner.Row.Type;\nconst read = (row: Input) => row;`,
+                output: `import { Schema } from 'effect';\nclass Owner { static readonly Row = Schema.Struct({}); }\nconst read = (row: typeof Owner.Row.Type) => row;`,
+                errors: [['paired', 3]],
+            },
+            {
+                code: `import { Schema } from 'effect';\nconst Model = Schema.Struct({}).annotate({});\ntype Input = typeof Model.Type;\nconst read = (row: Input) => row;`,
+                output: `import { Schema } from 'effect';\nconst Model = Schema.Struct({}).annotate({});\nconst read = (row: typeof Model.Type) => row;`,
+                errors: [['paired', 3]],
+            },
+            {
+                code: `import { Schema } from 'effect';\nconst Modes = Schema.Literals(['left', 'right']);\ntype Modes = (typeof Modes)['Type'];\nconst left = Modes.make('left');\nconst right = Modes.make('right');\nexport const read = (mode: Modes) => mode === left ? right : left;`,
+                output: `import { Schema } from 'effect';\nconst Modes = Schema.Literals(['left', 'right']);\nconst left = Modes.make('left');\nconst right = Modes.make('right');\nexport const read = (mode: typeof Modes.Type) => mode === left ? right : left;`,
+                errors: [['paired', 3]],
+            },
+            {
+                code: `import { Schema } from 'effect';\nconst Row = Schema.TaggedUnion({ Data: { id: Schema.String } });\ntype Event = typeof Row.cases.Data.Type;\nexport const read = (row: Event) => row.id;`,
+                output: `import { Schema } from 'effect';\nconst Row = Schema.TaggedUnion({ Data: { id: Schema.String } });\nexport const read = (row: typeof Row.cases.Data.Type) => row.id;`,
+                errors: [['paired', 3]],
+            },
         ],
     },
     'no-chained-assertion': {

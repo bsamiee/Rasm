@@ -11,7 +11,6 @@ namespace Rasm.UI.Controls;
 
 public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> Label, Func<Edit<Key>, IO<Unit>> Selected) {
     private static readonly Key s_folded = new Key.Named("overflow");
-    private static readonly View s_overflow = new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Overflow, Align = UnitPoint.Center }]) { Role = StyleRole.Button };
 
     // --- [STATE]
 
@@ -24,10 +23,9 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
 
     public View Drawn {
         get {
-            Seq<Tab> tabs = Items.Map(Faced).Strict();
-            int chosen = tabs.TakeWhile(tab => Value != Some(tab.Key)).Count;
-            View strip = new View.Choice(Axis, Seq(Strip(tabs, [], static tab => tab.Labeled)) + Glyph.Map(_ => Strip(tabs, [], static tab => tab.Iconic)).ToSeq()
-                + toSeq(Range(1, int.Max(0, tabs.Count - 1))).Map(hidden => Folded(tabs, tabs.Count - hidden, chosen))) {
+            HashMap<Key, View> labeled = Faced(key => Labeled(key) + Edited.Map(edited => Part.Press.Dismiss(Part.Choice.Without(Items, edited)([key]))).ToSeq());
+            HashMap<Key, View> compact = Glyph.IsSome ? Faced(Iconic) : labeled;
+            View strip = new View.Choice(Axis, Strip(Items.Count, labeled).Cons(toSeq(Range(0, Items.Count)).Skip(Glyph.IsSome ? 0 : 1).Map(hidden => Strip(Items.Count - hidden, compact)))) {
                 Width = Axis.Map(horizontal: Sizing.Grow.Unit, vertical: Option<Sizing>.None),
                 Height = Axis.Map(horizontal: Option<Sizing>.None, vertical: Sizing.Grow.Unit),
             };
@@ -39,78 +37,56 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
 
     // --- [OVERFLOW]
 
-    internal static View Listed(View face) => face with { Width = Sizing.Grow.Unit, Accessible = face.Accessible.Combine(new Accessible { Role = AccessRole.MenuItem }) };
-
-    internal static View Overflow(Seq<(Key Key, View Row)> hidden, Part.Choice choice)
-        => Picker.Dropdown(s_overflow, choice.Drawn(member => new View.Flex(PhysicalAxis.Vertical, hidden.Map(held => member(held.Row, held.Key))) {
-            Role = StyleRole.Menu,
-            Accessible = new Accessible { Role = AccessRole.Menu },
-        })) with {
-            Key = s_folded,
-        };
+    internal static Seq<View> Overflow(Seq<Key> hidden, Func<Seq<Key>, Part.Choice> choice, Func<Key, Seq<View>> row)
+        => hidden.IsEmpty ? [] : [
+            Picker.Dropdown(new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Overflow, Align = UnitPoint.Center }]) { Role = StyleRole.Button }, choice(hidden).Drawn(hidden,
+                key => new View.Flex(PhysicalAxis.Horizontal, row(key)) { Width = Sizing.Grow.Unit, Accessible = new Accessible { Role = AccessRole.MenuItem } },
+                static rows => new View.Flex(PhysicalAxis.Vertical, rows) { Role = StyleRole.Menu, Accessible = new Accessible { Role = AccessRole.Menu } })) with {
+                Key = s_folded,
+            },
+        ];
 
     // --- [STRIPS]
 
-    private View Folded(Seq<Tab> tabs, int count, int chosen)
-        => chosen < count || chosen == tabs.Count
-            ? Strip(tabs.Take(count), tabs.Skip(count), Compact)
-            : Strip(tabs.Take(count - 1) + tabs.Skip(chosen).Take(1), tabs.Skip(count - 1).Take(chosen - count + 1) + tabs.Skip(chosen + 1), Compact);
-
-    private View Compact(Tab tab) => Glyph.IsSome ? tab.Iconic : tab.Labeled;
-
-    private View Strip(Seq<Tab> shown, Seq<Tab> hidden, Func<Tab, View> face) {
-        Seq<Key> enabled = shown.Map(static tab => tab.Key).Filter(Enabled).Strict();
-        return new Part.Choice(enabled, Value, Selected) {
-            Reorder = hidden.IsEmpty && enabled.Count == shown.Count ? Edited : None,
+    private View Strip(int count, HashMap<Key, View> faces) {
+        int lead = int.Max(count - 1, Value.Bind(key => Items.Position(key)).IfNone(0));
+        Seq<Key> shown = Items.Choose((index, key) => index < count - 1 || index == lead ? Some(key) : None).Strict();
+        return new Part.Choice(shown.Filter(Enabled).Strict(), Value, Selected) {
+            Reorder = count == Items.Count && Items.ForAll(Enabled) ? Edited : None,
             Removed = Edited.Map(edited => Part.Choice.Without(Items, edited)),
-        }.Drawn(member => new View.Flex(Axis,
-            shown.Map(tab => member(face(tab), tab.Key))
-            + (hidden.IsEmpty ? [] : Seq(Overflow(hidden.Map(static tab => (tab.Key, tab.Row)), new Part.Choice(hidden.Map(static tab => tab.Key).Filter(Enabled).Strict(), Value, Selected))))) {
+        }.Drawn(shown, key => faces[key], tabs => new View.Flex(Axis, tabs + Overflow(toSeq(Items.Except(shown)).Strict(), keys => new Part.Choice(keys.Filter(Enabled).Strict(), Value, Selected), Labeled)) {
             Role = StyleRole.TabList,
             Accessible = new Accessible { Role = AccessRole.TabList, Orientation = Axis },
         });
     }
 
-    private Tab Faced(Key key) {
-        Seq<View> iconic = Face.Map(face => Seq(face(key))).IfNone(() => Panel.Icon(Glyph.Map(glyph => glyph(key)))).Strict();
-        Seq<View> labeled = Face.IsSome ? iconic : iconic.Add(new View.Text([Label(key)]) { MaxLines = 1, Align = UnitPoint.Center });
-        return new(key,
-            Framed(labeled + Edited.Map(edited => Part.Press.Dismiss(Part.Choice.Without(Items, edited)([key]))).ToSeq()),
-            Framed(iconic),
-            Gated(Listed(new View.Flex(PhysicalAxis.Horizontal, labeled))));
+    private HashMap<Key, View> Faced(Func<Key, Seq<View>> content)
+        => toHashMap(Items.Map(key => (key, (View)new View.Flex(PhysicalAxis.Horizontal, content(key)) { Role = StyleRole.Tab, Accessible = new Accessible { Role = AccessRole.Tab, Label = Label(key) } })));
 
-        View Framed(Seq<View> content) => Gated(new View.Flex(PhysicalAxis.Horizontal, content) { Role = StyleRole.Tab, Accessible = new Accessible { Role = AccessRole.Tab, Label = Label(key) } });
+    private Seq<View> Iconic(Key key) => Face.Map(face => Seq(face(key))).IfNone(() => Panel.Icon(Glyph.Map(glyph => glyph(key))));
 
-        View Gated(View view) => Enabled(key) ? view : view.WithState(StyleState.Disabled);
-    }
-
-    private sealed record Tab(Key Key, View Labeled, View Iconic, View Row);
+    private Seq<View> Labeled(Key key) => Iconic(key) + (Face.IsSome ? [] : Seq<View>(new View.Text([Label(key)]) { MaxLines = 1, Align = UnitPoint.Center }));
 }
 
 public sealed record Breadcrumb(Seq<Key> Path, Func<Key, View> Face, Func<Key, IO<Unit>> Pressed) {
     private static readonly View s_separator = new View.Box { Role = StyleRole.Chevron, Align = UnitPoint.Center };
 
-    public View Drawn {
-        get {
-            Seq<(Key Key, View Segment, View Row)> crumbs = Path.Map(Faced).Strict();
-            return new View.Choice(PhysicalAxis.Horizontal, toSeq(Range(0, int.Max(1, crumbs.Count - 1))).Map(hidden => (View)new View.Flex(PhysicalAxis.Horizontal,
-                crumbs.Take(1).Map(static crumb => crumb.Segment) + (hidden is 0 ? [] : Folded(crumbs.Skip(1).Take(hidden))) + crumbs.Skip(1 + hidden).Map(static crumb => crumb.Segment)))) {
-                States = [StyleState.Borderless],
-            };
-        }
-    }
+    public View Drawn
+        => new View.Choice(PhysicalAxis.Horizontal, toSeq(Range(0, int.Max(1, Path.Count - 1))).Map(hidden => (View)new View.Flex(PhysicalAxis.Horizontal,
+            Path.Take(1).Map(Segment) + Tabs.Overflow(Path.Choose((index, key) => index > 0 && index <= hidden ? Some(key) : None).Strict(),
+                keys => new Part.Choice(keys, None, edit => edit.Value.Filter(_ => edit.Phase == EditPhase.Commit).Map(Pressed).IfNone(unitIO)),
+                key => [Face(key) with { Width = Sizing.Grow.Unit }]).Bind(static menu => Seq(menu, s_separator)) + Path.Skip(1 + hidden).Map(Segment)))) {
+            States = [StyleState.Borderless],
+        };
 
-    private Seq<View> Folded(Seq<(Key Key, View Segment, View Row)> hidden)
-        => [Tabs.Overflow(hidden.Map(static crumb => (crumb.Key, crumb.Row)), new Part.Choice(hidden.Map(static crumb => crumb.Key).Strict(), None, edit => edit.Value.Filter(_ => edit.Phase == EditPhase.Commit).Map(Pressed).IfNone(unitIO))), s_separator];
-
-    private (Key Key, View Segment, View Row) Faced(Key key) {
+    private View Segment(Key key) {
         View face = Face(key);
         bool last = Path.Last == Some(key);
-        return (key, new View.Flex(PhysicalAxis.Horizontal,
+        return new View.Flex(PhysicalAxis.Horizontal,
             Seq(new Part.Press(_ => Pressed(key)).Drawn(face with { Role = face.Role | Some(StyleRole.Button), States = last ? face.States.TryAdd(StyleState.Selected) : face.States }))
             + (last ? [] : Seq(s_separator))) {
             Key = key,
-        }, Tabs.Listed(face));
+        };
     }
 }
 

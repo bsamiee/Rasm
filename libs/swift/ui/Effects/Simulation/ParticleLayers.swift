@@ -163,8 +163,6 @@ public enum ParticleLayers: Sendable {
         }
     }
 
-    /// Prepares coverage for the supplied pixel revisions after their producers succeed.
-    /// Rebuild the correspondence after changing either image, the fit extent, spacing, order, or alpha cutoff.
     @concurrent public static func prepareCoveredImageCorrespondence(
         from source: any MTLTexture, sourceRevision: UInt64, to target: any MTLTexture, targetRevision: UInt64, extent: SIMD2<Int>, spacing: Int, order: ImageOrder, on ring: FrameRing,
         minimumAlpha: Float = 0, after producers: [GPUSubmission] = []
@@ -312,9 +310,7 @@ public enum ParticleLayers: Sendable {
     }
 
     public enum RibbonWidth: Sendable {
-        /// A half-width measured in destination pixels, independent of camera zoom.
         case pixels(Float)
-        /// A half-width measured in the volumetric field's world coordinates.
         case world(Float)
     }
 

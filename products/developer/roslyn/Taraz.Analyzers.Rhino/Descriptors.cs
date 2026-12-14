@@ -20,14 +20,15 @@ internal static class Descriptors {
         "TRZ2004", Categories.RhinoCommon,
         "`ActiveDoc` read in a member Rhino passes a document, read the parameter",
         "`RhinoDoc.ActiveDoc` can differ from document `{0}` Rhino runs this member for, write `{0}`",
-        "Overrides of RhinoCommon and Grasshopper 2 members with a `RhinoDoc` parameter read it in place of `RhinoDoc.ActiveDoc`, outside comparisons and functions that run later.");
+        "Overrides of RhinoCommon and Grasshopper 2 members with a `RhinoDoc` parameter read it in place of `RhinoDoc.ActiveDoc`, outside comparisons and functions that run later.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_scriptRunner = Rule(
         "TRZ2005", Categories.RhinoCommon,
         "`RunScript` in command without `ScriptRunner` style, add `Style.ScriptRunner`",
         "Command `{0}` calls `RhinoApp.RunScript` without `Style.ScriptRunner`, add `Style.ScriptRunner` to `[CommandStyle]` on `{0}`",
         "`RhinoApp.RunScript` executes synchronously within a command only when the command declares `Style.ScriptRunner`.",
-        [WellKnownDiagnosticTags.CompilationEnd]);
+        [WellKnownDiagnosticTags.CompilationEnd, Fixed]);
 
     internal static readonly DiagnosticDescriptor s_displayModeOverride = Rule(
         "TRZ2007", Categories.RhinoCommon,
@@ -51,7 +52,8 @@ internal static class Descriptors {
         "TRZ2016", Categories.RhinoCommon,
         "Empty string written to a string table, call `Delete`",
         "`{0}.SetString` writes `{1}` in place of `Delete`, call `{0}.Delete(<key>)` or `{0}.Delete(<section>, <entry>)` for an absent value and `SetString` for a present one",
-        "`StringTable` and `File3dmStringTable` keep an entry `SetString` writes as empty or null, so absence goes through `Delete`.");
+        "`StringTable` and `File3dmStringTable` keep an entry `SetString` writes as empty or null, so absence goes through `Delete`.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_loadProtectionBesideOut = Rule(
         "TRZ2017", Categories.RhinoCommon,
@@ -69,7 +71,8 @@ internal static class Descriptors {
         "TRZ2019", Categories.RhinoCommon,
         "Result compared with one failure code, test the sign",
         "`{0}` result compared with `{1}` reads the other negative failure code as success, test `<result> >= 0` for success and `<result> < 0` for failure",
-        "`Mesh.CollapseFacesByEdgeLength` returns `-1` or `-2` for failure and a count for success, so an equality test against one code misses the other.");
+        "`Mesh.CollapseFacesByEdgeLength` returns `-1` or `-2` for failure and a count for success, so an equality test against one code misses the other.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_unclearedObjectEffect = Rule(
         "TRZ2020", Categories.RhinoCommon,
@@ -106,7 +109,8 @@ internal static class Descriptors {
         "TRZ2025", Categories.RhinoCommon,
         "Modal dialog skips only one unattended Rhino mode",
         "`{0}` can block in an unattended run, guard the modal call with `RhinoApp.IsRunningUnattended`",
-        "Rhino can run a batch with a main window and no user. Test `RhinoApp.IsRunningUnattended` before calling a modal API that requires dismissal.");
+        "Rhino can run a batch with a main window and no user. Test `RhinoApp.IsRunningUnattended` before calling a modal API that requires dismissal.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_loadedPlugInId = Rule(
         "TRZ2026", Categories.RhinoCommon,
@@ -124,7 +128,8 @@ internal static class Descriptors {
         "TRZ2201", Categories.Eto,
         "Cached Eto instance disposed, read it without a release",
         "`{0}` disposes the instance `{1}` caches for every caller, read it without a release",
-        "Fonts, brushes, pens, cursors, and icons from `SystemFonts`, `Fonts`, `Brushes`, `Pens`, `Cursors`, and `SystemIcons` reach no `Dispose` call, `using`, or LanguageExt `use`, as Eto returns one cached instance to every caller.");
+        "Fonts, brushes, pens, cursors, and icons from `SystemFonts`, `Fonts`, `Brushes`, `Pens`, `Cursors`, and `SystemIcons` reach no `Dispose` call, `using`, or LanguageExt `use`, as Eto returns one cached instance to every caller.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_uiThreadRead = Rule(
         "TRZ2301", Categories.Grasshopper,

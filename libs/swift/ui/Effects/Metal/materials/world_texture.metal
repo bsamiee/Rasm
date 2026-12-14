@@ -11,10 +11,9 @@ static inline auto leading_shares(const float3 weight) -> float3 {
 }
 
 static inline auto projection_for(const float3 normal, const uint axis) -> metal::float3x3 {
-    const float3 across = axis == 0U ? float3(0.0F, 1.0F, 0.0F) : axis == 1U ? float3(0.0F, 0.0F, 1.0F) : float3(1.0F, 0.0F, 0.0F);
-    const float3 up = axis == 0U ? float3(0.0F, 0.0F, 1.0F) : axis == 1U ? float3(1.0F, 0.0F, 0.0F) : float3(0.0F, 1.0F, 0.0F);
+    const auto unit = [](const uint at) { return float3(uint3(0U, 1U, 2U) == at % 3U); };
     const float side = normal[axis] < 0.0F ? -1.0F : 1.0F;
-    return metal::float3x3(across * side, up, metal::cross(across, up) * side);
+    return metal::float3x3(unit(axis + 1U) * side, unit(axis + 2U), unit(axis) * side);
 }
 
 template <bool Normal, typename Tap>

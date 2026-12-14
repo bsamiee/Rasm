@@ -1,3 +1,4 @@
+#include <functional>
 #include <ranges>
 #include <string_view>
 
@@ -7,15 +8,15 @@
 
 namespace rasm::bench {
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-auto Thread_meter::sample() noexcept -> Reading { return {}; }
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto prepare_host() -> void {}
 
 auto thermal_state() noexcept -> std::string_view { return "nominal"; }
+
+auto thread_meter() -> std::function<Reading()> {
+    return [] static { return Reading{}; };
+}
 
 auto reset_footprint() noexcept -> void {}
 

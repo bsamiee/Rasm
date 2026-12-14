@@ -10,8 +10,7 @@ use rustc_hir::{Arm, Expr, ExprKind, HirId, MatchSource, Pat, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::TypeckResults;
 
-use super::receiver_and_arguments;
-use crate::{emit, expanded_externally, fn_item_value, path, resolve, result_parts};
+use crate::{emit, expanded_externally, fn_item_value, path, receiver_and_arguments, resolve, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

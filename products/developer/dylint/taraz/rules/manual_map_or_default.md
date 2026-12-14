@@ -1,6 +1,6 @@
 # [MANUAL_MAP_OR_DEFAULT]
 
-Reports `Option::map_or_else` calls building an empty `Vec` or `String`, or calling `Default::default`, for `None`.
+Reports `Option::map_or_else` calls building an empty `Vec` or calling `Default::default` for `None`.
 
 ## [01]-[REASON]
 
@@ -16,5 +16,5 @@ fn flags(member: Option<u8>) -> Vec<u8> { member.map_or_else(Vec::new, |index| v
 fn flags(member: Option<u8>) -> Vec<u8> { member.map_or_default(|index| vec![3, index, 2]) }
 ```
 
-- Reports skip a closure whose last call infers its output from the constructor (`collect`, `into`, `parse`)
+- Reports skip a closure whose last call infers its output from the constructor (`collect`, `into`)
 - `cargo dylint --fix` applies the rewrite outside macro output

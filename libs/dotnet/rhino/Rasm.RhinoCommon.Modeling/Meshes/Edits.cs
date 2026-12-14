@@ -37,11 +37,10 @@ public abstract partial record FacePatch {
     public Step<Mesh> Patch
         => Step.Derived<Mesh>(mesh =>
             from held in IO.lift(() =>
-                from corners in Products.Each(Sides.Corners, static (vertex, at) => vertex.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
+                Products.Each(Sides.Corners, static (vertex, at) => vertex.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
                     ? Fin.Succ(vertex)
                     : Fault.Of(RhinoReason.Mismatched, vertex.ComponentIndexType, at))
-                from found in mesh.Within(corners + Sides.Edges.Map(static edge => new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge)))
-                select found)
+                    .Bind(corners => mesh.Within(corners + Sides.Edges.Map(static edge => new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge)))))
             from patched in Products.Accepted(() => mesh.PatchSingleFace(held))
             select mesh);
 }
@@ -77,11 +76,7 @@ public static class MeshEdits {
     public static Step<Mesh> DeleteFaces(Seq<int> faces, bool compactVertices)
         => Step.At<Mesh>(ComponentIndexType.MeshFace, toSeq(faces.Distinct()), (mesh, held) => mesh.Faces.DeleteFaces(held, compactVertices) == held.Count);
 
-    internal static bool[] Mask(int count, Seq<int> held) {
-        bool[] mask = new bool[count];
-        held.Iter(index => mask[index] = true);
-        return mask;
-    }
+    internal static bool[] Mask(int count, Seq<int> held) => [.. Enumerable.Range(0, count).Select(held.ToHashSet().Contains)];
 
     [SupportedOSPlatform("macos")]
     public static unsafe Step<Mesh> CollapseVertex(int topologyVertex, Option<int> into)

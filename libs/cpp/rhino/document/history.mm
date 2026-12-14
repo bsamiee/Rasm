@@ -58,9 +58,8 @@ auto read_colors(const Input_request& request) -> std::expected<void, Refusal> {
 auto read_strings(const Input_request& request) -> std::expected<void, Refusal> {
     ON_ClassArray<ON_wString> values;
     return require(request.record.get().GetStringValues(request.slot, values) > 0, Refusal::missing).transform([&] {
-        Text_pool pool;
-        const auto slices = values | std::views::transform([&pool](const ON_wString& value) { return pool.add(value); }) | std::ranges::to<std::vector>();
-        const auto rows = slices | std::views::transform(std::bind_front(&Text_pool::text_of, &pool)) | std::ranges::to<std::vector>();
+        Text_arena arena;
+        const auto rows = values | std::views::transform([&arena](const ON_wString& value) { return arena.text_of(value); }) | std::ranges::to<std::vector>();
         request.deliver(rows.data(), rows.size());
     });
 }

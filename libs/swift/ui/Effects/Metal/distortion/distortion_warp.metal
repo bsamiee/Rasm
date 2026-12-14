@@ -125,20 +125,11 @@
         const uint inside = (... | (uint(spanned(samples[index])) << index));
         const uint before = metal::clz(~(inside << (slots - selected) << (32U - slots)));
         const uint through = selected + metal::ctz(~(inside >> selected));
+        const metal::array<float, slots> levels = {level(samples[index])...};
         const auto held = [&](const uint slot) { return slot >= selected - before && slot < through; };
-        const auto levels = [&](const uint first) { return float4(level(samples[first]), level(samples[first + 1U]), level(samples[first + 2U]), level(samples[first + 3U])); };
-        const uint4 low(0U, 1U, 2U, 3U);
-        const uint4 high = low + 4U;
-        const float4 near = levels(0U);
-        const float4 far = levels(4U);
-        const bool4 near_held = low >= selected - before && low < through;
-        const bool4 far_held = high >= selected - before && high < through;
-        const auto candidate = [&](const uint slot) {
-            const float pivot = slot < 4U ? near[slot] : far[slot - 4U];
-            const uint4 under = uint4(near_held && (near < pivot || (near == pivot && low < slot))) + uint4(far_held && (far < pivot || (far == pivot && high < slot)));
-            return held(slot) && under.x + under.y + under.z + under.w == before ? samples[slot] : half4(0.0H);
-        };
-        return (... + candidate(index));
+        const auto precedes = [&](const uint slot, const uint pivot) { return held(slot) && (levels[slot] < levels[pivot] || (levels[slot] == levels[pivot] && slot < pivot)); };
+        const auto rank = [&](const uint pivot) { return (... + uint(precedes(index, pivot))); };
+        return (... + (held(index) && rank(index) == before ? samples[index] : half4(0.0H)));
     };
     return spanned(center) ? ordered(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U) : center;
 }

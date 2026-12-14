@@ -25,3 +25,7 @@ import { Effect } from 'effect';
 task.pipe(Effect.catchTag('Busy', retry));
 task.pipe(Effect.catchReason('SessionError', 'Expired', (_, error) => renew(error)));
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` writes `Effect.catchTag` for a ternary that handles one tag and fails with every other error.

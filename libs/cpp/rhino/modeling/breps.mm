@@ -85,7 +85,6 @@ auto combine_topology(const ON_Brep& brep, std::span<const std::int32_t> vertex_
             const bool changed = std::ranges::any_of(combined.m_V, deleted, &ON_BrepVertex::m_vertex_index) || std::ranges::any_of(combined.m_E, deleted, &ON_BrepEdge::m_edge_index);
             auto seams = combined.m_E | std::views::filter([](const ON_BrepEdge& edge) static { return edge.m_edge_index >= 0 && edge.TrimCount() > 1 && edge.m_tolerance < 0; });
             const auto repair = [&](ON_BrepEdge& edge) {
-                // openNURBS can leave a joined edge tolerance unset, and its original trim indices survive until Compact
                 return combined.SetEdgeTolerance(edge) && edge.m_tolerance >= 0 ? std::expected<void, Refusal>{}
                                                                                 : joined_edge_tolerance(edge, brep, tolerance).transform([&](double bound) { edge.m_tolerance = bound; });
             };

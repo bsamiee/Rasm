@@ -21,9 +21,10 @@ static inline auto relief_gradient(const texture2d<float, access::sample> relief
     return normal ? relief.sample(linear_pixel, p).rg * 2.0F - 1.0F : 0.5F * central_difference(height, p, 1.0F);
 }
 
-static inline auto depth_sample(const texture2d<float, access::sample> depth, const float2 p) -> float { return depth.sample(nearest_pixel, p).r; }
-
-static inline auto depth_sample(const depth2d<float, access::sample> depth, const float2 p) -> float { return depth.sample(nearest_pixel, p); }
+template <typename Depth>
+static inline auto depth_sample(const Depth depth, const float2 p) -> float {
+    return float4(depth.sample(nearest_pixel, p)).x;
+}
 
 template <typename Depth>
 [[gnu::always_inline]] static inline auto relight_addition(const Depth depth,
@@ -65,71 +66,6 @@ template <typename Depth>
         return index < count ? self(self, accumulated + contribution(), index + 1U) : accumulated;
     };
     return direct(direct, float3(0.0F), 0U);
-}
-
-template <typename Depth>
-[[gnu::always_inline]] static inline auto relit(const metal::texture2d<float, metal::access::read> source,
-    const Depth depth,
-    const metal::texture2d<float, metal::access::read> normal,
-    const metal::texture2d<float, metal::access::read> albedo,
-    const constant float4* const words,
-    const uint2 id) -> float4 {
-    const auto camera = viewport::camera(words);
-    const float4 depth_options = words[10];
-    const float4 material = words[11];
-    const float2 at = viewport::sample_position(id);
-    const float4 original = source.read(id);
-    const float center = depth_sample(depth, at);
-    const auto illuminate = [&] {
-        const auto filtered_depth = [&](const float2 p) {
-            const float value = depth_sample(depth, p);
-            return float2(value, abs(value - depth_options.y) > FLT_EPSILON ? abs(value - center) : INFINITY);
-        };
-        const float2 north = filtered_depth(at - float2(0.0F, 1.0F));
-        const float2 south = filtered_depth(at + float2(0.0F, 1.0F));
-        const float2 west = filtered_depth(at - float2(1.0F, 0.0F));
-        const float2 east = filtered_depth(at + float2(1.0F, 0.0F));
-        const float2 nearest = float2(min(west.y, east.y), min(north.y, south.y));
-        const float2 farthest = float2(max(west.y, east.y), max(north.y, south.y));
-        const auto shade = [&] {
-            const uint2 size = texture_extent(depth);
-            const auto point_at = [&](const float2 p, const float d) { return viewport::unproject(camera, size, float3(p, d)); };
-            const float3 point = point_at(at, center);
-            const float3 view = -depth_options.z * viewport::view_ray(camera, size, at).direction;
-            const auto derived = [&] {
-                const float3 dx = west.y < east.y ? point - point_at(at - float2(1.0F, 0.0F), west.x) : point_at(at + float2(1.0F, 0.0F), east.x) - point;
-                const float3 dy = north.y < south.y ? point - point_at(at - float2(0.0F, 1.0F), north.x) : point_at(at + float2(0.0F, 1.0F), south.x) - point;
-                return safe_normalize(cross(dy, dx));
-            };
-            const float3 axis = material.y > 0.0F ? safe_normalize(normal.read(id).xyz) : derived();
-            const float3 facing = dot(axis, view) < 0.0F ? -axis : axis;
-            const float3 estimated = unpremultiply(original).rgb / max(words[12].x, FLT_MIN);
-            const float3 base = clamp(material.z > 0.0F ? unpremultiply(albedo.read(id)).rgb : estimated, 0.0F, 1.0F);
-            const Surface_lighting surface{facing, viewport::across(facing), base, view, material.x, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F, 1.0F, 0.0F};
-            const float3 lighting = relight_addition(depth, camera, depth_options, at, point, surface_lobes(surface), saturate(dot(facing, view)), words + 13, uint(material.w));
-            const float jump = max(farthest.x, farthest.y);
-            const float edge = 1.0F - smoothstep(0.5F * depth_options.x, depth_options.x, jump);
-            return float4(original.rgb + edge * lighting * original.a, original.a);
-        };
-        return all(nearest < depth_options.x) ? shade() : original;
-    };
-    return original.a > 0.0F && abs(center - depth_options.y) > FLT_EPSILON ? illuminate() : original;
-}
-
-template <typename Depth>
-[[gnu::always_inline]] static inline auto camera_velocity(const Depth depth, const constant float4* const words, const uint2 id) -> float4 {
-    const auto current = viewport::camera(words);
-    const float4 settings = words[10];
-    const uint2 size = texture_extent(depth);
-    const float2 at = viewport::sample_position(id);
-    const float center = depth_sample(depth, at);
-    const float4 previous = viewport::load_matrix(words + 11) * float4(viewport::unproject(current, size, float3(at, center)), 1.0F);
-    const auto motion = [&] {
-        const float2 offset = settings.x * (viewport::ndc_to_pixel(previous.xy / previous.w, float2(size)) - at);
-        return offset * min(1.0F, settings.y / max(length(offset), FLT_MIN));
-    };
-    const bool valid = previous.w > 0.0F && abs(center - settings.z) > FLT_EPSILON && all(isfinite(previous));
-    return float4(valid ? motion() : float2(0.0F), center, float(valid));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -203,7 +139,46 @@ template <typename Depth>
     metal::texture2d<float, metal::access::read> albedo [[texture(4)]],
     const constant float4* const words [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    output.write(relit(source, depth, normal, albedo, words, id), id);
+    const auto camera = viewport::camera(words);
+    const float4 depth_options = words[10];
+    const float4 material = words[11];
+    const float2 at = viewport::sample_position(id);
+    const float4 original = source.read(id);
+    const float center = depth_sample(depth, at);
+    const auto illuminate = [&] {
+        const auto filtered_depth = [&](const float2 p) {
+            const float value = depth_sample(depth, p);
+            return float2(value, abs(value - depth_options.y) > FLT_EPSILON ? abs(value - center) : INFINITY);
+        };
+        const float2 north = filtered_depth(at - float2(0.0F, 1.0F));
+        const float2 south = filtered_depth(at + float2(0.0F, 1.0F));
+        const float2 west = filtered_depth(at - float2(1.0F, 0.0F));
+        const float2 east = filtered_depth(at + float2(1.0F, 0.0F));
+        const float2 nearest = float2(min(west.y, east.y), min(north.y, south.y));
+        const float2 farthest = float2(max(west.y, east.y), max(north.y, south.y));
+        const auto shade = [&] {
+            const uint2 size = texture_extent(depth);
+            const auto point_at = [&](const float2 p, const float d) { return viewport::unproject(camera, size, float3(p, d)); };
+            const float3 point = point_at(at, center);
+            const float3 view = -depth_options.z * viewport::view_ray(camera, size, at).direction;
+            const auto derived = [&] {
+                const float3 dx = west.y < east.y ? point - point_at(at - float2(1.0F, 0.0F), west.x) : point_at(at + float2(1.0F, 0.0F), east.x) - point;
+                const float3 dy = north.y < south.y ? point - point_at(at - float2(0.0F, 1.0F), north.x) : point_at(at + float2(0.0F, 1.0F), south.x) - point;
+                return safe_normalize(cross(dy, dx));
+            };
+            const float3 axis = material.y > 0.0F ? safe_normalize(normal.read(id).xyz) : derived();
+            const float3 facing = dot(axis, view) < 0.0F ? -axis : axis;
+            const float3 estimated = unpremultiply(original).rgb / max(words[12].x, FLT_MIN);
+            const float3 base = clamp(material.z > 0.0F ? unpremultiply(albedo.read(id)).rgb : estimated, 0.0F, 1.0F);
+            const Surface_lighting surface{facing, viewport::across(facing), base, view, material.x, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, float4(0.0F, 1.0F, 1.0F, 0.0F)};
+            const float3 lighting = relight_addition(depth, camera, depth_options, at, point, surface_lobes(surface), saturate(dot(facing, view)), words + 13, uint(material.w));
+            const float jump = max(farthest.x, farthest.y);
+            const float edge = 1.0F - smoothstep(0.5F * depth_options.x, depth_options.x, jump);
+            return float4(original.rgb + edge * lighting * original.a, original.a);
+        };
+        return all(nearest < depth_options.x) ? shade() : original;
+    };
+    output.write(original.a > 0.0F && abs(center - depth_options.y) > FLT_EPSILON ? illuminate() : original, id);
 }
 
 template [[host_name("finishing_depth_relight")]] [[kernel]] decltype(relight_depth<texture2d<float, access::sample>>) relight_depth<texture2d<float, access::sample>>;
@@ -214,7 +189,18 @@ template [[host_name("finishing_depth_relight_native")]] [[kernel]] decltype(rel
 template <typename Depth>
 [[kernel]] void view_velocity(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], Depth depth [[texture(1)]], const constant float4* const words [[buffer(0)]], const uint2 id [[thread_position_in_grid]]) {
-    output.write(camera_velocity(depth, words, id), id);
+    const auto current = viewport::camera(words);
+    const float4 settings = words[10];
+    const uint2 size = texture_extent(depth);
+    const float2 at = viewport::sample_position(id);
+    const float center = depth_sample(depth, at);
+    const float4 previous = viewport::load_matrix(words + 11) * float4(viewport::unproject(current, size, float3(at, center)), 1.0F);
+    const auto motion = [&] {
+        const float2 offset = settings.x * (viewport::ndc_to_pixel(previous.xy / previous.w, float2(size)) - at);
+        return offset * min(1.0F, settings.y / max(length(offset), FLT_MIN));
+    };
+    const bool valid = previous.w > 0.0F && abs(center - settings.z) > FLT_EPSILON && all(isfinite(previous));
+    output.write(float4(valid ? motion() : float2(0.0F), center, float(valid)), id);
 }
 
 template [[host_name("finishing_camera_velocity")]] [[kernel]] decltype(view_velocity<texture2d<float, access::sample>>) view_velocity<texture2d<float, access::sample>>;

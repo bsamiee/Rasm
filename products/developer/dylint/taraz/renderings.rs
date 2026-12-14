@@ -1,10 +1,10 @@
 use core::mem;
 use std::sync::Arc;
 
-use clippy_utils::macros::{FormatArgsStorage, macro_backtrace};
+use clippy_utils::macros::{FormatArgsStorage, MacroCall, find_format_arg_expr, macro_backtrace};
 use clippy_utils::paths::PathNS;
 use clippy_utils::{fn_def_id, peel_hir_expr_refs};
-use rustc_ast::{Crate, FormatArgs};
+use rustc_ast::{Crate, FormatArgs, FormatArgsPiece, FormatOptions, FormatTrait};
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_data_structures::sync::Lock;
 use rustc_hir::def_id::{DefId, LocalDefId, LocalDefIdMap};
@@ -66,6 +66,17 @@ impl Renderings {
     pub(crate) fn record(&self, cx: &LateContext<'_>, source: HirId) { _ = self.0.lock().entry(cx.tcx.typeck_root_def_id_local(cx.tcx.hir_enclosing_body_owner(source))).or_default().insert(source); }
 
     pub(crate) fn take(&self, owner: LocalDefId) -> HirIdSet { self.0.lock().remove(&owner).unwrap_or_default() }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn displayed<'tcx>(cx: &LateContext<'tcx>, format_args: &FormatArgsStorage, expr: &'tcx Expr<'tcx>, call: &MacroCall) -> Option<&'tcx Expr<'tcx>> {
+    let args = format_args.get(cx, expr, call.expn)?;
+    match (args.arguments.all_args(), &args.template) {
+        ([argument], [FormatArgsPiece::Placeholder(placeholder)]) if placeholder.format_trait == FormatTrait::Display && placeholder.format_options == FormatOptions::default() =>
+            find_format_arg_expr(expr, argument),
+        _ => None,
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

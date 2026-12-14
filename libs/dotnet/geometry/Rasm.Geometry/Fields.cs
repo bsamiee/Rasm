@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Rasm.Geometry;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -125,7 +127,7 @@ public abstract partial record ScalarField {
                 point,
                 _open.Aggregate((Point: point, Combination, Met: Combination.Identity), static (state, operand) => state with { Met = state.Combination.Meet(state.Met, operand.Distance(state.Point)) }).Met,
                 new Enclosed(_enclosed));
-        public bool Equals(Combined? other) => other is not null && Combination == other.Combination && Operands == other.Operands;
+        public bool Equals([NotNullWhen(true)] Combined? other) => other is not null && Combination == other.Combination && Operands == other.Operands;
         public override int GetHashCode() => HashCode.Combine(Operands, Combination);
         private protected override Option<Bounds> Bounded(Func<ScalarField, Option<Bounds>> operand) => Combination.Bounded(Operands.Map(operand));
 

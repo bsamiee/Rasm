@@ -16,7 +16,7 @@ const callable = (sourceCode: SourceCode, node: ESTree.Node | null | undefined) 
     const value = Scopes.origin(sourceCode, node);
     const binding = value?.type === 'Identifier' ? Scopes.resolve(sourceCode, value) : undefined;
     const declaration = Scopes.definition(binding)?.node;
-    const unwritten = declaration?.type === 'FunctionDeclaration' && binding?.references.every((reference) => reference.init || !reference.isWrite()) === true ? declaration : undefined;
+    const unwritten = declaration?.type === 'FunctionDeclaration' && Scopes.isFixed(binding) ? declaration : undefined;
     return Nodes.isCallable(value) ? value : unwritten;
 };
 
@@ -34,7 +34,7 @@ const Components = {
             const parts = parameter?.type === 'Identifier' && receiver?.type === 'Identifier' && Scopes.resolve(sourceCode, receiver)?.identifiers.includes(parameter) === true;
             return call?.type === 'CallExpression' &&
                 (call.callee === use ||
-                    (call.arguments[0] === use && receiver !== undefined && ARRAY_METHODS.has(name ?? '') && Scopes.array(sourceCode, receiver)) ||
+                    (call.arguments[0] === use && Scopes.native(sourceCode, method, ARRAY_METHODS)) ||
                     (call.arguments[1] === use && (Members.is(sourceCode, call.callee, EFFECT_ARRAY) || (name === 'from' && receiver !== undefined && Scopes.isGlobal(sourceCode, receiver, 'Array')))) ||
                     (name === 'part' && parts && call.arguments.at(-1) === use))
                 ? [call]

@@ -56,17 +56,14 @@ typedef enum [[clang::enum_extensibility(open)]] tcc_service_identifier : int32_
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] static inline CFStringRef _Nullable tcc_service_identifier_get_name(tcc_service_identifier service) CF_RETURNS_NOT_RETAINED {
-#define TCC_SERVICE_NAME(identifier, symbol) \
-    case tcc_service_identifier_##identifier: { \
-        [[clang::weak_import]] extern const CFStringRef kTCCService##symbol; \
-        return &kTCCService##symbol != nullptr ? kTCCService##symbol : nullptr; \
-    }
-    switch (service) {
-        TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_NAME, )
-    default:
-        return nullptr;
-    }
+#define TCC_SERVICE_SYMBOL(identifier, symbol) [[clang::weak_import]] extern const CFStringRef kTCCService##symbol;
+#define TCC_SERVICE_NAME(identifier, symbol) &kTCCService##symbol,
+    TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_SYMBOL, )
+    static const CFStringRef _Nullable* const names[] = {TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_NAME, )};
+    const CFStringRef _Nullable* const name = (uint32_t)service < sizeof(names) / sizeof(*names) ? names[service] : nullptr;
+    return name != nullptr ? *name : nullptr;
 #undef TCC_SERVICE_NAME
+#undef TCC_SERVICE_SYMBOL
 }
 
 #undef TCC_SERVICE_IDENTIFIERS

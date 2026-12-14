@@ -14,6 +14,7 @@
 #include <ranges>
 #include <span>
 #include <tuple>
+#include <type_traits>
 #include <vector>
 
 #include "rhino/core/decoding.hpp"
@@ -190,10 +191,12 @@ auto readout_of(const Reader& reader, const Run& run, const View_canvas& canvas,
 }
 
 auto collect(std::ranges::forward_range auto readers, CRhinoDisplayPipeline& pipeline, const View_canvas& canvas, const ON_4iRect& port, Clock::time_point now) -> void {
-    std::ranges::for_each(
-        readers, [&](const Reader& reader) { std::ranges::for_each(primitives_of<rasm_rhino_ruler>(reader), [&](std::uint32_t primitive) { add_ticks(reader, pipeline, canvas, primitive); }); });
+    const auto every = [&readers]<typename Shape>(std::type_identity<Shape>, const auto& add) {
+        std::ranges::for_each(readers, [&add](const Reader& reader) { std::ranges::for_each(primitives_of<Shape>(reader), [&](std::uint32_t primitive) { add(reader, primitive); }); });
+    };
+    every(std::type_identity<rasm_rhino_label>{}, [&](const Reader& reader, std::uint32_t primitive) { add_labels(reader, canvas, primitive); });
+    every(std::type_identity<rasm_rhino_ruler>{}, [&](const Reader& reader, std::uint32_t primitive) { add_ticks(reader, pipeline, canvas, primitive); });
     std::ranges::for_each(readers, [&](const Reader& reader) {
-        std::ranges::for_each(primitives_of<rasm_rhino_label>(reader), [&](std::uint32_t primitive) { add_labels(reader, canvas, primitive); });
         reader.evaluation().candidates.append_range(reader.evaluation().readouts[reader.part()].and_then([&](const Run& run) { return readout_of(reader, run, canvas, port, now); }));
     });
     std::ranges::for_each(readers | std::views::filter(is_active), [&](const Reader& reader) { add_handles(reader, canvas, now); });
@@ -240,6 +243,7 @@ auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingB
 auto add_candidates(const Reader& reader, CRhinoDisplayPipeline& pipeline, const View_canvas& canvas, const ON_4iRect& port, Clock::time_point now) -> void {
     std::erase_if(reader.evaluation().candidates, [part = reader.part()](const Candidate& candidate) { return candidate.part == part; });
     collect(std::views::single(reader), pipeline, canvas, port, now);
+    std::ranges::stable_sort(reader.evaluation().candidates, {}, claim_of);
 }
 
 auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board) -> void {

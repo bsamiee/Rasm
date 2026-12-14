@@ -9,10 +9,10 @@ use rustc_hir::def_id::DefId;
 use rustc_hir::{BinOpKind, Expr, ExprKind, Mutability, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
-use rustc_middle::ty::{self, Ty, TyCtxt};
+use rustc_middle::ty::{self, Ty};
 use rustc_span::STDLIB_STABLE_CRATES;
 
-use crate::{Shared, emit, expanded_externally, impl_owner, is_text, paths, pointee, resolve};
+use crate::{emit, expanded_externally, impl_owner, is_text, paths, pointee, resolve};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,42 +25,32 @@ enum Fallback {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-pub(crate) struct Pass {
-    methods: FxHashMap<DefId, Fallback>,
-    paths: FxHashSet<DefId>,
-}
-
-lint! {
-    Pass;
+lint!(|tcx, _| Pass {
+    methods: FxHashMap<DefId, Fallback> = resolve(
+        tcx,
+        PathNS::Value,
+        &[
+            ("core::option::Option::unwrap_or", Fallback::Value),
+            ("core::option::Option::map_or", Fallback::Value),
+            ("core::option::Option::unwrap_or_else", Fallback::Producer),
+            ("core::option::Option::map_or_else", Fallback::Producer),
+            ("core::option::Option::unwrap_or_default", Fallback::Default),
+            ("core::option::Option::map_or_default", Fallback::Default),
+            ("core::result::Result::unwrap_or", Fallback::Value),
+            ("core::result::Result::map_or", Fallback::Value),
+            ("core::result::Result::unwrap_or_else", Fallback::Producer),
+            ("core::result::Result::map_or_else", Fallback::Producer),
+            ("core::result::Result::unwrap_or_default", Fallback::Default),
+            ("core::result::Result::map_or_default", Fallback::Default),
+        ],
+    ),
+    paths: FxHashSet<DefId> = paths(tcx, PathNS::Type, &["std::ffi::OsStr", "std::ffi::OsString", "std::path::Path", "std::path::PathBuf", "camino::Utf8Path", "camino::Utf8PathBuf"]),
+};
     EMPTY_STRING_DEFAULT: "`Option` and `Result` fallbacks producing an empty string, path, or OS string outside an argument or field of an external non-standard crate",
     SENTINEL_DEFAULT: "`Option` fallbacks producing a native number, flag, character, or borrowed slice default tested immediately",
-}
+);
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, _: &Shared) -> Self {
-        Self {
-            methods: resolve(
-                tcx,
-                PathNS::Value,
-                &[
-                    ("core::option::Option::unwrap_or", Fallback::Value),
-                    ("core::option::Option::map_or", Fallback::Value),
-                    ("core::option::Option::unwrap_or_else", Fallback::Producer),
-                    ("core::option::Option::map_or_else", Fallback::Producer),
-                    ("core::option::Option::unwrap_or_default", Fallback::Default),
-                    ("core::option::Option::map_or_default", Fallback::Default),
-                    ("core::result::Result::unwrap_or", Fallback::Value),
-                    ("core::result::Result::map_or", Fallback::Value),
-                    ("core::result::Result::unwrap_or_else", Fallback::Producer),
-                    ("core::result::Result::map_or_else", Fallback::Producer),
-                    ("core::result::Result::unwrap_or_default", Fallback::Default),
-                    ("core::result::Result::map_or_default", Fallback::Default),
-                ],
-            ),
-            paths: paths(tcx, PathNS::Type, &["std::ffi::OsStr", "std::ffi::OsString", "std::path::Path", "std::path::PathBuf", "camino::Utf8Path", "camino::Utf8PathBuf"]),
-        }
-    }
-
     fn textual<'tcx>(&self, cx: &LateContext<'tcx>, held: Ty<'tcx>) -> bool {
         match held.peel_refs().kind() {
             ty::Tuple(items) => items.iter().any(|item| self.textual(cx, item)),

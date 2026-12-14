@@ -104,7 +104,7 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
             + (target.Package.IsSome && prompts ? Seq<Error>(Fault.Of(DarkroomReason.Unattended, LinkedInstanceDefinitionUpdateStyle.Prompt)) : [])
             + disk.Package.ToSeq().Bind(volume => volume.Match(Succ: held => held.Refusals(statistics.FileLength), Fail: static error => Seq(error))),
             links.Stale.Choose(static link => Stored(link.Target).Map<Error>(file => Fault.Of(DarkroomReason.Stale, (link.Name, file))))
-            + links.Graph.Condensed.Cycles.Map<Error>(static files => Fault.Of(DarkroomReason.Cyclic, files.Choose(Stored)))
+            + links.Graph.Cycles.Map<Error>(static files => Fault.Of(DarkroomReason.Cyclic, files.Choose(Stored)))
             + links.Mismatched.Choose(static row => Stored(row.Link.Target).Map<Error>(file =>
                 Fault.Of(DarkroomReason.UnitMismatch, (row.Link.Name, row.Link.UnitSystem, file, row.FileUnits))))
             + textures.Absent.Map<Error>(static path => Fault.Of(DarkroomReason.Texture, path))

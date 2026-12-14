@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 #include <limits>
 #include <ranges>
 #include <utility>
@@ -14,7 +13,6 @@ namespace rasm::bench {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// Quantities from `process_share` on hold a level, folded by its highest value, and each one before it a running total
 enum class Quantity : std::uint8_t {
     iterations,
     instructions,
@@ -40,17 +38,9 @@ enum class Quantity : std::uint8_t {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Amount {
-    Quantity quantity;
-    double value;
-};
-
 class Reading final {
 public:
-    constexpr Reading(std::initializer_list<Amount> amounts = {}) noexcept {
-        amounts_.fill(std::numeric_limits<double>::quiet_NaN());
-        include(amounts);
-    }
+    constexpr Reading() noexcept { amounts_.fill(std::numeric_limits<double>::quiet_NaN()); }
 
     static constexpr auto none() noexcept -> Reading {
         Reading empty;
@@ -60,25 +50,21 @@ public:
 
     constexpr auto operator[](Quantity quantity) const noexcept -> double { return amounts_[std::to_underlying(quantity)]; }
 
-    constexpr auto with(this Reading self, std::initializer_list<Amount> amounts) noexcept -> Reading {
-        self.include(amounts);
+    constexpr auto with(this Reading self, Quantity quantity, double value) noexcept -> Reading {
+        self.amounts_[std::to_underlying(quantity)] = value;
         return self;
     }
 
-    // Folds one window in, less what reading its two ends cost
     constexpr auto after(this Reading self, const Reading& began, const Reading& ended, const Reading& overhead) noexcept -> Reading {
         std::ranges::for_each(std::views::indices(self.amounts_.size()), [&](std::size_t index) {
-            self.amounts_[index] = index < levels ? self.amounts_[index] + (ended.amounts_[index] - began.amounts_[index] - overhead.amounts_[index]) : std::fmax(self.amounts_[index], ended.amounts_[index]);
+            self.amounts_[index] =
+                index < levels ? self.amounts_[index] + (ended.amounts_[index] - began.amounts_[index] - overhead.amounts_[index]) : std::fmax(self.amounts_[index], ended.amounts_[index]);
         });
         return self;
     }
 
 private:
     static constexpr std::size_t levels = std::to_underlying(Quantity::process_share);
-
-    constexpr auto include(std::initializer_list<Amount> amounts) noexcept -> void {
-        std::ranges::for_each(amounts, [this](const Amount& amount) { amounts_[std::to_underlying(amount.quantity)] = amount.value; });
-    }
 
     std::array<double, std::to_underlying(Quantity::resident_peak_bytes) + 1U> amounts_{};
 };

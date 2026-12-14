@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 using System.Drawing;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using QuikGraph;
 using Rasm.RhinoCommon.Document;
@@ -71,18 +69,14 @@ public static class Links {
 
     [SupportedOSPlatform("macos")]
     public static IO<Seq<LinkedLayer>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default)
-        => IO.lift(() => DocumentRows.Read<Seq<LinkedLayer>>(definition, context => ReadLayers(doc, definition, nested, context))).OnUiThread();
+        => IO.lift(() => DocumentRows.Rows<rasm_rhino_linked_layer, LinkedLayer>(
+            definition, static rows => rows.Map(static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current))), context => ReadLayers(doc, definition, nested, context))).OnUiThread();
 
     [SupportedOSPlatform("macos")]
     private static unsafe rasm_rhino_status ReadLayers(RhinoDoc doc, Guid definition, Seq<Guid> nested, nint context) {
         fixed (Guid* ids = nested.AsSpan())
-            return NativeMethods.rasm_rhino_document_linked_layers_read(doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, (void*)context, &ReceiveLayers);
+            return NativeMethods.rasm_rhino_document_linked_layers_read(doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, (void*)context, &DocumentRows.Delivered);
     }
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveLayers(void* context, rasm_rhino_linked_layer* rows, nuint count)
-        => DocumentRows.Receive(context, () => toSeq(new ReadOnlySpan<rasm_rhino_linked_layer>(rows, checked((int)count)).ToArray())
-            .Map(static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current))).Strict());
 
     private static LayerLook Look(rasm_rhino_layer_look row)
         => new(Color.FromArgb(unchecked((int)row.color.argb)), row.visible is not 0, row.linetype_index);

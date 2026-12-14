@@ -39,6 +39,12 @@ internal static class Containers {
     private static IO<Unit> Emptied(Container frame)
         => IO.lift(frame is StackLayout stack ? stack.Items.Clear : frame.RemoveAll).Finally(IO.lift(frame.Dispose));
 
+    public static IO<Control> Grid(params Seq<TableRow> rows)
+        => Frame(() => new TableLayout(rows) { Padding = 0, Spacing = RhinoLayout.Spacing(RhinoLayout.SpacingType.Table) }).Map(static Control (grid) => grid);
+
+    public static IO<Control> Stacked(RhinoLayout.SpacingType spacing, params Seq<StackLayoutItem> items)
+        => Frame(() => new StackLayout([.. items]) { Spacing = RhinoLayout.StackedSpacing(Orientation.Vertical, spacing), HorizontalContentAlignment = HorizontalAlignment.Stretch }).Map(static Control (stack) => stack);
+
     // --- [REALIZATION]
 
     public static IO<Control> Realize(ContainerRow row, RowScope scope)

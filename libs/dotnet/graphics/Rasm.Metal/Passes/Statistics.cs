@@ -111,7 +111,7 @@ internal static class Statistics {
                    from colors in target.Scratch
                    from sampled in target.Scope.Dispatch(new Color_samples { region = Region(target.Extent, temperature.Region) }, colors, [target.Source])
                    from total in Totaled(target.Scope, colors, Whole(target.Extent))
-                   from placed in target.Scope.Copy(target.Destination, [(total, s_texel, Point.Empty, 0)])
+                   from placed in target.Scope.Copy(target.Destination, [(total, s_texel, Point.Empty)])
                    select placed).Bracket())
            select encoded;
 
@@ -127,8 +127,8 @@ internal static class Statistics {
               select (MPSImage)total
             : IO.lift(PixelTable.Row(new Vector4[Bounds.Width])).Bind(scope.Table);
 
-    private static IO<Seq<(MPSImage Source, Rectangle Region, Point Place, int Slice)>> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts)
-        => parts.TraverseM(part => Totaled(scope, part.Values, part.Region)).As().Map(static totals => totals.Map(static (total, index) => (total, s_texel, new Point(index, 0), 0)).Strict());
+    private static IO<Seq<(MPSImage Source, Rectangle Region, Point Place)>> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts)
+        => parts.TraverseM(part => Totaled(scope, part.Values, part.Region)).As().Map(static totals => totals.Map(static (total, index) => (total, s_texel, new Point(index, 0))).Strict());
 
     private static IO<Unit> Averaged<T>(Target target, T samples) where T : unmanaged
         => (from values in target.Scratch
@@ -141,7 +141,7 @@ internal static class Statistics {
         => (from values in target.Scratch
             from pair in target.Scope.Scratch(Bounds)
             from sampled in target.Scope.Dispatch(samples, values, [target.Source])
-            from bounded in target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d), values, pair, configured: kernel => kernel.ClipRectSource = Clipped(Whole(target.Extent)))
+            from bounded in target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d), values, pair)
             from written in target.Scope.Dispatch(new Statistic_texel { reduced = reduction }, target.Destination, [pair])
             select written).Bracket();
 
@@ -294,8 +294,8 @@ internal static class Statistics {
             from extreme in target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d), slopes, steepest, configured: kernel => kernel.ClipRectSource = Clipped(regions.Subject))
             from clustered in Cluster(whole with { Destination = palette }, Region(regions.Subject), clusters)
             from placed in target.Scope.Copy(target.Destination, [
-                .. summed, (steepest, new Rectangle(1, 0, 1, 1), new Point(s_steepest, 0), 0),
-                (ranks, new Rectangle(0, 0, LuminanceBand.Ranks.Count, 1), new Point(s_steepest + 1, 0), 0), (palette, new Rectangle(0, 0, clusters, 2), new Point(0, 1), 0),
+                .. summed, (steepest, new Rectangle(1, 0, 1, 1), new Point(s_steepest, 0)),
+                (ranks, new Rectangle(0, 0, LuminanceBand.Ranks.Count, 1), new Point(s_steepest + 1, 0)), (palette, new Rectangle(0, 0, clusters, 2), new Point(0, 1)),
             ])
             select placed).Bracket();
     }

@@ -44,7 +44,7 @@ internal sealed class WidgetSliders : Responses, IResponsive {
         _rows = Numbered.Map((held, index) => Current(
             prior.At(index).Filter(row => row.Knob.At == held.Knob.At) || prior.Find(row => row.Knob.At == held.Knob.At), held.Knob, held.Number)).Strict();
         float height = box.Height / int.Max(_rows.Count, 1);
-        _rows.Iter((index, row) => {
+        _rows.AsIterable().Iter((row, index) => {
             row.Slider.Bounds = new RectangleF(box.Left, box.Top + (index * height), box.Width, height);
             row.Slider.SlabThickness = skin.Shape.Thickness;
             row.Slider.Draw(context);

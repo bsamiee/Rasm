@@ -131,9 +131,9 @@ public sealed class WidgetMathAndGraphsTests {
             [new("b", "c"), new("a", "b")],
             [new("a", "b"), new("b", "c"), new("a", "c")],
         ];
-        Assert.All(paths.Map(static edges => edges.ToAdjacencyGraph().Condensed), static components => {
-            Assert.Empty(components.Cycles);
-            Assert.Equal(Seq("a", "b", "c"), components.SourceFirst.ThrowIfFail());
+        Assert.All(paths.Map(static edges => edges.ToAdjacencyGraph()), static graph => {
+            Assert.Empty(graph.Cycles);
+            Assert.Equal(Seq("a", "b", "c"), graph.SourceFirst.ThrowIfFail());
         });
     }
 
@@ -143,9 +143,9 @@ public sealed class WidgetMathAndGraphsTests {
             ([new("x", "x")], Set("x")),
             ([new("x", "y"), new("y", "x"), new("z", "x")], Set("x", "y")),
         ];
-        Assert.All(cases.Map(static row => (Components: row.Edges.ToAdjacencyGraph().Condensed, row.Members)), static row => {
-            Assert.Equal(row.Members, toSet(Assert.Single(row.Components.Cycles)));
-            _ = Expect.FailedReason(row.Components.SourceFirst, RhinoReason.Repeated);
+        Assert.All(cases.Map(static row => (Graph: row.Edges.ToAdjacencyGraph(), row.Members)), static row => {
+            Assert.Equal(row.Members, toSet(Assert.Single(row.Graph.Cycles)));
+            _ = Expect.FailedReason(row.Graph.SourceFirst, RhinoReason.Repeated);
         });
     }
 

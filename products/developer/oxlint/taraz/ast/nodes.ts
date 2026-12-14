@@ -11,6 +11,7 @@ const is =
     (node: ESTree.Node | null | undefined): node is ESTree.Node & { readonly type: T } =>
         types.some((type) => type === node?.type);
 
+const isWrapper = is('TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression');
 const isBound = is('ThisExpression', 'Super');
 const isPaused = is('AwaitExpression', 'YieldExpression');
 const isScoped = is('ClassDeclaration', 'ClassExpression', 'FunctionDeclaration', 'FunctionExpression');
@@ -28,6 +29,7 @@ const Nodes = {
     isNode,
     isCallable: is('ArrowFunctionExpression', 'FunctionDeclaration', 'FunctionExpression'),
     isClass: is('ClassDeclaration', 'ClassExpression'),
+    isOwn: (node: ESTree.Node): boolean => !Nodes.isCallable(node) && !Nodes.isClass(node),
     isMainGuard: (node: ESTree.Node): boolean =>
         node.type === 'IfStatement' &&
         node.parent.type === 'Program' &&
@@ -59,7 +61,9 @@ const Nodes = {
         const { parent } = node;
         return parent === null || matches(parent) ? (parent ?? undefined) : Nodes.closest(parent, matches);
     },
-    unwrap: (node: ESTree.Node): ESTree.Node => (node.type === 'TSAsExpression' || node.type === 'TSSatisfiesExpression' || node.type === 'TSNonNullExpression' ? Nodes.unwrap(node.expression) : node),
+    unwrap: (node: ESTree.Node): ESTree.Node => (isWrapper(node) ? Nodes.unwrap(node.expression) : node),
+    outer: (node: ESTree.Node): ESTree.Node => (isWrapper(node.parent) && node.parent.expression === node ? Nodes.outer(node.parent) : node),
+    constant: (node: ESTree.Node | null | undefined): ESTree.VariableDeclarator | undefined => (node?.type === 'VariableDeclarator' && node.parent.type === 'VariableDeclaration' && node.parent.kind === 'const' ? node : undefined),
     head: (node: ESTree.Node | null | undefined): ESTree.Node | undefined => (node?.type === 'CallExpression' ? Nodes.head(node.callee) : (node ?? undefined)),
     call: (callee: ESTree.Node | null | undefined): ESTree.CallExpression | undefined => {
         const parent = callee?.parent;

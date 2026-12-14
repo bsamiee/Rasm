@@ -50,8 +50,6 @@ public static class Drawings {
         return made;
     }
 
-    // Pieces stay alive with the drawing, which reads them for its whole life, and go with a failure alone.
-
     private static IO<Seq<GeometryBase>> Lowered(GeometryBase geometry, int index)
         => geometry switch {
             SubD subd => use(static () => SubDToBrepOptions.Default).Bind(options => Products.Acquired(Products.Of<GeometryBase>(() => subd.ToBrep(options)))).Map(static brep => Seq(brep)),

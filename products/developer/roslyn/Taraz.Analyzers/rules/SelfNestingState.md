@@ -10,7 +10,7 @@ Fixed-point state wraps itself each pass, join into a finite set.
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
 |  [04]   | Analyzer | `SelfNestingStateRule`           |
-|  [05]   | Code fix | None                             |
+|  [05]   | Code fix | `TarazCodeFix`                   |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 
 ## [02]-[REFUSES]

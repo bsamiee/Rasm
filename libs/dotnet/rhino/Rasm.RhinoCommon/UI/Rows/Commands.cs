@@ -131,7 +131,7 @@ internal sealed record CommandHost(RowScope Scope) {
                effect: static (at, effect) => IO.pure(effect.Run(at.Host.Scope)),
                popup: static (at, popup) => at.Host.Popped(popup).Map(static menu => IO.lift(menu.Show)))
            from execute in IO.lift(() => new AsyncRelayCommand(() => Session.StartAsync(updated.Bind(holds => when(holds, deliver).As()).Finally(updated.Map(unit).OnUiThread())), () => allowed.Value))
-           from delegated in Products.Changed(() => command.DelegatedCommand, value => command.DelegatedCommand = value, execute)
+           from delegated in IO.lift(() => { command.DelegatedCommand = execute; })
            from refreshed in Refreshed(updated.Map(unit) >> IO.lift(execute.NotifyCanExecuteChanged), run.Enabled.ToSeq() + run.Marked.ToSeq())
            select command;
 
@@ -215,11 +215,7 @@ internal sealed record CommandHost(RowScope Scope) {
            select sub;
 
     private static IO<MenuItem> Created(Command command)
-        => use(IO.lift(command.CreateMenuItem), static held => IO.lift(() => {
-            held.Command = null;
-            held.Unbind();
-            held.Dispose();
-        }));
+        => use(command.CreateMenuItem);
 
     private static IO<Unit> Drawn(CommandAppearance appearance, MenuItem item)
         => (from icon in appearance.Drawn
@@ -233,12 +229,11 @@ internal sealed record CommandHost(RowScope Scope) {
             (Host: this, Slot: slot),
             run: static (at, run) =>
                 from control in at.Host.Presented(run, at.Slot)
-                from alternate in run.Alternate.Traverse(held => at.Host.Opened([[held.Within(run.Enabled)]])).As()
-                from menu in alternate.Traverse(opened => Products.Changed(() => control.ContextMenu, value => control.ContextMenu = value, opened)).As()
+                from alternate in run.Alternate.Traverse(held => at.Host.Opened([[held.Within(run.Enabled)]]).Bind(menu => IO.lift(() => { control.ContextMenu = menu; }))).As()
                 select control,
             choice: static (at, choice) =>
                 from radios in at.Host.Radios(choice)
-                from strip in Segmented(SegmentedSelectionMode.Single, at.Slot, choice.Members.Zip(radios, static (member, radio) => new Segment(radio, member.Appearance.Drawn)))
+                from strip in Segmented(SegmentedSelectionMode.Single, at.Slot, choice.Members.Zip(radios, static (member, radio) => ((Command)radio, member.Appearance.Drawn, Option<ContextMenu>.None)))
                 select (Control)strip,
             menu: static (at, menu) => menu.Primary.Match(
                 Some: primary => at.Host.Split(menu, primary, at.Slot),
@@ -260,11 +255,10 @@ internal sealed record CommandHost(RowScope Scope) {
     public IO<Control> AddRemove(Command<Invoke>.Run add, Command<Invoke>.Run remove)
         => from adding in Commanded(add)
            from removing in Commanded(remove)
-           from pair in use(static () => new AddRemoveButton())
-           from applied in IO.lift(() => { (pair.AddToolTip, pair.RemoveToolTip) = (adding.ToolTip, removing.ToolTip); })
-           from added in Products.Changed(() => pair.AddCommand, value => pair.AddCommand = value, adding)
-           from removed in Products.Changed(() => pair.RemoveCommand, value => pair.RemoveCommand = value, removing)
-           from enabled in IO.lift(() => { (pair.AddEnabled, pair.RemoveEnabled) = (adding.Enabled, removing.Enabled); })
+           from pair in use(() => new AddRemoveButton {
+               AddToolTip = adding.ToolTip, AddCommand = adding, AddEnabled = adding.Enabled,
+               RemoveToolTip = removing.ToolTip, RemoveCommand = removing, RemoveEnabled = removing.Enabled,
+           })
            select (Control)pair;
 
     private IO<Control> Presented(Command<Invoke>.Run run, IconSlot slot)
@@ -274,33 +268,29 @@ internal sealed record CommandHost(RowScope Scope) {
             popup: static (at, popup) => at.Host.Popped(popup).Bind(menu => at.Host.Dropped(at.Run.Appearance, at.Run.Enabled, menu, at.Slot)));
 
     private IO<Control> Pushed(Command<Invoke>.Run run, IconSlot slot)
-        => Commanded(run).Bind(command => run.Appearance.Labeled
-            ? from button in use(() => new Button { Text = command.ToolBarText, ToolTip = command.ToolTip })
-              from bound in Products.Changed(() => button.Command, value => button.Command = value, command)
-              from themed in run.Appearance.Drawn.Traverse(icon => Icons.Themed(icon, slot, button, frames => button.Image = frames)).As()
-              select (Control)button
-            : from button in use(() => new ImageButton { MaskImageWithBackgroundColorWhenDisabled = true, ToolTip = command.ToolTip })
-              from bound in Products.Changed(() => button.Command, value => button.Command = value, command)
-              from themed in run.Appearance.Drawn.Traverse(icon => Icons.Themed(icon, slot, button, frames => button.Image = frames)).As()
-              select (Control)button);
+        => from command in Commanded(run)
+           from button in run.Appearance.Labeled
+               ? use(() => new Button { Text = command.ToolBarText, ToolTip = command.ToolTip, Command = command }).Map(static held => (Control: (Control)held, Paint: (Action<Eto.Drawing.Icon>)(frames => held.Image = frames)))
+               : use(() => new ImageButton { MaskImageWithBackgroundColorWhenDisabled = true, ToolTip = command.ToolTip, Command = command }).Map(static held => (Control: (Control)held, Paint: (Action<Eto.Drawing.Icon>)(frames => held.Image = frames)))
+           from themed in run.Appearance.Drawn.Traverse(icon => Icons.Themed(icon, slot, button.Control, button.Paint)).As()
+           select button.Control;
 
     private IO<Control> Toggled(Command<Invoke>.Run run, IconSlot slot)
         => from command in Commanded(run)
-           from strip in Segmented(SegmentedSelectionMode.Multiple, slot, new Segment(command, run.Appearance.Drawn))
+           from strip in Segmented(SegmentedSelectionMode.Multiple, slot, (command, run.Appearance.Drawn, None))
            select (Control)strip;
 
     private IO<Control> Dropped(CommandAppearance appearance, Option<RowRule> gate, ContextMenu menu, IconSlot slot)
         => from command in Gated(appearance, gate)
-           from strip in Segmented(SegmentedSelectionMode.None, slot, new Segment(command, appearance.Drawn) { Menu = menu })
+           from strip in Segmented(SegmentedSelectionMode.None, slot, (command, appearance.Drawn, menu))
            select (Control)strip;
 
     private IO<Control> Split(Command<Invoke>.Menu menu, Command<Invoke>.Run primary, IconSlot slot)
         => from opened in Opened(menu.Groups)
            from pressed in Commanded(primary.Within(menu.Enabled))
            from dropped in Gated(menu.Appearance, menu.Enabled)
-           from strip in Segmented(primary.Marked.IsSome ? SegmentedSelectionMode.Multiple : SegmentedSelectionMode.None, slot, new Segment(pressed, None), new Segment(dropped, None) { Menu = opened })
-           let members = menu.Groups.Flatten().Bind(static held => held.Switch(
-               run: static _ => Seq<Command<Invoke>.Run>(), choice: static choice => choice.Members, menu: static _ => Seq<Command<Invoke>.Run>())).Strict()
+           from strip in Segmented(primary.Marked.IsSome ? SegmentedSelectionMode.Multiple : SegmentedSelectionMode.None, slot, (pressed, None, None), (dropped, None, opened))
+           let members = menu.Groups.Flatten().Bind(static held => held is Command<Invoke>.Choice choice ? choice.Members : []).Strict()
            let painted =
                from marks in members.TraverseM(member => member.Marked.Traverse(mark => mark.Holds(Scope)).As().Map(holds => Conversions.Present(holds.IfNone(noneValue: false), member.Appearance))).As()
                from frames in (marks.Somes().Head.Bind(static appearance => appearance.Drawn) | primary.Appearance.Drawn).Traverse(art => Icons.Frames(art, slot)).As()
@@ -312,23 +302,14 @@ internal sealed record CommandHost(RowScope Scope) {
 
     // --- [SEGMENTS]
 
-    private static IO<SegmentedButton> Segmented(SegmentedSelectionMode mode, IconSlot slot, params Seq<Segment> segments)
+    private static IO<SegmentedButton> Segmented(SegmentedSelectionMode mode, IconSlot slot, params Seq<(Command Command, Option<IconResource> Icon, Option<ContextMenu> Menu)> segments)
         => from strip in use(() => new SegmentedButton { SelectionMode = mode })
            from placed in segments.TraverseM(segment =>
-               from item in use(
-                   IO.lift(() => segment.Menu.Map<SegmentedItem>(menu => new MenuSegmentedItem(segment.Command) { CanSelect = false, Menu = menu }).IfNone(() => new ButtonSegmentedItem(segment.Command))),
-                   static held => IO.lift(() => {
-                       held.Unbind();
-                       held.Dispose();
-                   }))
+               from item in use(() => segment.Menu.Map<SegmentedItem>(menu => new MenuSegmentedItem(segment.Command) { CanSelect = false, Menu = menu }).IfNone(() => new ButtonSegmentedItem(segment.Command)))
                from added in IO.lift(() => strip.Items.Add(item))
                from themed in segment.Icon.Traverse(icon => Icons.Themed(icon, slot, strip, frames => item.Image = frames)).As()
                select unit).As()
            select strip;
-
-    private sealed record Segment(Command Command, Option<IconResource> Icon) {
-        public Option<ContextMenu> Menu { get; init; }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

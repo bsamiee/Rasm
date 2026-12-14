@@ -26,12 +26,12 @@ extern crate rustc_type_ir;
 use rustc_lint::LintStore;
 use rustc_session::Session;
 
-use crate::bodies::{constructed, fn_item_value, literal_or_const, parameter, parameter_of, parameters_match, repeatable};
+use crate::bodies::{constructed, fn_item_value, literal_or_const, parameter, parameter_of, parameters_match, receiver_and_arguments, repeatable};
 use crate::definitions::{associated_trait, impl_owner, item_path, path, paths, resolve};
 use crate::gate::Gate;
 use crate::origins::{derived_impl, entry, expanded_externally, exported, generated, in_test, workspace_def};
 use crate::places::{Access, Place, access, accessed_field, pattern_fields, place};
-use crate::renderings::{Recorded, Renderings};
+use crate::renderings::{Recorded, Renderings, displayed};
 use crate::report::{emit, suggest};
 use crate::shared::Shared;
 use crate::types::{awaited_output, bounds_of, collects_vec, is_error, is_text, iterator_method, pointee, result_parts, signature, uses_global_allocator};
@@ -39,23 +39,21 @@ use crate::types::{awaited_output, bounds_of, collects_vec, is_error, is_text, i
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 macro_rules! lint {
-    (|$tcx:pat_param, $shared:pat_param| $({ $($prelude:tt)+ })? Pass<$life:lifetime> { $($field:ident: $held:ty = $value:expr),+ $(,)? }; $($lints:tt)+) => {
+    (= $value:expr) => { $value };
+    (=) => { ::core::default::Default::default() };
+    (@ $context:lifetime [$($life:tt)*] |$tcx:pat_param, $shared:pat_param| { $($prelude:tt)* } { $($field:ident: $held:ty $(= $value:expr)?),+ $(,)? }) => {
+        pub(crate) struct Pass $($life)* { $($field: $held),+ }
+        impl $($life)* Pass $($life)* {
+            pub(crate) fn new($tcx: ::rustc_middle::ty::TyCtxt<$context>, $shared: &$crate::Shared) -> Self { $($prelude)* Self { $($field: lint!(= $($value)?)),+ } }
+        }
+    };
+    (|$tcx:pat_param, $shared:pat_param| $({ $($prelude:tt)+ })? Pass<$life:lifetime> { $($state:tt)+ }; $($lints:tt)+) => {
         lint!(Pass<'_>; $($lints)+);
-        pub(crate) struct Pass<$life> { $($field: $held),+ }
-        impl<$life> Pass<$life> {
-            pub(crate) fn new($tcx: ::rustc_middle::ty::TyCtxt<$life>, $shared: &$crate::Shared) -> Self { $($($prelude)+)? Self { $($field: $value),+ } }
-        }
+        lint!(@ $life [<$life>] |$tcx, $shared| { $($($prelude)+)? } { $($state)+ });
     };
-    (|$tcx:pat_param, $shared:pat_param| $({ $($prelude:tt)+ })? Pass { $($field:ident: $held:ty = $value:expr),+ $(,)? }; $($lints:tt)+) => {
+    (|$tcx:pat_param, $shared:pat_param| $({ $($prelude:tt)+ })? Pass { $($state:tt)+ }; $($lints:tt)+) => {
         lint!(Pass; $($lints)+);
-        pub(crate) struct Pass { $($field: $held),+ }
-        impl Pass {
-            pub(crate) fn new($tcx: ::rustc_middle::ty::TyCtxt<'_>, $shared: &$crate::Shared) -> Self { $($($prelude)+)? Self { $($field: $value),+ } }
-        }
-    };
-    (default $pass:ty; $($lints:tt)+) => {
-        lint!($pass; $($lints)+);
-        impl $pass { pub(crate) fn new(_: ::rustc_middle::ty::TyCtxt<'_>, _: &$crate::Shared) -> Self { Self::default() } }
+        lint!(@ '_ [] |$tcx, $shared| { $($($prelude)+)? } { $($state)+ });
     };
     ($pass:ty; $($visibility:vis $lint:ident: $description:literal),+ $(,)?) => {
         $(::rustc_lint::declare_lint! { $visibility $lint, Deny, $description })+

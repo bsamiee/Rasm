@@ -111,18 +111,19 @@ public static class Proximity {
     public static Fin<Option<(Point3d OnCurve, Point3d OnObject, T Geometry)>> Nearest<T>(Curve curve, Seq<T> candidates, Option<double> limit) where T : GeometryBase
         => Found(curve.ClosestPoints(candidates, out Point3d onCurve, out Point3d onObject, out int index, limit.IfNone(0d)) ? Some((OnCurve: onCurve, OnObject: onObject, Geometry: candidates[index])) : None, limit);
 
-    // Answers the distance alone, NaN where the kind has no nearest point.
     internal static double Distance(GeometryBase subject, Point3d query)
         => subject switch {
-            Curve curve when curve.ClosestPoint(query, out double t) => curve.PointAt(t),
-            BrepFace face when face.ClosestPointOnFace(query, out double u, out double v, 0d) => face.PointAt(u, v),
-            Surface surface when surface.ClosestPoint(query, out double u, out double v) => surface.PointAt(u, v),
-            Brep brep => brep.ClosestPoint(query),
-            Mesh mesh => mesh.ClosestPoint(query),
-            SubD subd when subd.ClosestPoint(query, out Point3d point, out _, 0d) => point,
-            PointCloud cloud when cloud.ClosestPoint(query) is >= 0 and var index => cloud.PointAt(index),
-            _ => Point3d.Unset,
-        } is { IsValid: true } foot ? foot.DistanceTo(query) : double.NaN;
+            Curve curve when curve.ClosestPoint(query, out double t) => Reached(curve.PointAt(t), query),
+            BrepFace face when face.ClosestPointOnFace(query, out double u, out double v, 0d) => Reached(face.PointAt(u, v), query),
+            Surface surface when surface.ClosestPoint(query, out double u, out double v) => Reached(surface.PointAt(u, v), query),
+            Brep brep => Reached(brep.ClosestPoint(query), query),
+            Mesh mesh => Reached(mesh.ClosestPoint(query), query),
+            SubD subd when subd.ClosestPoint(query, out Point3d point, out _, 0d) => Reached(point, query),
+            PointCloud cloud when cloud.ClosestPoint(query) is >= 0 and var index => Reached(cloud.PointAt(index), query),
+            _ => double.NaN,
+        };
+
+    private static double Reached(Point3d foot, Point3d query) => foot.IsValid ? foot.DistanceTo(query) : double.NaN;
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Option<(Closest A, Closest B)>> Between(Mesh a, Mesh b, Option<double> limit, bool threaded = true)

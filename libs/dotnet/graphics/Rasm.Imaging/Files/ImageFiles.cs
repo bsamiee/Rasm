@@ -1,11 +1,11 @@
-using System.Drawing;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using BitMiracle.LibTiff.Classic;
+using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
-using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using SixLabors.ImageSharp.Advanced;
@@ -98,15 +98,10 @@ public abstract partial record ImageFile {
                     profile.Bind(held => held.Icc(metadata.Created)).Iter(icc => image.Metadata.IccProfile = icc);
                     profile.Bind(static held => held.Cicp).Iter(cicp => image.Metadata.CicpProfile = cicp);
                     image.Metadata.GetFormatMetadata(PngFormat.Instance).TextData = [.. metadata.Fields.ToSeq().Map(static field => new PngTextData(field.Key, field.Value, "", ""))];
-                    ParallelHelper.For(0, image.Height, new Rows<TAlpha, TPixel>(Frame, image));
+                    _ = Parallel.For(0, image.Height, y => Frame.Scanline(y, image.DangerousGetPixelRowMemory(y).Span, default(Stored<TAlpha, TPixel>)));
                 })
                 from saved in IO.liftAsync(environment => image.SaveAsync(stream, encoder, environment.Token).ToUnit())
                 select saved).Bracket();
-
-        private readonly struct Rows<TAlpha, TPixel>(PixelFrame frame, SixLabors.ImageSharp.Image<TPixel> image) : IAction
-            where TAlpha : struct, IKernel<Vector4, Vector4> where TPixel : unmanaged, IPixel<TPixel> {
-            public void Invoke(int i) => frame.Scanline(i, image.DangerousGetPixelRowMemory(i).Span, default(Stored<TAlpha, TPixel>));
-        }
 
         private readonly struct Stored<TAlpha, TPixel> : IKernel<Vector4, TPixel> where TAlpha : struct, IKernel<Vector4, Vector4> where TPixel : unmanaged, IPixel<TPixel> {
             public TPixel Invoke(Vector4 source) => TPixel.FromVector4(default(TAlpha).Invoke(source));
@@ -125,7 +120,7 @@ public abstract partial record ImageFile {
 
     // --- [RASTER]
 
-    private static DecoderOptions Decoding { get; } = new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = ColorProfileHandling.Preserve };
+    private static DecoderOptions Decoding { get; } = new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = ColorProfileHandling.Compact };
 
     private static IO<PixelFrame> Decoded(Stream stream, string path)
         => (from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Decoding, stream, environment.Token))
@@ -138,9 +133,10 @@ public abstract partial record ImageFile {
             from converted in IO.lift(Conversion(image.Metadata, path))
             from oriented in IO.lift(() => image.Mutate(static context => context.AutoOrient()))
             from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
-            from frame in IO.lift(() => new PixelFrame(Point.Empty, size, size, block => {
-                image.CopyPixelDataTo(MemoryMarshal.Cast<float, RgbaVector>(block));
-                converted(MemoryMarshal.Cast<float, Vector4>(block));
+            from frame in PixelFrame.Filled(size, canvas => IO.lift(() => {
+                _ = canvas.TryGetMemory(out Memory<Vector4> pixels);
+                image.CopyPixelDataTo(MemoryMarshal.Cast<Vector4, RgbaVector>(pixels.Span));
+                converted(pixels);
             }))
             select frame)
             .Bracket()
@@ -150,14 +146,14 @@ public abstract partial record ImageFile {
 
     // --- [COLOR]
 
-    private static readonly Action<Span<Vector4>> s_kept = static _ => { };
+    private static readonly Action<Memory<Vector4>> s_kept = static _ => { };
     private static readonly Fin<IccProfile> s_readProfile = ReadEncoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ReadEncoding.Transfer));
     private static readonly Lazy<float[]> s_perceptual = new(static () => Codes(static code => Rec2100Pq.ToLinear(code, Transfer.Pq.High.Range)));
     private static readonly Lazy<float[]> s_hybrid = new(static () => Codes(static code => Rec2100Hlg.ToLinear(code, Transfer.Hlg.High.Range) / Rec2100Hlg.ToLinear(1d, Transfer.Hlg.High.Range)));
 
     private static float[] Codes(Func<double, double> linear) => [.. Enumerable.Range(0, ushort.MaxValue + 1).Select(code => (float)linear(code / (double)ushort.MaxValue))];
 
-    private static Fin<Action<Span<Vector4>>> Conversion(ImageMetadata metadata, string path)
+    private static Fin<Action<Memory<Vector4>>> Conversion(ImageMetadata metadata, string path)
         => (metadata.CicpProfile, metadata.IccProfile) switch {
             ( { } cicp, _) => ColorEncoding.Of(cicp).Bind(encoding => encoding switch {
                 { Transfer: Transfer.Pq { Range: var range } } => Displayed(encoding.Gamut, range.WhiteLuminance, 0f, s_perceptual.Value),
@@ -170,36 +166,20 @@ public abstract partial record ImageFile {
             (null, null) => s_kept,
         };
 
-    private static Action<Span<Vector4>> Displayed(Gamut gamut, double white, float systemExponent, float[] codes)
+    private static Action<Memory<Vector4>> Displayed(Gamut gamut, double white, float systemExponent, float[] codes)
         => new DisplayLight(codes, gamut.Luminance, systemExponent, gamut.MatrixTo(ReadEncoding.Gamut) * Matrix4x4.CreateScale((float)(white / ReadEncoding.Transfer.Range.WhiteLuminance))) switch {
-            var light => pixels => pixels.Into(pixels, light),
+            var light => pixels => pixels.Span.Into(pixels.Span, light),
         };
 
-    private static Fin<Action<Span<Vector4>>> Profiled(IccProfile profile)
+    private static Fin<Action<Memory<Vector4>>> Profiled(IccProfile profile)
         => s_readProfile.Map(target => new ColorProfileConverter(new ColorConversionOptions { SourceIccProfile = profile, TargetIccProfile = target }))
-            .Map(static Action<Span<Vector4>> (converter) => pixels => Profiled(pixels, converter));
-
-    private static unsafe void Profiled(Span<Vector4> pixels, ColorProfileConverter converter) {
-        int bands = int.Min(Environment.ProcessorCount, 1 + (pixels.Length / (1 << 14)));
-        fixed (Vector4* at = pixels)
-            ParallelHelper.For(0, bands, new ProfiledBand(at, pixels.Length, bands, converter));
-    }
-
-    private readonly unsafe struct ProfiledBand(Vector4* pixels, int length, int bands, ColorProfileConverter converter) : IAction {
-        public void Invoke(int i) {
-            int first = (int)((long)length * i / bands);
-            Span<Vector4> band = new(pixels + first, (int)((long)length * (i + 1) / bands) - first);
-            using SpanOwner<Rgb> colors = SpanOwner<Rgb>.Allocate(band.Length);
-            Rgb.FromScaledVector4(band, colors.Span);
-            converter.Convert(colors.Span, colors.Span);
-            fixed (Rgb* converted = colors.Span)
-                ParallelHelper.For(0, band.Length, new Recolored(converted, pixels + first), int.MaxValue);
-        }
-    }
-
-    private readonly unsafe struct Recolored(Rgb* colors, Vector4* pixels) : IAction {
-        public void Invoke(int i) => pixels[i] = new(colors[i].ToScaledVector3(), pixels[i].W);
-    }
+            .Map(static Action<Memory<Vector4>> (converter) => pixels => ignore(Parallel.ForEach(Partitioner.Create(0, pixels.Length, 1 + int.Max(pixels.Length / Environment.ProcessorCount, 1 << 14)), run => {
+                Span<float> band = MemoryMarshal.Cast<Vector4, float>(pixels.Span[run.Item1..run.Item2]);
+                using SpanOwner<Rgb> colors = SpanOwner<Rgb>.Allocate(run.Item2 - run.Item1);
+                Rgb.FromScaledVector4(MemoryMarshal.Cast<float, Vector4>(band), colors.Span);
+                converter.Convert(colors.Span, colors.Span);
+                MemoryMarshal.Cast<Rgb, float>(colors.Span).AsSpan2D(colors.Length, 3).CopyTo(band.AsSpan2D(colors.Length, 4)[.., ..3]);
+            })));
 
     private readonly struct DisplayLight(float[] codes, Vector3 luminance, float systemExponent, Matrix4x4 display) : IKernel<Vector4, Vector4> {
         private static readonly Vector3 s_offset = new(Transfer.Gamma.Srgb.Offset);

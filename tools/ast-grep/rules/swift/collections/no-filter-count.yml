@@ -4,33 +4,23 @@ utils:
     filter-call:
         kind: call_expression
         all:
-            - has: { nthChild: 1, kind: navigation_expression, all: [{ has: { field: suffix, has: { field: suffix, regex: '^filter$' } } }, { has: { field: target, pattern: $C } }] }
+            - has: { nthChild: 1, kind: navigation_expression, regex: '\.filter$', has: { field: target, pattern: $C } }
             - has:
                   kind: call_suffix
                   any:
-                      - all:
-                            - has: { kind: lambda_literal }
-                            - not: { has: { kind: value_arguments } }
-                      - all:
-                            - not: { has: { kind: lambda_literal } }
-                            - has:
-                                  kind: value_arguments
-                                  all:
-                                      - has: { kind: value_argument, not: { has: { kind: value_argument_label } }, has: { field: value, pattern: $_ } }
-                                      - not: { has: { kind: value_argument, nthChild: { position: 2, ofRule: { kind: value_argument } } } }
-    zero-test:
-        any:
-            - kind: 'equality_expression, comparison_expression'
-            - { kind: infix_expression, has: { field: op, regex: '^(==|!=|<=?|>=?)$' } }
-        has: { pattern: '0' }
+                      - { has: { kind: lambda_literal, pattern: $TEST }, not: { has: { kind: value_arguments } } }
+                      - not: { has: { kind: lambda_literal } }
+                        has: { kind: value_arguments, has: { kind: value_argument, not: { has: { kind: value_argument_label } }, has: { field: value, pattern: $TEST } }, not: { has: { kind: value_argument, nthChild: { position: 2, ofRule: { kind: value_argument } } } } }
 rule:
     kind: navigation_expression
     all:
-        - has: { field: suffix, has: { field: suffix, regex: '^count$' } }
-        - has:
-              field: target
-              any:
-                  - matches: filter-call
-                  - { kind: try_expression, has: { field: expr, matches: filter-call } }
-        - not: { inside: { matches: zero-test } }
+        - has: { field: suffix, regex: '^\.count$' }
+        - has: { field: target, any: [{ matches: filter-call }, { kind: try_expression, has: { kind: try_operator, pattern: $TRY }, all: [{ has: { field: expr, matches: filter-call } }] }] }
+        - not:
+              inside:
+                  any: [{ kind: 'call_expression, equality_expression, comparison_expression' }, { kind: infix_expression, has: { field: op, regex: '^(==|!=|<=?|>=?)$' } }]
+                  has: { any: [{ pattern: '0' }, { kind: call_suffix }] }
+transform:
+    LEAD: { replace: { source: $TRY, replace: '$', by: ' ' } }
 message: '`$C.filter` builds a collection only to count its elements, call `$C.count(where: <test>)`'
+fix: '$LEAD$C.count(where: $TEST)'

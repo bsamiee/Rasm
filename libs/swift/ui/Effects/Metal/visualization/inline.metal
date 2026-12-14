@@ -72,9 +72,9 @@ static inline auto ramped(const device half4* const colors, const int count, con
 static inline auto gauge_arc(const float2 local, const float distance, const float angle, const float start, const float radius, const float sweep, const float half_width) -> float {
     const float2 end_angles = start + float2(0.0F, sweep);
     const float2 turns = 2.0F * end_angles;
-    const float start_cap = length(local - radius * float2(cospi(turns.x), sinpi(turns.x)));
-    const float end_cap = length(local - radius * float2(cospi(turns.y), sinpi(turns.y)));
-    return min(angle <= sweep ? abs(distance - radius) : INFINITY, min(start_cap, end_cap)) - half_width;
+    const float start_cap = length_squared(local - radius * float2(cospi(turns.x), sinpi(turns.x)));
+    const float end_cap = length_squared(local - radius * float2(cospi(turns.y), sinpi(turns.y)));
+    return (angle <= sweep ? abs(distance - radius) : fast::sqrt(min(start_cap, end_cap))) - half_width;
 }
 
 [[stitchable]] auto radial_gauge(const float2 position,
@@ -87,7 +87,7 @@ static inline auto gauge_arc(const float2 local, const float distance, const flo
     const device half4* const colors,
     const int count) -> half4 {
     const float2 local = position - bounds.xy - bounds.zw * 0.5F;
-    const float distance = length(local);
+    const float distance = fast::length(local);
     const float band = decorations.w;
     const float available = max(0.0F, min(bounds.z, bounds.w) * 0.5F - decorations.y - max(band, decorations.z));
     const float half_width = min(ring.y * 0.5F, available * (ring.x > 1.0F ? 0.22F : 0.5F));
@@ -105,7 +105,7 @@ static inline auto gauge_arc(const float2 local, const float distance, const flo
     const float progress = (inner_distance < outer_distance && second > 0.0F ? 1.0F + min(angle, second) : phase) / max(1.0F, ring.x);
     const half4 tint = ramped(colors, count, saturate(progress));
     const float active_distance = min(first > 0.0F ? outer_distance : INFINITY, second > 0.0F ? inner_distance : INFINITY);
-    const half glow = half(decorations.z > 0.0F ? exp2(-3.0F * max(0.0F, active_distance) / decorations.z) * ring.w : 0.0F);
+    const half glow = half(decorations.z > 0.0F ? fast::exp2(-3.0F * max(0.0F, active_distance) / decorations.z) * ring.w : 0.0F);
     const half4 base = track * half(sdf_aa_fill(abs(distance - radius) - half_width, band) * (second > 0.0F ? 0.7F : 1.0F));
     const half4 marked = ticks * half(decorations.x > 0.0F ? sdf_aa_fill(tick_distance, band) : 0.0F);
     const half4 lit = tint * max(half(sdf_aa_fill(active_distance, band)), glow);

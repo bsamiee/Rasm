@@ -114,7 +114,7 @@ public abstract partial record AnalyticCurve {
 
     public sealed record Intrinsic : AnalyticCurve {
         private const int MostTurns = 1 << 16;
-        private static readonly Seq<(double At, double Weight)> Nodes = Sampled(new GaussLegendreRule(-1d, 1d, 10));
+        private static readonly Seq<(double At, double Weight)> s_nodes = Sampled(new GaussLegendreRule(-1d, 1d, 10));
         private readonly Polynomial _curvature;
         private readonly Polynomial _turning;
         private readonly Seq<Complex> _anchors;
@@ -132,7 +132,7 @@ public abstract partial record AnalyticCurve {
         public Polynomial Curvature => Copied(_curvature);
         public ParameterSpan Length { get; }
         public override Vector3D<double> At(double t) {
-            int anchor = (int)double.Clamp(double.Round(t / _step), -_origin, _anchors.Count - 1 - _origin);
+            int anchor = (int)double.Clamp(double.Round(t / _step, MidpointRounding.ToEven), -_origin, _anchors.Count - 1 - _origin);
             return Planar(_anchors[_origin + anchor] + Swept(_turning, _step * anchor, t));
         }
 
@@ -141,7 +141,7 @@ public abstract partial record AnalyticCurve {
 
         private static Complex Swept(Polynomial turning, double start, double end) {
             double half = (end - start) / 2d;
-            return half * Nodes.Fold((Sum: Complex.Zero, Turning: turning, Middle: start + half, Half: half), static (state, node) =>
+            return half * s_nodes.Fold((Sum: Complex.Zero, Turning: turning, Middle: start + half, Half: half), static (state, node) =>
                 state with { Sum = state.Sum + Complex.FromPolarCoordinates(node.Weight, state.Turning.Evaluate(state.Middle + (state.Half * node.At))) }).Sum;
         }
 

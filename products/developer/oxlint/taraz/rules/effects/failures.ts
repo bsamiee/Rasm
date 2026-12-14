@@ -12,7 +12,6 @@ type Limit = 'finite' | 'open' | 'ineffective' | 'unknown';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RETRY = { Effect: ['retry', 'retryOrElse'], HttpClient: ['retry', 'retryTransient'], Stream: ['retry'] };
 const PERSISTENT = new Set(['exponential', 'fibonacci', 'fixed', 'forever', 'identity', 'linear', 'spaced', 'windowed']);
 const PRESERVES_STOP = new Set(['addDelay', 'as', 'asVoid', 'jittered', 'map', 'modifyDelay', 'passthrough']);
 const FIRST = ['finite', 'unknown', 'ineffective', 'open'] as const;
@@ -83,7 +82,9 @@ const dispatch = (node: ESTree.Node, { sourceCode }: { readonly sourceCode: Sour
     const parameter = handler?.params[0];
     const binding = input === undefined ? undefined : Scopes.definition(Scopes.resolve(sourceCode, input))?.name;
     const unpacked = parameter?.type === 'ObjectPattern' && parameter.properties.some((field) => field.type === 'Property' && Nodes.key(field) === 'reason' && field.value === binding);
-    return handler !== undefined && (selected || (control && !conditional && argument === handler)) && binding !== undefined && (parameter === binding || unpacked) ? [{ node, messageId: nested || unpacked ? ('reason' as const) : ('tag' as const), to: Edits.rewrite(sourceCode, operation, { 'Effect.catch($effect, ($error) => $error._tag === $tag ? $handled : Effect.fail($error))': 'Effect.catchTag($effect, $tag, ($error) => $handled)' }) }] : [];
+    return handler !== undefined && (selected || (control && !conditional && argument === handler)) && binding !== undefined && (parameter === binding || unpacked)
+        ? [{ node, messageId: nested || unpacked ? ('reason' as const) : ('tag' as const), to: Edits.rewrite(sourceCode, operation, { 'Effect.catch($effect, ($error) => $error._tag === $tag ? $handled : Effect.fail($error))': 'Effect.catchTag($effect, $tag, ($error) => $handled)' }) }]
+        : [];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -109,7 +110,7 @@ const failures = Rule.family(import.meta.url, {
             ineffective: 'This retry limit still allows unlimited attempts. Cap the attempt count or elapsed time, or use an explicitly indefinite schedule',
             unreachable: 'This schedule never exhausts, so this fallback is unreachable. Bound the schedule to reach the fallback, or use `Effect.retry` for an indefinite retry',
         },
-        uses: RETRY,
+        uses: { Effect: ['retry', 'retryOrElse'], HttpClient: ['retry', 'retryTransient'], Stream: ['retry'] },
         member: (named, { sourceCode }) => {
             const call = Nodes.call(named);
             const hasFallback = Members.is(sourceCode, named, { Effect: ['retryOrElse'] });

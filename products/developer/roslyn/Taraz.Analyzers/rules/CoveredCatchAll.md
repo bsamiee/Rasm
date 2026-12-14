@@ -10,7 +10,7 @@ Catch-all arm over covered enum, delete the arm.
 |  [02]   | Category | `Code.CSharp`                    |
 |  [03]   | Severity | Error                            |
 |  [04]   | Analyzer | `CatchAllArmRule`                |
-|  [05]   | Code fix | `CatchAllArmCodeFix`             |
+|  [05]   | Code fix | `TarazCodeFix`                   |
 |  [06]   | Reported | Per syntax, symbol, or operation |
 
 ## [02]-[REFUSES]

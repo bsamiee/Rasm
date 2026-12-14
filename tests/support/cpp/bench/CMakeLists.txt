@@ -25,7 +25,6 @@ target_sources(
     PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES barriers.hpp deterministic_lcg.hpp host.hpp measurement.hpp oracle.hpp reading.hpp runner.hpp
 )
 
-# Inserted into the counting process alone, and left out where a sanitizer owns the allocator
 if(NOT WIN32 AND NOT "address" IN_LIST RASM_SANITIZERS AND NOT "thread" IN_LIST RASM_SANITIZERS)
     add_library(rasm-bench-interposer SHARED)
     target_link_libraries(rasm-bench-interposer PRIVATE rasm-bench-ledger)
@@ -39,6 +38,7 @@ if(APPLE)
     enable_language(OBJCXX)
     find_library(foundation_framework Foundation NO_CACHE REQUIRED)
     find_library(iokit_framework IOKit NO_CACHE REQUIRED)
+    target_sources(rasm-bench-ledger PRIVATE objc_traffic.hpp)
     target_sources(rasm-bench PRIVATE host_apple.mm)
     target_link_libraries(rasm-bench PRIVATE "${foundation_framework}" "${iokit_framework}")
     set(counting_variable DYLD_INSERT_LIBRARIES)
@@ -58,8 +58,6 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 else()
     target_sources(rasm-bench PRIVATE host_generic.cpp)
     set(counting_variable RASM_BENCH_COUNTING)
+    target_compile_definitions(rasm-bench-ledger PRIVATE "RASM_BENCH_COUNTING_VARIABLE=\"${counting_variable}\"")
 endif()
-target_compile_definitions(
-    rasm-bench
-    PRIVATE "RASM_BENCH_COUNTING_VARIABLE=\"${counting_variable}\"" "RASM_BENCH_COUNTING_VALUE=\"${counting_value}\""
-)
+target_compile_definitions(rasm-bench PRIVATE "RASM_BENCH_COUNTING_VARIABLE=\"${counting_variable}\"" "RASM_BENCH_COUNTING_VALUE=\"${counting_value}\"")

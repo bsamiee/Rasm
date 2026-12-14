@@ -72,6 +72,26 @@ public static class Surfaces {
                select unit)
            select unit;
 
+    // --- [HANDLES]
+
+    internal static Option<int> Nearest<T>(Seq<T> handles, Func<T, float> distance, float reach)
+        => handles.Map((handle, index) => (Distance: distance(handle), Index: index))
+            .Filter(held => held.Distance <= reach)
+            .Min<Seq, (float Distance, int Index)>()
+            .Map(static near => near.Index);
+
+    internal static IO<Unit> Handled(Control surface, Func<PointF, Option<int>> nearest, Func<Option<int>, IO<Unit>> pick, Func<PointF, IO<Unit>> add, IO<Unit> remove, IO<Unit> shown)
+        => from pressed in Subscriptions.On<MouseEventArgs>(h => surface.MouseDown += h, h => surface.MouseDown -= h).Attach(args =>
+               from near in IO.lift(() => nearest(args.Location))
+               let primary = args.Buttons is MouseButtons.Primary
+               from picked in when(IO.lift(() => primary || !surface.IsMouseCaptured), pick(near)).As()
+               from added in when(primary && near.IsNone, add(args.Location)).As()
+               from redrawn in shown
+               select unit)
+           from keyed in Subscriptions.Inline<KeyEventArgs>(h => surface.KeyDown += h, h => surface.KeyDown -= h).Attach(args =>
+               when(args.Key is Keys.Delete or Keys.Backspace, remove >> IO.lift(() => { args.Handled = true; }) >> shown).As())
+           select unit;
+
     // --- [FRAMES]
 
     public static IO<IO<Unit>> Animated<TState>(Surface<TState> surface, Func<NodaTime.Duration, TState, Option<TState>> step) where TState : notnull

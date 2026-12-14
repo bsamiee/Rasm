@@ -49,9 +49,8 @@ internal sealed class WpfPlatform : IHostPlatform {
     public IO<Func<bool, IO<Unit>>> FrameLink(Control view, Func<NodaTime.Duration, bool> tick)
         => from scope in IO.env
            from frames in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-           let rendered = ViewOps.Handled<EventHandler, EventArgs>(
-               static handler => CompositionTarget.Rendering += handler, static handler => CompositionTarget.Rendering -= handler, static handler => handler.Invoke,
-               args => tick(NodaTime.Duration.FromTimeSpan(((RenderingEventArgs)args).RenderingTime)) ? unit : Products.Clear(frames).RunSafe())
+           let rendered = Subscriptions.Inline<EventHandler, EventArgs>(static handler => CompositionTarget.Rendering += handler, static handler => CompositionTarget.Rendering -= handler, static handler => handler.Invoke)
+               .Attach(args => unless(tick(NodaTime.Duration.FromTimeSpan(((RenderingEventArgs)args).RenderingTime)), Products.Clear(frames)).As())
            let link = fun((bool running) => ViewOps.Toggled(frames, running, rendered).Scoped(scope))
            from started in link(true)
            select link;

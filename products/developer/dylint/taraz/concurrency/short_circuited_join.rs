@@ -8,7 +8,7 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 
-use crate::{emit, expanded_externally, paths, result_parts};
+use crate::{emit, expanded_externally, paths, receiver_and_arguments, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -26,10 +26,7 @@ lint!(|tcx, _| Pass {
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let collect = |method| cx.tcx.is_diagnostic_item(sym::iterator_collect_fn, method);
-        let input = |call: &'tcx Expr<'tcx>| match call.kind {
-            ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver]) => Some(expr_or_init(cx, receiver)),
-            _ => None,
-        };
+        let input = |call: &'tcx Expr<'tcx>| receiver_and_arguments(call).map(|(_, receiver, _)| expr_or_init(cx, receiver));
         let batch = fn_def_id(cx, expr).and_then(|stop| {
             let iterated = match expr.kind {
                 ExprKind::MethodCall(_, iterated, [handler], _) | ExprKind::Call(_, [iterated, handler])

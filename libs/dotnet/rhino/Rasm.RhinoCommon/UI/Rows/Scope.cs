@@ -185,15 +185,15 @@ public sealed record RowScope {
         => from locks in Locked
            from mode in Mode
            from diff in mode.SwitchPartially(
-               (Scope: this, Group: bound, Incoming: incoming, Locks: locks),
-               @default: static (state, _) => state.Scope.Written(state.Group, state.Incoming, state.Locks),
-               deferred: static (state, deferred) => state.Scope.Drafted(state.Group, state.Incoming, state.Locks, deferred.Edits),
+               (Scope: this, Written: Written(bound, incoming, locks), Drafted: fun((ValueSet edits) => Drafted(bound, incoming, locks, edits))),
+               @default: static (state, _) => state.Written,
+               deferred: static (state, deferred) => state.Drafted(deferred.Edits),
                targets: static (state, targets) => Products.Captured<ObjectPropertiesPageEventArgs, ValueDiff>(targets.Page.ModifyPage, _ =>
                    from document in state.Scope.DocumentIO
-                   from committed in Commits.Commit(document, targets.Page.EnglishPageTitle, new RedrawPolicy.AllViews(Deferred: true), state.Scope.Written(state.Group, state.Incoming, state.Locks))
+                   from committed in Commits.Commit(document, targets.Page.EnglishPageTitle, new RedrawPolicy.AllViews(Deferred: true), state.Written)
                    select committed.Value),
                contents: static (state, contents) =>
-                   from recorded in SectionModels.UndoRecord(contents.Section, contents.Section.Caption.Local, state.Scope.Written(state.Group, state.Incoming, state.Locks))
+                   from recorded in SectionModels.UndoRecord(contents.Section, contents.Section.Caption.Local, state.Written)
                    from selected in Products.Accepted(() => contents.Section.SetSelection(contents.Section.GetSelection()))
                    select recorded)
            from changed in Changed(toSeq(diff.Changes.Keys))

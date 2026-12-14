@@ -4,14 +4,14 @@ Type name stored as text, store the type.
 
 ## [01]-[RULE]
 
-| [INDEX] | [FIELD]  | [VALUE]            |
-| :-----: | :------- | :----------------- |
-|  [01]   | Name     | `TypeNameText`     |
-|  [02]   | Category | `Code.CSharp`      |
-|  [03]   | Severity | Error              |
-|  [04]   | Analyzer | `TypeNameTextRule` |
-|  [05]   | Code fix | None               |
-|  [06]   | Reported | Compilation end    |
+| [INDEX] | [FIELD]  | [VALUE]                     |
+| :-----: | :------- | :-------------------------- |
+|  [01]   | Name     | `TypeNameText`              |
+|  [02]   | Category | `Code.CSharp`               |
+|  [03]   | Severity | Error                       |
+|  [04]   | Analyzer | `TypeNameTextRule`          |
+|  [05]   | Code fix | None                        |
+|  [06]   | Reported | At the end of a compilation |
 
 ## [02]-[REFUSES]
 

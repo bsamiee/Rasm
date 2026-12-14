@@ -69,12 +69,12 @@ public sealed class TypographyTests {
         ];
 
         Seq<(int LineCount, Seq<ushort> Glyphs, float Width)> expected = samples.Map(sample =>
-            Snapshot(Typesetting.Set(shaping, new View.Text([sample]), cascade, style, 160f, CultureInfo.InvariantCulture))).Strict();
+            Snapshot(new Paragraph(shaping, new View.Text([sample]), cascade, style, CultureInfo.InvariantCulture).At(160f))).Strict();
 
         Task[] workers = [.. Enumerable.Range(0, 8).Select(worker => Task.Run(() =>
             Assert.All(Enumerable.Range(worker, 20).Select(round => round % samples.Count), index => {
                 (int lineCount, Seq<ushort> glyphs, float width) =
-                    Snapshot(Typesetting.Set(shaping, new View.Text([samples[index]]), cascade, style, 160f, CultureInfo.InvariantCulture));
+                    Snapshot(new Paragraph(shaping, new View.Text([samples[index]]), cascade, style, CultureInfo.InvariantCulture).At(160f));
                 Assert.Equal(expected[index].LineCount, lineCount);
                 Assert.Equal(expected[index].Glyphs, glyphs);
                 Assert.Equal(expected[index].Width, width, precision: 2);
@@ -102,7 +102,7 @@ public sealed class TypographyTests {
             MaxLines = 1,
             Truncation = Fraction.Validated(truncation).ThrowIfFail(),
         };
-        Typeset set = Typesetting.Set(shaping, text, cascade, style, 80f, CultureInfo.InvariantCulture);
+        Typeset set = new Paragraph(shaping, text, cascade, style, CultureInfo.InvariantCulture).At(80f);
 
         Assert.True(set.Truncated);
         Typeset.Line onlyLine = Assert.Single(set.Lines);
@@ -119,7 +119,7 @@ public sealed class TypographyTests {
         Cascade cascade = Cascade.Root(theme, StyleSheet.Base, StyleRole.Window);
         TextStyle style = Typesetting.Resolve(shaping, cascade, cascade.Enclosing);
 
-        Typeset ascii = Typesetting.Set(shaping, new View.Text(["Hello world"]), cascade, style, float.PositiveInfinity, CultureInfo.InvariantCulture);
+        Typeset ascii = new Paragraph(shaping, new View.Text(["Hello world"]), cascade, style, CultureInfo.InvariantCulture).At(float.PositiveInfinity);
         Typeset.Line line = Assert.Single(ascii.Lines);
         Typeset.Run run = line.Runs[0].Run;
         float midY = line.Metrics.Height / 2f;
@@ -129,7 +129,7 @@ public sealed class TypographyTests {
             Assert.InRange(Math.Abs(hit.ClosestCodePointIndex - index), 0, 1);
         });
 
-        Typeset bidi = Typesetting.Set(shaping, new View.Text(["Hello مرحبا world"]), cascade, style, 200f, new CultureInfo("ar"));
+        Typeset bidi = new Paragraph(shaping, new View.Text(["Hello مرحبا world"]), cascade, style, new CultureInfo("ar")).At(200f);
         Assert.NotEmpty(bidi.Lines);
         Assert.True(bidi.Size.Width > 0f && bidi.Size.Height > 0f);
     }
@@ -143,12 +143,12 @@ public sealed class TypographyTests {
         RoleStyle fieldStyle = cascade.Resolve(StyleRole.Field, []);
         TextStyle style = Typesetting.Resolve(shaping, cascade, fieldStyle);
 
-        Typeset masked = Typesetting.Set(shaping, new View.Text(["a😀b"]), cascade, style, float.PositiveInfinity, CultureInfo.InvariantCulture);
+        Typeset masked = new Paragraph(shaping, new View.Text(["a😀b"]), cascade, style, CultureInfo.InvariantCulture).At(float.PositiveInfinity);
         Typeset.Line maskedLine = Assert.Single(masked.Lines);
         Assert.Equal(3, maskedLine.Runs.Sum(static held => held.Run.Glyphs.Length));
 
         TextStyle plainStyle = Typesetting.Resolve(shaping, cascade, cascade.Enclosing);
-        Typeset normal = Typesetting.Set(shaping, new View.Text(["Rasm UI"]), cascade, plainStyle, float.PositiveInfinity, CultureInfo.InvariantCulture);
+        Typeset normal = new Paragraph(shaping, new View.Text(["Rasm UI"]), cascade, plainStyle, CultureInfo.InvariantCulture).At(float.PositiveInfinity);
         Assert.True(normal.At(Baseline.First).IsSome);
 
         using SKPath outline = Typesetting.Outline(normal);

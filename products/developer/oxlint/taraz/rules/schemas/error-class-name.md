@@ -21,3 +21,7 @@ import { Schema } from 'effect';
 
 class ReadError extends Schema.TaggedError<ReadError>()('ReadError', {}) {}
 ```
+
+## [04]-[FIX]
+
+Editors suggest adding the suffix to the class and its reads in the module, unless the class is exported.

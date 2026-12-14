@@ -45,7 +45,7 @@ internal abstract partial record LutInput {
 internal sealed record ColorLut(Option<string> Lut, LutInput Input) : IPixelStage<ColorLut> {
     public static ColorLut Default { get; } = new(None, LutInput.Encoded.Default);
 
-    static StageFiles IPixelStage<ColorLut>.Files(ColorLut state) => new() { Luts = state.Lut.ToSeq() };
+    static StageNeeds IPixelStage<ColorLut>.Needs(ColorLut state) => new() { Luts = state.Lut.ToSeq() };
 
     public static Fin<Option<PixelPass>> Pass(ColorLut state, PixelPass input, PassContext context)
         => state.Lut.Traverse(path => context.Luts.Find(path).ToFin(Fault.Of(DarkroomReason.Missing, path)).Map(PixelPass (table) => new PixelPass.Point(input, state.Input.Space.Around(new ColorEncoding(context.Working, context.Signal), table)))).As();

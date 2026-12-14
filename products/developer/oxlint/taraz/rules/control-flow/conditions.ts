@@ -1,5 +1,5 @@
-import type { ESTree, SourceCode } from '@oxlint/plugins';
-import { Edits, type Fragment } from '#/ast/edits';
+import type { ESTree } from '@oxlint/plugins';
+import { Edits } from '#/ast/edits';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
@@ -17,20 +17,12 @@ const INVERSE = new Map<ESTree.BinaryOperator, string>([
     ['===', '!=='],
     ['!==', '==='],
 ]);
-const CHOSEN = new Map([
-    ['Array.filter', '$test ? $input : []'],
-    ['Option.filter', '$test ? $input : Option.none()'],
-    ['Option.liftPredicate', '$test ? Option.some($input) : Option.none()'],
+const ABSENT = new Map([
+    ['Array', '[]'],
+    ['Option', 'Option.none()'],
 ]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const invert = (sourceCode: SourceCode, test: ESTree.Expression): ESTree.Node | Fragment => {
-    const inverse = test.type === 'BinaryExpression' ? INVERSE.get(test.operator) : undefined;
-    const operator = test.type === 'BinaryExpression' ? sourceCode.getFirstTokenBetween(test.left, test.right, ({ value }) => value === test.operator) : null;
-    const negated = test.type === 'UnaryExpression' && isBoolean(test.argument) ? test.argument : undefined;
-    return negated ?? (inverse === undefined || operator === null ? { type: 'UnaryExpression', range: test.range, text: `!(${sourceCode.getText(test)})` } : Edits.substitute(sourceCode, test, [operator], inverse));
-};
 
 const isBoolean = (test: ESTree.Expression): boolean => (test.type === 'BinaryExpression' && COMPARISONS.has(test.operator)) || (test.type === 'UnaryExpression' && test.operator === '!') || (test.type === 'LogicalExpression' && isBoolean(test.left) && isBoolean(test.right));
 
@@ -46,7 +38,12 @@ const conditions = Rule.family(import.meta.url, {
                 const choice = node.parent.type === 'ObjectExpression' && node.argument.type === 'ConditionalExpression' ? node.argument : undefined;
                 const isEmpty = (arm: ESTree.Expression): boolean => arm.type === 'ObjectExpression' && arm.properties.length === 0;
                 const holds = choice !== undefined && isEmpty(choice.alternate);
-                const inverse = holds || choice === undefined ? undefined : invert(sourceCode, choice.test);
+                const test = holds ? undefined : choice?.test;
+                const opposite = test?.type === 'BinaryExpression' ? INVERSE.get(test.operator) : undefined;
+                const operator = test?.type === 'BinaryExpression' ? sourceCode.getFirstTokenBetween(test.left, test.right, ({ value }) => value === test.operator) : null;
+                const negated = test?.type === 'UnaryExpression' && isBoolean(test.argument) ? test.argument : undefined;
+                const inverted = test === undefined || opposite === undefined || operator === null ? undefined : Edits.substitute(sourceCode, test, [operator], opposite);
+                const inverse = negated ?? inverted ?? (test === undefined ? undefined : { type: 'UnaryExpression' as const, range: test.range, text: `!(${sourceCode.getText(test)})` });
                 return choice !== undefined && (holds || isEmpty(choice.consequent)) ? [{ node, messageId: 'empty', to: isBoolean(choice.test) ? Edits.to(sourceCode, choice, '$test && $fields', { $test: inverse ?? choice.test, $fields: holds ? choice.consequent : choice.alternate }) : undefined }] : [];
             },
         },
@@ -87,8 +84,15 @@ const conditions = Rule.family(import.meta.url, {
                     const ignored = (condition?.type === 'Literal' && typeof condition.value === 'boolean') || bound || Members.is(sourceCode, test, { Function: ['constFalse', 'constTrue'] });
                     const array = Members.is(sourceCode, member, { Array: ['filter'] });
                     const owner = Members.of(sourceCode, member);
+                    const absent = ABSENT.get(owner?.module ?? '');
                     return application !== undefined && subject !== undefined && subject.type !== 'SpreadElement' && ignored && (!array || Scopes.array(sourceCode, subject, 'fresh'))
-                        ? [{ node: application, messageId: 'ignored', ...(condition?.type === 'Identifier' && subject.type === 'Identifier' && { captures: { $test: condition, $input: subject }, to: CHOSEN.get(`${owner?.module ?? ''}.${owner?.name ?? ''}`) }) }]
+                        ? [
+                              {
+                                  node: application,
+                                  messageId: 'ignored',
+                                  ...(condition?.type === 'Identifier' && subject.type === 'Identifier' && { captures: { $test: condition, $input: subject }, to: absent === undefined ? undefined : `$test ? ${owner?.name === 'filter' ? '$input' : 'Option.some($input)'} : ${absent}` }),
+                              },
+                          ]
                         : [];
                 }),
             ],

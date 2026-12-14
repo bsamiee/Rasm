@@ -52,7 +52,6 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
     private static readonly Seq<View> s_gridlines = toSeq(PhysicalAxis.Items).Bind(static along => Seq<View>(
         new View.Mark(new Figure.Grid(along) { Major = false }) { Role = StyleRole.GridFine },
         new View.Mark(new Figure.Grid(along)) { Role = StyleRole.Grid }));
-    private static readonly HashSet<StyleState> s_highlighted = [StyleState.Highlighted];
     private static readonly Func<(Seq<(Key Key, Vector2 Size)> Nodes, Seq<(Key From, Key To)> Edges, PhysicalAxis Flow, Vector2 Row), HashMap<Key, Vector2>> s_centers =
         memo<(Seq<(Key Key, Vector2 Size)> Nodes, Seq<(Key From, Key To)> Edges, PhysicalAxis Flow, Vector2 Row), HashMap<Key, Vector2>>(static graph => {
             ILookup<Key, Key> targets = graph.Edges.ToLookup(static edge => edge.From, static edge => edge.To);
@@ -104,14 +103,10 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
             Seq<(Group Group, SKRect Box)> groups = Groups.Choose(group => group.Framed(boxes, Row.Y).Map(box => (group, box))).Strict();
             Part.Viewport navigation = Navigation with {
                 Rest = (from content in Group.Enclosing(placed.Map(static held => held.Box) + groups.Map(static held => held.Box), Row.Y)
-                        from across in View.Dimension(PhysicalAxis.Horizontal)
-                        from up in View.Dimension(PhysicalAxis.Vertical)
                         from ratio in View.Proportion.Map(static held => (float)held)
                         let width = float.Max(content.Width, content.Height * ratio)
-                        from x in Spanned(across.Domain, content.MidX, width)
-                        from y in Spanned(up.Domain, content.MidY, width / ratio)
-                        from fitted in View.WithDomain(PhysicalAxis.Horizontal, x)
-                        from plane in fitted.WithDomain(PhysicalAxis.Vertical, y)
+                        from across in Centered(View, PhysicalAxis.Horizontal, content.MidX, width)
+                        from plane in Centered(across, PhysicalAxis.Vertical, content.MidY, width / ratio)
                         select plane).IfNone(Navigation.Rest),
             };
             Points<HashMap<Key, Vector2>> points = new(held => keys.Choose(key => held.Find(key).Map(at => new HandlePoint(key, at))),
@@ -133,7 +128,7 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
                 }) + Wires.Choose(wire => from start in links.Slots.Find(wire.From).Filter(static slot => slot.Output)
                                           from end in links.Slots.Find(wire.To)
                                           select (View)Line(start.Anchor, end.Anchor, start.Port.Type,
-                                              Selection.Holds(wire.From.Node) || Selection.Holds(wire.To.Node) || Hovered.Exists(socket => socket == wire.From || socket == wire.To) ? s_highlighted : []))) with {
+                                              Selection.Holds(wire.From.Node) || Selection.Holds(wire.To.Node) || Hovered.Exists(socket => socket == wire.From || socket == wire.To) ? [StyleState.Highlighted] : []))) with {
                     Drop = Wired.Map(wired => new Drop((transfer, _, _) => Detached(transfer, links, wired))),
                 },
             ]) {
@@ -195,7 +190,7 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
             _ => new View.Box {
                 Role = StyleRole.Port,
                 Series = slot.Port.Type,
-                States = Hovered == Some(slot.Socket) ? s_highlighted : [],
+                States = Hovered == Some(slot.Socket) ? [StyleState.Highlighted] : [],
                 Accessible = new Accessible { Label = slot.Port.Label },
             },
             members => new View.Flex(PhysicalAxis.Horizontal, members) {
@@ -267,10 +262,12 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
 
     private Vector2 Size(Node node) => Row with { Y = Row.Y * Rows(node) };
 
-    private static Option<AxisRange> Spanned(AxisRange domain, float middle, float span) {
-        float half = MathF.CopySign(span, domain.Span) / 2f;
-        return AxisRange.Validated(middle - half, middle + half).ToOption();
-    }
+    private static Option<PlotPlane> Centered(PlotPlane plane, PhysicalAxis along, float middle, float span)
+        => from axis in plane.Dimension(along)
+           let half = MathF.CopySign(span, axis.Domain.Span) / 2f
+           from domain in AxisRange.Validated(middle - half, middle + half).ToOption()
+           from centered in plane.WithDomain(along, domain)
+           select centered;
 
     private float Along(PhysicalAxis along, float low, float high, float fraction) => Rising(along) ? float.Lerp(low, high, fraction) : float.Lerp(high, low, fraction);
 

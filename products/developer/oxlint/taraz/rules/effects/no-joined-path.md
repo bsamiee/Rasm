@@ -28,3 +28,7 @@ const file = pathToFileURL(join(import.meta.dirname, 'report #1'));
 const key = file.href;
 await readFile(file);
 ```
+
+## [04]-[FIX]
+
+Editors suggest passing the file URL itself where a file system call reads its `pathname`.

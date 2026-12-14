@@ -44,15 +44,8 @@ const fibers = Rule.family(import.meta.url, {
             const fork = curried ?? applied?.node;
             const subject = curried === undefined ? applied?.subject : curried.arguments[0];
             const options = curried === undefined ? applied?.rest[0] : call?.arguments[0];
-            const declaration = fork === undefined ? undefined : Pipes.result(sourceCode, fork).parent;
-            const [reader] =
-                declaration?.type === 'VariableDeclarator' && declaration.parent.type === 'VariableDeclaration' && declaration.parent.kind === 'const' && declaration.id.type === 'Identifier'
-                    ? sourceCode.getDeclaredVariables(declaration).flatMap((variable) => {
-                          const reads = Scopes.reads(variable);
-                          return reads.length === 1 ? reads : [];
-                      })
-                    : [];
-            const next = fork === undefined ? undefined : Pipes.next(sourceCode, reader ?? fork);
+            const reads = fork === undefined ? [] : Scopes.reads(Scopes.bound(sourceCode, Pipes.result(sourceCode, fork)));
+            const next = fork === undefined ? undefined : Pipes.next(sourceCode, (reads.length === 1 ? reads[0] : undefined) ?? fork);
             const close = next !== undefined && Members.is(sourceCode, next.callee, { Effect: ['as', 'asVoid'] }) ? Pipes.next(sourceCode, next.node) : next;
             const stated = Scopes.value(sourceCode, options);
             const deferred =

@@ -2,18 +2,6 @@ language: swiftlang
 severity: error
 rule:
     any:
-        - kind: navigation_expression
-          all:
-              - has: { field: target, regex: '^(Foundation(\.|::))?FileHandle\.(standardInput|standardOutput|standardError)$' }
-              - has: { field: suffix, regex: '^\.availableData$' }
-        - kind: call_expression
-          all:
-              - has: { nthChild: 1, regex: '^(Foundation(\.|::))?FileHandle(\.init)?$' }
-              - has:
-                    kind: call_suffix
-                    has:
-                        kind: value_arguments
-                        has:
-                            kind: value_argument
-                            has: { kind: value_argument_label, regex: '^for(Reading|Writing|Updating)AtPath$' }
+        - { kind: navigation_expression, regex: '^(Foundation(\.|::))?FileHandle\.(standardInput|standardOutput|standardError)[\t-\r ]*\.availableData$' }
+        - all: [{ has: { nthChild: 1, regex: '^(Foundation(\.|::))?FileHandle(\.init)?$' } }, { matches: { swift-labelled-call: { label: { regex: '^for(Reading|Writing|Updating)AtPath$' }, value: { regex: '' } } } }]
 message: 'Use a throwing file operation to preserve I/O failures, such as FileDescriptor.open, FileHandle(forReadingFrom:), read(upToCount:) or readToEnd()'

@@ -33,11 +33,7 @@ static inline auto finish_inline(const float2 position, const half4 current, con
         const float3 normal = height_normal(slopes, float2(metal::length(location.dx), metal::length(location.dy)));
         const float variance = metal::min(0.5F, 0.2F * metal::length_squared(metal::fwidth(normal)));
         const float4 film = words[9];
-        const auto filmed = [&]() {
-            const float3 reflectance = film_reflectance(field.first.z, float3(film.x + field.first.w * luminance, film.yz));
-            return base.rgb + film.w * reflectance * (1.0F - base.rgb);
-        };
-        const float3 lit = kind == Finish_kind::film ? filmed() : finish_color(surface, normal, variance, words);
+        const float3 lit = kind == Finish_kind::film ? film_color(base.rgb, field.first.z, film + float4(field.first.w * luminance, 0.0F, 0.0F, 0.0F)) : finish_color(surface, normal, variance, words);
         const float4 composite = metal::mix(premultiply(float4(source, straight.a)), premultiply(float4(lit, straight.a * base.a)), coverage * words[10].z);
         const float4 mixed = unpremultiply(composite);
         return half4(premultiply(float4(display_encoded(mixed.rgb, encoding), mixed.a)));

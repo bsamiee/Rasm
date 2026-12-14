@@ -274,7 +274,9 @@ public sealed class PassEncoder : IDisposable {
         => (extent.Width * extent.Height) switch { var count => Computed(extent, count, at => Vector4.Lerp(low, high, (float)at / (count - 1))) };
 
     private static PixelPass.Data Lattice(PixelExtent extent, int size)
-        => Computed(extent, size * size * size, node => new Vector4(node % size, node / size % size, node / (size * size), size - 1) / (size - 1));
+        => Computed(extent, size * size * size, node => int.DivRem(node, size * size) switch {
+            var (blue, plane) => int.DivRem(plane, size) switch { var (green, red) => new Vector4(red, green, blue, size - 1) / (size - 1) },
+        });
 
     private static PixelPass.Data Computed(PixelExtent extent, int count, Func<int, Vector4> texel)
         => new(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => {
@@ -748,9 +750,7 @@ internal sealed class CommandScope {
 
     private IO<Unit> EncodeKernel(Work.Kernel kernel, PixelExtent extent, MPSImage destination, Seq<MPSImage> inputs)
         => kernel.Coded.Match(
-            None: () => Dispatch(kernel.Dispatch, destination, inputs),
             Some: coded => coded.Resampling.Match(
-                None: () => Dispatch(kernel.Dispatch, destination, inputs, codedExtent: Some(coded.Extent)),
                 Some: steps => (coded.Extent == extent, inputs[0].Texture.PixelFormat == destination.Texture.PixelFormat, steps.Into.IsEmpty) switch {
                     (true, true, _) => this.Copy(inputs[0], destination, extent),
                     (true, false, _) => Dispatch(kernel.Dispatch with { WorkUnits = 1L }, destination, inputs),
@@ -762,7 +762,9 @@ internal sealed class CommandScope {
                         from sampled in Dispatch(kernel.Dispatch, resized, [signal], codedExtent: Some(coded.Extent))
                         from decoded in Stitched(steps.Back, resized, destination)
                         select decoded,
-                }));
+                },
+                None: () => Dispatch(kernel.Dispatch, destination, inputs, codedExtent: Some(coded.Extent))),
+            None: () => Dispatch(kernel.Dispatch, destination, inputs));
 
     private IO<Unit> Dispatched(
         IMTLComputePipelineState pipeline, KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> inputs, Option<PixelExtent> codedExtent = default,
@@ -803,17 +805,11 @@ internal sealed class CommandScope {
         => extent <= (nuint)lanes ? extent : (extent + (nuint)lanes - 1) / (nuint)lanes * (nuint)lanes;
 
     private static long CodecWork(PixelExtent coded, nuint width, nuint height, long work, MTLSize group) {
-        long columns = long.Min((long)width, group.Width);
-        long rows = long.Min((long)height, group.Height);
+        (long columns, long rows) = (long.Min((long)width, group.Width), long.Min((long)height, group.Height));
         (long Padded, long Box, long Tent) horizontal = CodecSpan((long)width, coded.Width, columns, 32);
         (long Padded, long Box, long Tent) vertical = CodecSpan((long)height, coded.Height, rows, 16);
-        long lanes = columns * rows;
-        Int128 codedSamples = horizontal.Padded * vertical.Padded;
-        long frameSamples = horizontal.Box * vertical.Box;
-        long tentVisits = horizontal.Tent * vertical.Tent;
-        Int128 groupWork = (codedSamples * work) + frameSamples;
-        Int128 workPerLane = (groupWork + lanes - 1) / lanes;
-        return long.CreateSaturating(workPerLane + tentVisits);
+        Int128 groupWork = ((Int128)horizontal.Padded * vertical.Padded * work) + Math.BigMul(horizontal.Box, vertical.Box);
+        return long.CreateSaturating(((groupWork + (columns * rows) - 1) / (columns * rows)) + Math.BigMul(horizontal.Tent, vertical.Tent));
     }
 
     private static (long Padded, long Box, long Tent) CodecSpan(long frame, long coded, long lanes, long mcu) {

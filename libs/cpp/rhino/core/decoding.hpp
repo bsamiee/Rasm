@@ -101,7 +101,9 @@ auto ensure_slot(std::vector<Element>& items) -> void {
     items.reserve(items.size() == capacity ? std::max(capacity + 1U, expanded) : capacity);
 }
 
-template <std::ranges::input_range Elements, std::invocable<std::ranges::range_reference_t<Elements>> Action, typename Result = std::invoke_result_t<Action&, std::ranges::range_reference_t<Elements>>>
+template <std::ranges::input_range Elements,
+    std::invocable<std::ranges::range_reference_t<Elements>> Action,
+    typename Result = std::remove_cvref_t<std::invoke_result_t<Action&, std::ranges::range_reference_t<Elements>>>>
 constexpr auto try_for_each(Elements&& elements, Action action) -> Result {
     auto refused = std::forward<Elements>(elements) | std::views::transform([&action](auto&& element) {
         return std::views::single(std::invoke(action, std::forward<decltype(element)>(element))) | std::views::filter(std::not_fn(&Result::has_value));

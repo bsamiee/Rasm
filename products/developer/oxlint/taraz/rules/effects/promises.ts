@@ -34,8 +34,7 @@ const signalField = (sourceCode: SourceCode, expression: ESTree.Node | undefined
 const requestSignal = (sourceCode: SourceCode, input: ESTree.Node | undefined, seen: ReadonlySet<ESTree.Node> = new Set()): ESTree.Node | null | undefined => {
     const request = Scopes.origin(sourceCode, input);
     const constructor = request?.type === 'NewExpression' ? Scopes.origin(sourceCode, request.callee) : undefined;
-    const reference = request?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, request))?.name : undefined;
-    const type = reference !== undefined && 'typeAnnotation' in reference ? reference.typeAnnotation?.typeAnnotation : undefined;
+    const type = Scopes.annotation(sourceCode, request);
     const isUrl = request?.type === 'TemplateLiteral' || typeof Scopes.value(sourceCode, request)?.value === 'string' || type?.type === 'TSStringKeyword' || (type?.type === 'TSTypeReference' && Scopes.isUrl(sourceCode, type.typeName)) || Scopes.urlInput(sourceCode, request) !== undefined;
     const options = request?.type === 'NewExpression' && constructor !== undefined && Scopes.isGlobal(sourceCode, constructor, 'Request') ? signalField(sourceCode, request.arguments[1]) : undefined;
     const inherited = options === null && request?.type === 'NewExpression' && !seen.has(request) ? requestSignal(sourceCode, request.arguments[0], new Set([...seen, request])) : options;
@@ -59,27 +58,23 @@ const promises = Rule.family(import.meta.url, {
         messages: {
             settled: 'A promise is settled into the callback by hand, return it from `Effect.tryPromise`, or feed `Stream.fromAsyncIterable` or `Queue.into`',
         },
-        check: {
-            Program: (_, { sourceCode }) =>
-                Members.uses(sourceCode, { Effect: ['callback'], Stream: ['callback'] })
-                    .flatMap((member) => {
-                        const [register] = Nodes.call(member)?.arguments ?? [];
-                        const effect = Members.isCore(sourceCode, member, { Effect: ['callback'] });
-                        const stream = Members.isCore(sourceCode, member, { Stream: ['callback'] });
-                        const reads = Nodes.isCallable(register) && (effect || stream) ? Scopes.reads(Scopes.declared(sourceCode, register.params[0])) : [];
-                        const settling = reads
-                            .flatMap((read) => Scopes.uses(sourceCode, read))
-                            .flatMap((read) => {
-                                const operation = read.parent?.type === 'CallExpression' ? read.parent : undefined;
-                                const callsResume = effect && operation?.callee === read;
-                                const passesResume = effect && operation?.arguments.some((argument) => argument === read) === true;
-                                const publishes = stream && operation?.arguments[0] === read && Members.isCore(sourceCode, operation.callee, PUBLISHES);
-                                const callback = callsResume || publishes ? Nodes.closest(read, Nodes.isCallable) : undefined;
-                                return [passesResume ? operation : undefined, callback?.parent];
-                            });
-                        return [...new Set(settling.filter(Nodes.is('CallExpression')))];
-                    })
-                    .flatMap((node) => (SETTLERS.has(Nodes.key(node.callee) ?? '') ? [{ node, messageId: 'settled' }] : [])),
+        uses: { Effect: ['callback'], Stream: ['callback'] },
+        member: (member, { sourceCode }) => {
+            const [register] = Nodes.call(member)?.arguments ?? [];
+            const effect = Members.isCore(sourceCode, member, { Effect: ['callback'] });
+            const stream = Members.isCore(sourceCode, member, { Stream: ['callback'] });
+            const reads = Nodes.isCallable(register) && (effect || stream) ? Scopes.reads(Scopes.declared(sourceCode, register.params[0])) : [];
+            const settling = reads
+                .flatMap((read) => Scopes.uses(sourceCode, read))
+                .flatMap((read) => {
+                    const operation = read.parent?.type === 'CallExpression' ? read.parent : undefined;
+                    const callsResume = effect && operation?.callee === read;
+                    const passesResume = effect && operation?.arguments.some((argument) => argument === read) === true;
+                    const publishes = stream && operation?.arguments[0] === read && Members.isCore(sourceCode, operation.callee, PUBLISHES);
+                    const callback = callsResume || publishes ? Nodes.closest(read, Nodes.isCallable) : undefined;
+                    return [passesResume ? operation : undefined, callback?.parent];
+                });
+            return [...new Set(settling.filter(Nodes.is('CallExpression')))].flatMap((node) => (SETTLERS.has(Nodes.key(node.callee) ?? '') ? [{ node, messageId: 'settled' }] : []));
         },
     },
     'require-abort-signal': {
@@ -104,7 +99,7 @@ const promises = Rule.family(import.meta.url, {
             const reads = Scopes.declared(sourceCode, binding)?.references.filter((held) => held.isRead()) ?? [];
             return bridge === undefined || !Nodes.isCallable(body) || body.body === null
                 ? []
-                : Nodes.all(sourceCode, body.body, { matches: Nodes.is('CallExpression'), enters: (node) => !Nodes.isCallable(node) && !Nodes.isClass(node) })
+                : Nodes.all(sourceCode, body.body, { matches: Nodes.is('CallExpression'), enters: Nodes.isOwn })
                       .filter(Nodes.is('CallExpression'))
                       .flatMap((node) => {
                           const callee = Scopes.origin(sourceCode, node.callee);
@@ -128,13 +123,23 @@ const promises = Rule.family(import.meta.url, {
                           const final = held?.type === 'ObjectExpression' && !held.properties.some((property) => Nodes.key(property) === 'signal') ? held.properties.at(-1) : undefined;
                           const canDeclare = parameter === undefined ? Nodes.contains(bridge, body) && !Scopes.binds(sourceCode.getScope(node), 'signal') : given === parameter;
                           const canPass = signal === null && missing && canDeclare && (final !== undefined || (held === undefined && last !== undefined && node.arguments.length === index));
-                          const forward = (fixer: Fixer) => {
-                              const close = parameter === undefined ? sourceCode.getFirstToken(body, { filter: ({ value }) => value === ')' }) : null;
-                              return [...(close === null ? [] : [fixer.insertTextBefore(close, label)]), ...(final === undefined ? [] : [fixer.insertTextAfter(final, `, ${field}`)]), ...(final === undefined && last !== undefined ? [fixer.insertTextAfter(last, `, { ${field} }`)] : [])];
-                          };
                           const timeout = cancellable ? 'timeout' : 'dropped';
                           const messageId = (parameter?.type === 'AssignmentPattern' || parameter?.type === 'RestElement') && forwarded ? 'defaulted' : timeout;
-                          return name !== undefined && (missing || (cancellable && uncancelled) || messageId === 'defaulted') && !node.arguments.some(Nodes.is('SpreadElement')) ? [{ node, messageId, data: { name }, to: canPass ? forward : undefined }] : [];
+                          return name !== undefined && (missing || (cancellable && uncancelled) || messageId === 'defaulted') && !node.arguments.some(Nodes.is('SpreadElement'))
+                              ? [
+                                    {
+                                        node,
+                                        messageId,
+                                        data: { name },
+                                        to: canPass
+                                            ? (fixer: Fixer) => {
+                                                  const close = parameter === undefined ? sourceCode.getFirstToken(body, { filter: ({ value }) => value === ')' }) : null;
+                                                  return [...(close === null ? [] : [fixer.insertTextBefore(close, label)]), ...(final === undefined ? [] : [fixer.insertTextAfter(final, `, ${field}`)]), ...(final === undefined && last !== undefined ? [fixer.insertTextAfter(last, `, { ${field} }`)] : [])];
+                                              }
+                                            : undefined,
+                                    },
+                                ]
+                              : [];
                       });
         },
     },

@@ -51,6 +51,4 @@ auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) 
     return status_of(std::move(result).transform([&out](std::unique_ptr<Owned> owned) noexcept { out = owned.release(); }));
 }
 
-[[noreturn, gnu::cold]] inline auto unreachable_enumerator() noexcept -> void { __builtin_verbose_trap("rasm-rhino", "enumeration value past its cases"); }
-
 }

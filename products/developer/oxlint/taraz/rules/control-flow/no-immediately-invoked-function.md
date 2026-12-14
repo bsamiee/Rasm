@@ -21,3 +21,7 @@ const a = (() => {
 const b = read();
 const a = b + 1;
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` writes the returned expression in place of a call without parameters. Functions with statements stay for a manual move.

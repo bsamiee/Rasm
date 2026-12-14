@@ -6,7 +6,6 @@ using System.Runtime.Versioning;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
-using Eto.Drawing;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Commands;
@@ -72,11 +71,7 @@ internal sealed record RuiWriter(Guid File, Translations Text, RuiPlatforms Targ
     internal static Seq<RuiPlatforms> Hosts { get; } = toSeq(RuiPlatforms.Items).Filter(static platform => platform != RuiPlatforms.Both).Strict();
 
     internal static Option<RuiPlatforms> Within(RuiPlatforms scope, RuiPlatforms own)
-        => (scope, own) switch {
-            var (outer, inner) when outer == RuiPlatforms.Both => Some(inner),
-            var (outer, inner) when inner == RuiPlatforms.Both || inner == outer => Some(outer),
-            _ => None,
-        };
+        => Some(scope == RuiPlatforms.Both ? own : scope).Filter(met => own == RuiPlatforms.Both || own == met);
 
     // --- [COMMANDS]
 
@@ -114,7 +109,6 @@ internal sealed record RuiWriter(Guid File, Translations Text, RuiPlatforms Targ
 
     internal XElement Group(ToolbarGroupRow group, Seq<RuiTab> tabs, HashMap<Guid, Guid> copied) {
         Guid id = Toolbars.GroupId(File, group);
-        (bool floating, Option<Rectangle> placed) = group.Placement.Switch(docked: static _ => (false, None), floating: static held => (true, held.Bounds));
         return new("tool_bar_group",
             new XAttribute("guid", id),
             new XAttribute("dock_bar_guid64", Uuid.NewNameBased(id, "dock_bar")),
@@ -124,12 +118,13 @@ internal sealed record RuiWriter(Guid File, Translations Text, RuiPlatforms Targ
             Text.Of("text", group.Appearance.Caption),
             new XElement("dock_bar_info",
                 new XAttribute("visible", group.Visible),
-                new XAttribute("floating", floating),
                 new XAttribute("dock_location_u", group.Placement.Side.Site),
                 new XAttribute("dock_location", group.Placement.Side.Key),
-                placed.ToSeq().Bind(static bounds => Seq(
-                    new XAttribute("float_point", string.Create(CultureInfo.InvariantCulture, $"{bounds.X},{bounds.Y}")),
-                    new XAttribute("float_size", string.Create(CultureInfo.InvariantCulture, $"{bounds.Width},{bounds.Height}"))))),
+                group.Placement.Switch(
+                    docked: static _ => Seq(new XAttribute("floating", value: false)),
+                    floating: static held => new XAttribute("floating", value: true).Cons(held.Bounds.ToSeq().Bind(static bounds => Seq(
+                        new XAttribute("float_point", string.Create(CultureInfo.InvariantCulture, $"{bounds.X},{bounds.Y}")),
+                        new XAttribute("float_size", string.Create(CultureInfo.InvariantCulture, $"{bounds.Width},{bounds.Height}"))))))),
             from held in tabs
             let tab = TabId(id, held.Index)
             select new XElement("tool_bar_group_item",
@@ -140,18 +135,21 @@ internal sealed record RuiWriter(Guid File, Translations Text, RuiPlatforms Targ
     }
 
     internal Fin<XElement> Bar(Guid id, ToolbarRow toolbar, RuiPlatforms scope)
-        => from groups in toolbar.Groups.Map(cluster => cluster.Choose(command => Within(scope, command.Appearance.Platforms).Map(platform => (Command: command, Platform: platform))))
-            .Filter(static cluster => !cluster.IsEmpty)
-            .Traverse(cluster => cluster.Traverse(held => Button(held.Command, held.Platform)).As()).As()
-           select new XElement("tool_bar",
-               new XAttribute("guid", id),
-               Bitmap(toolbar.Appearance with { Icon = toolbar.Appearance.Icon || DefaultIcon }).ToSeq(),
-               Platforms(scope),
-               toolbar.Appearance.Display.Map(static display => new XAttribute("item_display_style", display.Key)).ToSeq(),
-               Text.Of("text", toolbar.Appearance.Caption),
-               groups.Intersperse(Seq(Spacer)).Flatten().Map((item, index) => item(Toolbars.ItemId(id, "tool_bar_item", index))));
+        => toolbar.Groups.Map(cluster => cluster.Choose(command => Within(scope, command.Appearance.Platforms).Map(platform => Some((Command: command, Platform: platform)))))
+            .Filter(static cluster => !cluster.IsEmpty).Intersperse(Seq(Option<(Command<Macro> Command, RuiPlatforms Platform)>.None)).Flatten()
+            .Map((held, index) => (Held: held, Id: Toolbars.ItemId(id, "tool_bar_item", index)))
+            .Traverse(item => item.Held.Match(
+                Some: held => Button(item.Id, held.Command, held.Platform),
+                None: () => Seq(new XElement("tool_bar_item", new XAttribute("guid", item.Id), new XAttribute("button_style", "spacer"))))).As()
+            .Map(items => new XElement("tool_bar",
+                new XAttribute("guid", id),
+                Bitmap(toolbar.Appearance with { Icon = toolbar.Appearance.Icon || DefaultIcon }).ToSeq(),
+                Platforms(scope),
+                toolbar.Appearance.Display.Map(static display => new XAttribute("item_display_style", display.Key)).ToSeq(),
+                Text.Of("text", toolbar.Appearance.Caption),
+                items));
 
-    private Fin<Func<Guid, Seq<XElement>>> Button(Command<Macro> command, RuiPlatforms scope) {
+    private Fin<Seq<XElement>> Button(Guid id, Command<Macro> command, RuiPlatforms scope) {
         CommandAppearance appearance = command.Appearance;
         Seq<(RuiPlatforms Platform, Option<Command<Macro>.Run> Left, Option<Command<Macro>.Run> Right)> routed = (
             from platform in scope == RuiPlatforms.Both ? Hosts : Seq(scope)
@@ -163,17 +161,15 @@ internal sealed record RuiWriter(Guid File, Translations Text, RuiPlatforms Targ
             };
         return Fault.Unless(command.Enabled.IsNone && routed.ForAll(static route =>
                 (route.Left.ToSeq() + route.Right.ToSeq()).ForAll(static run => run.Enabled.IsNone && run.Marked.IsNone)), RuiReason.Unsupported, appearance.Name)
-            .Map(_ => (Func<Guid, Seq<XElement>>)(id => routed.Map(route => new XElement("tool_bar_item",
+            .Map(_ => routed.Map(route => new XElement("tool_bar_item",
                 new XAttribute("guid", routed.Count is 1 ? id : Uuid.NewNameBased(id, route.Platform.Key)),
                 appearance.Presented.ToSeq().Bind(static display => Seq(new XAttribute("button_display_mode", display.Key), new XAttribute("display_style_from_parent", bool.FalseString))),
                 Platforms(route.Platform),
                 Text.Of("text", appearance.Caption),
                 new XElement("left_macro_id", MacroId(route.Left.Map(static run => run.Invoke), appearance)),
                 route.Right.Map(run => new XElement("right_macro_id", MacroId(run.Invoke, run.Appearance))).ToSeq(),
-                Linked(command).Map(bar => new XElement("link", new XAttribute("style", bar.Style), BarId(bar.Toolbar, scope))).ToSeq()))));
+                Linked(command).Map(bar => new XElement("link", new XAttribute("style", bar.Style), BarId(bar.Toolbar, scope))).ToSeq())));
     }
-
-    private static Seq<XElement> Spacer(Guid id) => Seq(new XElement("tool_bar_item", new XAttribute("guid", id), new XAttribute("button_style", "spacer")));
 
     internal XElement MacroItem(Option<Macro> macro, CommandAppearance appearance)
         => new("macro_item",
@@ -188,24 +184,23 @@ internal sealed record RuiWriter(Guid File, Translations Text, RuiPlatforms Targ
 
     // --- [ICONS]
 
-    private const string DarkMode = "_darkmode";
-
     private Option<XAttribute> Bitmap(CommandAppearance appearance)
         => appearance.Icon.Map(art => new XAttribute("bitmap_id", IconId(art)));
 
     internal Fin<XElement> Icon(IconResource art)
-        => (Svg(art.Assembly, Variant(art.Id, Target.ResourceSuffix)) || Svg(art.Assembly, art.Id)).ToFin(Fault.Of(RuiReason.Missing, art.Id)).Map(light => new XElement("icon",
+        => Svg(art.Assembly, Seq(Variant(art.Id, Target.ResourceSuffix), art.Id)).ToFin(Fault.Of(RuiReason.Missing, art.Id)).Map(light => new XElement("icon",
             new XAttribute("guid", IconId(art)),
             new XAttribute("name", art.Id),
             new XElement("light", light.Drawing),
-            (Svg(art.Assembly, Variant(light.Key, DarkMode)) || Svg(art.Assembly, Variant(art.Id, DarkMode))).Map(static dark => new XElement("dark", dark.Drawing)).ToSeq()));
+            Svg(art.Assembly, Seq(light.Key, art.Id).Map(static key => Variant(key, "_darkmode"))).Map(static dark => new XElement("dark", dark.Drawing)).ToSeq()));
 
     private static string Variant(string id, string suffix) => Path.GetFileNameWithoutExtension(id) + suffix + Path.GetExtension(id);
 
-    private static Option<(string Key, XElement Drawing)> Svg(Assembly assembly, string key) {
-        using Stream? stream = assembly.GetManifestResourceStream(key);
-        return Optional(stream).Map(held => (key, XElement.Load(held)));
-    }
+    private static Option<(string Key, XElement Drawing)> Svg(Assembly assembly, Seq<string> keys)
+        => keys.Choose(key => {
+            using Stream? stream = assembly.GetManifestResourceStream(key);
+            return Optional(stream).Map(held => (key, XElement.Load(held)));
+        }).Head;
 
     // --- [MENUS]
 
@@ -213,11 +208,10 @@ internal sealed record RuiWriter(Guid File, Translations Text, RuiPlatforms Targ
         => new("menu", new XAttribute("guid", Toolbars.ExtensionsId(File)),
             extensions.Bind(extension => MenuRows(Toolbars.Entries(File, extension), Some(extension.Text), extension.Platforms)));
 
-    internal XElement Menu(Command<Macro>.Menu menu)
-        => new("menu", new XAttribute("guid", Toolbars.MenuId(File, menu)), Platforms(menu.Appearance.Platforms), Text.Of("text", menu.Appearance.Caption),
-            MenuRows(Toolbars.Entries(File, menu), None, menu.Appearance.Platforms));
+    internal XElement Menu(Guid id, Seq<XAttribute> placed, Command<Macro>.Menu menu, RuiPlatforms scope, Seq<XElement> rows)
+        => new("menu", new XAttribute("guid", id), placed, Platforms(scope), Text.Of("text", menu.Appearance.Caption), rows);
 
-    private Seq<XElement> MenuRows(Seq<MenuEntry> entries, Option<string> path, RuiPlatforms scope)
+    internal Seq<XElement> MenuRows(Seq<MenuEntry> entries, Option<string> path, RuiPlatforms scope)
         => toSeq(entries.Choose(entry => Entry(entry, path, scope))
             .Segment(static row => row.Separator).Where(static rows => rows.Any(static row => !row.Separator))
             .SelectMany(static (rows, index) => rows.SkipWhile(row => row.Separator && index is 0)).Select(static row => row.Element));
@@ -238,12 +232,7 @@ internal sealed record RuiWriter(Guid File, Translations Text, RuiPlatforms Targ
                 from platform in Within(at.Scope, submenu.Menu.Appearance.Platforms)
                 let children = at.Writer.MenuRows(submenu.Children, None, platform)
                 where !children.IsEmpty
-                select (false, new XElement("menu",
-                    new XAttribute("guid", submenu.Id),
-                    at.Placed,
-                    Platforms(platform),
-                    at.Writer.Text.Of("text", submenu.Menu.Appearance.Caption),
-                    children)));
+                select (false, at.Writer.Menu(submenu.Id, at.Placed, submenu.Menu, platform, children)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -314,7 +303,8 @@ internal static class RuiFiles {
            select new XDocument(new XElement("RhinoUI",
                new XAttribute("major_ver", 5), new XAttribute("minor_ver", 0), new XAttribute("guid", file), new XAttribute("plug_in_guid", file),
                new XElement("extend_rhino_menus", declared.Extensions.IsEmpty ? Seq<XElement>() : Seq(writer.Extended(declared.Extensions))),
-               new XElement("menus", declared.Menus.Map(writer.Menu)),
+               new XElement("menus", declared.Menus.Map(menu =>
+                   writer.Menu(Toolbars.MenuId(file, menu), [], menu, menu.Appearance.Platforms, writer.MenuRows(Toolbars.Entries(file, menu), None, menu.Appearance.Platforms)))),
                new XElement("tool_bar_groups", elements.Groups),
                new XElement("tool_bars", elements.Bars),
                new XElement("macros", elements.Macros),
@@ -334,10 +324,7 @@ internal static class RuiFiles {
 
     private static RuiPlatforms Targeted(Assembly plugIn)
         => RuiWriter.Hosts.Filter(platform => plugIn.GetCustomAttributes<SupportedOSPlatformAttribute>()
-            .Any(supported => supported.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))) switch {
-                [var only] => only,
-                _ => RuiPlatforms.Both,
-            };
+            .Any(supported => supported.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))) is [var only] ? only : RuiPlatforms.Both;
 
     // --- [REACH]
 

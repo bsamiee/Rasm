@@ -14,7 +14,9 @@ internal sealed record FillContext(Painter.Pass Pass, LayoutNode Layout, Context
 
     internal Option<SKColorF> Color(ColorValue value) => Context.Color(value, Layout, Layout.Style.Cascaded.StateLayers);
 
-    internal FillKey Key(float scale, bool timed, bool pointing) => new(Layout, Index, Context.StateLayers, Frame, scale, timed ? Pass.Clock : 0f, pointing ? Pass.PointerAt(Layout) : None);
+    internal FillKey Key(float scale, PaintInputs inputs)
+        => new(Layout, Index, Context.StateLayers, Frame, scale, inputs.Timed || inputs.Arts.Exists(art => Pass.Cache.Art(Layout, art).Exists(static media => media.Animated)) ? Pass.Clock : 0f,
+            inputs.Pointing ? Pass.PointerAt(Layout) : None);
 
     internal PaintTarget Target
         => new(Pass.Cache.Space, Frame, Color, metric => Layout.Style.Metrics[metric], glyph => Pass.Cache.Art(Layout, glyph).Bind(static media => media.Still)) {
@@ -32,7 +34,7 @@ internal static class Fills {
         => material.SwitchPartially(
             (Held: held, Shape: shape),
             @default: static (state, material) => state.Held.Pass.Cache.Brushes.GetOrAdd(
-                    state.Held.Key(material is Material.Drawn { Timed: false, Pointing: false } ? state.Held.Context.Scale : 0f, material.Timed, material.Pointing),
+                    state.Held.Key(material is Material.Drawn { Inputs: { Timed: false, Pointing: false } } ? state.Held.Context.Scale : 0f, material.Inputs),
                     () => Brush(state.Held, material))
                 .Map(paint => material.SwitchPartially<(Outline Shape, SKPaint Paint, SKRect Frame), Action<SKCanvas>>(
                     (state.Shape, paint, state.Held.Frame),
@@ -46,7 +48,7 @@ internal static class Fills {
         => material.SwitchPartially(
             held,
             @default: static (state, material) => material.Shader(state.Target).Map(shader => Shaded(state, shader, dither: material is Material.Gradient)),
-            drawn: static (state, drawn) => (drawn.Timed || drawn.Pointing
+            drawn: static (state, drawn) => (drawn.Inputs.Timed || drawn.Inputs.Pointing
                     ? drawn.Shader(state.Target)
                     : drawn.Shader((state with { Frame = SKRect.Create(state.Frame.Size) }).Target).Bind(shader => state.Pass.Cache.Rastered(shader, state.Frame, state.Context.Scale)))
                 .Map(shader => Shaded(state, shader, dither: false)),
@@ -108,12 +110,12 @@ internal static class Fills {
         """);
 
     private static void Glass(SKCanvas canvas, FillContext held, Material.Glass glass, Outline shape) {
-        held.Pass.Cache.Brushes.GetOrAdd(held.Key(held.Context.Scale, timed: false, pointing: false), () => Rimmed(held, glass)).Iter(paint => {
+        held.Pass.Cache.Brushes.GetOrAdd(held.Key(held.Context.Scale, default), () => Rimmed(held, glass)).Iter(paint => {
             using SKAutoCanvasRestore outside = new(canvas);
             shape.Clip(canvas, SKClipOperation.Difference);
             held.Pass.Outlined(held.Layout, held.Frame, Material.Glass.Band(held.Context.Scale)).Iter(band => band.Draw(canvas, paint));
         });
-        Option<SKImageFilter> backdrop = held.Pass.Cache.Backdrops.GetOrAdd(held.Key(held.Context.Scale, glass.Timed, glass.Pointing), () => Filter.Chained(glass.Backdrop + (
+        Option<SKImageFilter> backdrop = held.Pass.Cache.Backdrops.GetOrAdd(held.Key(held.Context.Scale, glass.Inputs), () => Filter.Chained(glass.Backdrop + (
             from refraction in glass.Refraction
             from map in held.Pass.Cache.Mattes.GetOrAdd((held.Frame.Size, held.Layout.Corners, held.Layout.Smoothing, held.Context.Scale), () => Displacement(held))
             select (Filter)new Filter.Displace(new Material.Image(map), refraction)).ToSeq(), held.Target));
@@ -148,10 +150,7 @@ internal static class Fills {
 
     // --- [PAINTS]
 
-    private static SKPaint Shaded(FillContext held, SKShader shader, bool dither) {
-        using SKShader owned = shader;
-        return new SKPaint { IsAntialias = true, Shader = owned, IsDither = dither, Blender = held.Blend.ValueUnsafe() };
-    }
+    private static SKPaint Shaded(FillContext held, SKShader shader, bool dither) => shader.Using(owned => new SKPaint { IsAntialias = true, Shader = owned, IsDither = dither, Blender = held.Blend.ValueUnsafe() });
 
     private static Action<SKCanvas> Clipped(Outline shape, Action<SKCanvas> draw)
         => canvas => {

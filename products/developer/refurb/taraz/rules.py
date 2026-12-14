@@ -152,7 +152,7 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
         return next((spelled for spelled, symbol in self.tree.names.items() if symbol.fullname == name), None)
 
     def inlined(self, declaration: Context, node: SymbolNode, text: str, /) -> tuple[Edit, ...]:
-        """Edits replacing every read of a private module binding with a text and deleting it, none where another file or source the typed tree leaves out reads it, or a read's scope binds a name of the text to another value."""
+        """Edits replacing every read of a private module binding with a text and deleting it, none where another file, a string, or source the typed tree leaves out reads it, or a read's scope binds a name of the text to another value."""
         scope, _, name = node.fullname.rpartition(".")
         reads = tuple(found for found in self.nodes(NameExpr) if found.node is node and not found.is_new_def and self.text(found) == name)
         spelled = frozenset(part.id for part in ast.walk(ast.parse(f"({text})", mode="eval")) if isinstance(part, ast.Name))
@@ -161,6 +161,7 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
             if reads
             and name.startswith("_")
             and (scope, name) not in self.project.imported
+            and name not in self.project.spelled
             and self.project.loads.get((scope, name), 0) == len(reads)
             and all(
                 found.fullname.startswith("builtins.") or ((symbol := self.tree.names.get(found.name)) is not None and symbol.node is found.node)

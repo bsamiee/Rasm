@@ -85,7 +85,7 @@ public enum PlatformImagePass: Sendable {
                 seeds: try session.seedArguments(MTLSize(width: width, height: height, depth: 1), label: "Bounce.Seeds"))
         }
         let passes = [
-            EffectLibrary.seed("field_zero", textures: [cache.position], arguments: cache.seeds),
+            EffectLibrary.seed("field_zero", arguments: cache.seeds, textures: [cache.position]),
             EffectLibrary.pass("bounce_light", textures: [cache.sample, lighting, position, normals], buffers: [.value(SIMD2(radiusPixels, radiusWorld)), .value(frame)]),
             EffectLibrary.pass(
                 "bounce_light_resolve", textures: [destination, cache.resolved, cache.sample, motion, position, cache.previous, cache.position],

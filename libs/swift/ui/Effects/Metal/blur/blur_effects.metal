@@ -18,6 +18,21 @@ constant bool blur_manual_filtering [[function_constant(0)]];
 
 }
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Blur_method : uint {
+    copy,
+    field,
+    squircle,
+    backdrop,
+    directional,
+    spectral,
+    gaussian,
+    karis,
+    downsample,
+    upsample,
+};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Blur_mip {
@@ -127,98 +142,42 @@ struct Blur_surface {
     }
 };
 
-// --- [RADII]
+// --- [METHODS]
 
-struct Blur_unmasked_radius {
-    static constexpr constant float least = 0.0F;
-
-    static auto coverage(const Blur_surface) -> float { return 1.0F; }
-};
-
-struct Blur_zero_radius {
-    static constexpr constant float least = 0.25F;
-
-    static auto coverage(const Blur_surface) -> float { return 0.0F; }
-};
-
-struct Blur_field_radius {
-    static constexpr constant float least = 0.25F;
-
-    static auto coverage(const Blur_surface surface) -> float {
-        const shader_surface_blur_uniforms uniforms = surface.uniforms;
+template <Blur_method Method>
+static inline auto blur_coverage(const Blur_surface surface) -> float {
+    const shader_surface_blur_uniforms uniforms = surface.uniforms;
+    const auto field = [&]() {
         return uniforms.radius_field.extent.z > 0.0F ? coverage_value(blur_raster_coverage(surface.radius_field, surface.uv, uniforms.extent, uniforms.radius_field), uniforms.coverage.y)
                                                      : analytic_coverage(surface.position(), surface.bounds(), uniforms.geometry, uniforms.coverage);
-    }
-};
+    };
+    return Method == Blur_method::copy       ? 0.0F
+           : Method == Blur_method::field    ? field()
+           : Method == Blur_method::squircle ? blur_mask_coverage(surface.position() - uniforms.parameters.yz * uniforms.extent, uniforms.extent, uniforms.geometry, uniforms.coverage.y > 0.5F)
+                                             : 1.0F;
+}
 
-struct Blur_squircle_radius {
-    static constexpr constant float least = 0.25F;
-
-    static auto coverage(const Blur_surface surface) -> float {
-        const shader_surface_blur_uniforms uniforms = surface.uniforms;
-        return blur_mask_coverage(surface.position() - uniforms.parameters.yz * uniforms.extent, uniforms.extent, uniforms.geometry, uniforms.coverage.y > 0.5F);
-    }
-};
-
-// --- [FILTERS]
-
-struct Blur_spiral_filter {
-    static constexpr constant bool p3 = true;
-
-    static auto filtered(const Blur_surface surface, const float reach) -> float4 { return surface.spiral(reach, 0.5F, 1.0F); }
-};
-
-struct Blur_backdrop_filter {
-    static constexpr constant bool p3 = false;
-
-    static auto filtered(const Blur_surface surface, const float reach) -> float4 {
-        return blur_tint(surface.srgb(reach >= 0.25F ? surface.spiral(reach, 0.55F, 1.2F) : surface.original()), surface.uniforms.parameters.y, surface.uniforms.tint);
-    }
-};
-
-struct Blur_directional_filter {
-    static constexpr constant bool p3 = true;
-
-    static auto filtered(const Blur_surface surface, const float) -> float4 {
-        const auto tap = [taps = surface.taps()](const float2 point) __attribute__((always_inline)) { return taps(point, 1.0F)[0]; };
-        return blur_directional(tap, surface.position(), surface.bounds(), surface.uniforms.parameters, surface.uniforms.mode, surface.uniforms.taps);
-    }
-};
-
-struct Blur_spectral_filter {
-    static constexpr constant bool p3 = false;
-
-    static auto filtered(const Blur_surface surface, const float reach) -> float4 {
-        const auto tap = [&, taps = surface.taps()](const float2 point) __attribute__((always_inline)) { return surface.srgb(taps(point, 1.0F)[0]); };
-        return blur_spectral(tap, surface.position(), reach * bearing(surface.uniforms.parameters.y));
-    }
-};
-
-struct Blur_gaussian_filter {
-    static constexpr constant bool p3 = true;
-
-    static auto filtered(const Blur_surface surface, const float reach) -> float4 {
-        const float2 direction = surface.uniforms.parameters.yz;
+template <Blur_method Method>
+static inline auto blur_filtered(const Blur_surface surface, const float reach) -> float4 {
+    const shader_surface_blur_uniforms uniforms = surface.uniforms;
+    const float2 position = surface.position();
+    const auto taps = surface.taps();
+    const auto tap = [&](const float2 point) __attribute__((always_inline)) { return taps(point, 1.0F)[0]; };
+    const auto gaussian = [&]() {
+        const float2 direction = uniforms.parameters.yz;
         const float texel = 1.0F / metal::max(metal::fast::length(direction / surface.texel()), FLT_MIN);
-        return blur_gaussian(surface.taps(), Blur_footprint{surface.position(), reach, surface.uniforms.taps, surface.uniforms.parameters.w, 1.0F}, Blur_axis{direction, texel, 2.0F});
-    }
-};
-
-struct Blur_karis_filter {
-    static constexpr constant bool p3 = true;
-
-    static auto filtered(const Blur_surface surface, const float reach) -> float4 {
-        const auto response = [&](const float4 color) { return surface.uniforms.mode != 0U ? karis_weight(surface.srgb(color)) : 1.0F; };
-        return blur_karis(surface.taps(), surface.position(), float2(reach), response);
-    }
-};
-
-template <bool Upsample>
-struct Blur_kawase_filter {
-    static constexpr constant bool p3 = true;
-
-    static auto filtered(const Blur_surface surface, const float reach) -> float4 { return blur_kawase<Upsample>(surface.taps(), surface.position(), float2(reach)); }
-};
+        return blur_gaussian(taps, Blur_footprint{position, reach, uniforms.taps, uniforms.parameters.w, 1.0F}, Blur_axis{direction, texel, 2.0F});
+    };
+    return Method == Blur_method::backdrop      ? blur_tint(surface.srgb(reach >= 0.25F ? surface.spiral(reach, 0.55F, 1.2F) : surface.original()), uniforms.parameters.y, uniforms.tint)
+           : Method == Blur_method::directional ? blur_directional(tap, position, surface.bounds(), uniforms.parameters, uniforms.mode, uniforms.taps)
+           : Method == Blur_method::spectral
+               ? blur_spectral([&](const float2 point) __attribute__((always_inline)) { return surface.srgb(tap(point)); }, position, reach * bearing(uniforms.parameters.y))
+           : Method == Blur_method::gaussian   ? gaussian()
+           : Method == Blur_method::karis      ? blur_karis(taps, position, float2(reach), [&](const float4 color) { return uniforms.mode != 0U ? karis_weight(surface.srgb(color)) : 1.0F; })
+           : Method == Blur_method::downsample ? blur_kawase<false>(taps, position, float2(reach))
+           : Method == Blur_method::upsample   ? blur_kawase<true>(taps, position, float2(reach))
+                                               : surface.spiral(reach, 0.5F, 1.0F);
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -246,7 +205,7 @@ template [[host_name("blur_kawase_upsample")]] [[kernel]] decltype(blur_pyramid<
     output.write(blur_linear_source(input.read(gid + crop_transfer.xy), crop_transfer.z), gid);
 }
 
-template <typename Filter, typename Radius>
+template <Blur_method Method>
 [[kernel]] void blur_surface(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> input [[texture(1)]],
     metal::texture2d<float> radius_field [[texture(2)]],
@@ -255,22 +214,24 @@ template <typename Filter, typename Radius>
     constant shader_surface_blur_uniforms& uniforms [[buffer(0)]],
     constant uint4& aligned_crop [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
+    constexpr bool graded = Method <= Blur_method::squircle;
+    constexpr bool native = Method != Blur_method::backdrop && Method != Blur_method::spectral;
     const float2 uv = (float2(gid) + 0.5F) / float2(output.get_width(), output.get_height());
     const Blur_surface surface{input, source_image, radius_field, uniforms, aligned_crop, gid, uv};
     const float mask = uniforms.application_mask.extent.z > 0.0F ? blur_raster_coverage(application_mask, uv, uniforms.extent, uniforms.application_mask) : 1.0F;
-    const float reach = mask > 0.0F ? uniforms.parameters.x * Radius::coverage(surface) : 0.0F;
-    const auto masked = [&](const float4 filtered) { return mask >= 1.0F ? filtered : metal::mix(Filter::p3 ? surface.original() : surface.srgb(surface.original()), filtered, mask); };
-    const auto rendered = [&]() { return blur_store_color(masked(Filter::filtered(surface, reach)), Filter::p3 && surface.p3(), uniforms.destination_encoding); };
-    output.write(mask > 0.0F && reach >= Radius::least ? rendered() : surface.copied(), gid);
+    const float reach = mask > 0.0F ? uniforms.parameters.x * blur_coverage<Method>(surface) : 0.0F;
+    const auto masked = [&](const float4 filtered) { return mask >= 1.0F ? filtered : metal::mix(native ? surface.original() : surface.srgb(surface.original()), filtered, mask); };
+    const auto rendered = [&]() { return blur_store_color(masked(blur_filtered<Method>(surface, reach)), native && surface.p3(), uniforms.destination_encoding); };
+    output.write(mask > 0.0F && reach >= (graded ? 0.25F : 0.0F) ? rendered() : surface.copied(), gid);
 }
 
-template [[host_name("blur_surface_copy")]] [[kernel]] decltype(blur_surface<Blur_spiral_filter, Blur_zero_radius>) blur_surface<Blur_spiral_filter, Blur_zero_radius>;
-template [[host_name("blur_surface_field")]] [[kernel]] decltype(blur_surface<Blur_spiral_filter, Blur_field_radius>) blur_surface<Blur_spiral_filter, Blur_field_radius>;
-template [[host_name("blur_surface_squircle")]] [[kernel]] decltype(blur_surface<Blur_spiral_filter, Blur_squircle_radius>) blur_surface<Blur_spiral_filter, Blur_squircle_radius>;
-template [[host_name("blur_surface_backdrop")]] [[kernel]] decltype(blur_surface<Blur_backdrop_filter, Blur_unmasked_radius>) blur_surface<Blur_backdrop_filter, Blur_unmasked_radius>;
-template [[host_name("blur_surface_directional")]] [[kernel]] decltype(blur_surface<Blur_directional_filter, Blur_unmasked_radius>) blur_surface<Blur_directional_filter, Blur_unmasked_radius>;
-template [[host_name("blur_surface_spectral")]] [[kernel]] decltype(blur_surface<Blur_spectral_filter, Blur_unmasked_radius>) blur_surface<Blur_spectral_filter, Blur_unmasked_radius>;
-template [[host_name("blur_surface_gaussian")]] [[kernel]] decltype(blur_surface<Blur_gaussian_filter, Blur_unmasked_radius>) blur_surface<Blur_gaussian_filter, Blur_unmasked_radius>;
-template [[host_name("blur_surface_karis")]] [[kernel]] decltype(blur_surface<Blur_karis_filter, Blur_unmasked_radius>) blur_surface<Blur_karis_filter, Blur_unmasked_radius>;
-template [[host_name("blur_surface_downsample")]] [[kernel]] decltype(blur_surface<Blur_kawase_filter<false>, Blur_unmasked_radius>) blur_surface<Blur_kawase_filter<false>, Blur_unmasked_radius>;
-template [[host_name("blur_surface_upsample")]] [[kernel]] decltype(blur_surface<Blur_kawase_filter<true>, Blur_unmasked_radius>) blur_surface<Blur_kawase_filter<true>, Blur_unmasked_radius>;
+template [[host_name("blur_surface_copy")]] [[kernel]] decltype(blur_surface<Blur_method::copy>) blur_surface<Blur_method::copy>;
+template [[host_name("blur_surface_field")]] [[kernel]] decltype(blur_surface<Blur_method::field>) blur_surface<Blur_method::field>;
+template [[host_name("blur_surface_squircle")]] [[kernel]] decltype(blur_surface<Blur_method::squircle>) blur_surface<Blur_method::squircle>;
+template [[host_name("blur_surface_backdrop")]] [[kernel]] decltype(blur_surface<Blur_method::backdrop>) blur_surface<Blur_method::backdrop>;
+template [[host_name("blur_surface_directional")]] [[kernel]] decltype(blur_surface<Blur_method::directional>) blur_surface<Blur_method::directional>;
+template [[host_name("blur_surface_spectral")]] [[kernel]] decltype(blur_surface<Blur_method::spectral>) blur_surface<Blur_method::spectral>;
+template [[host_name("blur_surface_gaussian")]] [[kernel]] decltype(blur_surface<Blur_method::gaussian>) blur_surface<Blur_method::gaussian>;
+template [[host_name("blur_surface_karis")]] [[kernel]] decltype(blur_surface<Blur_method::karis>) blur_surface<Blur_method::karis>;
+template [[host_name("blur_surface_downsample")]] [[kernel]] decltype(blur_surface<Blur_method::downsample>) blur_surface<Blur_method::downsample>;
+template [[host_name("blur_surface_upsample")]] [[kernel]] decltype(blur_surface<Blur_method::upsample>) blur_surface<Blur_method::upsample>;

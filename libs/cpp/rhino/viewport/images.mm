@@ -23,13 +23,6 @@ namespace rasm::rhino::viewport {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Image_reader {
-    rasm_rhino_image_kind kind;
-    std::expected<Image, Refusal> (*read)(const rasm_rhino_image_content&);
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto bitmap_of(const rasm_rhino_bitmap& bitmap) -> std::expected<Image, Refusal> {
@@ -85,16 +78,6 @@ auto raster_of(Svg& svg, unsigned int viewport, const rasm_rhino_viewport_rectan
         .or_else([&](Refusal) { return rasterize(svg, viewport, frame, destination); });
 }
 
-// --- [TABLES] --------------------------------------------------------------------------
-
-constexpr std::array image_readers{
-    Image_reader{.kind = rasm_rhino_image_kind_svg,
-        .read = [](const rasm_rhino_image_content& content) static { return present(static_cast<const ON_wString*>(content.svg), Refusal::invalid).and_then(svg_of); }},
-    Image_reader{.kind = rasm_rhino_image_kind_bitmap, .read = [](const rasm_rhino_image_content& content) static { return bitmap_of(content.bitmap); }},
-};
-
-static_assert(image_readers.size() == magic_enum::enum_count<rasm_rhino_image_kind>());
-
 }
 
 auto draw(Svg& svg, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewport_rectangle& destination) -> std::expected<void, Refusal> {
@@ -129,9 +112,11 @@ auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewpo
 }
 
 auto define_image(State& state, const rasm_rhino_image_definition& spec) -> std::expected<rasm_rhino_handle, Refusal> {
+    static_assert(magic_enum::enum_count<rasm_rhino_image_kind>() == 2U);
     return state.images.add([&spec](rasm_rhino_handle) {
-        const auto found = std::ranges::find(image_readers, spec.kind, &Image_reader::kind);
-        return found == image_readers.end() ? std::unexpected{Refusal::invalid} : found->read(spec.content);
+        return enumerator_of(spec.kind).and_then([&content = spec.content](rasm_rhino_image_kind kind) {
+            return kind == rasm_rhino_image_kind_svg ? present(static_cast<const ON_wString*>(content.svg), Refusal::invalid).and_then(svg_of) : bitmap_of(content.bitmap);
+        });
     });
 }
 

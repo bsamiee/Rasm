@@ -145,9 +145,9 @@ public static class Gizmos {
 
     public static Widget Stops<T>(Property<T> choice, Curve curve) {
         ValueFormat format = choice.Measure.Components[0].Format;
-        return format is ValueFormat.Item { Labels: { Count: > 1 } labels } && new Rail(curve, 0d, labels.Count - 1d) is var rail
-            ? new Part(new Primitive.Ruler(rail, [new Graduation(1d, 1, format)])) { Role = WidgetRole.Tick } + Handles.Ring(new Motion.Along(choice, rail))
-            : Widget.Empty;
+        int last = format is ValueFormat.Item { Labels.Count: var count } ? count - 1 : 0;
+        Rail rail = new(curve, 0d, last);
+        return last > 0 ? new Part(new Primitive.Ruler(rail, [new Graduation(1d, 1, format)])) { Role = WidgetRole.Tick } + Handles.Ring(new Motion.Along(choice, rail)) : Widget.Empty;
     }
 
     // --- [DIALS]
@@ -255,7 +255,7 @@ public static class Gizmos {
         return Handles.Ring(Handles.Grip(step) with { Step = Some<Property>(count), Readout = Some<Readout>($"{count} × {spacing}") })
             + new Part(new Primitive.Object(source)) {
                 Role = WidgetRole.Preview,
-                Repeat = Some<(Scalar Count, Place Offset, Scalar Rotation)>((count - 1d, Place.On(new Plane(Point3d.Origin, plane.XAxis, plane.YAxis), spacing, 0d), 0d)),
+                Repeat = Some<(Scalar Count, Place Offset, Scalar Rotation)>((count - 1d, Place.Origin.Offset(plane, spacing, 0d), 0d)),
                 Motions = [step],
             };
     }
@@ -306,16 +306,10 @@ public static class Gizmos {
 
     // --- [GUMBALLS]
 
-    private static readonly Seq<(Axes Axis, Axes Across, Plane Normal)> s_arms = [
-        (Axes.X, Axes.YZ, new Plane(Point3d.Origin, Vector3d.YAxis, Vector3d.ZAxis)),
-        (Axes.Y, Axes.ZX, new Plane(Point3d.Origin, Vector3d.ZAxis, Vector3d.XAxis)),
-        (Axes.Z, Axes.XY, new Plane(Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis)),
-    ];
+    private static readonly Seq<(Axes Axis, Axes Across)> s_arms = [(Axes.X, Axes.YZ), (Axes.Y, Axes.ZX), (Axes.Z, Axes.XY)];
 
     private static readonly WidgetStyle s_lined = new() { Fade = new Interval(0.02d, 0.10d) };
-
     private static readonly WidgetStyle s_planar = new() { Fade = new Interval(0.25d, 0.40d) };
-
     private static readonly PartFrame s_sized = new PartFrame.Sized(Plane.WorldXY);
 
     public static Widget Triad(Property<Plane> frame) {
@@ -326,7 +320,7 @@ public static class Gizmos {
         return new([
             Handles.Grip(free) with { Readout = moved },
             .. s_arms.Map((arm, index) => {
-                Plane normal = arm.Normal;
+                Plane normal = Handles.Across(Plane.WorldXY, arm.Axis);
                 return Seq(
                     Reach(new Primitive.Path(normal.Origin + (normal.Normal * gap), normal.Origin + (normal.Normal * radius)) { End = DimensionStyle.ArrowType.SolidTriangle },
                         new Motion.Translate(frame, Plane.WorldXY, arm.Axis), s_lined),

@@ -260,15 +260,14 @@ internal static class Filters {
             from sums in lattice.Targets.TraverseM(image => target.Scope.Scratch(image.Extent)).As()
             from slabs in target.Scope.Scratch(lattice.Grid, 2 * slices)
             from cells in target.Scope.Scratch(lattice.Grid)
-            from logged in target.Scope.Dispatch(Statistics.Luminance(Statistics.Region(target.Extent), tone.Working) with { logarithmic = true.Flag, stored = true.Flag }, levels, [target.Source])
-            from bounded in Sorting.Ranked(target.Scope, [0f, 1f], target.Extent, levels, range)
+            from logged in target.Scope.Dispatch(Statistics.Luminance(Statistics.Region(target.Extent), tone.Working) with { logarithmic = true.Flag, stored = true.Flag, uncovered = float.PositiveInfinity }, levels, [target.Source])
+            from bounded in target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d), levels, range)
             from placed in target.Scope.Dispatch(new Tone_stops { density = 1f / SliceSpacing, slices = slices }, stops, [target.Source, levels, range])
             from splatted in target.Scope.Execute(lattice, [stops], sums.Map(static image => (MPSImage)image))
-            from layered in toSeq(sums.Take(slices / 2).Index()).TraverseM(pair =>
-                (from blurred in target.Scope.Scratch(lattice.Grid)
-                 from spread in Blur(new Target(target.Scope, pair.Item, blurred, lattice.Grid), Spread(tone.Cell, pitch), WrapMode.Black)
-                 from copied in target.Scope.Copy(blurred, slabs, lattice.Grid, pair.Index)
-                 select copied).Bracket()).As()
+            from taps in IO.lift(Gaussian.Kernel(Spread(tone.Cell, pitch)))
+            from layers in Fourier.Slices(slabs)
+            from layered in sums.Zip(layers).TraverseM(pair =>
+                Separate(new Target(target.Scope, pair.First, pair.Second, lattice.Grid), new ImageFilter.Separable(taps, taps, WrapMode.Black))).As()
             from surrounded in Blur(new Target(target.Scope, sums[slices / 2], cells, lattice.Grid), Spread(tone.Surround, pitch), WrapMode.Black)
             from graded in target.Dispatch(
                 Parameters.Of(new Local_tone_parameters { highlights = tone.Highlights, shadows = tone.Shadows, detail = tone.Detail, scale = 1f / pitch, pivot = float.Log2(Metering.MiddleGray) }).Called(ShaderCalls.Named(tone)),
@@ -305,7 +304,7 @@ internal static class Filters {
         ImageFilter.Convolution kernel = scharr.Kernels[0];
         float gain = scharr.Gain;
         float[] across = [.. kernel.Weights.Select(weight => weight * gain)];
-        float[] weights = [.. across, .. Range(0, across.Length).Select(at => across[(at % kernel.Height * kernel.Width) + (at / kernel.Height)])];
+        float[] weights = [.. across, .. Range(0, across.Length).Select(at => int.DivRem(at, kernel.Height) switch { var (column, row) => across[(row * kernel.Width) + column] })];
         Convolution window = Window(kernel);
         return (
             from tensor in target.Scratch

@@ -15,13 +15,10 @@ use crate::{emit, expanded_externally, exported};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Default)]
-pub(crate) struct Pass {
+lint!(|_, _| Pass {
     traits: Vec<LocalDefId>,
     objects: FxIndexMap<LocalDefId, Vec<Span>>,
-}
-
-lint!(default Pass; SINGLE_IMPL_TRAIT: "crate-private safe traits with one implementor");
+}; SINGLE_IMPL_TRAIT: "crate-private safe traits with one implementor");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

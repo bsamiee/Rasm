@@ -12,7 +12,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::layout::{LayoutError, LayoutOf as _};
 use rustc_middle::ty::{self, Instance, Ty};
 
-use crate::{Gate, associated_trait, emit, expanded_externally, path, paths, suggest, uses_global_allocator};
+use crate::{Gate, associated_trait, emit, expanded_externally, path, paths, receiver_and_arguments, suggest, uses_global_allocator};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -38,14 +38,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let standard = |item: DefId| matches!(tcx.crate_name(item.krate), sym::core | sym::alloc | sym::std) && tcx.lookup_stability(item.krate.as_def_id()).is_some();
         let recollected = called.filter(|method| self.chains.contains(method)).and_then(|_| {
             let collected = get_parent_expr(cx, expr)?;
-            let (receiver, suffix) = match expr.kind {
-                ExprKind::MethodCall(_, receiver, [suffix], _) | ExprKind::Call(_, [receiver, suffix]) => Some((receiver, suffix)),
-                _ => None,
-            }?;
-            let argument = match collected.kind {
-                ExprKind::MethodCall(_, argument, [], _) | ExprKind::Call(_, [argument]) => Some(argument),
-                _ => None,
-            }?;
+            let (_, receiver, chained) = receiver_and_arguments(expr)?;
+            let (_, argument, _) = receiver_and_arguments(collected)?;
+            let suffix = chained.first()?;
             let collector = fn_def_id(cx, collected)?;
             let source = match receiver.kind {
                 ExprKind::MethodCall(_, converted, [], _) | ExprKind::Call(_, [converted])

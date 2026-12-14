@@ -74,22 +74,20 @@ public static class Sections {
     public static IO<Seq<(double Level, Seq<Curve> Curves)>> Levels(Tolerances tolerances, MeshField field, Seq<double> levels)
         => from contours in IO.lift(env => Contours(field, levels, env.Token))
            from curves in Products.Each(contours.Map(lines =>
-               (from pieces in Products.Acquired(Products.Many(() => lines.Select(static line => line.ToPolylineCurve()), required: false))
-                from joined in Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute), required: false)
-                select joined).Bracket()))
+               Products.Acquired(Products.Many(() => lines.Select(static line => line.ToPolylineCurve()), required: false))
+                   .Bind(pieces => Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute), required: false)).Bracket()))
            select levels.Zip(curves, static (level, joined) => (Level: level, Curves: joined)).Strict();
 
     private static Seq<Polyline[]> Contours(MeshField field, Seq<double> levels, CancellationToken token) {
         (Point3d[] points, int[] corners, double[] values) = (field.Mesh.Vertices.ToPoint3dArray(), field.Mesh.Faces.ToIntArray(asTriangles: true), [.. field.Values]);
         return toSeq(levels.AsParallel().AsOrdered().WithCancellation(token).Select(level => {
             ((int Above, int Below) Entry, (int Above, int Below) Exit)[] crossings = [.. Enumerable.Range(0, corners.Length / 3)
-                .Select(face => Crossing(corners[3 * face], corners[(3 * face) + 1], corners[(3 * face) + 2], values, level)).Where(static crossing => crossing.HasValue).Select(static crossing => crossing.GetValueOrDefault())];
+                .Select(face => Crossing(corners[3 * face], corners[(3 * face) + 1], corners[(3 * face) + 2], values, level)).Where(static crossing => crossing is not null).Select(static crossing => crossing.GetValueOrDefault())];
             return Chains(crossings).Select(chain => new Polyline(chain.Select(edge => Placed(edge, points, values, level)).DistinctUntilChanged()))
                 .Where(static line => line.Count > 1).ToArray();
         }).ToArray());
     }
 
-    // Names the edges where the level enters and leaves a triangle, each by the vertex on either side.
     private static ((int Above, int Below) Entry, (int Above, int Below) Exit)? Crossing(int a, int b, int c, ReadOnlySpan<double> values, double level)
         => (values[a] >= level, values[b] >= level, values[c] >= level) switch {
             (true, false, false) => ((a, c), (a, b)),
@@ -101,7 +99,6 @@ public static class Sections {
             (true, true, true) or (false, false, false) => null,
         };
 
-    // Links each crossing to the one entered where it leaves, then walks open chains from their heads and closed ones from any crossing left.
     private static IEnumerable<IEnumerable<(int Above, int Below)>> Chains(((int Above, int Below) Entry, (int Above, int Below) Exit)[] crossings) {
         Dictionary<(int, int), int> entered = crossings.Index().DistinctBy(static row => row.Item.Entry).ToDictionary(static row => row.Item.Entry, static row => row.Index);
         Dictionary<int, int> next = crossings.Index().Where(row => entered.ContainsKey(row.Item.Exit)).DistinctBy(static row => row.Item.Exit).ToDictionary(static row => row.Index, row => entered[row.Item.Exit]);

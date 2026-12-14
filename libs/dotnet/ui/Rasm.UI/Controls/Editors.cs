@@ -35,7 +35,7 @@ public sealed record GradientEditor(ColorRamp Value, Func<Edit<ColorRamp>, IO<Un
             static (ColorRamp ramp) => ramp.Stops,
             static stop => new Vector2((float)stop.At, 0.5f),
             static (stop, to) => Fraction.Validated(to.X).ToOption().Map(at => stop with { At = at }),
-            static (ramp, stops) => stops.IsEmpty ? None : Some((ramp.WithStops(stops.Map(static held => held.Item)), stops.Map(static held => held.Key))),
+            static (ramp, stops) => stops.IsEmpty ? None : Some(ramp.WithStops(stops)),
             static (ramp, at) =>
                 from position in Fraction.Validated(at.X).ToOption()
                 from color in ramp.At(position)
@@ -52,12 +52,8 @@ public sealed record CurveEditor(PlotPlane.Cartesian Plane, Seq<Vector2> Knots, 
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
 
     public View Drawn
-        => new Handles<Seq<Vector2>>(Knots, Points.Listed(
-            static (Seq<Vector2> knots) => knots,
-            static knot => knot,
-            static (_, to) => Some(to),
-            static (_, knots) => Some((knots.Map(static held => held.Item), knots.Map(static held => held.Key))),
-            (_, at) => Some(at with { Y = Plane.Y.Constrained(Fit(at.X)) }),
+        => new Handles<Seq<Vector2>>(Knots, Points.Indexed(Lens.identity<Seq<Vector2>>(),
+            made: Some<Func<Vector2, Vector2>>(at => at with { Y = Plane.Y.Constrained(Fit(at.X)) }),
             order: Some<Comparison<Vector2>>(static (left, right) => left.X.CompareTo(right.X))), Edited) { Selection = Selection, Selected = Selected }.Drawn(Plane,
             Background
             + Underlay.Map(underlay => (View)new View.Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = new Floor.Baseline(0f) }) { Role = StyleRole.Trace }).ToSeq()
@@ -90,8 +86,7 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
     private Fin<Axis> Placed {
         get {
             Axis soft = Laid(SoftRange.IfNone(Domain));
-            Seq<float> along = Value.Map(soft.Fraction).Strict();
-            (float low, float high) = (along.Fold(0f, static (least, at) => float.Min(least, at)), along.Fold(1f, static (most, at) => float.Max(most, at)));
+            (float low, float high) = Value.Map(soft.Fraction).Fold((Low: 0f, High: 1f), static (span, at) => (float.Min(span.Low, at), float.Max(span.High, at)));
             return low < 0f || high > 1f
                 ? AxisRange.Validated(low < 0f ? Bounded(soft.Value((2f * low) - 1f)) : soft.Domain.From, high > 1f ? Bounded(soft.Value(2f * high)) : soft.Domain.To).Map(Laid)
                 : soft;
@@ -129,25 +124,16 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
     }
 
     private Points<Seq<float>> Thumbs(PlotPlane.Track plane)
-        => new(values => values.Map((value, index) => new HandlePoint(new Key.Ordinal((uint)index), plane.Along.With(new Vector2(0.5f), value))),
+        => new(values => Points.Numbered(values.Map(value => Along.With(new Vector2(0.5f), value))),
             (values, targets, _) => (targets.Fold(values, (held, target) => Moved(held, target.Key, Along.Of(target.At))), [])) {
-            Placed = (values, at, nearest) => values.IsEmpty
-                ? Some<(Seq<float> Value, Key Key)>((Seq(Quantized(Along.Of(at))), new Key.Ordinal(0u)))
-                : nearest.Map(key => (Moved(values, key, Along.Of(at)), key)),
-            Incremented = (values, key, sign) =>
-                from index in Optional(key as Key.Ordinal).Filter(index => index.Index < (uint)values.Count)
-                from value in values.At((int)index.Index)
-                select Moved(values, key, value + (sign * ValidStep.IfNone(() => MathF.Pow(10f, -plane.Axis.Decimals)))),
+            Placed = (values, at, nearest) => values.IsEmpty ? Some((Seq(Quantized(Along.Of(at))), Points.Keyed(0))) : nearest.Map(key => (Moved(values, key, Along.Of(at)), key)),
+            Incremented = (values, key, sign) => values.At(key).Map(value => Moved(values, key, value + (sign * ValidStep.IfNone(() => MathF.Pow(10f, -plane.Axis.Decimals))))),
         };
 
     private Seq<float> Moved(Seq<float> values, Key key, float to)
-        => key is Key.Ordinal { Index: var index } && index < (uint)values.Count
-            ? values.Map((value, at) => at == (int)index
-                ? float.Max(Neighbor(values, at - 1, Domain.Low), float.Min(Neighbor(values, at + 1, Domain.High), Quantized(to)))
-                : value)
-            : values;
-
-    private static float Neighbor(Seq<float> values, int index, float boundary) => index >= 0 ? values.At(index).IfNone(boundary) : boundary;
+        => values.Map((value, at) => key == Points.Keyed(at)
+            ? float.Max(at > 0 ? values[at - 1] : Domain.Low, float.Min(values.At(at + 1).IfNone(Domain.High), Quantized(to)))
+            : value).Strict();
 
     private float Quantized(float shown) => Bounded(ValidStep.Map(step => MathF.Round(shown / step, MidpointRounding.ToEven) * step).IfNone(shown));
 
@@ -179,19 +165,17 @@ public sealed record SwatchList(Seq<Unicolour> Colors, Selection Selection, Func
 
     public View Drawn {
         get {
-            Seq<Key> keys = Colors.Map(static (_, index) => (Key)new Key.Ordinal((uint)index)).Strict();
+            Seq<Key> keys = Colors.Map(static (_, index) => Points.Keyed(index)).Strict();
             return new Part.Choice(keys, Selection, Selected).Drawn(Colors.Map(static colour => (View)Swatch.Patch(colour)), static items => new View.Flex(PhysicalAxis.Horizontal, items) { Width = Sizing.Grow.Unit }) with {
-                Lift = new Lift(moved => IO.lift(moved.Head.Bind(Index).Bind(index => Colors.At(index)).Map(static colour => (Transfer)new Transfer.Color(colour.ToSKColorF())).ToFin(Fault.Of(UIReason.Missing, moved)))),
+                Lift = new Lift(moved => IO.lift(moved.Head.Bind(key => Colors.At(key)).Map(static colour => (Transfer)new Transfer.Color(colour.ToSKColorF())).ToFin(Fault.Of(UIReason.Missing, moved)))),
                 Drop = Edited.Map(edited => Drop.Of<Transfer.Color>((color, target, placement) =>
-                    edited(Edit.Of(EditPhase.Commit, target.Bind(Index).Map(index => Placed(color.Value.ToUnicolour(), index, placement)).IfNone(() => Colors.Add(color.Value.ToUnicolour())))))),
+                    edited(Edit.Of(EditPhase.Commit, Placed(color.Value.ToUnicolour(), target.Bind(key => keys.Position(key)), placement))))),
             };
         }
     }
 
-    private Option<int> Index(Key key) => Optional(key as Key.Ordinal).Filter(ordinal => ordinal.Index < (uint)Colors.Count).Map(static ordinal => (int)ordinal.Index);
-
-    private Seq<Unicolour> Placed(Unicolour colour, int index, Placement placement) {
-        (int cut, int resume) = placement.Map(before: (index, index), inside: (index, index + 1), after: (index + 1, index + 1));
+    private Seq<Unicolour> Placed(Unicolour colour, Option<int> target, Placement placement) {
+        (int cut, int resume) = target.Map(index => placement.Map(before: (index, index), inside: (index, index + 1), after: (index + 1, index + 1))).IfNone((Colors.Count, Colors.Count));
         return Colors.Strict().Take(cut).Add(colour) + Colors.Skip(resume);
     }
 }

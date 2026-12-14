@@ -691,7 +691,10 @@ utils:
         kind: function_definition
         all:
             - { matches: named }
-            - not: { has: { stopBy: end, any: [{ kind: 'function_definition, class_definition, type_alias_statement, ERROR' }, { matches: missing }, { kind: assignment, has: { field: left, any: [{ matches: receiver }, { kind: 'pattern_list, tuple_pattern, list_pattern', has: { stopBy: end, matches: receiver } }] } }] } }
+            - not:
+                  has:
+                      stopBy: end
+                      any: [{ kind: 'function_definition, class_definition, type_alias_statement, ERROR' }, { matches: missing }, { kind: assignment, has: { field: left, any: [{ matches: receiver }, { kind: 'pattern_list, tuple_pattern, list_pattern', has: { stopBy: end, matches: receiver } }] } }]
 rule:
     all:
         - any:

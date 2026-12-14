@@ -74,14 +74,17 @@ struct Motion_frame {
 
 // --- [SCALARS]
 
-auto transform_point(const ON_Xform& xform, std::array<double, 3> point) noexcept [[clang::nonallocating]] -> std::array<double, 3> {
+auto along(const ON_Xform& xform, const std::array<double, coordinates>& point, std::size_t axis) noexcept [[clang::nonallocating]] -> double {
     const auto rows = std::bit_cast<std::array<std::array<double, 4>, 4>>(xform.m_xform);
-    const auto row = [&rows, point](std::size_t index) noexcept {
-        const std::array<double, 4>& entries = rows[index];
-        return (entries[0] * point[0]) + (entries[1] * point[1]) + (entries[2] * point[2]) + entries[3];
+    const auto row = [&rows, &point](std::size_t index) noexcept {
+        const auto [x, y, z, w] = rows[index];
+        return (x * point[0]) + (y * point[1]) + (z * point[2]) + w;
     };
-    const double weight = row(3U);
-    return {row(0U) / weight, row(1U) / weight, row(2U) / weight};
+    return row(axis) / row(coordinates);
+}
+
+auto moved(const ON_Xform& xform, const std::array<double, coordinates>& point) noexcept [[clang::nonallocating]] -> std::array<double, coordinates> {
+    return {along(xform, point, 0U), along(xform, point, 1U), along(xform, point, 2U)};
 }
 
 template <auto Operand>
@@ -98,9 +101,9 @@ auto fold(const Reader&, std::span<double> stack, std::size_t top, const rasm_rh
 
 auto placed_axis(const Reader& reader, const rasm_rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
     const Evaluation& evaluation = reader.evaluation();
-    const auto point = std::bit_cast<std::array<double, 3>>(evaluation.placements[operation.component].origin);
+    const auto point = std::bit_cast<std::array<double, coordinates>>(evaluation.placements[operation.component].origin);
     const bool crosses = reader.row().frame_kind == rasm_rhino_frame_kind_screen && reader.rows().parts[operation.component].frame_kind != rasm_rhino_frame_kind_screen;
-    return transform_point(reader.placement().inverse, crosses ? transform_point(evaluation.cell_inverses[reader.part()], transform_point(evaluation.screen, point)) : point)[operation.axis];
+    return along(reader.placement().inverse, crosses ? moved(evaluation.cell_inverses[reader.part()], moved(evaluation.screen, point)) : point, operation.axis);
 }
 
 constexpr std::array steps{
@@ -211,25 +214,15 @@ auto resolve_look(const Reader& reader, const rasm_rhino_style& row, rasm_rhino_
     };
 }
 
-auto blend(const Look& from, const Look& to, double time) -> Look {
-    const auto number = [time](double start, double end) { return std::lerp(start, end, time); };
-    return {
-        .row = to.row,
-        .fill = mix(from.fill, to.fill, time),
-        .stroke = mix(from.stroke, to.stroke, time),
-        .ink = mix(from.ink, to.ink, time),
-        .halo = mix(from.halo, to.halo, time),
-        .width = number(from.width, to.width),
-        .opacity = number(from.opacity, to.opacity),
-        .extent = number(from.extent, to.extent),
-        .inner = number(from.inner, to.inner),
-        .corner = number(from.corner, to.corner),
-        .font_size = number(from.font_size, to.font_size),
-        .dpi = to.dpi,
-        .halo_width = number(from.halo_width, to.halo_width),
-        .dash_on = number(from.dash_on, to.dash_on),
-        .dash_off = number(from.dash_off, to.dash_off),
+auto blend(const std::same_as<Look> auto& from, const std::same_as<Look> auto& to, double time) -> Look {
+    const Overloaded between{
+        [](const std::reference_wrapper<const rasm_rhino_style>&, const std::reference_wrapper<const rasm_rhino_style>& row) static { return row; },
+        [time](const ON_Color& start, const ON_Color& end) { return mix(start, end, time); },
+        [time](double start, double end) { return std::lerp(start, end, time); },
     };
+    const auto& [... starts] = from;
+    const auto& [... ends] = to;
+    return {between(starts, ends)...};
 }
 
 auto facing(const Reader& reader, const rasm_rhino_style& row) -> double {
@@ -318,69 +311,27 @@ auto motion_at(const Reader& reader, const rasm_rhino_motion& motion, std::invoc
     return moves_plane(motion) ? ON_Xform::RotationTransformation(plane, plane_at(value_at)) : by_kind();
 }
 
-auto compute_part_frame(const Reader& reader, const View& view) -> Placement {
-    const rasm_rhino_part& part = reader.row();
-    const ON_Plane frame = frame_at(reader, part.frame, part.origin);
-    const ON_Xform moved = std::ranges::fold_left(slice(reader.rows().motions, part.motions) | std::views::transform([&reader](const rasm_rhino_motion& motion) {
-        return motion_at(reader, motion, [&reader, first = motion.components.first](std::size_t index) { return reader.value(first + static_cast<std::uint32_t>(index)); });
-    }),
-        ON_Xform::IdentityTransformation,
-        std::multiplies{});
-    const ON_Xform xform = moved * ON_Xform::RotationTransformation(ON_Plane::World_xy, frame);
-    const ON_3dPoint placed = moved * frame.origin;
-    const bool faces = part.frame_kind == rasm_rhino_frame_kind_facing;
-    const auto scaled = [&] {
-        double pixels = 0.0;
-        const bool measured = view.viewport && view.viewport->GetWorldToScreenScale(placed, &pixels) && pixels > 0.0;
-        const ON_Plane facing = view.viewport.transform([&placed](const ON_Viewport& viewport) { return ON_Plane{placed, viewport.CameraX(), viewport.CameraY()}; })
-                                    .value_or(ON_Plane{placed, ON_3dVector::XAxis, ON_3dVector::YAxis});
-        return (faces ? ON_Xform::RotationTransformation(ON_Plane::World_xy, facing) : xform) * ON_Xform::DiagonalTransformation(measured ? reader.evaluation().dpi / pixels : 0.0);
-    };
-    const bool sizes = faces || part.frame_kind == rasm_rhino_frame_kind_sized;
-    const ON_Xform sized = sizes ? scaled() : xform;
-    return {
-        .xform = xform,
-        .sized = sized,
-        .inverse = sized.Inverse(),
-        .origin = placed,
-        .offset = place_of(reader, part.repeat_offset) - ON_3dPoint::Origin,
-        .rotation = evaluate(reader, part.repeat_rotation),
-        .visible = !sizes || !view.viewport || !view.viewport->IsPerspectiveProjection() || (view.camera * placed).z < 0.0,
-    };
-}
+auto framed(const ON_Plane& plane) -> ON_Xform { return ON_Xform{plane.origin, plane.xaxis, plane.yaxis, plane.zaxis}; }
 
 auto place(const Reader& reader, const View& view, Clock::time_point now) -> void {
     const rasm_rhino_part& part = reader.row();
     const List_snapshot& list = reader.list();
     Evaluation& evaluation = reader.evaluation();
     Placement& placement = evaluation.placements[reader.part()];
-    const auto computed = [&] {
-        // A program of the part's own origin reads coordinates before its frame exists
-        placement.inverse = ON_Xform::IdentityTransformation;
-        return compute_part_frame(reader, view);
-    };
     const bool placed = reader.rows().facts[reader.part()].fixed && evaluation.defined == list.defined && evaluation.revision > 1U;
-    const Placement framed = placed ? placement : computed();
+    placement.inverse = placed ? placement.inverse : ON_Xform::IdentityTransformation;
+    Part_frame& frame = placement;
+    frame = placed ? frame : part_frame_of(reader, view);
     const double target = std::fmin(std::fmax(evaluate(reader, part.shown), 0.0), 1.0);
     const double seconds = std::span{style_of(reader, part.style).states}[placement.state].transition.seconds;
     const double step =
         seconds > 0.0 && !evaluation.complete ? Clock::elapsed(std::max({evaluation.at, list.changes[reader.part()].at, latest_of(reader)}), now) / seconds : std::numeric_limits<double>::infinity();
     const double copies = std::round(evaluate(reader, part.repeat));
-    const double shown = placement.shown + std::clamp(target - placement.shown, -step, step);
-    placement = Placement{
-        .xform = framed.xform,
-        .sized = framed.sized,
-        .inverse = framed.inverse,
-        .origin = framed.origin,
-        .offset = framed.offset,
-        .rotation = framed.rotation,
-        .shown = shown,
-        .copies = copies > 1.0 && copies <= std::numeric_limits<std::uint32_t>::max() ? static_cast<std::uint32_t>(copies) : 1U,
-        .state = placement.state,
-        .visible = (placed || framed.visible) && shown > 0.0 && !list.marked[reader.part()].hidden && !magic_enum::enum_flags_test(reader.rows().presence, rasm_rhino_presence_flags_hidden),
-    };
+    placement.shown += std::clamp(target - placement.shown, -step, step);
+    placement.copies = copies > 1.0 && copies <= std::numeric_limits<std::uint32_t>::max() ? static_cast<std::uint32_t>(copies) : 1U;
+    placement.visible = placement.ahead && placement.shown > 0.0 && !list.marked[reader.part()].hidden && !magic_enum::enum_flags_test(reader.rows().presence, rasm_rhino_presence_flags_hidden);
     placement.opacity = placement.visible ? opacity_of(reader, now) : 0.0;
-    evaluation.fading = evaluation.fading || !identical(shown, target);
+    evaluation.fading = evaluation.fading || !identical(placement.shown, target);
 }
 
 auto readout_of(const Reader& reader, const View& view, Clock::time_point now) -> std::optional<Run> {
@@ -416,19 +367,24 @@ auto resolve(List& list, Evaluation& evaluation, const View& view, Clock::time_p
 
 // --- [STATES]
 
+auto is_disabled(const List_snapshot& list, std::uint32_t part) -> bool {
+    const Rows& rows = *list.rows;
+    const auto held = [&list, &rows](std::uint32_t index) {
+        return magic_enum::enum_flags_test(rows.parts[index].flags, rasm_rhino_part_flags_disabled) || rows.facts[index].locked || list.marked[index].locked;
+    };
+    return magic_enum::enum_flags_test(rows.presence, rasm_rhino_presence_flags_disabled) || held(part) || held(rows.parts[part].group);
+}
+
 auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& interaction, std::span<const double> values) -> rasm_rhino_style_state {
     const Rows& rows = *list.rows;
     const std::uint32_t group = rows.parts[part].group;
     const auto grouped = [&rows, group](std::optional<std::uint32_t> held) { return held.transform([&rows](std::uint32_t index) { return rows.parts[index].group; }) == group; };
-    const auto disabled = [&list, &rows](std::uint32_t index) {
-        return magic_enum::enum_flags_test(rows.parts[index].flags, rasm_rhino_part_flags_disabled) || rows.facts[index].locked || list.marked[index].locked;
-    };
     const auto selected = [&list, &rows, values](std::uint32_t index) {
         const rasm_rhino_input& input = rows.parts[index].input;
         return list.marked[index].selected || (input.kind == rasm_rhino_input_kind_choose && equal(values.empty() ? list.values[input.component].current : values[input.component], input.choice));
     };
     const bool faulted = interaction.pressed.transform([](const Press& press) { return press.faulted; }).value_or(false);
-    return magic_enum::enum_flags_test(rows.presence, rasm_rhino_presence_flags_disabled) || disabled(part) || disabled(group) ? rasm_rhino_style_state_disabled
+    return is_disabled(list, part)             ? rasm_rhino_style_state_disabled
            : grouped(interaction.held())       ? (faulted ? rasm_rhino_style_state_faulted : rasm_rhino_style_state_pressed)
            : selected(part) || selected(group) ? rasm_rhino_style_state_selected
            : grouped(interaction.hovered)      ? rasm_rhino_style_state_hover
@@ -514,7 +470,36 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
                  : std::nullopt;
 }
 
-auto part_frame_of(const Reader& reader, const View& view) -> ON_Xform { return compute_part_frame(reader, view).sized; }
+auto part_frame_of(const Reader& reader, const View& view) -> Part_frame {
+    const rasm_rhino_part& part = reader.row();
+    const ON_Plane frame = frame_at(reader, part.frame, part.origin);
+    const ON_Xform moved = std::ranges::fold_left(slice(reader.rows().motions, part.motions) | std::views::transform([&reader](const rasm_rhino_motion& motion) {
+        return motion_at(reader, motion, [&reader, first = motion.components.first](std::size_t index) { return reader.value(first + static_cast<std::uint32_t>(index)); });
+    }),
+        ON_Xform::IdentityTransformation,
+        std::multiplies{});
+    const ON_Xform xform = moved * framed(frame);
+    const ON_3dPoint placed = moved * frame.origin;
+    const bool faces = part.frame_kind == rasm_rhino_frame_kind_facing;
+    const auto scaled = [&] {
+        double pixels = 0.0;
+        const bool measured = view.viewport && view.viewport->GetWorldToScreenScale(placed, &pixels) && pixels > 0.0;
+        const ON_Plane facing = view.viewport.transform([&placed](const ON_Viewport& viewport) { return ON_Plane{placed, viewport.CameraX(), viewport.CameraY()}; })
+                                    .value_or(ON_Plane{placed, ON_3dVector::XAxis, ON_3dVector::YAxis});
+        return (faces ? framed(facing) : xform) * ON_Xform::DiagonalTransformation(measured ? reader.evaluation().dpi / pixels : 0.0);
+    };
+    const bool sizes = faces || part.frame_kind == rasm_rhino_frame_kind_sized;
+    const ON_Xform sized = sizes ? scaled() : xform;
+    return {
+        .xform = xform,
+        .sized = sized,
+        .inverse = sized.Inverse(),
+        .origin = placed,
+        .offset = place_of(reader, part.repeat_offset) - ON_3dPoint::Origin,
+        .rotation = evaluate(reader, part.repeat_rotation),
+        .ahead = !sizes || !view.viewport || !view.viewport->IsPerspectiveProjection() || (view.camera * placed).z < 0.0,
+    };
+}
 
 auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform {
     const double times = copy;
@@ -623,7 +608,6 @@ auto evaluate(const Reader& reader, const rasm_rhino_scalar& scalar) noexcept [[
     const std::span<const Program> programs{reader.rows().programs};
     const auto computed = [&] noexcept { return run(reader, scalar.program); };
     const auto chosen = [&] noexcept {
-        // A postfix program's last operation identifies it, as no other valid program ends there
         const std::size_t last = last_of(scalar.program);
         const auto remembered = [&] noexcept {
             const std::uint64_t revision = reader.evaluation().revision;
@@ -652,10 +636,7 @@ auto motion_of(const Reader& reader, const rasm_rhino_motion& motion, std::span<
     return motion_at(reader, motion, [values](std::size_t index) { return values[index]; });
 }
 
-auto framing_of(const Reader& reader) -> ON_Xform {
-    const rasm_rhino_part& row = reader.row();
-    return ON_Xform::RotationTransformation(ON_Plane::World_xy, frame_at(reader, row.frame, row.origin));
-}
+auto framing_of(const Reader& reader) -> ON_Xform { return framed(frame_at(reader, reader.row().frame, reader.row().origin)); }
 
 auto color_at(const Reader& reader, rasm_rhino_range components, rasm_rhino_color color) -> ON_Color {
     const std::span<const rasm_rhino_scalar> hsva = slice(reader.rows().scalars, components);
@@ -668,10 +649,8 @@ auto color_at(const Reader& reader, rasm_rhino_range components, rasm_rhino_colo
 }
 
 auto evaluation_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation& {
-    return prepare_frame(list, pipeline, {}, now)
-        .transform([](Evaluation& prepared) static { return std::ref(prepared); })
-        .or_else([&] { return std::optional{std::ref(viewless(list, now))}; })
-        ->get();
+    const auto prepared = prepare_frame(list, pipeline, {}, now).transform([](Evaluation& held) { return std::ref(held); });
+    return prepared ? prepared->get() : viewless(list, now);
 }
 
 auto viewless(List& list, Clock::time_point now) -> Evaluation& {
@@ -682,28 +661,16 @@ auto look_with(const Reader& reader, std::uint32_t style, rasm_rhino_style_state
     const rasm_rhino_style& row = style_of(reader, style);
     const rasm_rhino_transition& transition = std::span{row.states}[state].transition;
     const Look entered = resolve_look(reader, row, state);
-    const Look styled =
-        entry_of(reader, row, state, now).transform([&](double time) { return blend(resolve_look(reader, row, reader.list().changes[reader.part()].from), entered, time); }).value_or(entered);
+    Look look = entry_of(reader, row, state, now).transform([&](double time) { return blend(resolve_look(reader, row, reader.list().changes[reader.part()].from), entered, time); }).value_or(entered);
     const double inactive = inactive_of(reader, row, now);
     const auto previewed = transition.seconds > 0.0 && !reader.evaluation().complete ? progress(transition, latest_of(reader), now) : std::nullopt;
     const auto tinted = [&tint = reader.list().marked[reader.part()].tint](const ON_Color& color) { return visible(color) ? tint.value_or(color) : color; };
-    return {
-        .row = styled.row,
-        .fill = styled.fill,
-        .stroke = tinted(styled.stroke),
-        .ink = tinted(styled.ink),
-        .halo = previewed.transform([&](double time) { return mix(paint_of(reader, row.preview), styled.halo, time); }).value_or(styled.halo),
-        .width = styled.width * std::lerp(1.0, row.inactive_width, inactive),
-        .opacity = styled.opacity * presence_of(reader, row, inactive),
-        .extent = styled.extent,
-        .inner = styled.inner,
-        .corner = styled.corner,
-        .font_size = styled.font_size,
-        .dpi = styled.dpi,
-        .halo_width = styled.halo_width,
-        .dash_on = styled.dash_on,
-        .dash_off = styled.dash_off,
-    };
+    look.stroke = tinted(look.stroke);
+    look.ink = tinted(look.ink);
+    look.halo = previewed.transform([&](double time) { return mix(paint_of(reader, row.preview), look.halo, time); }).value_or(look.halo);
+    look.width *= std::lerp(1.0, row.inactive_width, inactive);
+    look.opacity *= presence_of(reader, row, inactive);
+    return look;
 }
 
 auto readout_look_of(const Reader& reader, Clock::time_point now) -> Look {

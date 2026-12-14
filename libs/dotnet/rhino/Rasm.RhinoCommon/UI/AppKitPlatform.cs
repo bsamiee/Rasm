@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using AppKit;
 using CoreAnimation;
@@ -21,20 +20,17 @@ internal sealed class AppKitPlatform : IHostPlatform {
 
     public HostEvent<Unit> Changed { get; } =
         Subscriptions.Merged(
-            Observed(static (deliver, label) => NSColor.Notifications.ObserveSystemColorsChanged((_, _) => Session.Start(deliver(unit), label))),
-            Observed(static (deliver, label) => NSApplication.Notifications.ObserveDidChangeScreenParameters((_, _) => Session.Start(deliver(unit), label))),
-            Observed(static (deliver, label) => NSWorkspace.SharedWorkspace.NotificationCenter.AddObserver(NSWorkspace.DisplayOptionsDidChangeNotification, _ => Session.Start(deliver(unit), label))));
+            Observed(NSNotificationCenter.DefaultCenter, NSColor.SystemColorsChanged),
+            Observed(NSNotificationCenter.DefaultCenter, NSApplication.DidChangeScreenParametersNotification),
+            Observed(NSWorkspace.SharedWorkspace.NotificationCenter, NSWorkspace.DisplayOptionsDidChangeNotification)).Signal;
 
     public HostEvent<Unit> ColorsPicked { get; } =
         Subscriptions.Merged(
-            Observed(static (deliver, label) => NSWindow.Notifications.ObserveWillClose((_, args) => Panelled(args, deliver, label))),
-            Observed(static (deliver, label) => NSWindow.Notifications.ObserveDidResignKey((_, args) => Panelled(args, deliver, label))));
+            Observed(NSNotificationCenter.DefaultCenter, NSWindow.WillCloseNotification),
+            Observed(NSNotificationCenter.DefaultCenter, NSWindow.DidResignKeyNotification)).Choose(static raised => Conversions.Present(raised.Object is NSColorPanel, unit));
 
-    private static void Panelled(NSNotificationEventArgs args, Func<Unit, IO<Unit>> deliver, string label)
-        => Conversions.Present(args.Notification.Object is NSColorPanel, label).Iter(held => Session.Start(deliver(unit), held));
-
-    private static HostEvent<Unit> Observed(Func<Func<Unit, IO<Unit>>, string, NSObject> observe, [CallerArgumentExpression(nameof(observe))] string label = "")
-        => new(label, deliver => use(() => observe(deliver, label)).Map(unit));
+    private static HostEvent<NSNotification> Observed(NSNotificationCenter center, NSString name)
+        => new(name, deliver => use(() => center.AddObserver(name, raised => Session.Start(deliver(raised), name))).Map(unit));
 
     // --- [ACCESSIBILITY]
 
@@ -49,11 +45,8 @@ internal sealed class AppKitPlatform : IHostPlatform {
 
     // --- [FONTS]
 
-    private readonly AtomHashMap<(float Size, bool Bold), Font> _faces = AtomHashMap<(float Size, bool Bold), Font>();
-
     public IO<Unit> Digits(Control control)
-        => IO.lift(() => Optional(control as CommonControl).Iter(common =>
-            common.Font = _faces.FindOrAdd((common.Font.Size, common.Font.Bold), () => Tabular(common.Font.Size, common.Font.Bold))));
+        => IO.lift(() => Optional(control as CommonControl).Iter(static common => common.Font = Tabular(common.Font.Size, common.Font.Bold)));
 
     private static Font Tabular(float size, bool bold) {
         Font.IHandler handler = Platform.Instance.Create<Font.IHandler>();

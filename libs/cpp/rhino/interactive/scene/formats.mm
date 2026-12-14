@@ -68,7 +68,7 @@ auto digits_of(double value, int deepest, double (&place)(int)) -> int {
     };
     const double tolerance = std::max(0.5 * place(deepest), ON_SQRT_EPSILON * std::fabs(value));
     const auto coarse = [&rounded, tolerance, exact = rounded(deepest)](int places) { return std::fabs(rounded(places) - exact) > tolerance; };
-    return static_cast<int>(std::ranges::distance(std::views::iota(0, std::max(deepest, 0)) | std::views::take_while(coarse)));
+    return static_cast<int>(std::ranges::distance(std::views::indices(std::max(deepest, 0)) | std::views::take_while(coarse)));
 }
 
 // --- [WRITING]

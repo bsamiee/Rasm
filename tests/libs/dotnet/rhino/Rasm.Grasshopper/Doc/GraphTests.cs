@@ -39,7 +39,7 @@ public sealed class GraphTests {
             Assert.Equal(ranks, ids.Map(id => graph.Ranks[id]));
             Assert.Equal(
                 toHashSet(component.Filter(static members => members.Count > 1).Map(members => members.Map(member => ids[member]))),
-                toHashSet(graph.Components.Cycles.Map(static members => toSet(members))));
+                toHashSet(graph.Graph.Cycles.Map(static members => toSet(members))));
             Assert.Equal(
                 toHashSet(wires.Filter(wire => !component[wire.From].Contains(wire.To)
                         && toSeq(Enumerable.Range(0, wiring.Count)).Exists(via => !component[via].Contains(wire.From) && !component[via].Contains(wire.To) && reach[wire.From].Contains(via) && reach[via].Contains(wire.To)))

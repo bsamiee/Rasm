@@ -39,8 +39,12 @@ from mypy.util import correct_relative_import
 
 from .edits import Edit
 from .rules import File, Rule
-from .symbols import resolved
-from .traversal import inert, walked
+from .symbols import fullname, resolved
+from .traversal import evaluated, inert, walked
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_NAMING = frozenset((*map(fullname, (getattr, globals, vars)), "operator.attrgetter", "operator.methodcaller"))
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -173,6 +177,7 @@ class ErrorNameReaders(Rule):
             )
         )
         callees = frozenset(call.callee for call in file.nodes(CallExpr))
+        computed = any(not any(isinstance(arg, StrExpr) for arg in call.args) for _, call in file.calls(_NAMING))
         operands = frozenset(chain.from_iterable(found.operands for found in file.nodes(ComparisonExpr)))
         read = tuple(
             ((scope, name), reference, _Read(reader=reader, value=held or reference not in callees, compared=reference in operands))
@@ -192,7 +197,13 @@ class ErrorNameReaders(Rule):
                 cls.at(
                     declaration,
                     f"`{name}` has one reader, rebuild `{use.reader if isinstance(use.reader, str) else f'{module}:{use.reader}'}` to perform its steps and delete it",
-                    () if value is None or not isinstance(declaration, NameExpr) or not isinstance(declaration.node, Var) else file.inlined(declaration, declaration.node, file.text(value)),
+                    file.inlined(declaration, declaration.node, file.text(value))
+                    if value is not None
+                    and isinstance(declaration, NameExpr)
+                    and isinstance(declaration.node, Var)
+                    and inert(value)
+                    and (not _rebuilt(value) or any(found.node is declaration.node and found is not declaration for part in node.defs for found in evaluated(part, NameExpr)))
+                    else (),
                 )
                 for (scope, name), declaration, value in declared
                 if (scope, name) not in project.imported
@@ -204,7 +215,7 @@ class ErrorNameReaders(Rule):
                 if (not use.value if value is None else (isinstance(use.reader, int) or not _rebuilt(value)) and not (use.compared and _inexact(value)))
             ),
             (
-                cls.at(declaration, f"`{name}` has no reader, delete it", (Edit.of(declaration),) if value is None or inert(value) else ())
+                cls.at(declaration, f"`{name}` has no reader, delete it", (Edit.of(declaration),) if name not in project.spelled and not computed and (value is None or inert(value)) else ())
                 for (scope, name), declaration, value in declared
                 if name.startswith("_") and (scope, name) not in project.imported and (scope, name) not in project.annotations
                 if ((module, name) not in project.loads if scope == module else (scope, name) not in reads and name not in project.members)

@@ -14,8 +14,7 @@ public sealed record ApplicationSetting<T>(string Section, string Key) where T :
 
     public IO<Option<T>> Read
         => from supported in IO.lift(SettingOverloads<T>.Supported)
-           let node = Node
-           from source in node.Existing
+           from source in Node.Existing
            select source.Bind(settings => SettingOverloads<T>.Read(settings, Key) || SettingOverloads<T>.Default(settings, Key));
 
     public IO<Unit> Write(T value) => Preference.WriteSettings([Change(value)]);
@@ -23,8 +22,7 @@ public sealed record ApplicationSetting<T>(string Section, string Key) where T :
     public ApplicationSettingChange Change(T value)
         => new((Section, Key),
             from supported in IO.lift(SettingOverloads<T>.Supported)
-            let node = Node
-            from source in node.Created
+            from source in Node.Created
             from writable in IO.lift(Fault.Unless(!(source.TryGetSettingIsReadOnly(Key, out bool locked) && locked), RhinoReason.Unwritable, Key))
             select Conversions.Present(SettingOverloads<T>.Read(source, Key).ForAll(held => !Conversions.Same(held, value)),
                 IO.lift(() => SettingOverloads<T>.Write(source, Key, value))));
@@ -99,28 +97,28 @@ public static class Preference {
 
     // --- [SETTINGS]
 
-    public static Preference<T> Setting<T>(SettingsNode node, string key, T fallback, Option<Func<T, bool>> rule = default, bool hidden = false) where T : notnull
-        => (Registered: Registered<T>(node, memoUnsafe((PersistentSettings settings) => SettingOverloads<T>.Register(settings, key, fallback, rule, hidden))), Holds: fun((T value) => rule.ForAll(check => check(value)))) switch {
-            var (registered, holds) => new(
-                registered.Bind(settings => IO.lift(() => SettingOverloads<T>.Read(settings, key).Filter(holds).IfNone(fallback))),
-                value =>
-                    from valid in IO.lift(Fault.Unless(holds(value), RhinoReason.Invalid, (key, value)))
-                    from settings in registered
-                    from writable in IO.lift(Fault.Unless(!(settings.TryGetSettingIsReadOnly(key, out bool locked) && locked), RhinoReason.Unwritable, key))
-                    from written in IO.lift(() => SettingOverloads<T>.Write(settings, key, value))
-                    from flushed in when(node.OwnedByRhino, IO.lift(static () => PlugIn.FlushSettingsSavedQueue())).As()
-                    select unit,
-                Some(node.Saved)),
-        };
+    public static Preference<T> Setting<T>(SettingsNode node, string key, T fallback, Option<Func<T, bool>> rule = default, bool hidden = false) where T : notnull {
+        bool Holds(T value) => rule.ForAll(check => check(value));
+        Func<PersistentSettings, Unit> register = memoUnsafe((PersistentSettings settings) => SettingOverloads<T>.Register(settings, key, fallback, rule, hidden));
+        IO<PersistentSettings> registered =
+            from supported in IO.lift(SettingOverloads<T>.Supported)
+            from settings in node.Created
+            from known in IO.lift(() => register(settings))
+            select settings;
+        return new(
+            registered.Map(settings => SettingOverloads<T>.Read(settings, key).Filter(Holds).IfNone(fallback)),
+            value =>
+                from valid in IO.lift(() => Fault.Unless(Holds(value), RhinoReason.Invalid, (key, value)))
+                from settings in registered
+                from writable in IO.lift(() => Fault.Unless(!(settings.TryGetSettingIsReadOnly(key, out bool locked) && locked), RhinoReason.Unwritable, key))
+                from written in IO.lift(() => SettingOverloads<T>.Write(settings, key, value))
+                from flushed in when(node.OwnedByRhino, IO.lift(static () => PlugIn.FlushSettingsSavedQueue())).As()
+                select unit,
+            Some(node.Saved));
+    }
 
     public static Preference<Option<string>> Setting(SettingsNode node, string key, bool hidden = false)
         => Setting(node, key, Conversions.Unset(Option<string>.None), hidden: hidden).Map(static held => Conversions.Present(held), static held => Conversions.Unset(held));
-
-    private static IO<PersistentSettings> Registered<T>(SettingsNode node, Func<PersistentSettings, Unit> register) where T : notnull
-        => from supported in IO.lift(SettingOverloads<T>.Supported)
-           from settings in node.Created
-           from registered in IO.lift(() => register(settings))
-           select settings;
 
     public static IO<Unit> WriteSettings(Seq<ApplicationSettingChange> changes)
         => (from writes in Products.Each(toSeq(changes.Reverse().DistinctBy(static change => change.Address).Reverse()).Map(static change => change.Prepare))
@@ -133,9 +131,7 @@ public static class Preference {
 
     public static Preference<T> Dictionary<T>(DictionaryOwner owner, string key, T fallback, Option<HostEvent<Unit>> changed = default) where T : notnull
         => new(
-            from source in owner.Read
-            from held in IO.lift(ArchivableDictionaries.Find<T>(source, key))
-            select held.IfNone(fallback),
+            owner.Read.Bind(source => IO.lift(() => ArchivableDictionaries.Find<T>(source, key).Map(held => held.IfNone(fallback)))),
             value => owner.Edit(target => ArchivableDictionaries.Set(target, key, value)),
             changed);
 

@@ -17,4 +17,4 @@ tracing::warn!(error = %Report::new(&error), "port unread");
 ```
 
 - Crates stating `rust-version` get reports once the replacing API is stable, and other crates get the `#![feature(..)]` the rewrite needs
-- Diagnostics state the rewrite in their help, with no automatic fix
+- `cargo dylint --fix` applies the rewrite outside macro output once the API is stable or its feature is enabled

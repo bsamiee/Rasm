@@ -29,3 +29,7 @@ const { left } = pair;
 Effect.map(work, f);
 export { a, left };
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` removes the second name and writes the first at every read. Exported names, generic type aliases, and names colliding with a local declaration stay for a manual rename.

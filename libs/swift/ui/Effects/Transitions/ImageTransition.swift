@@ -175,12 +175,6 @@ public enum ImageTransition: Equatable, Sendable {
         return .layer(shader, maxSampleOffset: CGSize(width: frame.reach.x, height: frame.reach.y))
     }
 
-    /// Each texture can declare its own gamut, transfer function, and alpha association.
-    /// Omitted roles use premultiplied alpha and infer sRGB for sRGB formats and eight-bit UNorm,
-    /// the SDR drawable color space for its packed format, and extended linear Display P3 otherwise.
-    /// Declare a role explicitly whenever its color space or alpha association differs.
-    /// Metal sRGB formats apply their transfer to shader-domain RGB. For premultiplied textures, this RGB is already associated.
-    /// An opaque output composites coverage over black.
     public func encode(
         from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil, field: (any MTLTexture)? = nil,
         pixels: (source: Pixels?, destination: Pixels?, output: Pixels?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
@@ -370,9 +364,6 @@ public enum RenderedImageTransition: Sendable {
     case depthPush(from: any MTLTexture, to: any MTLTexture, direction: Angle = .zero, strength: CGFloat = 80, steps: Int = 24)
     case shardBreak(ShardTransition.Prepared)
 
-    /// Pixel roles and storage-based defaults match `ImageTransition.encode`.
-    /// Shards blend in linear premultiplied color before conversion to the output role.
-    /// The destination fades in beneath moving shards, and the rim tint preserves their source coverage.
     public func encode(
         from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil,
         pixels: (source: ImageTransition.Pixels?, destination: ImageTransition.Pixels?, output: ImageTransition.Pixels?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full

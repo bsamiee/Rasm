@@ -76,7 +76,11 @@ public static class Notices {
            from queued in IO.lift(static () => new StrongBox<int>())
            let drawn = IO.lift(() => {
                Volatile.Write(ref queued.Value, 0);
-               Displayed(serial, label, reading.Value);
+               Optional(reading.Value as Loading<T>.Pending).Iter(pending => {
+                   Taskbar.SetProgress(pending.Work.IsSome ? TaskbarProgressState.Progress : TaskbarProgressState.Indeterminate, pending.Work.Map(static progress => (float)progress.Fraction).IfNone(0f));
+                   StatusBar.UpdateProgressMeter(
+                       serial, LocalText.Of(pending.Stage.IfNone(label)).Local, pending.Work.Map(static progress => progress.Positions.Value).IfNone(RhinoMath.UnsetIntIndex), absolute: true);
+               });
            }).OnUiThread()
            from opened in drawn
            from moved in Subscriptions.On<AtomChangedEvent<Loading<T>>, Loading<T>>(
@@ -84,19 +88,6 @@ public static class Notices {
                    raise => work => (Interlocked.Exchange(ref queued.Value, 1) is 0 ? raise : null)?.Invoke(reading, work))
                .Attach(_ => drawn)
            select unit;
-
-    private static void Displayed<T>(uint serial, string label, Loading<T> work) where T : notnull
-        => work.Switch(
-            (Serial: serial, Label: label),
-            pending: static (meter, pending) => {
-                pending.Work.Match(
-                    Some: static progress => Taskbar.SetProgress(TaskbarProgressState.Progress, (float)progress.Fraction),
-                    None: static () => Taskbar.SetProgress(TaskbarProgressState.Indeterminate, 0f));
-                StatusBar.UpdateProgressMeter(
-                    meter.Serial, LocalText.Of(pending.Stage.IfNone(meter.Label)).Local, pending.Work.Map(static progress => progress.Positions.Value).IfNone(RhinoMath.UnsetIntIndex), absolute: true);
-            },
-            ready: static (_, _) => Taskbar.SetProgress(TaskbarProgressState.None, 0f),
-            failed: static (_, _) => Taskbar.SetProgress(TaskbarProgressState.Error, 0f));
 
     // --- [PANES]
 

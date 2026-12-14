@@ -36,10 +36,9 @@ public abstract partial record Thumbnail {
         solid: static _ => { }));
 
     internal static RectangleF Fitted(SizeF content, RectangleF bounds)
-        => float.Min(bounds.Width / content.Width, bounds.Height / content.Height) switch {
-            var scale when float.IsFinite(scale) => content * scale,
-            _ => content,
-        } switch { var size => new RectangleF(bounds.Center - (size / 2f), size) };
+        => Centered(content * Some(float.Min(bounds.Width / content.Width, bounds.Height / content.Height)).Filter(float.IsFinite).IfNone(1f), bounds.Center);
+
+    private static RectangleF Centered(SizeF size, PointF center) => new(center - (size / 2f), size);
 
     private static void Plotted(Graphics graphics, RectangleF bounds, Color color, SizeF extent, Seq<Seq<Vector2>> closed, Seq<Seq<Vector2>> open) {
         RectangleF frame = Fitted(extent, bounds);
@@ -92,11 +91,8 @@ public sealed record ImageRow(ReadoutSource<Loading<Bitmap>> Image) : IRow<Image
            from keys in Subscriptions.Inline<KeyEventArgs>(h => scroll.KeyDown += h, h => scroll.KeyDown -= h).Attach(args => CommandRows.Pressed(keyed, args))
            from sized in Subscriptions.On<EventArgs>(h => scroll.SizeChanged += h, h => scroll.SizeChanged -= h).Attach(_ => shown)
            from placed in IO.lift(() => { scroll.Content = view; })
-           from heading in RowTable.Lined([new TableCell(strip.Control), new TableCell { ScaleWidth = true }, new TableCell(readout)])
-           from body in Containers.Frame(() => new StackLayout(new StackLayoutItem(heading), new StackLayoutItem(scroll, expand: true)) {
-               Spacing = RhinoLayout.StackedSpacing(Orientation.Vertical, RhinoLayout.SpacingType.Table),
-               HorizontalContentAlignment = HorizontalAlignment.Stretch,
-           })
+           from heading in Containers.Grid(new TableRow(strip.Control, new TableCell { ScaleWidth = true }, readout))
+           from body in Containers.Stacked(RhinoLayout.SpacingType.Table, new StackLayoutItem(heading), new StackLayoutItem(scroll, expand: true))
            select new RowCells(body, shown.Bind(_ => strip.Refresh)) { Menu = groups };
 
     private static IO<Unit> Shown(ImageView view, Scrollable scroll, Label readout, Atom<(Loading<Bitmap> Image, ImageZoom Zoom)> held)

@@ -10,11 +10,11 @@
 #include <format>
 #include <functional>
 #include <print>
-#include <ranges>
 #include <span>
 #include <string_view>
 
 #include "bench/host.hpp"
+#include "bench/ledger.h"
 #include "bench/measurement.hpp"
 
 namespace rasm::bench {
@@ -41,23 +41,24 @@ auto report(std::string_view message) noexcept -> int {
         [](std::string_view) static noexcept { return EXIT_FAILURE; });
 }
 
+auto role_of(std::string_view library) -> Process {
+    library.empty() ? void() : benchmark::AddCustomContext("counting_environment", std::format(R"({{"{}":"{}"}})", RASM_BENCH_COUNTING_VARIABLE, library));
+    return {.counting = !library.empty() && rasm_bench_ledger_hooked(), .now = &std::chrono::steady_clock::now};
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-// A second process of the same executable counts, as hooks on every allocation, message, and lock would slow the one that times
 auto run(std::span<char*> arguments) noexcept -> int {
     return boundary(
         [arguments] {
-            const std::string_view library{RASM_BENCH_COUNTING_VALUE};
             auto count = static_cast<int>(arguments.size());
             benchmark::MaybeReenterWithoutASLR(count, arguments.data());
-            const char* const inserted = std::getenv(RASM_BENCH_COUNTING_VARIABLE);
-            Measurement::process = {.counting = !library.empty() && inserted != nullptr && inserted == library, .now = &std::chrono::steady_clock::now};
+            Measurement::process = role_of(RASM_BENCH_COUNTING_VALUE);
             prepare_host();
             describe_measurement();
             benchmark::AddCustomContext("compiler", __VERSION__);
-            benchmark::AddCustomContext("counting_environment", std::format("{{{:n:s}}}", std::views::single(library) | std::views::filter(std::not_fn(&std::string_view::empty)) | std::views::transform([](std::string_view path) static { return std::format(R"("{}":"{}")", RASM_BENCH_COUNTING_VARIABLE, path); })));
             register_benchmarks();
             benchmark::Initialize(&count, arguments.data());
             const bool accepted = !benchmark::ReportUnrecognizedArguments(count, arguments.data()) && benchmark::RunSpecifiedBenchmarks() > 0U;

@@ -30,9 +30,9 @@
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="Delaunator" />
         <PackageReference Include="GraphShape" />
         <PackageReference Include="QuikGraph" />
-        <PackageReference Include="RBush.Signed" />
         <PackageReference Include="Singulink.Collections.Weak" />
         <PackageReference Include="SuperLinq" />
     </ItemGroup>

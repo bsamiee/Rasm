@@ -75,6 +75,7 @@
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers/Taraz.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.CodeFixes/Taraz.Analyzers.CodeFixes.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" Condition="'$(DesignTimeBuild)' == 'true' or '$(BuildingInsideVisualStudio)' == 'true'" />
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino/Taraz.Analyzers.Rhino.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" Condition="'$(RhinoHost)' == 'true' or @(PackageReference->AnyHaveMetadataValue('Identity', 'RhinoCommon')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Eto.Forms'))" />
+        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino.CodeFixes/Taraz.Analyzers.Rhino.CodeFixes.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" Condition="('$(DesignTimeBuild)' == 'true' or '$(BuildingInsideVisualStudio)' == 'true') and @(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.Analyzers.Rhino'))" />
         <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
     </ItemGroup>
 

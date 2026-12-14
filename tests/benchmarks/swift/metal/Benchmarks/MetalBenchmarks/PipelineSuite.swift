@@ -11,7 +11,7 @@ internal import simd
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 private let compileTargets: [(family: String, function: String)] = [
-    ("glass", "clear_glass_effect"), ("blur", "blur_surface_gaussian"), ("finishing", "finishing_ink_contours"), ("viewport", "viewport_ambient_occlusion"), ("visualization", "glyph_shade")
+    ("glass", "clear_glass_effect"), ("blur", "blur_surface_gaussian"), ("finishing", "finishing_ink_contours"), ("viewport", "viewport_ambient_occlusion"), ("visualization", "glyph_shade_extrude")
 ]
 
 private let stitchableFamilies: [(family: String, effects: [any InlineSurfaceEffect])] = [

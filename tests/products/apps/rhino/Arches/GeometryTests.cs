@@ -123,7 +123,7 @@ public sealed class GeometryTests {
 
     // --- [FIXTURES]
 
-    private static readonly Tolerances s_tolerance = Tolerances.Validated(0.001, 0.01, Math.PI / 180d).ThrowIfFail();
+    private static readonly Tolerances s_tolerance = Tolerances.Validated(0.001, 0.01, double.DegreesToRadians(1d)).ThrowIfFail();
 
     private static ArchState Circular(ArchBody body)
         => new(ArchChoice.First(Arch.Semicircular), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail(), 5d, ArchForm.Body, body);

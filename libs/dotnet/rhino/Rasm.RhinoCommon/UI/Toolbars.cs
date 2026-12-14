@@ -206,9 +206,7 @@ public static class Toolbars {
             from file in IO.lift(static () => PlugInRegistry.Identity(Session.Assembly))
             let updates = (declared.Extensions.Bind(extension => Entries(file, extension)) + declared.Menus.Bind(menu => Entries(file, menu)))
                 .Bind(static entry => entry.Items).Filter(static item => item.Run.Enabled.IsSome || item.Run.Marked.IsSome).Strict()
-            from live in use(
-                () => Atom(updates.ToFrozenDictionary(static item => item.Id, static item => (item, item.Run.Appearance.Text))),
-                static held => held.Swap(static _ => FrozenDictionary<Guid, (MenuEntry.Item, string)>.Empty))
+            from live in use(() => toAtomHashMap(updates.Map(static item => (item.Id, (Item: item, item.Run.Appearance.Text)))), static items => items.Clear())
             let handler = Updated(live)
             from registered in IO.lift(Products.Each(updates, (item, index) => Fault.Unless(RuiUpdateUi.RegisterMenuItem(file, item.Menu, item.Id, handler), RhinoReason.Declined, item.Id, index)))
             let rows = declared.Groups
@@ -229,37 +227,25 @@ public static class Toolbars {
     private static bool OnHost(RuiPlatforms platform)
         => platform == RuiPlatforms.Both || (platform == RuiPlatforms.Mac ? OperatingSystem.IsMacOS() : OperatingSystem.IsWindows());
 
-    private static IO<Unit> Placed(Guid file, Seq<(Guid Id, bool Visible)> rows) {
-        IO<bool> layout = IO.lift(() =>
-            (from groups in OpenGroups(file)
-             let byId = toHashMap(groups.Map(static bar => (bar.Id, bar)))
-             from matched in rows.Traverse(row => byId.Find(row.Id).Map(bar => (Group: bar, row.Visible))).As()
-             select matched).Exists(Confirmed));
-        return from placed in IO.lift(static () => Preference.Setting(SettingsNode.Current.Child(nameof(Toolbars)), nameof(Placed), fallback: false))
-               from held in placed.Read
-               from recorded in unless(held, layout.Bind(applied => when(applied, placed.Write(value: true)).As())).As()
-               select unit;
-
-        static bool Confirmed(Seq<(ToolbarGroup Group, bool Visible)> matched) {
-            matched.Filter(static row => row.Group.Visible != row.Visible).Iter(static row => row.Group.Visible = row.Visible);
-            return matched.ForAll(static row => row.Group.Visible == row.Visible);
-        }
-    }
-
-    private static RuiUpdateUi.UpdateMenuItemEventHandler Updated(Atom<FrozenDictionary<Guid, (MenuEntry.Item Item, string Text)>> live)
-        => (_, ui) => Session.Run(
-            () => live.Value.TryGetValue(ui.MenuItemId, out (MenuEntry.Item Item, string Text) held) ? Stated(ui, held.Item, held.Text).RunSafe() : unit,
-            unit);
-
-    private static IO<Unit> Stated(RuiUpdateUi ui, MenuEntry.Item item, string text)
-        => from scope in RowScope.Open(Optional(RhinoDoc.ActiveDoc), new CommitMode.Immediate())
-           from enabled in scope.Holds(item.Run.Enabled)
-           from marked in item.Run.Marked.Traverse(rule => rule.Holds(scope)).As()
-           from written in IO.lift(() => {
-               (ui.Enabled, ui.Text) = (enabled, text);
-               marked.Iter(held => item.Mark.Apply(ui, held));
-           })
+    private static IO<Unit> Placed(Guid file, Seq<(Guid Id, bool Visible)> rows)
+        => from placed in IO.lift(static () => Preference.Setting(SettingsNode.Current.Child(nameof(Toolbars)), nameof(Placed), fallback: false))
+           from held in placed.Read
+           from matched in IO.lift(() => Conversions.Present(!held, file).Bind(OpenGroups).Bind(groups =>
+               rows.Traverse(row => groups.Find(bar => bar.Id == row.Id).Map(bar => (Group: bar, row.Visible))).As()))
+           from shown in IO.lift(() => matched.Iter(static bars => bars.Filter(static row => row.Group.Visible != row.Visible).Iter(static row => row.Group.Visible = row.Visible)))
+           from recorded in when(IO.lift(() => matched.Exists(static bars => bars.ForAll(static row => row.Group.Visible == row.Visible))), placed.Write(value: true)).As()
            select unit;
+
+    private static RuiUpdateUi.UpdateMenuItemEventHandler Updated(AtomHashMap<Guid, (MenuEntry.Item Item, string Text)> live)
+        => (_, ui) => Session.Run(live.Find(ui.MenuItemId).Traverse(held =>
+            from scope in RowScope.Open(Optional(RhinoDoc.ActiveDoc), new CommitMode.Immediate())
+            from enabled in scope.Holds(held.Item.Run.Enabled)
+            from marked in held.Item.Run.Marked.Traverse(rule => rule.Holds(scope)).As()
+            from written in IO.lift(() => {
+                (ui.Enabled, ui.Text) = (enabled, held.Text);
+                marked.Iter(mark => held.Item.Mark.Apply(ui, mark));
+            })
+            select unit).As());
 
     // --- [HOST_FILES]
 

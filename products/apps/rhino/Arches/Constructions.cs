@@ -17,17 +17,15 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
 
     public double Radius => Complex.Abs(Start - Center);
 
-    public Complex End => Turned(Sweep);
+    public Complex End => At(1d);
 
-    public Complex Middle => Turned(Sweep / 2d);
+    public Complex At(double along) => Center + ((Start - Center) * Complex.FromPolarCoordinates(1d, along * Sweep));
 
     public ArchArc Mirrored => new(Mirror(Center), Mirror(End), Sweep);
 
     public static Complex Mirror(Complex at) => -Complex.Conjugate(at);
 
     public static Complex Crown(Complex center, double radius) => new(0d, center.Imaginary + double.Sqrt((radius * radius) - (center.Real * center.Real)));
-
-    private Complex Turned(double angle) => Center + ((Start - Center) * Complex.FromPolarCoordinates(1d, angle));
 
     // --- [LINES]
 
@@ -58,13 +56,13 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
         => Sweep < 0d ? [] : Struck(End + ((Center - End) * (distance / Radius)), [new(End, End + new Complex(0d, distance))]);
 
     private static Fin<Complex> Joint(ArchArc arc, ArchArc next, int at) {
-        (double radius, double other, double apart) = (arc.Radius, next.Radius, Complex.Abs(next.Center - arc.Center));
-        Complex axis = (next.Center - arc.Center) / apart;
-        double along = (apart + (((radius * radius) - (other * other)) / apart)) / 2d;
-        double across = double.CopySign(double.Sqrt(double.Max((radius * radius) - (along * along), 0d)), ((arc.End - arc.Center) / axis).Imaginary);
+        Complex axis = next.Center - arc.Center;
+        (double radius, double other) = (arc.Radius / Complex.Abs(axis), next.Radius / Complex.Abs(axis));
+        double along = (1d + ((radius - other) * (radius + other))) / 2d;
+        double across = double.CopySign(double.Sqrt(double.Max((radius - along) * (radius + along), 0d)), ((arc.End - arc.Center) / axis).Imaginary);
         return Complex.Abs(arc.End - next.Start) <= RhinoMath.ZeroTolerance
             ? arc.End
-            : Fault.Unless(double.Abs(along) <= radius + RhinoMath.ZeroTolerance, ArchReason.RingThick, (radius, other), at).Map(_ => arc.Center + (axis * new Complex(along, across)));
+            : Fault.Unless(double.Abs(along) <= radius + RhinoMath.ZeroTolerance, ArchReason.RingThick, (arc.Radius, next.Radius), at).Map(_ => arc.Center + (axis * new Complex(along, across)));
     }
 }
 
@@ -183,9 +181,7 @@ internal sealed partial class Arch {
 
     private static Seq<Stroke> FourCentered(double rise) {
         double offset = (2d * rise * rise) - 0.5;
-        double square = (16d * rise * rise) - 1d;
-        double linear = 8d * offset * rise;
-        return Haunched(new(-0.25, 0d), new(0.25, (linear - double.Sqrt((linear * linear) - (4d * square * ((offset * offset) - 0.25)))) / (2d * square)));
+        return Haunched(new(-0.25, 0d), new(0.25, double.Tan(double.Acos(0.5 / double.Hypot(offset, 2d * rise)) - double.Atan2(2d * rise, offset)) / 2d));
     }
 
     private static ArchConstruction QuarterFoils(ArchChoice choice) {

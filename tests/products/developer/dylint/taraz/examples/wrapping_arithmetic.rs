@@ -40,8 +40,8 @@ fn main() {
 const fn signed(value: u32) -> u32 { value.wrapping_add_signed(-1) } //~ wrapping_arithmetic or `saturating_add_signed` to clamp
 
 fn accumulated(mut total: Wrapping<i8>) -> Wrapping<i8> {
-    total += Wrapping(1); //~ wrapping_arithmetic
-    //
+    //~v wrapping_arithmetic
+    total += Wrapping(1);
     //~v wrapping_arithmetic call `checked_neg`
     -total
 }

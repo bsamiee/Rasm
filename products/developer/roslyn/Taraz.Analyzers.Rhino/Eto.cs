@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Rhino;
@@ -29,6 +30,12 @@ public sealed class CachedInstanceRule() : RuleSource(Descriptors.s_cachedInstan
                 IUsingDeclarationOperation declared => Resources(declared.DeclarationGroup),
                 _ => [],
             };
+        static ImmutableArray<(Location Target, FormattableString Replacement)> Unreleased(IOperation operation)
+            => (operation.Syntax, operation.Parent) switch {
+                (LocalDeclarationStatementSyntax { AwaitKeyword.RawKind: 0, UsingKeyword: var keyword, Declaration: { Variables.Count: 1 } declaration }, _) => [Edit.Removed(keyword, declaration.GetFirstToken())],
+                (InvocationExpressionSyntax, IExpressionStatementOperation { Parent: IBlockOperation, Syntax: ExpressionStatementSyntax statement }) => [Edit.Removed(statement.GetFirstToken(), statement.GetLastToken().GetNextToken())],
+                _ => [],
+            };
         IEnumerable<ISymbol> Cached(IOperation disposed, CancellationToken token)
             => ControlFlow.Trace<ControlFlow.Value, ISymbol>([ControlFlow.At(disposed)], current => current.Operation switch {
                 var read when Target(read) is { } member && Among(member.ContainingType, caches) && disposals.Any(dispose => read.Type?.FindImplementationForInterfaceMember(dispose) is not null) => ([], [member]),
@@ -39,6 +46,6 @@ public sealed class CachedInstanceRule() : RuleSource(Descriptors.s_cachedInstan
         return caches.IsEmpty || disposals.IsEmpty ? [] : [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.MethodReference, OperationKind.Using, OperationKind.UsingDeclaration], (operation, analysis) =>
             from disposed in Disposed(operation)
             from cached in Cached(disposed, analysis.CancellationToken).Take(1)
-            select Diagnostic.Create(Descriptors.s_cachedInstance, disposed.Syntax.GetLocation(), disposed.Syntax, Label(cached)))];
+            select Edit.Report(Descriptors.s_cachedInstance, disposed.Syntax.GetLocation(), Unreleased(operation), disposed.Syntax, Label(cached)))];
     }
 }

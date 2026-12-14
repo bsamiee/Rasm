@@ -34,18 +34,15 @@ public static class Row {
 
     public static View Drawn<TItem>(Seq<Row<TItem>> rows, Func<Seq<Key>, Part.Choice> choice, Func<Row<TItem>, View> drawn, HashSet<Key> realized, bool wraps = false) where TItem : notnull {
         Part.Choice chosen = choice(rows.Map(static row => row.Key).Strict());
-        return wraps ? Wrapped(chosen.Items.Choose(toHashMap(rows.Map(static row => (row.Key, row))).Find).Strict()) : Listed(chosen.Drawn(rows.Map(static row => (row.Key, row)), Face, PhysicalAxis.Vertical, new Tracks([Sizing.Grow.Unit]), realized));
+        View.Lazy lazy = chosen.Drawn(rows.Map(static row => (row.Key, row)), Face, PhysicalAxis.Vertical, new Tracks([Sizing.Grow.Unit]), wraps ? toHashSet(chosen.Items) : realized);
+        return wraps
+            ? new View.Flex(PhysicalAxis.Vertical, lazy.Items.Choose(lazy.Realized.Find).Map(face => face with { Role = face.Role | Some(lazy.Rows) })) { Width = Sizing.Grow.Unit, Part = lazy.Part, Accessible = lazy.Accessible }
+            : (from first in lazy.Items.Head
+               from face in lazy.Realized.Find(first) || rows.Find(row => row.Key == first).Map(Face)
+               from role in face.Role
+               select lazy with { Rows = role }).IfNone(lazy);
 
         View Face(Row<TItem> row) => drawn(row) with { Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) };
-
-        View Wrapped(Seq<Row<TItem>> shown)
-            => (shown.Count == chosen.Items.Count ? chosen : chosen with { Items = shown.Map(static row => row.Key) }).Drawn(shown.Map(Face), static members => new View.Flex(PhysicalAxis.Vertical, members) { Width = Sizing.Grow.Unit });
-
-        View Listed(View.Lazy lazy)
-            => (from first in lazy.Items.Head
-                from face in lazy.Realized.Find(first) || rows.Find(row => row.Key == first).Map(Face)
-                from role in face.Role
-                select lazy with { Rows = role }).IfNone(lazy);
     }
 }
 
@@ -58,24 +55,24 @@ public sealed record Search(Seq<string> Terms) {
 
     internal static Search Of(Option<TextField> field) => field.Map(static held => held.Search).IfNone(Everything);
 
-    public bool Matches(string text, CultureInfo culture) => Terms.FoldM(0, (at, term) => Located(text, culture, at, term).Map(static hit => hit.End.Value)).As().IsSome;
+    public bool Matches(string text, CultureInfo culture) => Hits(text, culture).IsSome;
 
-    public Seq<Span> Marked(string text, CultureInfo culture) {
-        Seq<System.Range> hits = Hits(text, culture).IfNone([]);
-        return hits.IsEmpty ? Plain(text)
-            : hits.Zip(0.Cons(hits.Map(static hit => hit.End.Value))).Bind(held => Plain(text[held.Second..held.First.Start]).Add(new Span(text[held.First]) { Role = StyleRole.Mark })) + Plain(text[hits.Last.Map(static hit => hit.End.Value).IfNone(0)..]);
+    public Seq<Span> Marked(string text, CultureInfo culture) => Marked(text, [text], [], culture);
+
+    internal Seq<Span> Marked(string text, Seq<Span> runs, Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> under, CultureInfo culture) {
+        Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> marks = (under + Hits(text, culture).IfNone([]).Map(static hit => (At: hit, Role: Some(StyleRole.Mark), States: HashSet<StyleState>()))).Strict();
+        Seq<Span> pieces = marks.IsEmpty ? runs.Filter(static run => run.Text.Length > 0) : Span.Cut(runs, marks.Bind(static mark => Seq(mark.At.Start.Value, mark.At.End.Value)));
+        return marks.IsEmpty ? pieces : toSeq(pieces.AsEnumerable().Zip(SuperEnumerable.Scan(pieces, 0, static (at, piece) => at + piece.Text.Length), (piece, at) =>
+            marks.Filter(mark => mark.At.Start.Value <= at && mark.At.End.Value >= at + piece.Text.Length)
+                .Fold(piece, static (held, mark) => held with { Role = mark.Role | held.Role, States = held.States.Union(mark.States) })).ToArray());
     }
 
-    internal Option<Seq<System.Range>> Hits(string text, CultureInfo culture)
-        => Terms.FoldM(Seq<System.Range>(), (hits, term) => Located(text, culture, hits.Last.Map(static hit => hit.End.Value).IfNone(0), term).Map(hits.Add)).As();
-
-    private static Option<System.Range> Located(string text, CultureInfo culture, int at, string term)
-        => culture.CompareInfo.IndexOf(text.AsSpan(at), term.AsSpan(), Folded, out int length) switch {
-            < 0 => None,
-            int index => Some((at + index)..(at + index + length)),
-        };
-
-    private static Seq<Span> Plain(string text) => text.Length > 0 ? [text] : [];
+    private Option<Seq<System.Range>> Hits(string text, CultureInfo culture)
+        => Terms.FoldM(Seq<System.Range>(), (hits, term) => {
+            int at = hits.Last.Map(static hit => hit.End.Value).IfNone(0);
+            int index = culture.CompareInfo.IndexOf(text.AsSpan(at), term.AsSpan(), Folded, out int length);
+            return index < 0 ? Option<Seq<System.Range>>.None : Some(hits.Add((at + index)..(at + index + length)));
+        }).As();
 }
 
 public sealed record TextField(Option<string> Text, Func<Edit<string>, IO<Unit>> Edited) {
@@ -120,7 +117,7 @@ public sealed record ValueTree<TItem>(Seq<TItem> Roots, Func<TItem, Key> Keyed, 
 
     public View Drawn(CultureInfo culture) {
         Seq<Row<TItem>> rows = Row.Flatten(Roots, Children, Keyed, item => !Find.Terms.IsEmpty || Open.Contains(Keyed(item)), item => Find.Matches(Name(item), culture) || Find.Matches(Value(item), culture));
-        Lazy<HashMap<Key, Seq<TItem>>> chains = new(() => toHashMap(rows.Zip(rows.Scan(Seq<TItem>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item)).Tail).Map(static held => (held.First.Key, held.Second))));
+        Lazy<HashMap<Key, Seq<TItem>>> chains = new(() => toHashMap(rows.AsEnumerable().Zip(SuperEnumerable.Scan(rows, Seq<TItem>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item)).Skip(1), static (row, chain) => (row.Key, chain))));
         return new View.Scroll(PhysicalAxis.Vertical, Row.Drawn(rows, Choice, row => Face(row, culture), Realized) with {
             Lift = Lift.Text(key => chains.Value.Find(key).Bind(chain => Path.Map(path => path(chain)) || chain.Last.Map(Value))),
             Accessible = new Accessible { Role = AccessRole.Tree },

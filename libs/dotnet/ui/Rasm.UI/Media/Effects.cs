@@ -19,6 +19,11 @@ internal sealed record PaintTarget(SKColorSpace Space, SKRect Frame, Func<ColorV
     internal Option<SKPoint> Pointer { get; init; }
 }
 
+internal readonly record struct PaintInputs(bool Timed, bool Pointing, Seq<GlyphSource> Arts) {
+    internal static PaintInputs Of(Seq<PaintInputs> parts)
+        => new(parts.Exists(static part => part.Timed), parts.Exists(static part => part.Pointing), parts.Bind(static part => part.Arts).Strict());
+}
+
 [SmartEnum<string>(SkipIComparable = true)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 internal sealed partial class Uniform {
@@ -38,19 +43,15 @@ internal sealed record RuntimeEffect {
     // --- [STATE]
 
     private RuntimeEffect(SKRuntimeEffect program, Seq<Uniform> reads, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats, HashMap<string, Material> children)
-        => (Program, Reads, Colors, Floats, Children) = (program, reads, colors, floats, children);
+        => (Program, Reads, Colors, Floats, Children, Inputs) = (program, reads, colors, floats, children,
+            PaintInputs.Of(children.Values.ToSeq().Map(static child => child.Inputs).Add(new(reads.Exists(static read => read == Uniform.Clock), reads.Exists(static read => read == Uniform.Pointer), []))));
 
     private SKRuntimeEffect Program { get; }
     private Seq<Uniform> Reads { get; }
     private HashMap<string, ColorValue> Colors { get; }
     private HashMap<string, Metric> Floats { get; }
     private HashMap<string, Material> Children { get; }
-
-    internal Seq<GlyphSource> Arts => Children.Values.ToSeq().Bind(static child => child.Arts);
-
-    internal bool Timed => Reads.Exists(static uniform => uniform == Uniform.Clock) || Children.Values.Exists(static child => child.Timed);
-
-    internal bool Pointing => Reads.Exists(static uniform => uniform == Uniform.Pointer) || Children.Values.Exists(static child => child.Pointing);
+    internal PaintInputs Inputs { get; }
 
     // --- [VALIDATION]
 
@@ -85,11 +86,7 @@ internal sealed record RuntimeEffect {
         => Colors.AsIterable().ToSeq().Traverse(pair => target.Resolve(pair.Value).Map(color => (pair.Key, color))).As().Bind(colors => {
             SKRuntimeEffectChildren bound = new(Program);
             try {
-                return Children.AsIterable().ToSeq().TraverseM(pair => pair.Value.Shader(target).Map(made => {
-                    using SKShader shader = made;
-                    bound[pair.Key] = shader.WithLocalMatrix(local);
-                    return unit;
-                })).As().Map(_ => {
+                return Children.AsIterable().ToSeq().TraverseM(pair => pair.Value.Shader(target).Map(made => made.Using(shader => bound[pair.Key] = shader.WithLocalMatrix(local)))).As().Map(_ => {
                     using SKRuntimeEffectUniforms uniforms = new(Program);
                     Written(uniforms, target, colors);
                     return build(Program, uniforms, bound);
@@ -162,11 +159,7 @@ public abstract partial record Filter {
 
     internal virtual float Reach => 0f;
 
-    internal virtual Seq<GlyphSource> Arts => [];
-
-    internal virtual bool Timed => false;
-
-    internal virtual bool Pointing => false;
+    internal virtual PaintInputs Inputs => default;
 
     private protected abstract Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input);
 
@@ -193,20 +186,13 @@ public abstract partial record Filter {
     }
 
     public sealed record Displace(Material Source, float Scale) : Filter {
-        internal override Seq<GlyphSource> Arts => Source.Arts;
-
-        internal override bool Timed => Source.Timed;
-
-        internal override bool Pointing => Source.Pointing;
+        internal override PaintInputs Inputs => Source.Inputs;
 
         internal override float Reach => MathF.Abs(Scale) / 2f;
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
-            => Source.Shader(target).Map(map => {
-                using SKShader owned = map;
-                using SKImageFilter displacement = SKImageFilter.CreateShader(owned);
-                return SKImageFilter.CreateDisplacementMapEffect(SKColorChannel.R, SKColorChannel.G, Scale, displacement, input);
-            });
+            => Source.Shader(target).Map(map => map.Using(static shader => SKImageFilter.CreateShader(shader))
+                .Using(displacement => SKImageFilter.CreateDisplacementMapEffect(SKColorChannel.R, SKColorChannel.G, Scale, displacement, input)));
     }
 
     public sealed record Lit(SKPoint3 Direction, ColorValue Light, float SurfaceScale, float Strength) : Filter {
@@ -245,21 +231,14 @@ public abstract partial record Filter {
 
         private Effect(RuntimeEffect effect) => _effect = effect;
 
-        internal override Seq<GlyphSource> Arts => _effect.Arts;
-
-        internal override bool Timed => _effect.Timed;
-
-        internal override bool Pointing => _effect.Pointing;
+        internal override PaintInputs Inputs => _effect.Inputs;
 
         public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, Metric> floats = default, HashMap<string, Material> children = default)
             => RuntimeEffect.Validated(SKRuntimeEffect.CreateColorFilter, sksl, colors, floats, children).Map(static effect => new Effect(effect));
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
             => _effect.Bound(target, SKMatrix.Identity, static (program, uniforms, children) => program.ToColorFilter(uniforms, children))
-                .Map(filter => {
-                    using SKColorFilter owned = filter;
-                    return SKImageFilter.CreateColorFilter(owned, input);
-                });
+                .Map(filter => filter.Using(owned => SKImageFilter.CreateColorFilter(owned, input)));
     }
 
     public sealed record ColorFilter(SKColorFilter Source) : Filter {
@@ -273,7 +252,7 @@ public sealed record Shadow(ColorValue Color, float Blur) {
     public float Spread { get; init; }
     public bool Inside { get; init; }
 
-    internal float Reach => float.Max(MathF.Abs(X), MathF.Abs(Y)) + (FilterFunction.Blur.Reach * Blur) + MathF.Abs(Spread);
+    internal float Reach => MathF.Abs(float.MaxMagnitude(X, Y)) + (FilterFunction.Blur.Reach * Blur) + MathF.Abs(Spread);
 
     internal static float Outset(Seq<Shadow> shadows) => shadows.Fold(0f, static (reach, shadow) => shadow.Inside ? reach : float.Max(reach, shadow.Reach));
 
@@ -291,10 +270,6 @@ public sealed record Shadow(ColorValue Color, float Blur) {
 
 public static class Blenders {
     public static SKBlender Plus { get; } = SKBlender.CreateBlendMode(SKBlendMode.Plus);
-    public static SKBlender PlusDarker { get; } = Built("half4 main(half4 src, half4 dst) { half a = src.a + dst.a - (src.a * dst.a); return half4(max(half3(0.0), a - (dst.a - dst.rgb) - (src.a - src.rgb)), a); }");
-
-    private static SKBlender Built(string sksl) {
-        using SKRuntimeBlenderBuilder builder = SKRuntimeEffect.BuildBlender(sksl);
-        return builder.Build();
-    }
+    public static SKBlender PlusDarker { get; } = SKRuntimeEffect.BuildBlender(
+        "half4 main(half4 src, half4 dst) { half a = src.a + dst.a - (src.a * dst.a); return half4(max(half3(0.0), a - (dst.a - dst.rgb) - (src.a - src.rgb)), a); }").Using(static builder => builder.Build());
 }

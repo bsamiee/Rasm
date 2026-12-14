@@ -1,4 +1,3 @@
-using System.IO.Hashing;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.Render.Content;
 using Rhino;
@@ -46,19 +45,15 @@ public static class Environments {
                  .Map(static lit => lit.RenderHash))
              select (Sun: sun.Hash, Skylight: skylight.Enabled, Shadow: skylight.ShadowIntensity, Environment: environment)).Bracket())
         .Bind(sky => IO.lift(() => ContentKeys.Of<RenderEnvironment>(stream => stream
-            .Rows(Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Strict(), static (held, row) => Fields(held.Id(row.Id), row.LightGeometry))
+            .Rows(Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Strict(), static (held, row) => row.LightGeometry switch {
+                var light => held.Id(row.Id).Integer((int)light.LightStyle).Integer(light.IsEnabled ? 1 : 0).Integer(light.Diffuse.ToArgb())
+                    .Number(light.Intensity).Number(light.PowerWatts).Number(light.SpotAngleRadians).Number(light.HotSpot).Number(light.ShadowIntensity)
+                    .Rows(Seq(new Vector3d(light.Location), light.Direction, light.Length, light.Width, light.AttenuationVector), static (axes, axis) => axes.Number(axis.X).Number(axis.Y).Number(axis.Z)),
+            })
             .Integer(sky.Sun)
             .Integer(sky.Skylight ? 1 : 0)
             .Number(sky.Shadow)
             .Rows(sky.Environment.ToSeq(), static (held, hash) => held.Integer(hash)))));
-
-    private static XxHash128 Fields(XxHash128 stream, Light light)
-        => Axis(Axis(Axis(Axis(Axis(stream
-                    .Integer((int)light.LightStyle).Integer(light.IsEnabled ? 1 : 0).Integer(light.Diffuse.ToArgb())
-                    .Number(light.Intensity).Number(light.PowerWatts).Number(light.SpotAngleRadians).Number(light.HotSpot).Number(light.ShadowIntensity),
-                new Vector3d(light.Location)), light.Direction), light.Length), light.Width), light.AttenuationVector);
-
-    private static XxHash128 Axis(XxHash128 stream, Vector3d axis) => stream.Number(axis.X).Number(axis.Y).Number(axis.Z);
 
     // --- [PHYSICAL_SKY]
 

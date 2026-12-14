@@ -149,7 +149,7 @@ public static class Planar {
             from vertices in IO.lift(Products.Each(toSeq(lines.ToPolyline()), (vertex, _) => Local(tolerances, plane, vertex, index)))
             from ring in IO.lift(curve.IsClosed
                 ? Fault.Unless(vertices.Count >= 4, RhinoReason.OutOfRange, vertices.Count, index).Map(_ => vertices.Init.Add(vertices[0].Copy()))
-                : Fin.Succ(vertices))
+                : vertices)
             select ring).Bracket();
 
     private static Fin<Coordinate> Local(Tolerances tolerances, Plane plane, Point3d point, int index) {
@@ -183,7 +183,7 @@ public static class Planar {
             _ => Fault.Of(enclosure.IsEmpty ? RhinoReason.Missing : RhinoReason.Mismatched, enclosure.GeometryType),
         };
 
-    private static PlanarEnclosure Framed(Plane plane, Coordinate corner, Coordinate along, Coordinate across) {
+    private static PlanarEnclosure.Rectangle Framed(Plane plane, Coordinate corner, Coordinate along, Coordinate across) {
         (double x, double y) = (along.X - corner.X, along.Y - corner.Y);
         double width = along.Distance(corner);
         double height = ((x * (across.Y - corner.Y)) - (y * (across.X - corner.X))) / width;

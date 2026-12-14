@@ -65,7 +65,7 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateRu
             internal static IO<int> Named(Error failure) => IO.fail<int>(failure) | @catch(Fail: static _ => IO.pure(0), predicate: static _ => false);
             internal static IO<int> Chained(Error failure) => (IO.fail<int>(failure) | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0))).Map(static value => value + 1);
             internal static IO<int> Branch(bool failed, Error failure) => (failed ? IO.fail<int>(failure) : IO.pure(1)) | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0));
-            internal static IO<int> Switched(bool failed, Error failure) => (failed switch { true => IO.fail<int>(failure), false => IO.pure(1) }) | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0));
+            internal static IO<int> Switched(bool failed, Error failure) => failed switch { true => IO.fail<int>(failure), false => IO.pure(1) } | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0));
             internal static IO<int> Unknown(IO<int> supplied) => supplied | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0));
             internal static IO<int> MethodGroup(IO<int> supplied, Func<Error, bool> predicate, Func<Error, K<IO, int>> recovery) => supplied | @catch(predicate: predicate, Fail: recovery);
             internal static IO<int> EvaluatedArguments(Error failure) => IO.fail<int>(failure) | @catch(Fail: Recovery(), predicate: Predicate());

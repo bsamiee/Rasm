@@ -10,8 +10,8 @@
     _Pragma("clang assume_nonnull end") _Pragma("GCC visibility pop") \
     }
 #else
-#define RASM_RHINO_BEGIN _Pragma("GCC visibility push(default)") _Pragma("clang assume_nonnull begin")
-#define RASM_RHINO_END _Pragma("clang assume_nonnull end") _Pragma("GCC visibility pop")
+#define RASM_RHINO_BEGIN _Pragma("clang assume_nonnull begin")
+#define RASM_RHINO_END _Pragma("clang assume_nonnull end")
 #endif
 
 RASM_RHINO_BEGIN

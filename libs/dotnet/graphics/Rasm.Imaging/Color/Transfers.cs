@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using System.Text;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
@@ -208,7 +207,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     private static readonly Configuration s_pcs = new(xyzConfig: new XyzConfiguration(new WhitePoint(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z)));
 
-    public Option<IccProfile> Icc(Option<DateTimeOffset> created = default)
+    public Option<IccProfile> Icc(DateTimeOffset created = default)
         => Transfer.Switch(
             linear: static _ => Some((Function: 0u, Parameters: Seq(1f))),
             gamma: static gamma => gamma.Offset is 0f
@@ -220,16 +219,15 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
             hlg: static _ => None,
             acesCc: static _ => None,
             log: static _ => None)
-        .Bind(curve => Profile(curve.Function, curve.Parameters, created.Map(static at => at.UtcDateTime)));
+        .Bind(curve => Profile(curve.Function, curve.Parameters, created.UtcDateTime));
 
-    private Option<IccProfile> Profile(uint function, Seq<float> parameters, Option<DateTime> created) {
+    private Option<IccProfile> Profile(uint function, Seq<float> parameters, DateTime created) {
         static Option<uint> S15Fixed16(float value)
             => double.IsFinite(value) && double.Round(value * 65536d, MidpointRounding.ToEven) is >= int.MinValue and <= int.MaxValue and var scaled
                 ? Some(unchecked((uint)(int)scaled))
                 : None;
         static Option<Seq<uint>> XyzNumber(Vector3 xyz) => Seq(xyz.X, xyz.Y, xyz.Z).Traverse(static component => S15Fixed16(component)).As();
-        static byte[] BigEndian(Seq<uint> words)
-            => MemoryMarshal.AsBytes(((uint[])[.. BitConverter.IsLittleEndian ? words.Map(static word => BinaryPrimitives.ReverseEndianness(word)) : words]).AsSpan()).ToArray();
+        static byte[] BigEndian(Seq<uint> words) => [.. words.AsEnumerable().SelectMany(static word => BitConverter.GetBytes(BinaryPrimitives.ReverseEndianness(word)))];
         static byte[] Element(IccTypeSignature type, Seq<uint> words) => BigEndian([(uint)type, 0, .. words]);
         static byte[] MultiLocalizedUnicode(string text) => [
             .. Element(IccTypeSignature.MultiLocalizedUnicode, [1, 12, BinaryPrimitives.ReadUInt32BigEndian("enUS"u8), (uint)(sizeof(char) * text.Length), 28]), .. Encoding.BigEndianUnicode.GetBytes(text),
@@ -265,10 +263,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
                 byte[] profile = [
                     .. BigEndian([
                         (uint)(start + body.Length), 0, 0x04400000, (uint)IccProfileClass.DisplayDevice, (uint)IccColorSpaceType.Rgb, (uint)IccColorSpaceType.CieXyz,
-                        .. created.Match(
-                            Some: static at => Seq((uint)((at.Year << 16) | at.Month), (uint)((at.Day << 16) | at.Hour), (uint)((at.Minute << 16) | at.Second)),
-                            None: static () => Seq(0u, 0u, 0u)),
-                        BinaryPrimitives.ReadUInt32BigEndian("acsp"u8),
+                        (uint)((created.Year << 16) | created.Month), (uint)((created.Day << 16) | created.Hour), (uint)((created.Minute << 16) | created.Second), BinaryPrimitives.ReadUInt32BigEndian("acsp"u8),
                         .. new uint[6], (uint)IccRenderingIntent.Perceptual, .. illuminant, .. new uint[12], (uint)count, .. table,
                     ]),
                     .. body,

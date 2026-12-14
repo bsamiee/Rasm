@@ -39,4 +39,4 @@ export class Transform {
 
 ## [04]-[FIX]
 
-Editors suggest moving a local initializer into its only object member when the move preserves evaluation order and scope.
+`oxlint --fix` moves a local initializer into its only object member when the move preserves evaluation order and scope.

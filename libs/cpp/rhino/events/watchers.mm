@@ -168,7 +168,6 @@ auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rasm
     Notice notice{.listeners = listeners, .event = std::move(event), .kind = kind, .audience = audience};
     const auto raised = observed ? std::optional{notice.event.encode(kind)} : std::nullopt;
     const auto posted = recipients(*listeners, kind, audience).empty() ? std::nullopt : borrowed(&notice);
-    // Queue before reentrant callbacks. The main queue cannot drain until they return, and a moved event keeps its encoded storage.
     std::ranges::for_each(posted, [](Notice& queued) static { contain([&queued] { Posted_events::enqueue(std::move(queued)); }); });
     std::ranges::for_each(raised, [&](const rasm_rhino_event& encoded) { Posted_events::synchronous([&] { Posted_events::send(*listeners, encoded, Audience::observers); }); });
 }

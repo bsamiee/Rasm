@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using Rasm.UI.Motion;
@@ -72,6 +73,17 @@ public readonly partial struct Limits {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Values {
+    extension<T>(T resource) where T : IDisposable {
+        internal TResult Using<TResult>(Func<T, TResult> use) {
+            using (resource) return use(resource);
+        }
+    }
+
+    extension<T>(Seq<T> items) {
+        internal IEnumerable<TResult> Offsets<TAt, TResult>(TAt seed, Func<TAt, T, TAt> step, Func<T, TAt, TResult> join)
+            => items.AsEnumerable().Zip(SuperEnumerable.Scan(items.AsEnumerable(), seed, step), join);
+    }
+
     extension(TextInfo text) {
         internal string Listed(Seq<string> items) => string.Join($"{text.ListSeparator} ", items);
     }

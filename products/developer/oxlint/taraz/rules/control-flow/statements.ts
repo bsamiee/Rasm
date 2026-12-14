@@ -25,8 +25,10 @@ const THUNKS = { Effect: ['callback', 'promise', 'sync', 'try', 'tryPromise'] };
 const isTransfer = Nodes.is('AwaitExpression', 'BreakStatement', 'ContinueStatement', 'ReturnStatement', 'ThrowStatement', 'YieldExpression');
 const isVoidType = Nodes.is('TSUndefinedKeyword', 'TSVoidKeyword');
 const isHeader = Nodes.is('ForStatement', 'ForInStatement', 'ForOfStatement');
+const isTarget = Nodes.is('ArrayPattern', 'AssignmentPattern', 'ObjectPattern', 'Property', 'RestElement', 'TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression');
 const isNamespace = Nodes.is('TSModuleDeclaration');
 const procedures = new WeakMap<ESTree.Program, Map<ESTree.Node, boolean>>();
+const EACH = new Set(['forEach']);
 const MUTATORS = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);
 const REDUCE = { Array: ['reduce', 'reduceRight'] };
 const NATIVE_REDUCE = new Set(['reduce', 'reduceRight']);
@@ -36,7 +38,7 @@ const NATIVE_REDUCE = new Set(['reduce', 'reduceRight']);
 const outcome = (sourceCode: SourceCode, arm: ESTree.Node | null | undefined): 'effect' | 'value' | undefined => {
     const origin = Scopes.origin(sourceCode, arm);
     const binding = origin?.type === 'Identifier' ? Scopes.resolve(sourceCode, origin) : undefined;
-    const definition = binding?.references.every((reference) => !reference.isWrite()) === true ? Scopes.definition(binding)?.node : undefined;
+    const definition = Scopes.isFixed(binding) ? Scopes.definition(binding)?.node : undefined;
     const callable = definition?.type === 'FunctionDeclaration' ? definition : origin;
     const captures = callable?.type === 'CallExpression' && Members.isCore(sourceCode, callable.callee, { Function: ['constant'] });
     const returned = Nodes.returned(callable) ?? (captures ? callable.arguments[0] : undefined);
@@ -60,7 +62,7 @@ const outcome = (sourceCode: SourceCode, arm: ESTree.Node | null | undefined): '
             body?.type === 'BlockStatement' &&
             Nodes.has(sourceCode, body, {
                 matches: (child) => child.type === 'ReturnStatement' && child.argument !== null && returnsEffect(child.argument),
-                enters: (child) => !Nodes.isCallable(child) && !Nodes.isClass(child) && (child.type !== 'TryStatement' || child.finalizer === null),
+                enters: (child) => Nodes.isOwn(child) && (child.type !== 'TryStatement' || child.finalizer === null),
             }));
     const effect = Members.isCore(sourceCode, callable, LAZY) || lazy ? 'effect' : undefined;
     const pure =
@@ -80,7 +82,6 @@ const discarded = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
         (parent !== null && Nodes.unwrap(parent) === output && discarded(sourceCode, parent))
     );
 };
-const isBody = (child: ESTree.Node): boolean => !Nodes.isCallable(child);
 
 const isVoid = (annotation: ESTree.TSTypeAnnotation | null | undefined): boolean => {
     const type = annotation?.typeAnnotation;
@@ -137,36 +138,17 @@ const owned = (sourceCode: SourceCode, value: ESTree.Node): boolean => {
     const reducer = Nodes.isCallable(functionNode) && functionNode.params[0] === definition?.name && functionNode.parent.type === 'CallExpression' ? functionNode : undefined;
     const call = reducer?.parent;
     const effect = call?.type === 'CallExpression' && Members.is(sourceCode, call.callee, REDUCE) ? Pipes.applied(sourceCode, call.callee) : undefined;
-    const native = call?.type === 'CallExpression' && call.arguments[0] === reducer && call.callee.type === 'MemberExpression' && NATIVE_REDUCE.has(Nodes.key(call.callee) ?? '') && Scopes.array(sourceCode, call.callee.object);
+    const native = call?.type === 'CallExpression' && call.arguments[0] === reducer && Scopes.native(sourceCode, call.callee, NATIVE_REDUCE);
     const effectSeed = effect?.subject !== undefined && effect.rest[1] === reducer ? effect.rest[0] : undefined;
     const seed = effectSeed ?? (native ? call.arguments[1] : undefined);
-    const endings =
-        reducer?.body === null || reducer?.body === undefined
-            ? []
-            : Nodes.all(sourceCode, reducer.body, {
-                  matches: (node) => node.type === 'ReturnStatement',
-                  enters: (node) => !Nodes.isCallable(node) && !Nodes.isClass(node),
-              });
-    const keepsSeed = seed?.type === 'ArrayExpression' && variable?.references.every((reference) => !reference.isWrite()) === true && endings.length > 0 && endings.every((node) => node.type === 'ReturnStatement' && node.argument !== null && Scopes.resolve(sourceCode, node.argument) === variable);
+    const endings = reducer?.body === null || reducer?.body === undefined ? [] : Nodes.all(sourceCode, reducer.body, { matches: Nodes.is('ReturnStatement'), enters: Nodes.isOwn });
+    const keepsSeed = seed?.type === 'ArrayExpression' && Scopes.isFixed(variable) && endings.length > 0 && endings.every((node) => node.type === 'ReturnStatement' && node.argument !== null && Scopes.resolve(sourceCode, node.argument) === variable);
     return Nodes.unwrap(value).type === 'Identifier' && (Scopes.array(sourceCode, value, 'fresh') || keepsSeed);
 };
 
 const indexed = (sourceCode: SourceCode, target: ESTree.Node): boolean => {
     const key = target.type === 'MemberExpression' ? Scopes.key(sourceCode, target) : undefined;
-    const index = typeof key === 'string' ? Number(key) : Number.NaN;
-    return target.type === 'MemberExpression' && (key === 'length' || (key === String(index) && Number.isInteger(index) && index >= 0 && index < 2 ** 32 - 1)) && owned(sourceCode, target.object);
-};
-
-const writesIndex = (sourceCode: SourceCode, target: ESTree.Node | null): boolean => {
-    const node = target === null ? undefined : Nodes.unwrap(target);
-    return (
-        (node !== undefined && indexed(sourceCode, node)) ||
-        (node?.type === 'ArrayPattern' && node.elements.some((part) => writesIndex(sourceCode, part))) ||
-        (node?.type === 'ObjectPattern' && node.properties.some((part) => writesIndex(sourceCode, part))) ||
-        (node?.type === 'Property' && writesIndex(sourceCode, node.value)) ||
-        (node?.type === 'AssignmentPattern' && writesIndex(sourceCode, node.left)) ||
-        (node?.type === 'RestElement' && writesIndex(sourceCode, node.argument))
-    );
+    return target.type === 'MemberExpression' && key !== undefined && (key === 'length' || (key === String(Number(key) >>> 0) && Number(key) < 2 ** 32 - 1)) && owned(sourceCode, target.object);
 };
 
 const settled = (node: ESTree.Statement | undefined | null) => {
@@ -174,24 +156,6 @@ const settled = (node: ESTree.Statement | undefined | null) => {
     const step = only?.type === 'ExpressionStatement' && only.expression.type === 'YieldExpression' && only.expression.delegate ? only.expression.argument : undefined;
     const value = only?.type === 'ReturnStatement' ? only.argument : step;
     return value === null || value === undefined || value.type === 'ConditionalExpression' ? undefined : { prefix: step === undefined ? 'return' : 'yield*', value };
-};
-
-const ternary = (sourceCode: SourceCode, node: ESTree.IfStatement): FixFn | undefined => {
-    const then = settled(node.consequent);
-    const { parent } = node;
-    const next = node.alternate === null && then?.prefix === 'return' && parent.type === 'BlockStatement' ? parent.body[parent.body.indexOf(node) + 1] : undefined;
-    const runner = Nodes.closest(node, Nodes.isCallable)?.parent;
-    const skips = node.alternate === null && then?.prefix === 'yield*' && Members.isCore(sourceCode, Nodes.head(runner), { Effect: ['fn', 'fnUntraced', 'gen'] });
-    const otherwise = settled(node.alternate ?? (next?.type === 'ReturnStatement' ? next : undefined));
-    const isWhole = next === undefined || (sourceCode.getCommentsBefore(next).length === 0 && sourceCode.getCommentsInside(next).length === 0);
-    const captures = { $test: node.test, ...(then !== undefined && { $then: then.value }), ...(otherwise !== undefined && { $else: otherwise.value }) };
-    const chosen = then === undefined || !isWhole || (!skips && otherwise?.prefix !== then.prefix) ? undefined : Edits.to(sourceCode, node, skips ? '$test ? $then : Effect.void' : '$test ? $then : $else', captures, (text) => `${then.prefix} ${text};`);
-    return chosen === undefined
-        ? undefined
-        : (fixer) => {
-              const edits = chosen(fixer);
-              return Array.isArray(edits) && next !== undefined ? [...edits, fixer.removeRange([node.range[1], next.range[1]])] : edits;
-          };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -222,7 +186,7 @@ const statements = Rule.family(import.meta.url, {
                     callee,
                     arguments: [callback],
                 } = node;
-                return callee.type === 'MemberExpression' && Nodes.key(callee) === 'forEach' && !Members.is(sourceCode, callee, CALLBACKS) && Scopes.array(sourceCode, callee.object) && outcome(sourceCode, callback) === 'effect' ? [{ node, messageId: 'effect' }] : [];
+                return !Members.is(sourceCode, callee, CALLBACKS) && Scopes.native(sourceCode, callee, EACH) && outcome(sourceCode, callback) === 'effect' ? [{ node, messageId: 'effect' }] : [];
             },
         },
     },
@@ -235,12 +199,7 @@ const statements = Rule.family(import.meta.url, {
                 const called = Nodes.unwrap(node.callee);
                 const body = Nodes.isCallable(called) && !called.async && !called.generator && !node.optional ? (called.body ?? undefined) : undefined;
                 const last = body?.type === 'BlockStatement' ? body.body.at(-1) : undefined;
-                const hasOwnScope =
-                    body?.type === 'BlockStatement' &&
-                    Nodes.has(sourceCode, body, {
-                        matches: (local) => (local.type === 'ReturnStatement' && local !== last) || (local.type === 'VariableDeclaration' && (local.kind === 'using' || local.kind === 'await using')),
-                        enters: (child) => !Nodes.isCallable(child) && !Nodes.isClass(child),
-                    });
+                const hasOwnScope = body?.type === 'BlockStatement' && Nodes.has(sourceCode, body, { matches: (local) => (local.type === 'ReturnStatement' && local !== last) || (local.type === 'VariableDeclaration' && (local.kind === 'using' || local.kind === 'await using')), enters: Nodes.isOwn });
                 const ownsInvocation =
                     body !== undefined &&
                     called.type === 'FunctionExpression' &&
@@ -256,12 +215,7 @@ const statements = Rule.family(import.meta.url, {
                 const canBind = owner?.type === 'BlockStatement' || owner?.type === 'Program' || owner?.type === 'StaticBlock';
                 const expression = Nodes.returned(called);
                 const substitute = expression !== undefined && node.arguments.length === 0 && Nodes.isCallable(called) && called.params.length === 0;
-                const directEval =
-                    body !== undefined &&
-                    Nodes.has(sourceCode, body, {
-                        matches: (local) => local.type === 'CallExpression' && Scopes.isGlobal(sourceCode, local.callee, 'eval'),
-                        enters: (child) => !Nodes.isCallable(child) && !Nodes.isClass(child),
-                    });
+                const directEval = body !== undefined && Nodes.has(sourceCode, body, { matches: (local) => local.type === 'CallExpression' && Scopes.isGlobal(sourceCode, local.callee, 'eval'), enters: Nodes.isOwn });
                 return body !== undefined && !hasOwnScope && !ownsInvocation && !directEval && (substitute || canBind) ? [{ node, messageId: 'invoked', to: substitute ? Edits.to(sourceCode, node, '$value', { $value: expression }) : undefined }] : [];
             },
         },
@@ -283,12 +237,9 @@ const statements = Rule.family(import.meta.url, {
                 const owner = sourceCode.getScope(node).variableScope.block;
                 const [only, ...rest] = node.consequent.type === 'BlockStatement' ? node.consequent.body : [node.consequent];
                 const isGuard = node.alternate === null && only?.type === 'ThrowStatement' && rest.length === 0 && !Members.imported(sourceCode);
-                const isEffect = Nodes.has(sourceCode, node, {
-                    matches: (held) => (held.type === 'YieldExpression' && held.delegate) || (held.type === 'CallExpression' && Members.carrier(sourceCode, held.callee)?.name.endsWith('Unsafe') === false),
-                    enters: isBody,
-                });
+                const isEffect = Nodes.has(sourceCode, node, { matches: (held) => (held.type === 'YieldExpression' && held.delegate) || (held.type === 'CallExpression' && Members.carrier(sourceCode, held.callee)?.name.endsWith('Unsafe') === false), enters: Nodes.isOwn });
                 const consumer = owner.parent?.type === 'CallExpression' && owner.parent.arguments.some((argument) => argument === owner) ? owner.parent.callee : undefined;
-                const isTraversal = Members.is(sourceCode, consumer, { Array: ['forEach'] }) || (consumer?.type === 'MemberExpression' && Nodes.key(consumer) === 'forEach' && Scopes.array(sourceCode, consumer.object));
+                const isTraversal = Members.is(sourceCode, consumer, { Array: ['forEach'] }) || Scopes.native(sourceCode, consumer, EACH);
                 const isProcedure = procedures
                     .getOrInsertComputed(sourceCode.ast, () => new Map())
                     .getOrInsertComputed(
@@ -297,20 +248,30 @@ const statements = Rule.family(import.meta.url, {
                             owner.type === 'Program' ||
                             (Nodes.isCallable(owner) &&
                                 owner.body?.type === 'BlockStatement' &&
-                                !Nodes.has(sourceCode, owner.body, { matches: (held) => held.type === 'ReturnStatement' && held.argument !== null, enters: isBody }) &&
+                                !Nodes.has(sourceCode, owner.body, { matches: (held) => held.type === 'ReturnStatement' && held.argument !== null, enters: Nodes.isOwn }) &&
                                 (isVoidType(owner.returnType?.typeAnnotation) || handed(sourceCode, owner, new Set()))),
                     );
-                const kind =
-                    (
-                        [
-                            [isEffect, 'effect'],
-                            [isTraversal, 'traversal'],
-                            [isProcedure, 'host'],
-                        ] as const
-                    ).find(([held]) => held)?.[1] ?? 'value';
+                const host = isProcedure ? 'host' : 'value';
+                const callback = isTraversal ? 'traversal' : host;
+                const kind = isEffect ? 'effect' : callback;
                 const isChained = node.parent.type === 'IfStatement' && node.parent.alternate === node;
-                const isExempt = isGuard || ((kind === 'host' || Nodes.isMainGuard(node)) && node.alternate === null && !Nodes.has(sourceCode, node.consequent, { matches: isTransfer, enters: isBody }));
-                return isChained || isExempt ? [] : [{ node, messageId: kind, to: kind === 'traversal' ? undefined : ternary(sourceCode, node) }];
+                const isExempt = isGuard || ((kind === 'host' || Nodes.isMainGuard(node)) && node.alternate === null && !Nodes.has(sourceCode, node.consequent, { matches: isTransfer, enters: Nodes.isOwn }));
+                const then = settled(node.consequent);
+                const { parent } = node;
+                const next = node.alternate === null && then?.prefix === 'return' && parent.type === 'BlockStatement' ? parent.body[parent.body.indexOf(node) + 1] : undefined;
+                const skips = node.alternate === null && then?.prefix === 'yield*' && Members.isCore(sourceCode, Nodes.head(owner.parent), { Effect: ['fn', 'fnUntraced', 'gen'] });
+                const otherwise = settled(node.alternate ?? (next?.type === 'ReturnStatement' ? next : undefined));
+                const isWhole = next === undefined || (sourceCode.getCommentsBefore(next).length === 0 && sourceCode.getCommentsInside(next).length === 0);
+                const captures = { $test: node.test, ...(then !== undefined && { $then: then.value }), ...(otherwise !== undefined && { $else: otherwise.value }) };
+                const chosen = then === undefined || !isWhole || (!skips && otherwise?.prefix !== then.prefix) ? undefined : Edits.to(sourceCode, node, skips ? '$test ? $then : Effect.void' : '$test ? $then : $else', captures, (text) => `${then.prefix} ${text};`);
+                const to: FixFn | undefined =
+                    chosen === undefined || kind === 'traversal'
+                        ? undefined
+                        : (fixer) => {
+                              const edits = chosen(fixer);
+                              return Array.isArray(edits) && next !== undefined ? [...edits, fixer.removeRange([node.range[1], next.range[1]])] : edits;
+                          };
+                return isChained || isExempt ? [] : [{ node, messageId: kind, to }];
             },
             SwitchStatement: (node) =>
                 node.cases.length > 1 && node.cases.some(({ test }) => test === null) && node.cases.every(({ test, consequent }) => (test === null || test.type === 'Literal') && (consequent.length === 0 || (consequent.length === 1 && consequent[0]?.type === 'ReturnStatement' && consequent[0].argument !== null)))
@@ -362,7 +323,13 @@ const statements = Rule.family(import.meta.url, {
                 const empty = (method === 'push' || method === 'unshift') && node.arguments.length === 0;
                 return method !== undefined && receiver !== undefined && !empty && owned(sourceCode, receiver) ? [{ node, messageId: 'mutation', data: { method } }] : [];
             },
-            AssignmentExpression: (node, { sourceCode }) => (writesIndex(sourceCode, node.left) ? [{ node, messageId: 'indexed' }] : []),
+            AssignmentExpression: (node, { sourceCode }) =>
+                Nodes.has(sourceCode, node.left, {
+                    matches: (target) => indexed(sourceCode, target),
+                    enters: (child) => isTarget(child.parent) && (child.parent.type !== 'AssignmentPattern' || child.parent.left === child) && (child.parent.type !== 'Property' || child.parent.value === child),
+                })
+                    ? [{ node, messageId: 'indexed' }]
+                    : [],
             UpdateExpression: (node, { sourceCode }) => (indexed(sourceCode, node.argument) ? [{ node, messageId: 'indexed' }] : []),
         },
     },

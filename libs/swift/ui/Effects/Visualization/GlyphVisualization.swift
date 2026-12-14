@@ -204,14 +204,14 @@ public struct GlyphAtlas: Sendable {
         try VisualizationStorage.check(target, reading: [texture])
         try RenderingError.require((0..<glyphCount).contains(index), .parameters)
         let crop = SIMD4(Float((index % columns) * tile.x), Float((index / columns) * tile.y), Float(tile.x), Float(tile.y))
-        let (kind, seed, controls) = style.uniforms(reach: distanceRange)
+        let (kernel, seed, controls) = style.uniforms(reach: distanceRange)
         let cuts = style.cuts
         try RenderingError.require(cuts.count <= Int(UInt32.max), .capacity(cuts.count, limit: Int(UInt32.max)))
         return Pass(
-            "glyph_shade",
+            kernel,
             [
                 "output": .texture(target), "field": .texture(texture), "uniforms": .buffer(try VisualizationStorage.shared([crop] + controls + cuts, on: target.device, label: "GlyphStyle")),
-                "kind_seed": .value(SIMD4(kind, seed, UInt32(cuts.count), 0))
+                "traits": .value(SIMD2(seed, UInt32(cuts.count)))
             ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
     }
 }
@@ -244,12 +244,12 @@ public enum GlyphFieldStyle: Sendable {
         }
     }
 
-    fileprivate func uniforms(reach: Float) -> (UInt32, UInt32, [SIMD4<Float>]) {
+    fileprivate func uniforms(reach: Float) -> (kernel: String, seed: UInt32, controls: [SIMD4<Float>]) {
         let extent = { (value: Float) in min(max(value, 0), reach) }
         switch self {
         case .finish(let fill, let weight, let outline, let stroke, let glow, let halo, let shadow, let offset, let feather, let bevel, let relief, let light):
             return (
-                0, 0,
+                "glyph_shade_finish", 0,
                 [
                     SIMD4(min(max(weight, -reach), reach), extent(stroke), extent(halo), extent(feather)), SIMD4(offset.x, offset.y, extent(bevel), relief), SIMD4(light.x, light.y, 0, 0), fill,
                     outline, glow, shadow
@@ -258,10 +258,10 @@ public enum GlyphFieldStyle: Sendable {
         case .extrude(let face, let wall, let distance, let bevel, let light, let relief, let steps):
             let depth = simd_length(distance)
             let direction = depth > 0 ? distance / depth : .zero
-            return (1, 0, [SIMD4(0, depth, Float(max(1, steps)), 0), SIMD4(direction.x, direction.y, extent(bevel), relief), SIMD4(light.x, light.y, 0, 0), face, wall, .zero, .zero])
+            return ("glyph_shade_extrude", 0, [SIMD4(0, depth, Float(max(1, steps)), 0), SIMD4(direction.x, direction.y, extent(bevel), relief), SIMD4(light.x, light.y, 0, 0), face, wall, .zero, .zero])
         case .neon(let core, let gas, let bloom, let wall, let radius, let halo, let wallRadius, let offset, let power, let flicker, let time, let seed, _):
             return (
-                2, seed,
+                "glyph_shade_neon", seed,
                 [
                     SIMD4(0, extent(radius), extent(wallRadius), max(0, power)), SIMD4(offset.x, offset.y, extent(halo), VisualizationStorage.unit(flicker)),
                     SIMD4(0, 0, 0, time.isFinite ? time.truncatingRemainder(dividingBy: 65_536) : 0), core, gas, bloom, wall
@@ -269,7 +269,7 @@ public enum GlyphFieldStyle: Sendable {
             )
         case .ink(let tint, let spread, let stroke, let scale, let stretch, let density, let paper, let seed):
             return (
-                3, seed,
+                "glyph_shade_ink", seed,
                 [
                     SIMD4(0, extent(spread), max(0.125, scale), max(0, stroke)), SIMD4(stretch.x, stretch.y, 0, 0), SIMD4(VisualizationStorage.unit(density), VisualizationStorage.unit(paper), 0, 0),
                     tint, .zero, .zero, .zero
@@ -546,12 +546,13 @@ public enum GlyphVisualization: Sendable {
         let indices = zip(zip(active, extents), packed.spans).flatMap { instance, span -> [[UInt32]] in
             let (entry, extent) = instance
             let curves = entry.0.outline?.renderCurves ?? []
-            return [1, 0].flatMap { axis in
-                (0..<count).map { band in
+            return [1, 0].flatMap { axis -> [[UInt32]] in
+                let reaching = curves.enumerated().sorted { first, second in first.element.maximum[1 - axis] > second.element.maximum[1 - axis] }
+                return (0..<count).map { band in
                     let step = extent[axis + 2] / Float(count)
                     let low = extent[axis] + Float(band) * step
                     let high = low + step
-                    return curves.enumerated().compactMap { local, curve in curve.maximum[axis] >= low && curve.minimum[axis] <= high ? span.x + UInt32(local) : nil }
+                    return reaching.filter { _, curve in curve.maximum[axis] >= low && curve.minimum[axis] <= high }.map { local, _ in span.x + UInt32(local) }
                 }
             }
         }

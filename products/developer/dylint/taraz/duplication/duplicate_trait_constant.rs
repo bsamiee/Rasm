@@ -78,12 +78,9 @@ impl<'tcx> Visitor<'tcx> for Declaration<'tcx> {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Pass<'tcx> {
+lint!(|_, _| Pass<'tcx> {
     bodies: Bodies<'tcx>,
-}
-
-lint!(default Pass<'_>; DUPLICATE_TRAIT_CONSTANT: "trait constants that every impl sets to the same value");
+}; DUPLICATE_TRAIT_CONSTANT: "trait constants that every impl sets to the same value");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

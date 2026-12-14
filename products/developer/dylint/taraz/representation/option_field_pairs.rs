@@ -27,18 +27,14 @@ enum FieldPair {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Default)]
-pub(crate) struct Pass {
+lint!(|_, _| Pass {
     observed: FxIndexMap<DefId, Vec<(FieldPair, Option<u8>)>>,
     written: FxHashSet<LocalDefId>,
     serialization: OnceCell<FxHashSet<DefId>>,
-}
-
-lint! {
-    default Pass;
+};
     REDUNDANT_OPTION_FLAG: "private `bool` fields that every construction sets from whether an `Option` field is `Some`",
     OPTION_FIELDS_AS_RESULT: "private `Option` value and `Option` error field pairs when every construction sets exactly one of them",
-}
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

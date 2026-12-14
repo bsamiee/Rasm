@@ -3,12 +3,6 @@ severity: error
 rule:
     kind: call_expression
     all:
-        - has:
-              nthChild: 1
-              pattern: $HOP
-              any:
-                  - pattern: assumeIsolated
-                  - kind: navigation_expression
-                    has: { field: suffix, regex: '^\.assumeIsolated$' }
+        - has: { nthChild: 1, pattern: $HOP, regex: '(^|\.)assumeIsolated$' }
         - inside: { kind: deinit_declaration, stopBy: { kind: 'deinit_declaration, lambda_literal, function_declaration' } }
 message: '`$HOP` asserts actor isolation inside `deinit`, declare `isolated deinit` and call isolated members directly'

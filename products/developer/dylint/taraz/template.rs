@@ -5,7 +5,7 @@ use core::{array, iter};
 use clippy_utils::higher::{ForLoop, Range, RangeTy, While};
 use clippy_utils::paths::{PathNS, lookup_path_str};
 use clippy_utils::res::MaybeDef as _;
-use clippy_utils::source::snippet;
+use clippy_utils::source::{snippet, walk_span_to_context};
 use clippy_utils::sugg::{Sugg, make_binop};
 use clippy_utils::visitors::for_each_expr_without_closures;
 use clippy_utils::{eq_expr_value, fn_def_id, get_parent_expr, peel_hir_expr_while, sym};
@@ -130,20 +130,13 @@ impl Templates {
             && let span = written(expr.span)
             && let Some((form, terminator, bound)) = forms.iter().find_map(|form| {
                 let terminator = form.terminator(cx, kind, expr)?;
-                let bound = self.parts(cx, form, span.ctxt(), &form.shape, &parts, [None; HOLES])?;
-                (form.sound(cx, span.ctxt(), &bound) && !expanded_externally(cx, span)).then_some((form, terminator, bound))
+                let bound = self.parts(cx, form, &form.shape, &parts, [None; HOLES])?;
+                (form.sound(cx, &bound) && !expanded_externally(cx, span)).then_some((form, terminator, bound))
             })
             && let holes = bound.into_iter().flatten().collect::<Vec<_>>()
             && form.rewrite.when.iter().all(|when| when(cx, expr, &holes))
         {
-            let mut site = Site {
-                cx,
-                form,
-                expr,
-                holes: &holes,
-                ctxt: span.ctxt(),
-                applicability: if matches!(form.gate, Gate::Feature(_)) { Applicability::MaybeIncorrect } else { Applicability::MachineApplicable },
-            };
+            let mut site = Site { cx, form, expr, holes: &holes, ctxt: span.ctxt(), applicability: form.gate.applicability() };
             let message = form
                 .rewrite
                 .message
@@ -208,40 +201,24 @@ impl Templates {
         }
     }
 
-    fn parts<'tcx>(
-        &self,
-        cx: &LateContext<'tcx>,
-        form: &Form,
-        ctxt: SyntaxContext,
-        shape: &Shape,
-        parts: &[&'tcx Expr<'tcx>],
-        bound: [Option<&'tcx Expr<'tcx>>; HOLES],
-    ) -> Option<[Option<&'tcx Expr<'tcx>>; HOLES]> {
+    fn parts<'tcx>(&self, cx: &LateContext<'tcx>, form: &Form, shape: &Shape, parts: &[&'tcx Expr<'tcx>], bound: [Option<&'tcx Expr<'tcx>>; HOLES]) -> Option<[Option<&'tcx Expr<'tcx>>; HOLES]> {
         match shape {
-            Shape::Node(_, shapes) if shapes.len() == parts.len() => iter::zip(shapes, parts).try_fold(bound, |held, (inner, part)| self.matched(cx, form, ctxt, inner, part, held)),
+            Shape::Node(_, shapes) if shapes.len() == parts.len() => iter::zip(shapes, parts).try_fold(bound, |held, (inner, part)| self.matched(cx, form, inner, part, held)),
             _ => None,
         }
     }
 
-    fn matched<'tcx>(
-        &self,
-        cx: &LateContext<'tcx>,
-        form: &Form,
-        ctxt: SyntaxContext,
-        shape: &Shape,
-        expr: &'tcx Expr<'tcx>,
-        bound: [Option<&'tcx Expr<'tcx>>; HOLES],
-    ) -> Option<[Option<&'tcx Expr<'tcx>>; HOLES]> {
+    fn matched<'tcx>(&self, cx: &LateContext<'tcx>, form: &Form, shape: &Shape, expr: &'tcx Expr<'tcx>, bound: [Option<&'tcx Expr<'tcx>>; HOLES]) -> Option<[Option<&'tcx Expr<'tcx>>; HOLES]> {
         match shape {
             &Shape::Hole(hole) => {
                 let typed = form.types[hole].is_none_or(|held| simplify_type(cx.tcx, cx.typeck_results().expr_ty_adjusted(expr).peel_refs(), TreatParams::AsRigid) == Some(held));
-                let repeats = bound[hole].is_none_or(|earlier| eq_expr_value(cx, ctxt, earlier.peel_borrows(), expr.peel_borrows()));
+                let repeats = bound[hole].is_none_or(|earlier| eq_expr_value(cx, earlier.span.ctxt(), earlier.peel_borrows(), expr.peel_borrows()));
                 (typed && repeats).then(|| array::from_fn(|slot| if slot == hole { bound[slot].or(Some(expr)) } else { bound[slot] }))
             }
             Shape::Node(Kind::Item(item), _) => fn_item_value(cx, expr).is_some_and(|named| self.canonical(named) == *item).then_some(bound),
             Shape::Node(expected, _) => {
                 let (kind, parts) = self.node(cx, effect(cx, expr))?;
-                if kind == *expected { self.parts(cx, form, ctxt, shape, &parts, bound) } else { None }
+                if kind == *expected { self.parts(cx, form, shape, &parts, bound) } else { None }
             }
         }
     }
@@ -258,13 +235,17 @@ impl Form {
         }
     }
 
-    fn sound<'tcx>(&self, cx: &LateContext<'tcx>, ctxt: SyntaxContext, bound: &[Option<&'tcx Expr<'tcx>>; HOLES]) -> bool {
+    fn sound<'tcx>(&self, cx: &LateContext<'tcx>, bound: &[Option<&'tcx Expr<'tcx>>; HOLES]) -> bool {
         self.repeated.is_empty()
             || bound.iter().enumerate().filter_map(|(hole, held)| Some((hole, held.as_ref()?.peel_borrows()))).all(|(hole, held)| {
                 repeatable(cx, held)
                     && !cx.typeck_results().expr_ty(held).peel_refs().has_significant_drop(cx.tcx, cx.typing_env())
                     && self.repeated.iter().filter(|&&repeated| repeated != hole).filter_map(|&repeated| bound[repeated]).all(|repeated| {
-                        for_each_expr_without_closures(held, |part| if eq_expr_value(cx, ctxt, repeated.peel_borrows(), part) { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }).is_none()
+                        for_each_expr_without_closures(
+                            held,
+                            |part| if eq_expr_value(cx, repeated.span.ctxt(), repeated.peel_borrows(), part) { ControlFlow::Break(()) } else { ControlFlow::Continue(()) },
+                        )
+                        .is_none()
                     })
             })
     }
@@ -285,7 +266,10 @@ impl Site<'_, '_> {
         Some(self.written(self.holes[hole].peel_borrows()))
     }
 
-    fn written(&mut self, expr: &Expr<'_>) -> Sugg<'static> { Sugg::hir_with_context(self.cx, expr, self.ctxt, "..", &mut self.applicability) }
+    fn written(&mut self, expr: &Expr<'_>) -> Sugg<'static> {
+        let ctxt = walk_span_to_context(expr.span, self.ctxt).map_or_else(|| expr.span.ctxt(), |_| self.ctxt);
+        Sugg::hir_with_context(self.cx, expr, ctxt, "..", &mut self.applicability)
+    }
 
     fn borrowed(&mut self, mutability: Mutability, held: &Expr<'_>, operand: bool) -> Sugg<'static> {
         let typeck = self.cx.typeck_results();

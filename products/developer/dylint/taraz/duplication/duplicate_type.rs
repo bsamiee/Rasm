@@ -74,14 +74,11 @@ impl Shape<'_> {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Default)]
-pub(crate) struct Pass<'tcx> {
+lint!(|_, _| Pass<'tcx> {
     bodies: Bodies<'tcx>,
     matches: FxIndexMap<(DefId, DefId), Conversion>,
     copies: FxIndexMap<(DefId, DefId), Conversion>,
-}
-
-lint!(default Pass<'_>; DUPLICATE_TYPE: "local types and variants that repeat another type's fields or variants, and variants that repeat each other's fields");
+}; DUPLICATE_TYPE: "local types and variants that repeat another type's fields or variants, and variants that repeat each other's fields");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

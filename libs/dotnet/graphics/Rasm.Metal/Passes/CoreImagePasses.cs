@@ -38,12 +38,10 @@ internal static class CoreImagePasses {
     internal static IO<(MPSImage Colors, MPSImage Means)> ClusterMeans(CommandScope scope, MPSImage input, PixelExtent extent, Sample_region region, int count, bool stored)
         => from strip in IO.lift(PixelExtent.Validated(count, 1))
            from colors in scope.Scratch(extent)
-           from levels in scope.Scratch(extent)
            from seeds in scope.Scratch(strip)
            from means in scope.Scratch(strip)
            from covered in scope.Dispatch(new Color_samples { region = region, stored = stored.Flag }, colors, [input])
-           from levelled in scope.Dispatch(Statistics.Luminance(region, None) with { stored = stored.Flag }, levels, [input])
-           from picked in scope.Execute(new LevelPicks(extent, count), [colors, levels], [seeds])
+           from picked in scope.Execute(new LevelPicks(extent, count), [colors], [seeds])
            from clustered in Cluster(scope, colors, extent, seeds, count, means)
            select ((MPSImage)colors, (MPSImage)means);
 
@@ -84,7 +82,7 @@ internal static class CoreImagePasses {
                from labelled in scope.Dispatch("palette_labels", labels, [colors, current], count)
                from gathered in scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next])
                select (MPSImage)next)
-           from copied in scope.Copy(means, [(settled, new Rectangle(0, 0, count, 1), Point.Empty, 0)])
+           from copied in scope.Copy(means, [(settled, new Rectangle(0, 0, count, 1), Point.Empty)])
            select copied;
 
     // --- [GLYPHS]
@@ -93,7 +91,7 @@ internal static class CoreImagePasses {
         int side = field.Side;
         int rows = field.Extent.Height / side;
         return (from font in Fitted(field.Font, field.Elements, side)
-                from tiles in toSeq(field.Elements.Index()).TraverseM(held => Tile(held.Item, font, new Point(held.Index % field.Columns, rows - 1 - (held.Index / field.Columns)), side)).As()
+                from tiles in toSeq(field.Elements.Index()).TraverseM(held => Tile(held.Item, font, int.DivRem(held.Index, field.Columns) switch { var (row, column) => new Point(column, rows - 1 - row) }, side)).As()
                 from atlas in tiles.Fold(IO.pure(CIImage.ClearImage), static (prior, tile) => prior.Bind(atlas => use(() => tile.CreateByCompositingOverImage(atlas))))
                 from written in Render(scope, atlas, destination, flipped: true)
                 select written).Bracket();

@@ -23,3 +23,7 @@ import { UndefinedOr } from 'effect';
 
 const a = UndefinedOr.match(x, { onUndefined: onNone, onDefined: onSome });
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` writes the direct form and evaluates the value once. A nullable value read twice is fixed only when it is a name.

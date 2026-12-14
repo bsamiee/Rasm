@@ -31,8 +31,8 @@ internal sealed record Scene {
 
     private static readonly Key s_overlaid = new Key.Named("fragment");
     private readonly HashMap<Seq<Key>, Option<SKPoint>> _opened;
-    private readonly HashMap<Seq<Key>, Seq<Seq<Key>>> _readers;
-    private readonly HashMap<Seq<Key>, Seq<PlacedLayer>> _anchors;
+    private readonly ILookup<Seq<Key>, Seq<Key>> _readers;
+    private readonly ILookup<Seq<Key>, PlacedLayer> _anchors;
     private readonly Seq<(SKRect Reach, SKRect Bounds)> _sampling;
     private readonly Lazy<Unit> _swept;
 
@@ -41,21 +41,19 @@ internal sealed record Scene {
         (Host, Shaping, Outlines, Layout, Layers, Open, Index, Places, Fragments, _opened) = (host, pass.Shaping, outlines, root, layers, open, index, places, fragments, opened);
         _swept = new Lazy<Unit>(fun(outlines.Evict));
         Order = (root.Preorder + layers.Bind(static layer => layer.Preorder)).Strict();
-        _readers = Order.Choose(static layout => layout.View.Scrolling.Map(scroll => (Key: Scroller.KeyOf(layout, scroll), layout.Path)))
-            .Fold(HashMap<Seq<Key>, Seq<Seq<Key>>>(), static (held, scroll) => held.AddOrUpdate(scroll.Key, Some: paths => paths.Add(scroll.Path), None: () => [scroll.Path]));
-        Offsets = toHashMap(toSeq(pass.Offsets.AsIterable()).Choose(entry => _readers.Find(entry.Key).IfNone([]).Choose(index.Find).Choose(layout => Scroller.Of(layout, None, pass.Offsets)).Head
+        _readers = Order.Choose(static layout => layout.View.Scrolling.Map(scroll => (Key: Scroller.KeyOf(layout, scroll), layout.Path))).ToLookup(static held => held.Key, static held => held.Path);
+        Offsets = toHashMap(toSeq(pass.Offsets.AsIterable()).Choose(entry => toSeq(_readers[entry.Key]).Choose(index.Find).Choose(layout => Scroller.Of(layout, None, pass.Offsets)).Head
             .Map(scroller => (entry.Key, scroller.Held(scroller.Value)))));
         Timed = Order.Filter(static layout => layout.Timed).Strict();
         Expiring = Order.Filter(static layout => layout.View.Expires.IsSome).Strict();
-        Pointing = Order.Filter(static layout => layout.View.Points).Rev().Strict();
-        Watching = Order.Filter(static layout => layout.View.Watches).Strict();
+        Pointing = Order.Filter(static layout => layout.View is View.Plot { Pointed.IsSome: true } or View.Plot { Crosshair.IsSome: true }).Rev().Strict();
+        Watching = Order.Filter(static layout => layout.View is { Part.IsSome: true } or View.Plot { Hovered.IsSome: true } or View.Plot { Pointed.IsSome: true }).Strict();
         Highlighted = Order.Filter(static layout => layout.View.States.Contains(StyleState.Highlighted)).Map(static layout => layout.Path).Strict();
         Triggered = root.Cons(layers).Bind(LayerStack.Declared).Map(layer => index.Find(layer.Path).IfNone(layer)).Choose(PlacedLayer.Of).Filter(static held => held.Layer.Trigger.IsSome).Strict();
-        _anchors = Triggered.Fold(HashMap<Seq<Key>, Seq<PlacedLayer>>(), static (held, layer) => layer.Anchor.Map(anchor => held.AddOrUpdate(anchor, Some: layers => layers.Add(layer), None: () => [layer])).IfNone(held));
-        Seq<LayoutNode> modal = toSeq(layers.Rev().SkipWhile(static layer => !layer.View.SwitchPartially(@default: static _ => false, layer: static layer => layer.Modal))).Strict();
+        _anchors = Triggered.Choose(static layer => layer.Anchor.Map(anchor => (Anchor: anchor, Layer: layer))).ToLookup(static held => held.Anchor, static held => held.Layer);
+        Seq<LayoutNode> modal = toSeq(layers.Rev().SkipWhile(static layer => layer.View is not View.Layer { Modal: true })).Strict();
         Inert = modal.IsEmpty ? [] : toHashSet(root.Cons(modal.Tail).Bind(static layout => layout.Preorder).Map(static held => held.Path));
-        Hosted = Order.Filter(static layout => layout.View.NativeSlot.IsSome || layout.Glass.IsSome)
-            .Choose(layout => Places.Find(layout.Path).Map(place => new PlacedNode(layout, place))).Fold(Seq<Hosted>(), (hosted, placed) => hosted + Hosting(hosted, placed))
+        Hosted = Order.Filter(static layout => layout.View.NativeSlot.IsSome || layout.Glass.IsSome).Choose(layout => Placed(layout.Path)).Fold(Seq<Hosted>(), (hosted, placed) => hosted + Hosting(hosted, placed))
             + layers.Choose(layer => LayerStack.Popup(layer, SKRect.Create(root.Frame.Size)));
         Backdrops = Elected(Hosted, static hosted => hosted.MapPartially(@default: false, backdrop: true));
         Popups = Elected(Hosted, static hosted => hosted.MapPartially(@default: false, popup: true));
@@ -68,7 +66,7 @@ internal sealed record Scene {
         (RgbConfiguration gamut, RgbConfiguration standard) = (host.Theme.Configuration.Rgb, RgbConfiguration.StandardRgb);
         Extended = (float)host.Headroom > 1f
             || (gamut.ChromaticityR, gamut.ChromaticityG, gamut.ChromaticityB) != (standard.ChromaticityR, standard.ChromaticityG, standard.ChromaticityB)
-            || Order.Exists(static layout => layout.View.SwitchPartially(@default: static _ => false, image: static image => image.Source.Info is { ColorType: SKColorType.RgbaF16 or SKColorType.RgbaF32 } or { ColorSpace.IsSrgb: false }));
+            || Order.Exists(static layout => layout.View is View.Image { Source.Info: { ColorType: SKColorType.RgbaF16 or SKColorType.RgbaF32 } or { ColorSpace.IsSrgb: false } });
     }
 
     private Host Host { get; }
@@ -163,7 +161,7 @@ internal sealed record Scene {
     }
 
     private SceneChange Offset(HashMap<Seq<Key>, float> offsets, Seq<Seq<Key>> stored)
-        => Arranged(Layout.Cascade, Host, offsets, Index.RemoveRange(stored.Bind(key => _readers.Find(key).IfNone([])).Bind(static held => held.Inits)), _opened);
+        => Arranged(Layout.Cascade, Host, offsets, Index.RemoveRange(stored.Bind(key => toSeq(_readers[key])).Bind(static held => held.Inits)), _opened);
 
     private static SceneChange Laid(Host host, LayoutPass pass, Slot<OutlineKey, Outline> outlines, LayoutNode main, HashMap<Seq<Key>, Option<SKPoint>> opened, Option<Scene> prior) {
         SKRect window = SKRect.Create(main.Frame.Size);
@@ -210,19 +208,13 @@ internal sealed record Scene {
     }
 
     private static WalkState Matched(Seq<LayoutNode> before, Seq<LayoutNode> after, Func<LayoutNode, Place> was, Func<LayoutNode, Place> now, WalkState state) {
-        Seq<(LayoutNode First, LayoutNode Second)> paired = before.Zip(after).Strict();
-        return before.Count == after.Count && paired.ForAll(static pair => ReferenceEquals(pair.First, pair.Second) || pair.First.Path == pair.Second.Path)
-            ? paired.Fold(state, (held, pair) => Walk(pair.First, pair.Second, was(pair.First), now(pair.Second), held))
-            : Keyed(before, after, was, now, state);
-    }
-
-    private static WalkState Keyed(Seq<LayoutNode> before, Seq<LayoutNode> after, Func<LayoutNode, Place> was, Func<LayoutNode, Place> now, WalkState state) {
-        HashMap<Seq<Key>, LayoutNode> prior = toHashMap(before.Map(static held => (held.Path, held)));
-        HashSet<Seq<Key>> kept = toHashSet(after.Map(static held => held.Path));
-        WalkState walked = after.Fold(state, (held, laid) => prior.Find(laid.Path).Match(
-            Some: matched => Walk(matched, laid, was(matched), now(laid), held),
-            None: () => Added(laid, now(laid), held)));
-        return before.Filter(held => !kept.Contains(held.Path)).Fold(walked, (held, gone) => Removed(gone, was(gone), held));
+        Lazy<ILookup<Seq<Key>, LayoutNode>> prior = new(() => before.ToLookup(static held => held.Path));
+        Seq<(LayoutNode Laid, Option<LayoutNode> Was)> paired = after.Map((laid, index) =>
+            (laid, before.At(index).Filter(held => ReferenceEquals(held, laid) || held.Path == laid.Path) || toSeq(prior.Value[laid.Path]).Head)).Strict();
+        Seq<LayoutNode> kept = paired.Choose(static pair => pair.Was).Strict();
+        return (kept.Count == before.Count ? [] : toSeq(before.Except(kept))).Fold(
+            paired.Fold(state, (held, pair) => pair.Was.Match(Some: matched => Walk(matched, pair.Laid, was(matched), now(pair.Laid), held), None: () => Added(pair.Laid, now(pair.Laid), held))),
+            (held, gone) => Removed(gone, was(gone), held));
     }
 
     private static WalkState Added(LayoutNode layout, Place place, WalkState state)
@@ -254,7 +246,7 @@ internal sealed record Scene {
 
     internal SKSize Preferred(SKSize offered) => Layouts.Preferred(Pass([], Offsets, Host.Culture), Layout, offered);
 
-    internal Seq<PlacedLayer> Anchoring(Seq<Key> path) => _anchors.Find(path).IfNone([]);
+    internal Seq<PlacedLayer> Anchoring(Seq<Key> path) => toSeq(_anchors[path]);
 
     internal Option<PlacedNode> FocusRing(Seq<Key> path)
         => Placed(path).Map(static held => held with { Style = held.Layout.Styled(StyleRole.FocusRing) });
@@ -267,11 +259,10 @@ internal sealed record Scene {
     internal SKPoint Shift(LayoutNode parent, LayoutNode child)
         => parent.View.Scrolling.IsNone && child.View.Sticks.IsNone ? SKPoint.Empty : Places.Find(parent.Path).Map(place => place.Within(parent, child, Offsets).Origin - Place.Absolute(parent.Frame, place.Origin).Location).IfNone(() => Place.Scrolled(parent, child, Offsets));
 
-    private Option<PlacedNode> Placed(Seq<Key> path)
+    internal Option<PlacedNode> Placed(Seq<Key> path)
         => (from layout in Index.Find(path) from place in Places.Find(path) select new PlacedNode(layout, place)) switch {
             { IsSome: true } placed => placed,
-            _ => from key in path.Last
-                 from span in Optional(key as Key.Ordinal)
+            _ => from span in path.Last.Bind(static key => Optional(key as Key.Ordinal))
                  from held in Placed(path.Init)
                  from text in held.Layout.TextNode
                  from runs in text.Typeset.Parts.Find((int)span.Index)
@@ -305,10 +296,10 @@ internal sealed record Scene {
 
     internal Seq<Seq<Key>> Hit(SKPoint at)
         => toSeq(Touched(at).SelectMany(held => HitAt(held.Layout, held.Place, held.Local).Map(hit => (held.Layout, Hit: hit)).AsEnumerable()).Take(1)).Bind(first =>
-            first.Hit.Cons(first.Layout.Path.Inits.Rev().Tail.Choose(path => from layout in Index.Find(path) from place in Places.Find(path) from local in place.Local(at) from hit in HitAt(layout, place, local) select hit)));
+            first.Hit.Cons(first.Layout.Path.Inits.Rev().Tail.Choose(path => from held in Placed(path) from local in held.Place.Local(at) from hit in HitAt(held.Layout, held.Place, local) select hit)));
 
     internal bool Covers(SKPoint at)
-        => Touched(at).Any(held => (held.Layout.HasBackground || held.Layout.View.Paints) && held.Place.Clip.Contains(held.Local) && Holds(held.Layout, held.Place, held.Local, 0f));
+        => Touched(at).Any(held => (held.Layout.HasBackground || held.Layout.View is View.Mark or View.Text or View.Glyph or View.Image or View.Slot) && held.Place.Clip.Contains(held.Local) && Holds(held.Layout, held.Place, held.Local, 0f));
 
     internal Option<Nearest> Nearest(Seq<Key> plot, SKPoint at)
         => from layout in Index.Find(plot)
@@ -325,7 +316,7 @@ internal sealed record Scene {
 
     private Option<Seq<Key>> HitAt(LayoutNode layout, Place place, SKPoint local) {
         View view = layout.View;
-        bool answers = view.Key.IsSome || view.Part.IsSome || view.Lift.IsSome || view.Drop.IsSome || view.Hovers || _anchors.ContainsKey(layout.Path);
+        bool answers = view.Key.IsSome || view.Part.IsSome || view.Lift.IsSome || view.Drop.IsSome || view.Hovers || _anchors.Contains(layout.Path);
         float reach = layout.Style.Metrics[Metric.Reach];
         return place.Clip.Contains(local) && !Inert.Contains(layout.Path)
             ? layout.TextNode.Bind(text => text.Typeset.PartAt(local - Place.Absolute(layout.Frame, place.Origin).Location - text.Origin)).Map(head => layout.Path.Add(new Key.Ordinal((uint)head)))
@@ -346,8 +337,7 @@ internal sealed record Scene {
 
     internal Option<PartOwner> PartAt(Seq<Key> path)
         => from owned in (from layout in Index.Find(path) from part in layout.View.Part select (Layout: layout, Part: part))
-                      | (from key in path.Last
-                         from span in Optional(key as Key.Ordinal)
+                      | (from span in path.Last.Bind(static key => Optional(key as Key.Ordinal))
                          from layout in Index.Find(path.Init)
                          from text in layout.TextNode
                          from spanned in text.Typeset.Text.Spans.At((int)span.Index)

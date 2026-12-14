@@ -285,20 +285,28 @@ public sealed record RhinoTheme(string Name) {
         => Live(dark).Bind(live => IO.lift(Resolved(live.Values, live.Hooked, dark)));
 
     private static IO<(HashMap<ThemeKey, Color> Values, HashSet<PaintColor> Hooked)> Live(bool dark)
-        => from entries in IO.lift(() => (
-            from zone in toSeq(Zone.Items)
-            from entry in toSeq(zone.Live().Enumerate())
-            where entry.Value is Eto.Drawing.Color
-            select (Key: (ThemeKey)new ThemeKey.Entry(zone, entry.Id) { Dark = Some(dark) }, Color: Color.FromArgb(((Eto.Drawing.Color)entry.Value).ToArgb()))).Strict())
-           from paints in Products.Scoped(static () => toSeq(Enum.GetValues<PaintColor>())
-               .Map(static member => (Member: member, Hooked: GetPaintColorHook(owner: null, member) is not null, Color: AppearanceSettings.GetPaintColor(member))).Strict())
-           from widgets in IO.lift(() => toSeq(Enum.GetValues<WidgetColor>())
-               .Map(member => (Key: (ThemeKey)new ThemeKey.Widget(member) { Dark = Some(dark) }, Color: AppearanceSettings.GetWidgetColor(member))).Strict())
-           from settings in IO.lift(() => toSeq(s_settingColors.Value)
-               .Map(member => (Key: (ThemeKey)new ThemeKey.Setting(member.Key.Owner, member.Key.Name) { Dark = Some(dark) }, Color: member.Value.Read())).Strict())
-           select (
-               toHashMap(entries + paints.Map(paint => (Key: (ThemeKey)new ThemeKey.Paint(paint.Member) { Dark = Some(dark) }, paint.Color)) + widgets + settings),
-               toHashSet(paints.Filter(static paint => paint.Hooked).Map(static paint => paint.Member)));
+        => from hooked in Products.Scoped(static () => toHashSet(Enum.GetValues<PaintColor>().Where(static member => GetPaintColorHook(owner: null, member) is not null)))
+           from values in IO.lift(() => toHashMap((
+                   toSeq(Zone.Items).Bind(static zone => toSeq(Entries(zone)).Map(entry => (Key: (ThemeKey)new ThemeKey.Entry(zone, entry.Id), entry.Color)))
+                   + (toSeq(Enum.GetValues<PaintColor>()).Map(static ThemeKey (member) => new ThemeKey.Paint(member))
+                       + toSeq(Enum.GetValues<WidgetColor>()).Map(static ThemeKey (member) => new ThemeKey.Widget(member))
+                       + toSeq(s_settingColors.Value.Keys).Map(static ThemeKey (member) => new ThemeKey.Setting(member.Owner, member.Name)))
+                       .Choose(static key => Shown(key).Map(color => (Key: key, Color: color))))
+               .Map(row => (row.Key with { Dark = Some(dark) }, row.Color))))
+           select (values, hooked);
+
+    private static System.Collections.Generic.IEnumerable<(string Id, Color Color)> Entries(Zone zone)
+        => from entry in zone.Live().Enumerate()
+           where entry.Value is Eto.Drawing.Color
+           select (entry.Id, Color.FromArgb(((Eto.Drawing.Color)entry.Value).ToArgb()));
+
+    private static Option<Color> Shown(ThemeKey key)
+        => key.Switch(
+            entry: static key => toSeq(Entries(key.Zone)).Find(entry => string.Equals(entry.Id, key.Id, StringComparison.Ordinal)).Map(static entry => entry.Color),
+            paint: static key => AppearanceSettings.GetPaintColor(key.Member),
+            widget: static key => AppearanceSettings.GetWidgetColor(key.Member),
+            setting: static key => s_settingColors.Value.TryGetValue((key.Owner, key.Member), out (Func<Color> Read, Action<Color> Write) member) ? Some(member.Read()) : None,
+            ground: static _ => Option<Color>.None);
 
     private Fin<HashMap<ThemeKey, Color>> Resolved(HashMap<ThemeKey, Color> live, HashSet<PaintColor> hooked, bool dark) {
         HashMap<ThemeKey, ColorBinding> bound = toHashMap(toSeq(live.Keys).Choose(key => (Colors(key) || Colors(key with { Dark = None })).Map(binding => (key, binding))));
@@ -318,7 +326,7 @@ public sealed record RhinoTheme(string Name) {
                     .Filter(source => source != key && bound.ContainsKey(source))
                     .Map(source => new SEquatableEdge<ThemeKey>(key, source)),
                 allowParallelEdges: false)
-            .Condensed.SourceFirst
+            .SourceFirst
             .Map(order => order.Rev().Fold(HashMap<ThemeKey, Fin<Unicolour>>(), (known, key) =>
                 known.Add(key, Resolve(key, known).MapFail(error => Fault.Of(RhinoReason.Invalid, key, inner: error)))))
             .Bind(static known => toSeq(known.AsIterable()).Traverse(static row => row.Value.Map(color => (row.Key, Color: ToColor(color)))).As())
@@ -338,20 +346,12 @@ public sealed record RhinoTheme(string Name) {
     internal static ThemeKey ViewportBackground { get; } = new ThemeKey.Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.ViewportBackgroundColor));
 
     internal static IO<Color> InViewport(ColorBinding binding)
-        => IO.lift(() =>
-            from ground in Shown(ViewportBackground)
-            from color in binding.Resolved(key => key is ThemeKey.Ground ? ground : Shown(key), ColorModifier.IsDark(ground), 0d)
-            select ToColor(color));
-
-    private static Fin<Unicolour> Shown(ThemeKey key)
-        => key.Switch(
-            entry: static key => toSeq(key.Zone.Live().Enumerate()).Find(entry => string.Equals(entry.Id, key.Id, StringComparison.Ordinal))
-                .Bind(static entry => entry.Value is Eto.Drawing.Color color ? Some(Color.FromArgb(color.ToArgb())) : None),
-            paint: static key => Some(AppearanceSettings.GetPaintColor(key.Member)),
-            widget: static key => Some(AppearanceSettings.GetWidgetColor(key.Member)),
-            setting: static key => s_settingColors.Value.TryGetValue((key.Owner, key.Member), out (Func<Color> Read, Action<Color> Write) member) ? Some(member.Read()) : None,
-            ground: static _ => Option<Color>.None)
-            .Map(ToUnicolour).ToFin(Fault.Of(RhinoReason.Missing, key));
+        => IO.lift(() => {
+            Fin<Unicolour> Live(ThemeKey key) => Conversions.Required(Shown(key).Map(ToUnicolour), subject: key);
+            return from ground in Live(ViewportBackground)
+                   from color in binding.Resolved(key => key is ThemeKey.Ground ? ground : Live(key), ColorModifier.IsDark(ground), 0d)
+                   select ToColor(color);
+        });
 
     internal static Unicolour ToUnicolour(Color color) => new(ColourSpace.Rgb255, color.R, color.G, color.B, color.A / (double)byte.MaxValue);
 

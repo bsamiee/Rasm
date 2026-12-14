@@ -183,7 +183,7 @@ internal enum VisualizationSuite {
                 wallOffset: SIMD2(4, 4), power: 1.8)
             return WorkloadDescriptor(
                 label: "Viz.glyphAtlas", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 12, resourceBytes: surfaces.resourceBytes + built.atlas.texture.allocatedSize,
-                inspectedFunction: "glyph_shade", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [built.atlas.texture]
+                inspectedFunction: "glyph_shade_extrude", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [built.atlas.texture]
             ) { frame, graph throws(RenderingError) in try graph.encode([built.pass, try built.atlas.render(glyph: frame % outlines.count, into: surfaces.output, style: frame == 0 ? styleA : styleB)])
             }
         }

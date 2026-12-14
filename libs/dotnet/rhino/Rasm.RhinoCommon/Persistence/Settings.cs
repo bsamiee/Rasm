@@ -70,13 +70,11 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     public IO<Seq<(string Key, Option<Type> Type)>> Keys
         => Existing.Bind(static found => IO.lift(() => found.ToSeq()
-            .Bind(static node => Names(node).Values.Map(key => (Key: key, Type: Conversions.Present(node.TryGetSettingType(key, out Type type), type))))
+            .Bind(static node => toSeq(node.Keys).Map(key => (Key: key, Type: Conversions.Present(node.TryGetSettingType(key, out Type type), type))))
             .Strict()));
 
     public IO<Seq<SettingsNode>> Children
         => Existing.Bind(found => IO.lift(() => found.ToSeq().Bind(static node => toSeq(node.ChildKeys)).Map(Child).Strict()));
-
-    internal static (Seq<string> Children, Seq<string> Values) Names(PersistentSettings settings) => (toSeq(settings.ChildKeys), toSeq(settings.Keys));
 
     // --- [EVENTS]
 
@@ -109,11 +107,8 @@ internal sealed class PersistentSettingsConfigurationProvider(Func<PersistentSet
     public override void Load() => Data = new Dictionary<string, string?>(Rows(root(), []), StringComparer.OrdinalIgnoreCase);
 
     private static Seq<KeyValuePair<string, string?>> Rows(PersistentSettings settings, Seq<string> path)
-        => SettingsNode.Names(settings) switch {
-            var (children, values) =>
-                values.Choose(key => SettingOverloads<string>.Read(settings, key).Map(value => KeyValuePair.Create(ConfigurationPath.Combine(path.Add(key)), (string?)value)))
-                + children.Choose(key => Conversions.Present(settings.TryGetChild(key, out PersistentSettings child), (Key: key, Child: child))).Bind(row => Rows(row.Child, path.Add(row.Key))),
-        };
+        => toSeq(settings.Keys).Choose(key => SettingOverloads<string>.Read(settings, key).Map(value => KeyValuePair.Create(ConfigurationPath.Combine(path.Add(key)), (string?)value)))
+            + toSeq(settings.ChildKeys).Choose(key => Conversions.Present(settings.TryGetChild(key, out PersistentSettings child), (Key: key, Child: child))).Bind(row => Rows(row.Child, path.Add(row.Key)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

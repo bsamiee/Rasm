@@ -290,12 +290,16 @@ public enum FinishingPass: Sendable {
                 }()
             case .darkChannel(let radius):
                 try { () throws(RenderingError) -> [Pass] in
-                    let horizontal = try allocator.makeTexture(width: output.width, height: output.height, pixelFormat: .r32Float, label: "Finishing.DarkHorizontal")
-                    let range = Float(radius)
-                    return [
-                        EffectLibrary.pass("finishing_dark_channel", textures: [horizontal, source], buffers: [atmosphere, .value(SIMD4(range, 0, 0, 0))]),
-                        EffectLibrary.pass("finishing_dark_channel", textures: [alpha, horizontal], buffers: [atmosphere, .value(SIMD4(range, 1, 0, 0))])
-                    ]
+                    let windows = sequence(first: (reach: Int32(0), stride: min(Int32(radius), 1))) { window in
+                        let reach = window.reach + window.stride
+                        return reach < Int32(radius) ? (reach, min(2 * reach + 1, Int32(radius) - reach)) : nil
+                    }
+                    let strides = windows.map(\.stride)
+                    let reduced = try allocator.makeTexture(width: output.width, height: output.height, pixelFormat: .r32Float, label: "Finishing.DarkReduced")
+                    return strides.enumerated().map { index, stride in
+                        let (target, previous) = (strides.count - index).isMultiple(of: 2) ? (reduced, alpha) : (alpha, reduced)
+                        return EffectLibrary.pass("finishing_dark_channel", textures: [target, index == 0 ? source : previous], buffers: [atmosphere, .value(SIMD2<Int32>(stride, index == 0 ? 0 : 1))])
+                    }
                 }()
             }
         let filtering = try guidedStages(alpha, guide: source, radius: refinementRadius, tolerance: edgeTolerance, channels: 1, output: refined, configuration: configuration)

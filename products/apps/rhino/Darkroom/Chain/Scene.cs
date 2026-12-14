@@ -14,7 +14,7 @@ namespace Darkroom.Chain;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record SceneLights(Option<Vector3> Sun, HashMap<Guid, Vector3> Points, HashMap<Guid, Vector3> Directions);
+internal sealed record SceneLights(Option<Vector4> Sun, HashMap<Guid, Vector4> Targets);
 
 internal sealed record ChainScene {
 
@@ -46,10 +46,7 @@ internal sealed record ChainScene {
             from meters in IO.lift(() => Quantities.From(1d, doc.ModelUnits).Meters.ToDouble())
             from viewport in use(() => new ViewportInfo(view.Viewport) { FrustumAspect = (double)extent.Width / extent.Height })
             from sun in use(() => doc.Lights.Sun)
-            let lamps = targets.Choose(id => doc.Lights.Find(id, ignoreDeleted: true) is >= 0 and var index ? Some(doc.Lights[index]) : None)
-                .Filter(static light => light.LightGeometry.IsEnabled).Strict()
-            let marks = targets.Choose(id => Marked(doc.Objects.FindId(id)).Map(location => (id, location)))
-            from scene in IO.lift((Viewed(view, viewport, meters, extent), Lit(lamps, marks, sun.Enabled ? Some(-sun.Vector) : None, meters)).Apply((camera, lights) => new ChainScene {
+            from scene in IO.lift((Viewed(view, viewport, meters, extent), Lit(doc, targets, sun.Enabled ? Some(-sun.Vector) : None, meters)).Apply((camera, lights) => new ChainScene {
                 Camera = Some(camera), Lights = Some(lights), Meters = Some((float)meters), Time = time,
                 FocalLength = viewport.IsParallelProjection ? None : Some(UnitsNet.Length.FromMillimeters(viewport.Camera35mmLensLength)),
             }).As())
@@ -76,24 +73,24 @@ internal sealed record ChainScene {
             var entries => Fault.Unless(xform.IsValid && entries.All(float.IsFinite), DarkroomReason.Precision, xform).Map(_ => MemoryMarshal.Cast<float, Matrix4x4>(entries.AsSpan())[0]),
         };
 
-    private static Fin<SceneLights> Lit(Seq<LightObject> lamps, Seq<(Guid Id, Point3d Location)> marks, Option<Vector3d> sun, double meters)
+    private static Fin<SceneLights> Lit(RhinoDoc doc, Seq<Guid> targets, Option<Vector3d> sun, double meters)
         => (
-                sun.Traverse(Numeric).As(),
-                (lamps.Filter(static light => !light.LightGeometry.IsDirectionalLight).Map(static light => (light.Id, light.LightGeometry.Location)) + marks)
-                .Traverse(row => Numeric((Vector3d)(row.Location * meters)).Map(position => (row.Id, position))).As(),
-                lamps.Filter(static light => light.LightGeometry.IsDirectionalLight)
-                    .Traverse(static light => Numeric(-light.LightGeometry.Direction).Map(direction => (light.Id, direction))).As())
-            .Apply(static (sun, points, directions) => new SceneLights(sun, toHashMap(points), toHashMap(directions)))
+                sun.Traverse(static direction => Numeric(direction, 0f)).As(),
+                targets.Choose(id => Located(doc.Lights.Find(id, ignoreDeleted: true) is >= 0 and var index ? doc.Lights[index] : doc.Objects.FindId(id), meters)
+                    .Map(target => Numeric(target.Direction, target.Weight).Map(light => (id, light)))).Traverse(identity).As())
+            .Apply(static (sun, lights) => new SceneLights(sun, toHashMap(lights)))
             .As();
 
-    private static Option<Point3d> Marked(RhinoObject? found)
-        => found switch {
-            PointObject { Visible: true } point => point.PointGeometry.Location,
-            InstanceObject { Visible: true } block => block.InsertionPoint,
+    private static Option<(Vector3d Direction, float Weight)> Located(RhinoObject? target, double meters)
+        => target switch {
+            LightObject { LightGeometry: { IsEnabled: true, IsDirectionalLight: true, Direction: var direction } } => (-direction, 0f),
+            LightObject { LightGeometry: { IsEnabled: true, Location: var location } } => ((Vector3d)(location * meters), 1f),
+            PointObject { Visible: true, PointGeometry.Location: var location } => ((Vector3d)(location * meters), 1f),
+            InstanceObject { Visible: true, InsertionPoint: var location } => ((Vector3d)(location * meters), 1f),
             _ => None,
         };
 
-    private static Fin<Vector3> Numeric(Vector3d vector)
+    private static Fin<Vector4> Numeric(Vector3d vector, float weight)
         => Fault.Unless(vector.IsValid && vector.MaximumCoordinate <= float.MaxValue, DarkroomReason.Precision, vector)
-            .Map(_ => new Vector3((float)vector.X, (float)vector.Y, (float)vector.Z));
+            .Map(_ => new Vector4((float)vector.X, (float)vector.Y, (float)vector.Z, weight));
 }

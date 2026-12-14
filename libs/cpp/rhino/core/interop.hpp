@@ -30,6 +30,30 @@ namespace rasm::rhino {
 template <typename Interface, typename Sdk>
 concept Same_layout = sizeof(Interface) == sizeof(Sdk) && alignof(Interface) == alignof(Sdk) && std::is_trivially_copyable_v<Interface>;
 
+class Object_cursor {
+public:
+    using difference_type = std::ptrdiff_t;
+    using value_type = CRhinoObject;
+
+    explicit Object_cursor(CRhinoObjectIterator& source [[clang::lifetimebound]])
+        : source_{source}, current_{source.First()} {}
+
+    auto operator*() const noexcept -> const CRhinoObject& { return *current_; }
+
+    auto operator++() -> Object_cursor& {
+        current_ = source_.get().Next();
+        return *this;
+    }
+
+    auto operator++(int) -> void { ++*this; }
+
+    friend auto operator==(const Object_cursor& cursor, std::default_sentinel_t) noexcept -> bool { return cursor.current_ == nullptr; }
+
+private:
+    std::reference_wrapper<CRhinoObjectIterator> source_;
+    const CRhinoObject* _Nullable current_;
+};
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 static_assert(Same_layout<rasm_rhino_uuid, ON_UUID> && offsetof(rasm_rhino_uuid, data2) == offsetof(ON_UUID, Data2) && offsetof(rasm_rhino_uuid, data3) == offsetof(ON_UUID, Data3)
@@ -67,6 +91,10 @@ inline auto object_of(const rasm_rhino_object& object) -> std::expected<std::ref
 
 inline auto identity_of(const CRhinoObject& object) -> rasm_rhino_object { return {.document = object.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rasm_rhino_uuid>(object.ModelObjectId())}; }
 
+inline auto objects_in(CRhinoObjectIterator& source [[clang::lifetimebound]]) -> std::ranges::subrange<Object_cursor, std::default_sentinel_t> {
+    return {Object_cursor{source}, std::default_sentinel};
+}
+
 inline constexpr auto uuid_less = [](const ON_UUID& left, const ON_UUID& right) static noexcept {
     return std::bit_cast<std::array<std::uint64_t, 2>>(left) < std::bit_cast<std::array<std::uint64_t, 2>>(right);
 };
@@ -93,13 +121,22 @@ auto simple_array_of(const Range& range, Projection projection = {}) -> std::exp
 
 // --- [TEXT]
 
+template <typename Unit, typename Code>
+auto transcode(
+    int (&convert)(int, const Unit* _Null_unspecified, int, Code* _Null_unspecified, int, unsigned int* _Null_unspecified, unsigned int, ON__UINT32, const Unit* _Null_unspecified* _Null_unspecified),
+    std::type_identity_t<std::span<const Unit>> units,
+    std::type_identity_t<std::span<Code>> codes) -> std::span<Code> {
+    const auto& [_, mask, replacement] = ON_UnicodeErrorParameters::MaskErrors;
+    return codes.first(
+        static_cast<std::size_t>(std::max(convert(0, units.data(), static_cast<int>(units.size()), codes.data(), static_cast<int>(codes.size()), nullptr, mask, replacement, nullptr), 0)));
+}
+
 template <std::size_t Expansion, typename Unit, typename Code>
 auto transcoded(
     int (&convert)(int, const Unit* _Null_unspecified, int, Code* _Null_unspecified, int, unsigned int* _Null_unspecified, unsigned int, ON__UINT32, const Unit* _Null_unspecified* _Null_unspecified),
     std::type_identity_t<std::span<const Unit>> units) -> std::vector<Code> {
-    const auto& [_, mask, replacement] = ON_UnicodeErrorParameters::MaskErrors;
     std::vector<Code> codes(units.size() * Expansion);
-    codes.resize(static_cast<std::size_t>(std::max(convert(0, units.data(), static_cast<int>(units.size()), codes.data(), static_cast<int>(codes.size()), nullptr, mask, replacement, nullptr), 0)));
+    codes.resize(transcode(convert, units, codes).size());
     return codes;
 }
 
@@ -200,14 +237,8 @@ inline auto cylinder_of(const rasm_rhino_cylinder& cylinder) -> std::expected<ON
     });
 }
 
-inline auto color_of(rasm_rhino_color color) -> ON_Color {
-    const auto channel = [argb = color.argb](std::uint32_t shift) { return static_cast<int>((argb >> shift) & 0xFFU); };
-    return ON_Color{channel(16U), channel(8U), channel(0U), 255 - channel(24U)};
-}
+inline auto color_of(rasm_rhino_color color) -> ON_Color { return ON_Color{std::rotr(std::byteswap(color.argb ^ 0xFF000000U), 8)}; }
 
-inline auto argb_of(const ON_Color& color) -> std::uint32_t {
-    const auto channel = [](int value, std::uint32_t shift) static { return static_cast<std::uint32_t>(value) << shift; };
-    return channel(255 - color.Alpha(), 24U) | channel(color.Red(), 16U) | channel(color.Green(), 8U) | channel(color.Blue(), 0U);
-}
+inline auto argb_of(const ON_Color& color) -> std::uint32_t { return std::byteswap(std::rotl(static_cast<unsigned int>(color), 8)) ^ 0xFF000000U; }
 
 }

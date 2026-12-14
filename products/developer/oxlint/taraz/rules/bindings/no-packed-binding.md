@@ -23,3 +23,7 @@ reader.text();
 ```
 
 Literal values finish evaluating before any destructured binding is initialized. Preserve that order, including reads through callbacks.
+
+## [04]-[FIX]
+
+Editors suggest one `const` statement per value, in evaluation order.

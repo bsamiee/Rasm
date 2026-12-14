@@ -33,10 +33,8 @@ static inline auto block_total(const device uint4* const block, metal::integer_s
     counts[index] = carries[index / 32U] + metal::simd_prefix_exclusive_sum(within.z + own.w) + uint4(0U, within);
 }
 
-[[kernel]] void cell_sort_scatter(const device uint* const offsets [[buffer(0)]],
-    const device uint2* const slots [[buffer(1)]],
-    device uint* const ordered [[buffer(2)]],
-    const uint index [[thread_position_in_grid]]) {
+[[kernel]] void cell_sort_scatter(
+    const device uint* const offsets [[buffer(0)]], const device uint2* const slots [[buffer(1)]], device uint* const ordered [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
     const uint2 slot = slots[index];
     ordered[offsets[slot.x] + slot.y] = index;
 }

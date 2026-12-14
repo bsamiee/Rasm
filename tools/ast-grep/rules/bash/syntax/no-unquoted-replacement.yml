@@ -1,16 +1,18 @@
 language: bash
 severity: error
+utils:
+    data: { any: [{ follows: { regex: '^/$' } }, { inside: { kind: concatenation, follows: { regex: '^/$' } } }] }
 rule:
     kind: expansion
+    pattern: $SITE
     all:
         - has: { field: operator, regex: '^/' }
-        - has:
-              pattern: $DATA
-              any:
-                  - matches: bash-string-expansion
-                  - kind: concatenation
-                    has: { matches: bash-string-expansion }
-              follows: { regex: '^/$' }
+        - has: { pattern: $DATA, follows: { regex: '^/$' }, any: [{ matches: bash-string-expansion }, { kind: concatenation, has: { matches: bash-string-expansion } }] }
+rewriters:
+    - { id: quoted, rule: { matches: bash-string-expansion, pattern: $EXPANSION, all: [{ matches: data }] }, fix: '"$EXPANSION"' }
+transform:
+    QUOTED: rewrite($SITE, rewriters=[quoted])
 labels:
     DATA: { style: primary }
 message: 'Unquoted replacement data `$DATA` treats `&` as matched text under `patsub_replacement`, quote it and keep existing literal quoting'
+fix: $QUOTED

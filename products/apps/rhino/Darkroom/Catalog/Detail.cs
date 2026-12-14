@@ -31,7 +31,7 @@ internal sealed partial class GuidePrefilter {
 internal sealed record Denoise(DenoisePasses Guides, GuidePrefilter Prefilter, DenoiseQuality Quality) : IPixelStage<Denoise> {
     public static Denoise Default { get; } = new(DenoisePasses.AlbedoNormal, GuidePrefilter.Accurate, DenoiseQuality.High);
 
-    static Seq<GuideRole> IPixelStage<Denoise>.Guides(Denoise state) => state.Guides.Roles;
+    static StageNeeds IPixelStage<Denoise>.Needs(Denoise state) => new() { Guides = state.Guides.Roles };
 
     public static Fin<Option<PixelPass>> Pass(Denoise state, PixelPass input, PassContext context)
         => context.Rendering ? None
@@ -60,7 +60,7 @@ internal sealed record FilmGrain(
 
     private bool Grainless => Intensity is 0f || this is { Shadows: 0f, Midtones: 0f, Highlights: 0f };
 
-    static StageFiles IPixelStage<FilmGrain>.Files(FilmGrain state) => new() { Images = state.Grainless ? [] : state.Scan.ToSeq() };
+    static StageNeeds IPixelStage<FilmGrain>.Needs(FilmGrain state) => new() { Images = state.Grainless ? [] : state.Scan.ToSeq() };
 
     public static Fin<Option<PixelPass>> Pass(FilmGrain state, PixelPass input, PassContext context)
         => state.Grainless ? Option<PixelPass>.None

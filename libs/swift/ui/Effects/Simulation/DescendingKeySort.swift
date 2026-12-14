@@ -4,7 +4,6 @@ internal import Rendering
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-/// Bitonic order over runs of key and index pairs, each run descending and its length a power of two.
 internal enum DescendingKeySort: Sendable {
     case blocks
     case exchange(bits: Int)

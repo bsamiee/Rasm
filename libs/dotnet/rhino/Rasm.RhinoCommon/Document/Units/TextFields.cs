@@ -86,9 +86,6 @@ public static class FieldFormulas {
         => Products.Accepted(() => (TextFields.TryFormat(text, doc, obj.ValueUnsafe(), topParent.ValueUnsafe(), immediateParent.ValueUnsafe(), out string result), result));
 
     public static IO<Seq<Option<string>>> Parse(RhinoDoc doc, Seq<FieldRun> runs)
-        => runs.Filter(static run => run is FieldRun.Evaluator)
-            .Map(run => Products.Accepted(() => (TextFields.TryParse(Text([run]), doc, out List<string> values), values))
-                .Map(static values => Optional(values[0]).Filter(static text => text is not "####")))
-            .TraverseM(static parsed => parsed)
-            .As();
+        => Products.Accepted(() => (TextFields.TryParse(Text(runs.Filter(static run => run is FieldRun.Evaluator)), doc, out List<string> values), values))
+            .Map(static values => toSeq(values).Map(static value => Optional(value).Filter(static text => text is not "####")).Strict());
 }

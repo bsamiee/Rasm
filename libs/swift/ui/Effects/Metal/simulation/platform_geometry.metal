@@ -6,6 +6,8 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
 
+#pragma METAL fp math_mode(relaxed)
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Cover_vertex {
@@ -69,32 +71,32 @@ struct Cover_vertex {
     const float lod = metal::smoothstep(viewer_lod.w * 0.25F, viewer_lod.w, metal::distance(approximate, viewer_lod.xyz));
     const float cover = metal::saturate(density.sample(linear, center).r);
     const uint blades = uint(metal::round(float(counts.x) * cover * (1.0F - 0.875F * lod)));
-    if (lane == 0U) {
-        shape.set_primitive_count(2U * blades);
-    }
-    if (lane < blades) {
+    const auto blade = [&] {
         const uint id = lane + 32U * (patch.y * patches.x + patch.x);
         const float4 draws = unit_draws(int4(int(id), 0, 0, 0), counts.z);
         const float2 uv = (float2(patch) + draws.xy) / float2(patches.x, patches.y);
         const float2 plane = patch_bounds.xy + uv * patch_bounds.zw;
-        const float3 root(plane.x, terrain.sample(linear, uv).r, plane.y);
         const uint kind = metal::min(uint(draws.w * float(counts.y)), counts.y - 1U);
         const float4 bounds = species[kind];
         const float blade_height = metal::mix(bounds.x, bounds.y, draws.z);
-        const float half_width = bounds.z * metal::mix(1.0F, 2.5F, lod);
-        const float2 turn = bearing(math_tau * draws.w);
-        const float3 across = half_width * float3(turn.x, 0.0F, turn.y);
-        const float sway = 0.4F + 0.6F * metal::sinpi(2.0F * (wind_time.w + metal::dot(plane, float2(0.17F, 0.24F))));
-        const float3 growth = float3(0.0F, blade_height, 0.0F) + sway * wind_time.xyz * bounds.w * blade_height;
+        const float2 across = bearing(math_tau * draws.w) * (bounds.z * metal::mix(1.0F, 2.5F, lod));
+        const float sway = 0.4F + 0.6F * metal::fast::sinpi(2.0F * metal::fract(wind_time.w + metal::dot(plane, float2(0.17F, 0.24F))));
+        const float3 growth = blade_height * (float3(0.0F, 1.0F, 0.0F) + sway * bounds.w * wind_time.xyz);
+        const float4 root = clip_from_world * float4(plane.x, terrain.sample(linear, uv).r, plane.y, 1.0F);
+        const float4 breadth = clip_from_world * float4(across.x, 0.0F, across.y, 0.0F);
+        const float4 tip = root + clip_from_world * float4(growth, 0.0F);
         const half3 ink = half3(tints[kind].rgb);
         const uint first = 4U * lane;
-        shape.set_vertex(first, Cover_vertex{clip_from_world * float4(root - across, 1.0F), ink * 0.55H});
-        shape.set_vertex(first + 1U, Cover_vertex{clip_from_world * float4(root + across, 1.0F), ink * 0.55H});
-        shape.set_vertex(first + 2U, Cover_vertex{clip_from_world * float4(root + growth - across * 0.12F, 1.0F), ink});
-        shape.set_vertex(first + 3U, Cover_vertex{clip_from_world * float4(root + growth + across * 0.12F, 1.0F), ink});
+        const auto vertices = [&](const auto... side) {
+            (shape.set_vertex(first + uint(side > 0.0F), Cover_vertex{root + side * breadth, ink * 0.55H}), ...);
+            (shape.set_vertex(first + 2U + uint(side > 0.0F), Cover_vertex{tip + side * 0.12F * breadth, ink}), ...);
+        };
         const auto indices = [&](const auto... corner) { (shape.set_index(6U * lane + corner, metal::uchar(first + ((0xDA4U >> (2U * corner)) & 3U))), ...); };
+        vertices(-1.0F, 1.0F);
         indices(0U, 1U, 2U, 3U, 4U, 5U);
-    }
+    };
+    lane == 0U ? shape.set_primitive_count(2U * blades) : static_cast<void>(0);
+    lane < blades ? blade() : static_cast<void>(0);
 }
 
 [[fragment]] auto ground_cover_ink(const Cover_vertex in [[stage_in]]) -> half4 { return half4(in.ink, 1.0H); }

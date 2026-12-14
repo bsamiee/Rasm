@@ -142,6 +142,46 @@ CASES = frozendict(
                 return self._never_read(value) + self._never_read(0)
     """),
 )
+REPAIRS = frozendict(
+    unread=(
+        dedent("""\
+            from math import tau
+
+            _SIZE = 4
+            _TURN = tau
+
+
+            # Nothing calls this.
+            def _orphan() -> float:
+                return _TURN
+
+
+            def grown(value: int) -> int:
+                return value + _SIZE
+        """),
+        dedent("""\
+            def grown(value: int) -> int:
+                return value + 4
+        """),
+    ),
+    shared=(
+        dedent("""\
+            from itertools import count
+
+
+            _numbers = count()
+
+
+            def unnumbered() -> int:
+                return 0
+
+
+            def number() -> int:
+                return next(_numbers) + next(_numbers)
+        """),
+    )
+    * 2,
+)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -204,3 +244,8 @@ def test_reader_index_uses_the_current_mypy_build(tmp_path: Path, check_sources:
     assert tuple((Path(error.filename or "").name, error.msg) for error in after) == (
         ("consumer.py", "`_supply` is read outside `provider`, rebuild its reader around the capability the owning module exposes"),
     )
+
+
+def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
+    """An unread declaration and a folded constant go with the imports they alone read, and a value holding state stays."""
+    assert repaired[repair] == REPAIRS[repair][1]

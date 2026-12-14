@@ -104,6 +104,7 @@ public sealed record SunSite {
 
     private const double RiseAltitude = -0.833d;
     private const double HourAccuracy = 1e-6d;
+    private const double SlopeStep = 1e-3d;
     private const int RootIterations = 100;
 
     private static readonly DateInterval s_dated = new(new LocalDate(1971, 1, 1), new LocalDate(2105, 12, 31));
@@ -113,7 +114,7 @@ public sealed record SunSite {
            let site = (Latitude: Place.Latitude.Degrees.ToDouble(), Longitude: Place.Longitude.Degrees.ToDouble(), Hours, Minutes, Day: date.ToDateTimeUnspecified())
            let altitude = fun((double hour) => Sun.AltitudeFromValues(site.Latitude, site.Longitude, site.Hours, site.Minutes, site.Day, hour))
            let peak = Enumerable.Range(0, NodaConstants.HoursPerDay + 1).Select(static hour => (double)hour).MaxBy(altitude)
-           from noon in Root(hour => altitude(hour + HourAccuracy) - altitude(hour - HourAccuracy), Math.Max(peak - 1d, 0d), Math.Min(peak + 1d, NodaConstants.HoursPerDay))
+           from noon in Root(hour => (altitude(hour + SlopeStep) - altitude(hour - SlopeStep)) / (2d * SlopeStep), Math.Max(peak - 1d, 0d), Math.Min(peak + 1d, NodaConstants.HoursPerDay))
            from daylight in Lit(altitude, noon, RiseAltitude)
            from twilight in Lit(altitude, noon, Sun.TwilightZone())
            select new SunDay(At(date, noon), new NodaTime.Interval(At(date, daylight.Rise), At(date, daylight.Set)), new NodaTime.Interval(At(date, twilight.Rise), At(date, twilight.Set)));

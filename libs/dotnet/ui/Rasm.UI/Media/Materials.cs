@@ -16,13 +16,9 @@ public abstract partial record Material {
 
     internal virtual Option<ColorValue> BaseColor => None;
 
-    internal virtual bool Timed => false;
-
-    internal virtual bool Pointing => false;
+    internal virtual PaintInputs Inputs => default;
 
     internal virtual Material Opaque => this;
-
-    internal virtual Seq<GlyphSource> Arts => [];
 
     internal virtual Option<SKShader> Shader(PaintTarget target) => None;
 
@@ -49,11 +45,7 @@ public abstract partial record Material {
 
         private Drawn(RuntimeEffect effect) => _effect = effect;
 
-        internal override bool Timed => _effect.Timed;
-
-        internal override bool Pointing => _effect.Pointing;
-
-        internal override Seq<GlyphSource> Arts => _effect.Arts;
+        internal override PaintInputs Inputs => _effect.Inputs;
 
         public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, Metric> floats = default, HashMap<string, Material> children = default)
             => RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, sksl, colors, floats, children).Map(static effect => new Drawn(effect));
@@ -68,13 +60,9 @@ public abstract partial record Material {
 
         public Option<float> Refraction { get; init; }
 
-        internal override bool Timed => Backdrop.Exists(static filter => filter.Timed);
-
-        internal override bool Pointing => Backdrop.Exists(static filter => filter.Pointing);
+        internal override PaintInputs Inputs => PaintInputs.Of(Backdrop.Map(static filter => filter.Inputs));
 
         internal override Material Opaque => s_window;
-
-        internal override Seq<GlyphSource> Arts => Backdrop.Bind(static filter => filter.Arts);
 
         internal static float Band(float scale) => 1f / scale;
     }
@@ -87,12 +75,9 @@ public abstract partial record Material {
         public float Seed { get; init; }
         public bool Turbulent { get; init; }
 
-        internal override Option<SKShader> Shader(PaintTarget target) {
-            using SKShader noise = Turbulent
-                ? SKShader.CreatePerlinNoiseTurbulence(Frequency, Frequency, Octaves, Seed)
-                : SKShader.CreatePerlinNoiseFractalNoise(Frequency, Frequency, Octaves, Seed);
-            return noise.WithLocalMatrix(SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
-        }
+        internal override Option<SKShader> Shader(PaintTarget target)
+            => (Turbulent ? SKShader.CreatePerlinNoiseTurbulence(Frequency, Frequency, Octaves, Seed) : SKShader.CreatePerlinNoiseFractalNoise(Frequency, Frequency, Octaves, Seed))
+                .Using(noise => noise.WithLocalMatrix(SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top)));
     }
 
     public sealed record Image(SKImage Source) : Material {
@@ -106,7 +91,7 @@ public abstract partial record Material {
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
         public Option<Matrix3x2> Transform { get; init; }
 
-        internal override Seq<GlyphSource> Arts => [Glyph];
+        internal override PaintInputs Inputs => new(Timed: false, Pointing: false, [Glyph]);
 
         internal override Option<SKShader> Shader(PaintTarget target)
             => target.Art(Glyph).Map(picture => picture.ToShader(Tile, Tile, SKFilterMode.Linear, Placed(target.Frame, picture.CullRect, Transform), picture.CullRect));
@@ -123,7 +108,7 @@ public abstract partial record GradientShape {
     private static SKPoint Point(SKRect frame, UnitPoint at) => new(frame.Left + (frame.Width * (float)at.X), frame.Top + (frame.Height * (float)at.Y));
 
     private static float Reach(SKRect frame, SKPoint from)
-        => float.Hypot(float.Max(MathF.Abs(from.X - frame.Left), MathF.Abs(frame.Right - from.X)), float.Max(MathF.Abs(from.Y - frame.Top), MathF.Abs(frame.Bottom - from.Y)));
+        => float.Hypot(float.MaxMagnitude(from.X - frame.Left, frame.Right - from.X), float.MaxMagnitude(from.Y - frame.Top, frame.Bottom - from.Y));
 
     // --- [CASES]
 

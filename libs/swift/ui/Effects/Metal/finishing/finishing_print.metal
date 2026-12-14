@@ -35,60 +35,6 @@ static inline auto tensor_direction(const float3 tensor) -> float3 {
 
 static inline auto ink_tone(const float4 colors, const float4 paper, const float coverage, const float alpha) -> float4 { return mix(paper, colors, saturate(coverage)) * alpha; }
 
-// --- [WATERCOLOR]
-
-template <typename Region>
-[[gnu::always_inline]] static inline auto wash_flattened(const texture2d<float, access::sample> source, const float2 p, const float spacing, const Region matches) -> float4 {
-    const float4 center = source.sample(artwork_pixel, p);
-    const auto tap = [&](const int column, const int row) {
-        const float2 at = p + float2(float(column), float(row)) * spacing;
-        const float4 color = source.sample(artwork_pixel, at);
-        const float weight = matches(at) ? color.a : 0.0F;
-        const float luma = rec709_luma(unpremultiply(color).rgb);
-        return float2x4(float4(color.rgb * float(weight > 0.0F), weight), float4(luma * weight, luma * luma * weight, 0.0F, 0.0F));
-    };
-    const auto halves = [&](const int row) -> Wash_halves {
-        const float2x4 middle = tap(0, row);
-        return {tap(-2, row) + tap(-1, row) + middle, middle + tap(1, row) + tap(2, row)};
-    };
-    const auto measured = [](const float2x4 sums) {
-        const float weight = sums[0].w;
-        const float mean = sums[1].x / max(weight, FLT_MIN);
-        const float variance = max(0.0F, sums[1].y / max(weight, FLT_MIN) - mean * mean);
-        return float2x4(float4(sums[0].rgb / max(weight, FLT_MIN), variance), float4(weight));
-    };
-    const auto choose = [](const float2x4 x, const float2x4 y) {
-        const float left = x[0].a + 0.002F / max(x[1].x, FLT_MIN);
-        const float right = y[0].a + 0.002F / max(y[1].x, FLT_MIN);
-        return left <= right ? x : y;
-    };
-    const Wash_halves level = halves(0);
-    const Wash_halves above = halves(-2) + halves(-1) + level;
-    const Wash_halves below = level + halves(1) + halves(2);
-    const float2x4 first = choose(measured(above.left), measured(above.right));
-    const float2x4 second = choose(measured(below.left), measured(below.right));
-    return float4(choose(first, second)[0].rgb * center.a, center.a);
-}
-
-template <typename Region_edge>
-[[gnu::always_inline]] static inline auto wash_applied(
-    const texture2d<float, access::sample> pigment, const texture2d<float, access::sample> paper, const float2 at, const float4 settings, const float4 controls, const Region_edge region_edge)
-    -> float4 {
-    const float2 extent(pigment.get_width(), pigment.get_height());
-    const float2 field = at / controls.x;
-    const uint seed = as_type<uint>(controls.y);
-    const float2 tide(gradient_noise(field, seed), gradient_noise(field, branch(seed, 1U)));
-    const float2 phase = at + settings.y * tide;
-    const float4 paint = unpremultiply(pigment.sample(artwork_pixel, phase));
-    const auto lightness = [&](const float2 p) { return rec709_luma(unpremultiply(pigment.sample(artwork_pixel, p)).rgb); };
-    const float difference = length(central_difference(lightness, phase, 1.0F));
-    const float edge = max(smoothstep(0.015F, 0.15F, difference), region_edge(phase));
-    const float height = paper.sample(artwork_uv, at * controls.z / extent).r;
-    const float density = max(0.0F, 1.0F + settings.x * edge + settings.z * (height - 0.5F) + settings.w * tide.y * edge);
-    const float3 absorbed = powr(clamp(paint.rgb, 1e-5F, 1.0F), float3(density));
-    return float4((absorbed + max(0.0F, paint.rgb - 1.0F)) * paint.a, paint.a);
-}
-
 // --- [SPOT_PRINTING]
 
 static inline auto plate_density(const float3 color, const float3 paper) -> float3 { return -log(clamp(color / max(paper, 1e-5F), 1e-5F, 1.0F)); }
@@ -129,7 +75,7 @@ static inline auto plate_density(const float3 color, const float3 paper) -> floa
     const constant float4& settings [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
     const float3 form = tensor_direction(tensor.read(id).xyz);
-    const float2 axis = bearing(0.5F * atan2(form.y, form.x));
+    const float2 axis = float2(sqrt(saturate(0.5F + 0.5F * form.x)), copysign(sqrt(saturate(0.5F - 0.5F * form.x)), form.y));
     const float2 p = viewport::sample_position(id);
     const auto shade = [&](const auto i) {
         const float offset = 0.5F * float(i) * settings.x;
@@ -172,7 +118,7 @@ static inline auto plate_density(const float3 color, const float3 paper) -> floa
     const float4 input = source.read(id);
     const float3 form = tensor_direction(tensor.read(id).xyz);
     const float2 angle = mix(bearing(words[0].x * 2.0F), -form.xy, smoothstep(0.05F, 0.4F, form.z));
-    const float tangent = 0.5F * atan2(angle.y, angle.x);
+    const float2x2 turned = rotation(words[0].x - 0.5F * atan2(angle.y, angle.x));
     const float2 at = viewport::sample_position(id);
     const float shade = ink_shade(input);
     const auto layered = [&](const auto& self, const float uncovered, const uint index) -> float {
@@ -181,11 +127,10 @@ static inline auto plate_density(const float3 color, const float3 paper) -> floa
             const float4 controls = words[5U + index * 2U];
             const float2 canvas = rotation(-(plate.x + words[0].x)) * at;
             const float2 pitch(max(plate.y, plate.w * 0.85F), plate.y);
-            const float turn = tangent - words[0].x;
             const float2 cell = floor(canvas / pitch);
             const float3 randomness = unit_draws(pcg(uint3(as_type<uint2>(int2(cell)), as_type<uint>(words[0].y) + index)));
             const float2 origin = (cell + 0.5F + (randomness.xy - 0.5F) * controls.y) * pitch;
-            const float2 local = rotation(-turn) * (canvas - origin);
+            const float2 local = turned * (canvas - origin);
             const float tone = smoothstep(plate.z, plate.z + controls.x, shade);
             const float length = plate.w * mix(0.5F, 1.0F, randomness.z);
             const float mark = field_stroke(local.y, controls.z * mix(0.55F, 1.0F, randomness.y), 1.0F);
@@ -202,42 +147,64 @@ static inline auto plate_density(const float3 color, const float3 paper) -> floa
 
 [[kernel]] void finishing_wash_flatten(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     texture2d<float, access::sample> source [[texture(1)]],
-    const constant float& spacing [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    output.write(wash_flattened(source, viewport::sample_position(id), spacing, [](const float2) { return true; }), id);
-}
-
-[[kernel]] void finishing_wash_flatten_regions(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    texture2d<float, access::sample> source [[texture(1)]],
     texture2d<uint, access::read> regions [[texture(2)]],
     const constant float& spacing [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const uint label = regions.read(id).r;
-    const auto same = [&](const float2 p) { return regions.read(artwork_nearest, int2(floor(p))).r == label; };
-    output.write(wash_flattened(source, viewport::sample_position(id), spacing, same), id);
+    const float2 p = viewport::sample_position(id);
+    const float4 center = source.sample(artwork_pixel, p);
+    const uint label = is_null_texture(regions) ? 0U : regions.read(id).r;
+    const auto matches = [&](const float2 at) { return is_null_texture(regions) || regions.read(artwork_nearest, int2(floor(at))).r == label; };
+    const auto tap = [&](const int column, const int row) {
+        const float2 at = p + float2(float(column), float(row)) * spacing;
+        const float4 color = source.sample(artwork_pixel, at);
+        const float weight = matches(at) ? color.a : 0.0F;
+        const float luma = rec709_luma(unpremultiply(color).rgb);
+        return float2x4(float4(color.rgb * float(weight > 0.0F), weight), float4(luma * weight, luma * luma * weight, 0.0F, 0.0F));
+    };
+    const auto halves = [&](const int row) -> Wash_halves {
+        const float2x4 middle = tap(0, row);
+        return {tap(-2, row) + tap(-1, row) + middle, middle + tap(1, row) + tap(2, row)};
+    };
+    const auto calmer = [](const float4 held, const float2x4 sums) {
+        const float weight = sums[0].w;
+        const float mean = sums[1].x / max(weight, FLT_MIN);
+        const float score = max(0.0F, sums[1].y / max(weight, FLT_MIN) - mean * mean) + 0.002F / max(weight, FLT_MIN);
+        return held.a <= score ? held : float4(sums[0].rgb / max(weight, FLT_MIN), score);
+    };
+    const Wash_halves level = halves(0);
+    const Wash_halves above = halves(-2) + halves(-1) + level;
+    const Wash_halves below = level + halves(1) + halves(2);
+    const float4 flattened = calmer(calmer(calmer(calmer(float4(0.0F, 0.0F, 0.0F, INFINITY), above.left), above.right), below.left), below.right);
+    output.write(float4(flattened.rgb * center.a, center.a), id);
 }
 
 [[kernel]] void finishing_watercolor(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     texture2d<float, access::sample> pigment [[texture(1)]],
     texture2d<float, access::sample> paper [[texture(2)]],
-    const constant float4* const settings [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    output.write(wash_applied(pigment, paper, viewport::sample_position(id), settings[0], settings[1], [](const float2) { return 0.0F; }), id);
-}
-
-[[kernel]] void finishing_watercolor_regions(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    texture2d<float, access::sample> pigment [[texture(1)]],
-    texture2d<float, access::sample> paper [[texture(2)]],
     texture2d<uint, access::read> regions [[texture(3)]],
-    const constant float4* const settings [[buffer(0)]],
+    const constant float4* const words [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const auto edge = [&](const float2 p) {
-        const int2 at = int2(floor(p));
-        const uint label = regions.read(artwork_nearest, at).r;
-        const auto differs = [&](const int2 direction) { return regions.read(artwork_nearest, at, direction).r != label; };
-        return float(differs(int2(1, 0)) || differs(int2(0, 1)) || differs(int2(-1, 0)) || differs(int2(0, -1)));
+    const float4 settings = words[0];
+    const float4 controls = words[1];
+    const float2 at = viewport::sample_position(id);
+    const float2 field = at / controls.x;
+    const uint seed = as_type<uint>(controls.y);
+    const float2 tide(gradient_noise(field, seed), gradient_noise(field, branch(seed, 1U)));
+    const float2 phase = at + settings.y * tide;
+    const float4 paint = unpremultiply(pigment.sample(artwork_pixel, phase));
+    const auto lightness = [&](const float2 p) { return rec709_luma(unpremultiply(pigment.sample(artwork_pixel, p)).rgb); };
+    const float difference = length(central_difference(lightness, phase, 1.0F));
+    const auto bordered = [&](const auto... step) {
+        const auto label = [&](const int2 offset) { return regions.read(artwork_nearest, int2(floor(phase)) + offset).r; };
+        const uint own = label(int2(0));
+        return (... || (label(step) != own));
     };
-    output.write(wash_applied(pigment, paper, viewport::sample_position(id), settings[0], settings[1], edge), id);
+    const bool border = !is_null_texture(regions) && bordered(int2(1, 0), int2(0, 1), int2(-1, 0), int2(0, -1));
+    const float edge = border ? 1.0F : smoothstep(0.015F, 0.15F, difference);
+    const float height = paper.sample(artwork_uv, at * controls.z / float2(texture_extent(pigment))).r;
+    const float density = max(0.0F, 1.0F + settings.x * edge + settings.z * (height - 0.5F) + settings.w * tide.y * edge);
+    const float3 absorbed = powr(clamp(paint.rgb, 1e-5F, 1.0F), float3(density));
+    output.write(float4((absorbed + max(0.0F, paint.rgb - 1.0F)) * paint.a, paint.a), id);
 }
 
 // --- [SPOT_INK]

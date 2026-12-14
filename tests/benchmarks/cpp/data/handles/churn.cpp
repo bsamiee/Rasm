@@ -7,12 +7,12 @@
 #include <cstdint>
 #include <expected>
 #include <iterator>
-#include <ranges>
 #include <span>
 #include <utility>
 
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
+#include "data/handles/errors.hpp"
 #include "data/handles/pool.hpp"
 #include "handles.hpp"
 
@@ -62,7 +62,8 @@ auto register_payloads(benchmark::State& state, Publish publish) -> void {
 
 [[gnu::aligned(128)]] auto register_rollback(benchmark::State& state) -> void {
     register_payloads(state, [](data::handles::Pool<std::uint64_t>& pool, std::size_t index) static {
-        const auto refused = pool.add([](data::handles::Handle) static -> std::expected<std::uint64_t, data::handles::Handles_error> { return std::unexpected{data::handles::Handles_error::missing}; });
+        const auto refused =
+            pool.add([](data::handles::Handle) static -> std::expected<std::uint64_t, data::handles::Handles_error> { return std::unexpected{data::handles::Handles_error::missing}; });
         return refused == std::unexpected{data::handles::Handles_error::missing} && add_payload(pool, index).has_value();
     });
 }

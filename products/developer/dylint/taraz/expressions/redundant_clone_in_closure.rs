@@ -17,12 +17,9 @@ use crate::{bounds_of, emit, expanded_externally, parameter_of, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Default)]
-pub(crate) struct Pass<'tcx> {
+lint!(|_, _| Pass<'tcx> {
     borrowers: FxHashMap<LocalDefId, PossibleBorrowerMap<'tcx, 'tcx>>,
-}
-
-lint!(default Pass<'_>; REDUNDANT_CLONE_IN_CLOSURE: "clones of a captured variable inside an `FnOnce` closure or async block with no later read");
+}; REDUNDANT_CLONE_IN_CLOSURE: "clones of a captured variable inside an `FnOnce` closure or async block with no later read");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

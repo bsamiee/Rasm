@@ -205,7 +205,7 @@ public sealed class ChainStateTests {
     // --- [FILES]
 
     [Fact]
-    public void GraphCachesLutByTimestampAndHoldsOnlyRequestedPaths() {
+    public void GraphCachesLutByTimestampAndEvictsUnrequestedPaths() {
         DirectoryInfo folder = Directory.CreateTempSubdirectory();
         try {
             string file = Path.Combine(folder.FullName, "curve.spi1d");
@@ -224,6 +224,7 @@ public sealed class ChainStateTests {
             Assert.Equal([0.25f, 0.5f, 0.75f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context).Run(), file));
 
             Assert.True(empty.Graph(input, context).Run().Context.Luts.IsEmpty);
+            Assert.Equal([0.5f, 0.125f, 0.25f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context).Run(), file));
         } finally {
             folder.Delete(recursive: true);
         }

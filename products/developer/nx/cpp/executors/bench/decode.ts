@@ -3,7 +3,7 @@ import { arch, platform } from 'node:process';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Formatter, Number, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Formatter, Number, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -64,7 +64,6 @@ const GoogleBenchmarkJson = Schema.fromJsonString(
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-// Counters a suite leaves undeclared, by whole name or by the unit ending it
 const COUNTERS: Record.ReadonlyRecord<string, typeof Classification.Type> = {
     ns: { unit: 'ns' },
     ms: { unit: 'ms' },
@@ -80,29 +79,9 @@ const COUNTERS: Record.ReadonlyRecord<string, typeof Classification.Type> = {
     ...Struct.Record(['simd_width', 'max_threads_per_threadgroup', 'occupancy_ratio'] as const, { polarity: 'higher', sampling: 'context' } as const),
 };
 
-// Fields Google Benchmark writes itself, its allocator totals covering one operation only after division by the iterations it counted
-const nativeFields = ({ name, time_unit: unit = 'ns', memory_iterations: counted }: typeof BenchmarkRow.Type): Record.ReadonlyRecord<string, typeof Classification.Type & { readonly metric: string; readonly scale?: number }> => ({
-    cpu_time: { metric: 'cpu_ns', scale: TIME_UNIT_NS[unit], unit: 'ns' },
-    real_time: { metric: name.split('/').includes('manual_time') ? 'gpu_ns' : 'wall_ns', scale: TIME_UNIT_NS[unit], unit: 'ns' },
-    'branch-misses': { metric: 'branch_misses', budget: 'ceiling' },
-    'cache-misses': { metric: 'cache_misses', budget: 'ceiling' },
-    allocs_per_iter: { metric: 'alloc_count', budget: 'zero-tolerance' },
-    max_bytes_used: { metric: 'peak_bytes', budget: 'ceiling', unit: 'bytes' },
-    ...(counted === undefined
-        ? {
-              total_allocated_bytes: { metric: 'total_allocated_bytes', sampling: 'context', unit: 'bytes' },
-              net_heap_growth: { metric: 'net_heap_growth', sampling: 'context', unit: 'bytes' },
-          }
-        : {
-              total_allocated_bytes: { metric: 'alloc_bytes', scale: 1 / counted, budget: 'ceiling', unit: 'bytes' },
-              net_heap_growth: { metric: 'live_bytes', scale: 1 / counted, budget: 'zero-tolerance', unit: 'bytes' },
-          }),
-});
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// Returns the environment a second run of the executable takes to count beside the suite its timing run reported
-const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string, { workload = '', repetitions: expected, diagnostic = false }: { readonly workload?: string; readonly repetitions?: number; readonly diagnostic?: boolean } = {}) =>
+const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string, { workload = '', repetitions, diagnostic = false }: { readonly workload?: string; readonly repetitions?: number; readonly diagnostic?: boolean } = {}) =>
     NxWorkspace.decode(
         GoogleBenchmarkJson,
         subject,
@@ -129,36 +108,48 @@ const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string,
             const placements = rows.filter(holds).flatMap((row) => Array.fromNullishOr(row.p_core_ratio));
             const runtimeFlags = metadata.flatMap((key) => Array.fromNullishOr(report[key]).map((value) => `${key}=${value}`));
             const declared = Record.fromEntries(Object.values(report).flatMap((held) => (typeof held === 'object' ? Record.toEntries(held) : [])));
-            const classOf = (metric: string) => declared[metric] ?? COUNTERS[metric] ?? COUNTERS[metric.slice(metric.lastIndexOf('_') + 1)];
             const entries = Record.collect(
                 Array.groupBy(rows, (row) => row.run_name ?? row.name),
                 (name, repeats) => {
                     const fault = repeats.find((row) => row.error_occurred === true || row.skipped === true);
                     const kept = repeats.filter(holds);
                     const indices = repeats.flatMap(({ repetition_index: index }) => Array.fromNullishOr(index));
-                    const complete = [expected, ...repeats.map((row) => row.repetitions)].every((count) => count === undefined || count === repeats.length) && (indices.length === 0 || (new Set(indices).size === repeats.length && indices.every((index) => index < repeats.length)));
+                    const complete = [repetitions, ...repeats.map((row) => row.repetitions)].every((count) => count === undefined || count === repeats.length) && (indices.length === 0 || (new Set(indices).size === repeats.length && indices.every((index) => index < repeats.length)));
                     const series = Array.groupBy(
-                        repeats.map((row) => (holds(row) ? row : Struct.pick(row, ['name', 'invalid']))).flatMap((row) => {
-                            const native = nativeFields(row);
-                            return Object.entries(row).flatMap(([field, value]) => {
-                                const { metric = field, scale = 1, ...own } = native[field] ?? {};
-                                return finite(value) && !RUN_FIELDS.has(field) ? [{ field, metric, value: value * scale, own: native[field] === undefined ? classOf(metric) : own }] : [];
-                            });
-                        }),
+                        repeats
+                            .map((row) => (holds(row) ? row : Struct.pick(row, ['name', 'invalid'])))
+                            .flatMap((row: (typeof repeats)[number]) => {
+                                const { name: run, time_unit: unit = 'ns', memory_iterations: operations } = row;
+                                const native: Record.ReadonlyRecord<string, typeof Classification.Type & { readonly metric: string; readonly scale?: number }> = {
+                                    cpu_time: { metric: 'cpu_ns', scale: TIME_UNIT_NS[unit], unit: 'ns' },
+                                    real_time: { metric: run.split('/').includes('manual_time') ? 'gpu_ns' : 'wall_ns', scale: TIME_UNIT_NS[unit], unit: 'ns' },
+                                    'branch-misses': { metric: 'branch_misses', budget: 'ceiling' },
+                                    'cache-misses': { metric: 'cache_misses', budget: 'ceiling' },
+                                    allocs_per_iter: { metric: 'alloc_count', budget: 'zero-tolerance' },
+                                    max_bytes_used: { metric: 'peak_bytes', budget: 'ceiling', unit: 'bytes' },
+                                    total_allocated_bytes: operations === undefined ? { metric: 'total_allocated_bytes', sampling: 'context', unit: 'bytes' } : { metric: 'alloc_bytes', scale: 1 / operations, budget: 'ceiling', unit: 'bytes' },
+                                    net_heap_growth: operations === undefined ? { metric: 'net_heap_growth', sampling: 'context', unit: 'bytes' } : { metric: 'live_bytes', scale: 1 / operations, budget: 'zero-tolerance', unit: 'bytes' },
+                                };
+                                return Object.entries(row).flatMap(([field, value]) => {
+                                    const { metric = field, scale = 1, ...own } = native[field] ?? {};
+                                    const classification = native[field] === undefined ? (declared[metric] ?? COUNTERS[metric] ?? COUNTERS[metric.slice(metric.lastIndexOf('_') + 1)]) : own;
+                                    return finite(value) && !RUN_FIELDS.has(field) ? [{ field, metric, value: value * scale, classification }] : [];
+                                });
+                            }),
                         Struct.get('metric'),
                     );
                     const metrics = Record.map(series, (readings, metric) => ({
                         polarity: Suite.inferPolarity(metric),
                         budget: 'latency' as const,
                         sampling: 'sampled' as const,
-                        ...Array.headNonEmpty(readings).own,
+                        ...Array.headNonEmpty(readings).classification,
                         samples: Array.map(readings, Struct.get('value')),
                     }));
                     const failures = (kind: string, fails: (readings: Array.NonEmptyArray<(typeof series)[string][number]>, metric: string) => boolean) => Array.match(Record.keys(Record.filter(series, fails)), { onEmpty: () => [], onNonEmpty: (found) => [`${kind} ${found.join(', ')}`] });
                     const errors = [
                         ...(complete ? [] : ['incomplete or duplicate repetition indices']),
                         ...(kept.length * 2 > repeats.length ? [] : [`${repeats.length - kept.length} of ${repeats.length} repetitions invalid: ${Array.dedupe(repeats.flatMap(({ label }) => Array.fromNullishOr(label))).join(', ')}`]),
-                        ...failures('unclassified counter', ([{ own }]) => own === undefined),
+                        ...failures('unclassified counter', ([{ classification }]) => classification === undefined),
                         ...failures('repeated metrics', (readings) => new Set(readings.map(Struct.get('field'))).size > 1),
                         ...failures('incomplete repetitions for', (readings, metric) => metric !== 'invalid' && readings.length < kept.length),
                     ];

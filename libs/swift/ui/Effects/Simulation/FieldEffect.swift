@@ -138,7 +138,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
                 let next = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
                 return (current: current, next: next, seeds: try session.seedArguments(MTLSize(width: width, height: height, depth: 1), label: label))
             }
-            let initialize = EffectLibrary.seed("field_reaction_diffusion_seed", textures: [field.current], buffers: [.value(seed), .value(fieldScale)], arguments: field.seeds)
+            let initialize = EffectLibrary.seed("field_reaction_diffusion_seed", arguments: field.seeds, textures: [field.current], buffers: [.value(seed), .value(fieldScale)])
             let simulate = EffectLibrary.pass("field_reaction_diffusion", textures: [field.next, field.current], buffers: [.value(try reactionUniforms(budget: budget))])
             try EffectLibrary.encode([initialize, simulate], into: &graph, label: label, retiring: field.seeds, preserving: [(field.next, field.current)])
             return field.next

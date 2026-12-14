@@ -1,6 +1,7 @@
 """Findings of the Taraz rules a test module names over its case table, from one refurb build per module and Python version, against the `# expect:` markers each case source carries."""
 
 from collections.abc import Callable
+from contextlib import redirect_stdout
 from functools import reduce
 from io import StringIO
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 lazy from refurb.error import Error, ErrorCode
 lazy from refurb.main import run_refurb
 lazy from refurb.settings import load_settings
+lazy from refurb_taraz.fixes import main
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -25,11 +27,13 @@ _PHRASE = re.compile(r'"([^"]+)"')
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     """Collect each source as its own pytest case."""
-    match "case" in metafunc.fixturenames, metafunc.module:
-        case True, module if module is not None:
-            metafunc.parametrize("case", tuple(module.CASES))
-        case _:
+    match metafunc.module:
+        case None:
             return
+        case module:
+            for name, table in (("case", "CASES"), ("repair", "REPAIRS")):
+                if name in metafunc.fixturenames:
+                    metafunc.parametrize(name, tuple(getattr(module, table)))
 
 
 @pytest.fixture(scope="module")
@@ -77,6 +81,23 @@ def findings(
     unexpected = tuple(str(error) for error in found if error.filename not in paths)
     assert not unexpected, unexpected
     return frozendict({case: tuple(error for error in found if error.filename == str(path)) for case, path in files.items()})
+
+
+@pytest.fixture(scope="module")
+def repaired(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, version: str) -> frozendict[str, str]:
+    """Sources the fix command leaves of each repair, run until no edit changes a file, with no finding of the module's rules left."""
+    folder = tmp_path_factory.mktemp("repairs")
+    files = frozendict({repair: folder / f"{repair}.py" for repair in request.module.REPAIRS})
+    for repair, (source, _) in request.module.REPAIRS.items():
+        files[repair].write_text(source, encoding="utf-8")
+    enabled = tuple(arg for rule in request.module.RULES for arg in ("--enable", str(ErrorCode.from_error(rule))))
+    with pytest.MonkeyPatch.context() as patch, redirect_stdout(StringIO()) as printed:
+        patch.chdir(folder)
+        patch.setattr(sys, "path", sys.path.copy())
+        patch.setattr(sys, "argv", ["refurb-taraz", "--python-version", version, "--disable-all", *enabled, *map(str, files.values()), "--", "-n0"])
+        left = main()
+    assert left == 0, printed.getvalue()
+    return frozendict({repair: path.read_text(encoding="utf-8") for repair, path in files.items()})
 
 
 @pytest.fixture(scope="module")

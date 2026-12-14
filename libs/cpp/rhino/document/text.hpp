@@ -3,12 +3,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
-#include <numeric>
-#include <ranges>
+#include <memory_resource>
+#include <span>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 #include "rhino/core/decoding.hpp"
 #include "rhino/core/interop.hpp"
@@ -18,30 +16,20 @@ namespace rasm::rhino::document {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Text_pool {
+class Text_arena {
 public:
-    struct Slice {
-        std::size_t first;
-        std::size_t count;
-    };
-
-    auto add(std::wstring_view text) -> Slice {
-        const auto first = units_.size();
-        const bool single_units = std::transform_reduce(text.begin(), text.end(), true, std::bit_and<bool>{}, [](wchar_t code) static {
-            const auto point = static_cast<std::uint32_t>(code);
-            return point < 0xD800U || (point > 0xDFFFU && point <= 0xFFFFU);
-        });
-        single_units ? units_.append_range(text | std::views::transform([](wchar_t code) static { return static_cast<std::uint16_t>(code); }))
-                     : units_.append_range(transcoded<2U>(ON_ConvertUTF32ToUTF16, transcoded<1U>(ON_ConvertWideCharToUTF32, text)));
-        return {.first = first, .count = units_.size() - first};
+    auto text_of(std::wstring_view text) -> rasm_rhino_document_text {
+        const std::pmr::polymorphic_allocator<> storage{&units_};
+        const std::span points{storage.allocate_object<ON__UINT32>(text.size()), text.size()};
+        const std::span units{storage.allocate_object<ON__UINT16>(text.size() * 2U), text.size() * 2U};
+        const auto encoded = transcode(ON_ConvertUTF32ToUTF16, transcode(ON_ConvertWideCharToUTF32, text, points), units);
+        return {.units = encoded.data(), .count = encoded.size()};
     }
 
-    auto add(const ON_wString& text) -> Slice { return add(std::wstring_view{text.Array(), static_cast<std::size_t>(text.Length())}); }
-
-    auto text_of(Slice slice) const noexcept [[clang::lifetimebound]] -> rasm_rhino_document_text { return {.units = units_.data() + slice.first, .count = slice.count}; }
+    auto text_of(const ON_wString& text) -> rasm_rhino_document_text { return text_of(std::wstring_view{text.Array(), static_cast<std::size_t>(text.Length())}); }
 
 private:
-    std::vector<std::uint16_t> units_;
+    std::pmr::monotonic_buffer_resource units_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

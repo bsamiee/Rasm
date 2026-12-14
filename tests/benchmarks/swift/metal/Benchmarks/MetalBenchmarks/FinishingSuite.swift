@@ -253,8 +253,7 @@ internal enum FinishingSuite {
                     let regions = useRegions ? try objectIDTexture(device: surfaces.device, width: width, height: height, frame: 0) : nil
                     return WorkloadDescriptor(
                         label: "Finishing.watercolor", pixels: surfaces.pixels, bytesPerFrame: surfaces.pixels * 24,
-                        resourceBytes: surfaces.resourceBytes + paper.allocatedSize + (regions?.allocatedSize ?? 0),
-                        inspectedFunction: useRegions ? "finishing_watercolor_regions" : "finishing_watercolor", outputTexture: surfaces.output,
+                        resourceBytes: surfaces.resourceBytes + paper.allocatedSize + (regions?.allocatedSize ?? 0), inspectedFunction: "finishing_watercolor", outputTexture: surfaces.output,
                         trackedAllocations: surfaces.allocations + [paper] + (regions.map { [$0] } ?? [])
                     ) { frame, graph throws(RenderingError) in
                         try FinishingPass.watercolorWash(

@@ -56,12 +56,8 @@ public abstract partial record ImageSource {
         public SKData Data { get; }
         public int FrameCount { get; }
 
-        public static Fin<Encoded> Validated(SKData data) {
-            using SKCodec? codec = SKCodec.Create(data);
-            return codec is { } read
-                ? new Encoded(data, read)
-                : Fault.Of(UIReason.Unreadable, data.Size);
-        }
+        public static Fin<Encoded> Validated(SKData data)
+            => Optional(SKCodec.Create(data)).ToFin(Fault.Of(UIReason.Unreadable, data.Size)).Map(codec => codec.Using(read => new Encoded(data, read)));
 
         internal static (SKSizeI Shown, SKMatrix Matrix) Oriented(SKEncodedOrigin origin, SKSizeI stored)
             => (new SKSizeI(stored.Height, stored.Width), (float)stored.Width, (float)stored.Height) switch {
@@ -108,8 +104,6 @@ public sealed record GlyphSource {
 
     internal SKData Shown(bool shaded) => shaded ? Dark.IfNone(Light) : Light;
 
-    private static Fin<SKData> Read(Assembly assembly, string resource) {
-        using Stream? stream = assembly.GetManifestResourceStream(resource);
-        return Optional(stream).ToFin(Fault.Of(UIReason.Missing, resource)).Map(static held => SKData.Create(held));
-    }
+    private static Fin<SKData> Read(Assembly assembly, string resource)
+        => Optional(assembly.GetManifestResourceStream(resource)).ToFin(Fault.Of(UIReason.Missing, resource)).Map(static stream => stream.Using(static held => SKData.Create(held)));
 }

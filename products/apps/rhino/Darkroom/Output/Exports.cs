@@ -100,7 +100,7 @@ internal static class Exports {
     private static IO<ExportFile> Lut(RhinoDoc doc, PixelExtent extent, FileMetadata metadata)
         => from state in ChainState.Read(doc)
            from integration in DarkroomPlugIn.Integration
-           let context = ChainScene.Default.Context(extent, [], None, integration) with { Lights = Some(new SceneLights(None, [], [])) }
+           let context = ChainScene.Default.Context(extent, [], None, integration) with { Lights = Some(new SceneLights(None, [])) }
            from graph in state.Graph(new PixelPass.Frame(), context)
            let colors = graph.Steps.Filter(step => graph.Context.Formed || step.Stage is PostEffectType.Early)
                .Choose(static step => step.Pass is PixelPass.Point point && ReferenceEquals(point.Input, step.Input) && point.Transform.Statistics.IsEmpty ? Some((point.Transform, step.Mix)) : None)

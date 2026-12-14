@@ -4,12 +4,12 @@
 #include <pthread.h>
 
 #include <cerrno>
+#include <cstddef>
 #include <cstdlib>
 #include <tuple>
 
 #include "bench/ledger.h"
 
-// Calls and linker veneers leave `x16` and `x17` free at every function entry, so a trampoline saves no register and enters no function that could count itself
 __asm__(R"(
 .macro counted function, event
 .text
@@ -36,6 +36,10 @@ counted objc_release_x\register, objc_release
 .text
 )");
 
+// --- [LINKAGE] -------------------------------------------------------------------------
+
+extern "C" auto system_realloc(void* block, std::size_t size) -> void* __asm__("_realloc");
+
 namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -48,14 +52,13 @@ struct Interposition {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// `malloc_logger` reports a resized block after the move, with its old size gone
 template <auto Function>
 auto resize(auto... arguments) -> void* {
     rasm_bench_resizing(malloc_size(std::get<void*>(std::tuple{arguments...})));
     [[clang::musttail]] return Function(arguments...);
 }
 
-auto lock_mutex(pthread_mutex_t* mutex) -> int {
+auto lock_mutex(pthread_mutex_t* const mutex) -> int {
     const int status = pthread_mutex_trylock(mutex);
     status == EBUSY ? rasm_bench_contended() : void();
     return status == EBUSY ? pthread_mutex_lock(mutex) : status;
@@ -71,14 +74,14 @@ auto lock_unfair(os_unfair_lock_t lock) noexcept -> void { os_unfair_lock_tryloc
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[gnu::used, gnu::section("__DATA,__interpose")]] constinit const std::tuple interpositions{
-    Interposition<&std::realloc>{resize<&std::realloc>},
-    Interposition<&reallocf>{resize<&reallocf>},
-    Interposition<&malloc_zone_realloc>{resize<&malloc_zone_realloc>},
-    Interposition<&malloc_type_realloc>{resize<&malloc_type_realloc>},
-    Interposition<&malloc_type_zone_realloc>{resize<&malloc_type_zone_realloc>},
-    Interposition<&pthread_mutex_lock>{lock_mutex},
-    Interposition<&os_unfair_lock_lock>{lock_unfair},
+    Interposition<&system_realloc>{.replacement = resize<&system_realloc>},
+    Interposition<&reallocf>{.replacement = resize<&reallocf>},
+    Interposition<&malloc_zone_realloc>{.replacement = resize<&malloc_zone_realloc>},
+    Interposition<&malloc_type_realloc>{.replacement = resize<&malloc_type_realloc>},
+    Interposition<&malloc_type_zone_realloc>{.replacement = resize<&malloc_type_zone_realloc>},
+    Interposition<&pthread_mutex_lock>{.replacement = lock_mutex},
+    Interposition<&os_unfair_lock_lock>{.replacement = lock_unfair},
 };
-static_assert(sizeof(interpositions) == std::tuple_size_v<decltype(interpositions)> * sizeof(Interposition<&std::realloc>));
+static_assert(sizeof(interpositions) == std::tuple_size_v<decltype(interpositions)> * 2U * sizeof(void*));
 
 }

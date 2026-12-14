@@ -301,7 +301,7 @@ internal static class Descriptors {
         "TRZ3022", Categories.CSharp,
         "Global namespace qualifier, import the name",
         "`{0}` uses the global namespace qualifier, resolve namespace and type conflicts at their owning declarations and import the required type or namespace with `using`",
-        "Import the intended namespace where it resolves directly. Resolve any conflicting source declarations or dependencies at their origin.",
+        "Import the intended namespace where it resolves directly, and rename a source declaration that hides it. A name a reference hides keeps its qualifier.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_quantityProjection = Rule(

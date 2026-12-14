@@ -80,7 +80,7 @@ public static class Plans {
                                                               from nested in row.Nested
                                                               from found in byName.Find(nested).ToSeq()
                                                               select new SEquatableEdge<string>(found.Metadata.Name, row.Metadata.Name)).ToLookup(static edge => edge.Source, StringComparer.Ordinal);
-        return planned.Map(static row => row.Metadata.Name).ToBidirectionalGraph(name => dependents[name], allowParallelEdges: false).Condensed.SourceFirst
+        return planned.Map(static row => row.Metadata.Name).ToBidirectionalGraph(name => dependents[name], allowParallelEdges: false).SourceFirst
             .Map(order => order.Choose(byName.Find).Strict());
     }
 

@@ -21,7 +21,8 @@ internal abstract class Outline : IDisposable {
             layout.Style.Shape.Weighted ? layout.Cascade.Theme.Face.Combine(layout.Style.Face).Weight.IfNone(SKFontStyleWeight.Normal) : SKFontStyleWeight.Normal);
         return outlines.GetOrAdd(key, () => key.Shape is Shape.Rounded or Shape.Capsule && key.Smoothing <= 0f && key.Turn is 0f
             ? new Rounded(Radii(key.Corners, key.Frame, key.Offset))
-            : Lowered(key).Map(path => (Outline)new Traced(Turned(path, key))));
+            : Lowered(key).Map(path => (Outline)new Traced(key.Turn is 0f ? path
+                : path.Using(owned => Built(builder => builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)))))));
     }
 
     internal static Traced Of(Action<SKPathBuilder> trace) => new(Built(trace));
@@ -43,10 +44,6 @@ internal abstract class Outline : IDisposable {
     private Outline() { }
 
     private sealed class Rounded(SKRoundRect shape) : Outline {
-        private readonly Vector4 _radii = Clockwise(shape, static (_, radius) => radius);
-        private readonly Vector4 _across = Clockwise(shape, static (frame, radius) => new Vector4(-frame.Left, frame.Right, frame.Right, -frame.Left) - radius);
-        private readonly Vector4 _down = Clockwise(shape, static (frame, radius) => new Vector4(-frame.Top, -frame.Top, frame.Bottom, frame.Bottom) - radius);
-
         internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawRoundRect(shape, paint);
 
         internal override void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipRoundRect(shape, operation, antialias: true);
@@ -56,15 +53,9 @@ internal abstract class Outline : IDisposable {
             canvas.DrawRoundRectDifference(far, shape, paint);
         }
 
-        internal override bool Contains(SKPoint at) {
-            Vector4 across = Vector4.Max(Vector4.Zero, (at.X * new Vector4(-1f, 1f, 1f, -1f)) - _across);
-            Vector4 down = Vector4.Max(Vector4.Zero, (at.Y * new Vector4(-1f, -1f, 1f, 1f)) - _down);
-            return shape.Rect.Contains(at) && Vector4.LessThanOrEqualAll((across * across) + (down * down), _radii * _radii);
-        }
+        internal override bool Contains(SKPoint at) => shape.Contains(new SKRect(at.X, at.Y, float.BitIncrement(at.X), float.BitIncrement(at.Y)));
 
         public override void Dispose() => shape.Dispose();
-
-        private static Vector4 Clockwise(SKRoundRect shape, Func<SKRect, Vector4, Vector4> placed) => placed(shape.Rect, new Vector4([.. shape.Radii.Select(static radius => radius.X)]));
     }
 
     internal sealed class Traced : Outline {
@@ -130,25 +121,12 @@ internal abstract class Outline : IDisposable {
                 return (first, second).Apply((left, right) => Joined(left, right, combined.Op)).As().Bind(identity).Bind(joined => Offset(joined, held.Offset));
             });
 
-    private static SKPath Turned(SKPath path, OutlineKey key) {
-        return key.Turn is 0f ? path : Rotated();
-
-        SKPath Rotated() {
-            using SKPath owned = path;
-            return Built(builder => builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)));
-        }
-    }
-
-    private static Fin<SKPath> Offset(SKPath path, float by) {
-        return by is 0f ? path : Grown();
-
-        Fin<SKPath> Grown() {
-            using SKPath owned = path;
+    private static Fin<SKPath> Offset(SKPath path, float by)
+        => by is 0f ? path : path.Using(owned => {
             using SKPaint rim = new() { Style = SKPaintStyle.Stroke, StrokeWidth = 2f * MathF.Abs(by), StrokeJoin = SKStrokeJoin.Round };
             using SKPath? edge = rim.GetFillPath(owned);
             return Optional(edge).ToFin(Fault.Of(UIReason.Refused, (owned.Bounds, by))).Bind(stroked => Joined(owned, stroked, by > 0f ? SKPathOp.Union : SKPathOp.Difference));
-        }
-    }
+        });
 
     private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op)
         => Optional(first.Op(second, op)).ToFin(Fault.Of(UIReason.Refused, (op, first.Bounds, second.Bounds)));

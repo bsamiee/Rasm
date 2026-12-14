@@ -32,3 +32,7 @@ Stream.mkString(s);
 Effect.map(Stream.runCollect(s), (rows) => rows.map(read));
 Stream.tick('1 second').pipe(Stream.take(10), Stream.runCollect);
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` writes `Stream.runCount`, `runHead`, or `runLast` for a length, first, or last read, and removes a copy of the collected array.

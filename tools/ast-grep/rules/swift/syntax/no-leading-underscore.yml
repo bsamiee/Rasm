@@ -1,28 +1,12 @@
 language: swiftlang
 severity: error
-utils:
-    leading-underscore:
-        regex: '^_.+'
-    swiftui-textfield-style-body:
-        all:
-            - has: { field: name, kind: simple_identifier, regex: '^_body$' }
-            - has: { kind: parameter, has: { kind: user_type, has: { kind: type_identifier, regex: '^(SwiftUI(\.|::))?TextField$' } } }
 rule:
     any:
-        - kind: class_declaration, protocol_declaration, typealias_declaration
-          has: { field: name, kind: type_identifier, matches: leading-underscore }
-        - kind: type_parameter
-          has: { kind: type_identifier, matches: leading-underscore }
-        - kind: enum_entry
-          has: { field: name, kind: simple_identifier, matches: leading-underscore }
+        - { kind: 'class_declaration, protocol_declaration, typealias_declaration, enum_entry', has: { field: name, regex: '^_.+' } }
+        - { kind: type_parameter, has: { kind: type_identifier, regex: '^_.+' } }
+        - { kind: property_declaration, has: { field: name, kind: pattern, has: { stopBy: end, kind: simple_identifier, regex: '^_.+' } } }
+        - { kind: parameter, any: [{ has: { field: external_name, regex: '^_.+' } }, { has: { field: name, regex: '^_.+' } }] }
         - kind: function_declaration
-          has: { field: name, kind: simple_identifier, matches: leading-underscore }
-          not: { matches: swiftui-textfield-style-body }
-        - kind: property_declaration
-          has: { field: name, kind: pattern, has: { stopBy: end, kind: simple_identifier, matches: leading-underscore } }
-        - kind: parameter
-          any:
-              - has: { field: external_name, kind: simple_identifier, matches: leading-underscore }
-              - has: { field: name, kind: simple_identifier, matches: leading-underscore }
-message: 'Leading underscore on a Swift declaration: Swift uses access modifiers (`private`, `internal`, `package`) to mark scope rather than `_`-prefixed names'
-note: 'Remove the leading `_` unless overriding an Apple SDK protocol witness whose spelling is fixed by the SDK'
+          has: { field: name, kind: simple_identifier, regex: '^_.+' }
+          not: { all: [{ has: { field: name, regex: '^_body$' } }, { has: { kind: parameter, has: { kind: user_type, has: { kind: type_identifier, regex: '^(SwiftUI(\.|::))?TextField$' } } } }] }
+message: 'Leading underscore on a Swift declaration: access modifiers (`private`, `internal`, `package`) mark scope, remove the `_` unless the declaration witnesses an SDK protocol requirement spelled with it'

@@ -102,9 +102,6 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
 
     // --- [STATE]
 
-    private static readonly ImmutableArray<string> s_severityNumbers =
-        [.. NLog.LogLevel.AllLoggingLevels.Order().Select(static level => ((level.Ordinal * 4) + 1).ToString(CultureInfo.InvariantCulture))];
-
     private readonly NLogLoggerProvider _provider = new(new NLogProviderOptions { CaptureEventId = EventIdCaptureType.None, IncludeScopes = false, ShutdownOnDispose = true }, new NLog.LogFactory { AutoShutdown = false });
     private readonly Atom<(HashSet<SettingRejection> Seen, Seq<SettingRejection> Fresh)> _reported = Atom((HashSet<SettingRejection>(), Seq<SettingRejection>()));
     private readonly JsonLayout _layout;
@@ -163,7 +160,7 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
         Attributes = {
             new JsonAttribute("timestamp", "${date:universalTime=true:format=yyyy-MM-ddTHH\\:mm\\:ss.ffffffZ}"),
             new JsonAttribute("severity_text", "${level:uppercase=true}"),
-            new JsonAttribute("severity_number", Layout<string>.FromMethod(static entry => s_severityNumbers[entry.Level.Ordinal]), encode: false),
+            new JsonAttribute("severity_number", Layout<string>.FromMethod(static entry => ((entry.Level.Ordinal * 4) + 1).ToString(CultureInfo.InvariantCulture)), encode: false),
             new JsonAttribute("body", "${message:raw=true}"),
             new JsonAttribute("scope", "${logger}"),
             Span("trace_id", static activity => activity.TraceId.ToHexString()),

@@ -23,10 +23,7 @@ public static class HatchPatterns {
         static (doc, row) => doc.HatchPatterns.Add(row),
         static (doc, row, index) => doc.HatchPatterns.Modify(row, index, quiet: true),
         static doc => doc.HatchPatterns.GetUnusedHatchPatternName()) {
-        InUse = static doc => {
-            HashSet<int> sectioned = toHashSet(SectionStyles.Kind.Live(doc).Map(static style => style.HatchIndex));
-            return row => row.InUse || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex || sectioned.Contains(row.Index);
-        },
+        InUse = SectionStyles.Uses<HatchPattern>(static (doc, row) => row.InUse || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex, static style => style.HatchIndex),
         Unchanged = Some<Func<HatchPattern, HatchPattern, bool>>(static (live, staged) => StyleTables.Same(live, staged, static pattern =>
             (pattern.FillType, pattern.PatternUnitSystem, pattern.AlwaysModelDistances, pattern.Description, UserStrings.Of(pattern.GetUserStrings()), Lines(pattern)))),
     };

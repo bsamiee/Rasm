@@ -1,6 +1,7 @@
 #pragma once
 
 #import <Foundation/NSException.h>
+#import <Foundation/NSString.h>
 #include <os/log.h>
 
 #include <algorithm>
@@ -19,17 +20,16 @@ namespace rasm::rhino {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-[[gnu::cold]] inline auto logged(NSException* _Nonnull caught) noexcept -> rasm_rhino_status {
+[[gnu::cold]] inline auto logged() noexcept -> rasm_rhino_status try { throw; } catch (NSException* __unsafe_unretained caught) {
     os_log_error(OS_LOG_DEFAULT, "%{public}@: %{public}@", caught.name, caught.reason);
     return rasm_rhino_status_failed;
-}
-
-[[gnu::cold]] inline auto logged(const std::exception& caught, rasm_rhino_status status) noexcept -> rasm_rhino_status {
-    os_log_error(OS_LOG_DEFAULT, "%{public}s", caught.what());
-    return status;
-}
-
-[[gnu::cold]] inline auto logged() noexcept -> rasm_rhino_status {
+} catch (const std::bad_alloc&) {
+    os_log_error(OS_LOG_DEFAULT, "out of memory");
+    return rasm_rhino_status_out_of_memory;
+} catch (const std::exception& caught) {
+    os_log_error(OS_LOG_DEFAULT, "%{public}@", @(caught.what()));
+    return rasm_rhino_status_failed;
+} catch (...) {
     os_log_error(OS_LOG_DEFAULT, "exception of an unknown type");
     return rasm_rhino_status_failed;
 }
@@ -39,12 +39,6 @@ namespace rasm::rhino {
 template <std::invocable<rasm_rhino_status> Recover, std::invocable Operation>
 auto unpooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> try {
     return std::invoke(std::forward<Operation>(operation));
-} catch (NSException* caught) {
-    return std::invoke(std::forward<Recover>(recover), logged(caught));
-} catch (const std::bad_alloc& caught) {
-    return std::invoke(std::forward<Recover>(recover), logged(caught, rasm_rhino_status_out_of_memory));
-} catch (const std::exception& caught) {
-    return std::invoke(std::forward<Recover>(recover), logged(caught, rasm_rhino_status_failed));
 } catch (...) {
     return std::invoke(std::forward<Recover>(recover), logged());
 }

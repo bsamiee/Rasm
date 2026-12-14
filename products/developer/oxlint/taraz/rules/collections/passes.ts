@@ -20,25 +20,23 @@ const ENDS = new Map<number | string, 'first' | 'last'>([
     ['takeRight', 'last'],
 ]);
 
+const REDUCE = new Set(['reduce', 'reduceRight']);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const returnedBy = (value: ESTree.Node): ESTree.ArrowFunctionExpression | ESTree.Function | undefined => {
-    const { parent } = value;
-    const direct = Nodes.isCallable(parent) && parent.body === value ? parent : undefined;
-    const block = parent?.type === 'ReturnStatement' && parent.argument === value && parent.parent.type === 'BlockStatement' && parent.parent.body.at(-1) === parent ? parent.parent.parent : undefined;
-    const wrapped = (parent?.type === 'TSAsExpression' || parent?.type === 'TSNonNullExpression' || parent?.type === 'TSSatisfiesExpression') && parent.expression === value ? parent : undefined;
-    const choice = parent?.type === 'ConditionalExpression' && parent.test !== value ? parent : undefined;
-    const outer = wrapped ?? choice;
-    return direct ?? (Nodes.isCallable(block) ? block : undefined) ?? (outer === undefined ? undefined : returnedBy(outer));
+    const held = Nodes.outer(value);
+    const { parent } = held;
+    const block = parent?.type === 'ReturnStatement' && parent.parent.type === 'BlockStatement' && parent.parent.body.at(-1) === parent ? parent.parent.parent : undefined;
+    const owner = Nodes.isCallable(parent) && parent.body === held ? parent : block;
+    const choice = parent?.type === 'ConditionalExpression' && parent.test !== held ? returnedBy(parent) : undefined;
+    return Nodes.isCallable(owner) ? owner : choice;
 };
 
 const alternatives = (value: ESTree.Node): readonly ESTree.Node[] => {
-    const { parent } = value;
-    const choice = parent?.type === 'ConditionalExpression' && parent.test !== value ? parent : undefined;
-    const sibling = choice?.consequent === value ? choice.alternate : choice?.consequent;
-    const wrapper = parent !== null && Nodes.unwrap(parent) === Nodes.unwrap(value) ? parent : undefined;
-    const outer = choice ?? wrapper;
-    return [...(sibling === undefined ? [] : [Nodes.unwrap(sibling)]), ...(outer === undefined ? [] : alternatives(outer))];
+    const held = Nodes.outer(value);
+    const { parent } = held;
+    return parent?.type === 'ConditionalExpression' && parent.test !== held ? [Nodes.unwrap(parent.consequent === held ? parent.alternate : parent.consequent), ...alternatives(parent)] : [];
 };
 
 const reduction = (sourceCode: SourceCode, value: ESTree.Node): ReturnType<typeof returnedBy> => {
@@ -60,28 +58,23 @@ const reduction = (sourceCode: SourceCode, value: ESTree.Node): ReturnType<typeo
     const mapped = call !== undefined && Members.is(sourceCode, call.callee, { Effect: ['map'] }) ? call : undefined;
     const succeeded = parent?.type === 'CallExpression' && parent.arguments[0] === value && Members.is(sourceCode, parent.callee, { Effect: ['succeed'] }) ? parent : undefined;
     const wrapper = branch ?? mapped ?? succeeded;
-    const native = owner?.type === 'CallExpression' && owner.arguments[0] === callback && owner.callee.type === 'MemberExpression' && (Nodes.key(owner.callee) === 'reduce' || Nodes.key(owner.callee) === 'reduceRight') && Scopes.array(sourceCode, owner.callee.object);
+    const native = owner?.type === 'CallExpression' && owner.arguments[0] === callback && Scopes.native(sourceCode, owner.callee, REDUCE);
     return (native || Members.is(sourceCode, call?.callee, { Array: ['reduce', 'reduceRight'], Effect: ['reduce'], Iterable: ['reduce'] }) ? callback : undefined) ?? (wrapper === undefined ? undefined : reduction(sourceCode, Pipes.result(sourceCode, wrapper)));
 };
 
 const bulkReads = (sourceCode: SourceCode, value: ESTree.Node): readonly ESTree.CallExpression[] => {
-    const { parent } = value;
-    const bulk = parent?.type === 'MemberExpression' && parent.object === value && Nodes.key(parent) === 'combineAll' ? Nodes.call(parent) : undefined;
+    const held = Nodes.outer(value);
+    const { parent } = held;
+    const bulk = parent?.type === 'MemberExpression' && parent.object === held && Nodes.key(parent) === 'combineAll' ? Nodes.call(parent) : undefined;
     const key = Nodes.key(parent);
-    const fields = parent?.type === 'Property' && parent.value === value && key !== undefined && parent.parent.type === 'ObjectExpression' && Scopes.property(sourceCode, parent.parent, key) === value ? parent.parent : undefined;
-    const struct = parent?.type === 'CallExpression' && parent.arguments[0] === value && Members.is(sourceCode, parent.callee, { Struct: ['makeReducer'] }) ? parent : undefined;
-    const cast = parent !== null && Nodes.unwrap(parent) === Nodes.unwrap(value) ? parent : undefined;
-    const wrapper = fields ?? struct ?? cast;
+    const fields = parent?.type === 'Property' && parent.value === held && key !== undefined && parent.parent.type === 'ObjectExpression' && Scopes.property(sourceCode, parent.parent, key) === held ? parent.parent : undefined;
+    const struct = parent?.type === 'CallExpression' && parent.arguments[0] === held && Members.is(sourceCode, parent.callee, { Struct: ['makeReducer'] }) ? parent : undefined;
+    const wrapper = fields ?? struct;
     const input = Scopes.origin(sourceCode, bulk?.arguments[0], 'unescaped');
     const singleBatch = input?.type === 'ArrayExpression' && input.elements.length < 2 && input.elements[0]?.type !== 'SpreadElement';
-    const next = wrapper === undefined ? Scopes.reads(Scopes.bound(sourceCode, value)).filter((read) => read.range[0] >= value.range[1]) : [wrapper];
+    const next = wrapper === undefined ? Scopes.reads(Scopes.bound(sourceCode, held)).filter((read) => read.range[0] >= value.range[1]) : [wrapper];
     return bulk?.arguments.length === 1 && !singleBatch ? [bulk] : next.flatMap((read) => bulkReads(sourceCode, read));
 };
-const wrappedValue = (node: ESTree.Node): ESTree.Node => {
-    const { parent } = node;
-    return parent !== null && Nodes.unwrap(parent) === Nodes.unwrap(node) ? wrappedValue(parent) : node;
-};
-
 const fixed = (sourceCode: SourceCode, node: ESTree.Node, seen: ReadonlySet<ESTree.Node>): boolean => {
     const origin = Scopes.origin(sourceCode, node);
     const tuple = Nodes.mutable(Scopes.annotation(sourceCode, node));
@@ -202,9 +195,9 @@ const passes = Rule.family(import.meta.url, {
                     node.arguments.some((arg) => arg.type === 'SpreadElement') &&
                     Scopes.isGlobal(sourceCode, callee.object, 'Math') &&
                     node.arguments.some((arg) => arg.type === 'SpreadElement' && !fixed(sourceCode, arg.argument, new Set()));
-                const value = mapped || copied || method === 'map' ? wrappedValue(node) : undefined;
+                const value = mapped || copied || method === 'map' ? Nodes.outer(node) : undefined;
                 const parent = value?.parent;
-                const result = value === undefined ? undefined : wrappedValue(Pipes.result(sourceCode, value));
+                const result = value === undefined ? undefined : Nodes.outer(Pipes.result(sourceCode, value));
                 const next = value === undefined ? undefined : (Pipes.next(sourceCode, value) ?? (result !== undefined && result !== value ? Pipes.next(sourceCode, result) : undefined));
                 const flow = mapped && parent?.type === 'CallExpression' && Members.is(sourceCode, parent.callee, { Function: ['flow'] }) ? parent.arguments : undefined;
                 const flowed = flow?.[1 + (flow.entries().find(([, arg]) => arg === value)?.[0] ?? flow.length)];

@@ -1,39 +1,19 @@
 language: swiftlang
 severity: error
 utils:
-    path-member:
-        kind: navigation_expression
-        has: { field: suffix, has: { field: suffix, regex: '^path$' } }
     url-path:
-        kind: call_expression
         all:
-            - has: { nthChild: 1, any: [{ matches: path-member }, { kind: additive_expression, has: { field: rhs, matches: path-member } }] }
-            - has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, has: { field: name, regex: '^percentEncoded$' } } } }
+            - matches: { swift-labelled-call: { label: { regex: '^percentEncoded$' }, value: { regex: '' } } }
+            - has: { nthChild: 1, kind: 'navigation_expression, additive_expression', regex: '\.path$' }
     joined-path:
         any:
             - { kind: additive_expression, has: { field: lhs, stopBy: end, matches: url-path } }
             - { matches: url-path, has: { nthChild: 1, kind: additive_expression } }
-    labeled:
-        kind: value_argument
-        has: { field: name, regex: '^(filePath|string|atPath)$' }
 rule:
     kind: call_expression
     pattern: $SITE
-    has:
-        kind: call_suffix
-        has:
-            kind: value_arguments
-            has:
-                matches: labeled
-                any:
-                    - all:
-                          - has: { field: name, regex: '^filePath$' }
-                          - has: { field: value, matches: joined-path }
-                    - all:
-                          - has: { field: name, regex: '^string$' }
-                          - has: { field: value, regex: '^"file://' }
-                    - all:
-                          - has: { field: name, regex: '^atPath$' }
-                          - has: { field: value, any: [{ matches: url-path }, { matches: joined-path }] }
-                          - inside: { kind: value_arguments, inside: { kind: call_suffix, inside: { kind: call_expression, has: { nthChild: 1, regex: '(?-u:\b)contentsOfDirectory$' } } } }
+    any:
+        - matches: { swift-labelled-call: { label: { regex: '^filePath$' }, value: { matches: joined-path } } }
+        - matches: { swift-labelled-call: { label: { regex: '^string$' }, value: { regex: '^"file://' } } }
+        - { has: { nthChild: 1, regex: '(?-u:\b)contentsOfDirectory$' }, matches: { swift-labelled-call: { label: { regex: '^atPath$' }, value: { any: [{ matches: url-path }, { matches: joined-path }] } } } }
 message: '`$SITE` builds a file location from path text, build `URL(filePath:)`, join with `appending(path:)` or `appendingPathExtension(_:)`, and list with `contentsOfDirectory(at:includingPropertiesForKeys:)`'

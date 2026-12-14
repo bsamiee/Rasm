@@ -4,14 +4,14 @@ Private member with one reader, fold it into the reader.
 
 ## [01]-[RULE]
 
-| [INDEX] | [FIELD]  | [VALUE]               |
-| :-----: | :------- | :-------------------- |
-|  [01]   | Name     | `SingleReader`        |
-|  [02]   | Category | `Code.CSharp`         |
-|  [03]   | Severity | Error                 |
-|  [04]   | Analyzer | `SingleReaderRule`    |
-|  [05]   | Code fix | `SingleReaderCodeFix` |
-|  [06]   | Reported | Compilation end       |
+| [INDEX] | [FIELD]  | [VALUE]                     |
+| :-----: | :------- | :-------------------------- |
+|  [01]   | Name     | `SingleReader`              |
+|  [02]   | Category | `Code.CSharp`               |
+|  [03]   | Severity | Error                       |
+|  [04]   | Analyzer | `SingleReaderRule`          |
+|  [05]   | Code fix | `TarazCodeFix`              |
+|  [06]   | Reported | At the end of a compilation |
 
 ## [02]-[REFUSES]
 

@@ -4,18 +4,7 @@ rule:
     kind: call_expression
     all:
         - has: { nthChild: 1, regex: '^(SwiftUI(\.|::))?ForEach(\.init)?$' }
-        - has:
-              kind: call_suffix
-              has:
-                  kind: value_arguments
-                  has:
-                      kind: value_argument
-                      has:
-                          field: value
-                          kind: navigation_expression
-                          all:
-                              - not: { has: { field: target, kind: key_path_expression } }
-                              - has: { field: suffix, kind: navigation_suffix, regex: '^\.indices$' }
+        - has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, has: { field: value, kind: navigation_expression, regex: '\.indices$', not: { has: { field: target, kind: key_path_expression } } } } } }
         - any:
               - not: { has: { kind: call_suffix, has: { stopBy: end, kind: lambda_literal } } }
               - has:

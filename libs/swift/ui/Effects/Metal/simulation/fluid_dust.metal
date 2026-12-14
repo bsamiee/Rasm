@@ -22,8 +22,7 @@ static inline auto backtrace(const metal::texture2d<float, metal::access::sample
 static inline auto confinement(const metal::texture2d<float, metal::access::read> vorticity, const uint2 at) -> float2 {
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     const int2 p = int2(at);
-    const float4 around(
-        vorticity.read(edge, p, int2(1, 0)).r, vorticity.read(edge, p, int2(0, 1)).r, vorticity.read(edge, p, int2(-1, 0)).r, vorticity.read(edge, p, int2(0, -1)).r);
+    const float4 around(vorticity.read(edge, p, int2(1, 0)).r, vorticity.read(edge, p, int2(0, 1)).r, vorticity.read(edge, p, int2(-1, 0)).r, vorticity.read(edge, p, int2(0, -1)).r);
     const float4 spin = metal::abs(around);
     return safe_normalize(spin.xy - spin.zw).yx * float2(1.0F, -1.0F) * vorticity.read(at).r;
 }
@@ -76,7 +75,8 @@ static inline auto confinement(const metal::texture2d<float, metal::access::read
     const uint2 p(2U * pair.x + ((pair.y + uint(parity_relaxation.x)) & 1U), pair.y);
     const float own = pressure.read(p).r;
     const auto neighbor = [&](const bool within, const uint2 at) { return within ? float2(pressure.read(at).r, 1.0F) : float2(0.0F); };
-    const float2 around = neighbor(p.x > 0U, p - uint2(1U, 0U)) + neighbor(p.y > 0U, p - uint2(0U, 1U)) + neighbor(p.x + 1U < size.x, p + uint2(1U, 0U)) + neighbor(p.y + 1U < size.y, p + uint2(0U, 1U));
+    const float2 around =
+        neighbor(p.x > 0U, p - uint2(1U, 0U)) + neighbor(p.y > 0U, p - uint2(0U, 1U)) + neighbor(p.x + 1U < size.x, p + uint2(1U, 0U)) + neighbor(p.y + 1U < size.y, p + uint2(0U, 1U));
     const float solved = (around.x - divergence.read(metal::min(p, size - 1U)).r) / metal::max(around.y, 1.0F);
     pressure.write(float4(own + parity_relaxation.y * (solved - own)), p);
 }

@@ -3,6 +3,8 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Buffers;
+using CommunityToolkit.HighPerformance.Enumerables;
 using MathNet.Numerics;
 using ProjNet.CoordinateSystems.Transformations;
 using ProjNet.Geometries;
@@ -53,7 +55,7 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
 
     internal virtual bool Separable => true;
 
-    internal Vector2 Constrained(Vector2 value) => Each(value, static (axis, held) => axis.Constrained(held));
+    internal Vector2 Constrained(Vector2 value) => Dimensions.Fold(value, static (at, held) => held.Along.With(at, held.Axis.Constrained(held.Along.Of(at))));
 
     internal virtual Option<Vector2> Rotated(Vector2 value, float radians) => None;
 
@@ -77,27 +79,15 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
             path.AddRect(new SKRect(low.X, low.Y, high.X, high.Y));
         }));
 
-    internal Vector2 Fraction(Vector2 value) => Each(value, static (axis, held) => axis.Wrapped(axis.Fraction(held)));
+    internal float Fraction(PhysicalAxis along, float value) => Dimension(along).Map(axis => axis.Fraction(value)).IfNone(value);
 
-    internal float Fraction(PhysicalAxis along, float value) => Of(along, value, static (axis, held) => axis.Fraction(held));
+    internal float Value(PhysicalAxis along, float fraction) => Dimension(along).Map(axis => axis.Value(fraction)).IfNone(fraction);
 
-    internal float Value(PhysicalAxis along, float fraction) => Of(along, fraction, static (axis, held) => axis.Value(held));
+    internal Vector2[] Fractions(ReadOnlySpan<Vector2> values) => Each(values, static (axis, lane) => axis.Fractions(lane));
 
-    internal Vector2 Valued(Vector2 fractions) => Each(fractions, static (axis, held) => axis.Value(held));
+    internal Vector2[] Wrapped(ReadOnlySpan<Vector2> values) => Each(values, static (axis, lane) => axis.Wrapped(axis.Fractions(lane)));
 
-    internal void Fractions(PhysicalAxis along, float[] values) => Dimension(along).Iter(axis => axis.Fractions(values));
-
-    internal void Values(PhysicalAxis along, float[] fractions) => Dimension(along).Iter(axis => axis.Values(fractions));
-
-    internal Vector2[] Fractions(float[] x, float[] y) => Each(x, y, static (axis, held) => axis.Fractions(held));
-
-    internal Vector2[] Fractions(ReadOnlySpan<Vector2> values)
-        => Each(Lane(values, 0), Lane(values, 1), static (axis, held) => {
-            axis.Fractions(held);
-            axis.Wrapped(held);
-        });
-
-    internal Vector2[] Valued(ReadOnlySpan<Vector2> fractions) => Each(Lane(fractions, 0), Lane(fractions, 1), static (axis, held) => axis.Values(held));
+    internal Vector2[] Valued(ReadOnlySpan<Vector2> fractions) => Each(fractions, static (axis, lane) => axis.Values(lane));
 
     internal bool Contains(PhysicalAxis along, Option<AxisRange> band, float value)
         => Dimension(along).Match(Some: axis => axis.Contains(band.IfNone(axis.Domain), value), None: () => band.IfNone(AxisRange.Unit).Contains(value));
@@ -111,32 +101,23 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
     internal static Vector2[] Densified(Vector2[] fractions, bool closed, int density)
         => [.. Enumerable.Range(0, closed ? fractions.Length : fractions.Length - 1).SelectMany(index => {
             (Vector2 from, Vector2 to) = (fractions[index], fractions[(index + 1) % fractions.Length]);
-            Vector2 apart = Vector2.Abs(to - from);
-            int steps = int.Max(1, int.CreateSaturating(MathF.Ceiling(float.Max(apart.X, apart.Y) * density)));
+            int steps = int.Max(1, int.CreateSaturating(MathF.Ceiling(MathF.Abs(float.MaxMagnitude(to.X - from.X, to.Y - from.Y)) * density)));
             return Enumerable.Range(0, steps).Select(step => Vector2.Lerp(from, to, step / (float)steps));
         }), .. closed ? [] : fractions.AsSpan(fractions.Length - 1)];
 
-    private protected static float[] Lane(ReadOnlySpan<Vector2> points, int lane) => MemoryMarshal.Cast<Vector2, float>(points).AsSpan2D(points.Length, 2).GetColumn(lane).ToArray();
-
-    private protected static Vector2[] Paired(float[] x, float[] y) {
-        Vector2[] points = new Vector2[x.Length];
-        Span2D<float> lanes = MemoryMarshal.Cast<Vector2, float>(points.AsSpan()).AsSpan2D(points.Length, 2);
-        x.AsSpan().CopyTo(lanes.GetColumn(0));
-        y.AsSpan().CopyTo(lanes.GetColumn(1));
-        return points;
-    }
-
     private protected abstract Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map);
 
-    private float Of(PhysicalAxis along, float value, Func<Axis, float, float> map) => Dimension(along).Map(axis => map(axis, value)).IfNone(value);
-
-    private Vector2[] Each(float[] x, float[] y, Action<Axis, float[]> map) {
-        Dimension(PhysicalAxis.Horizontal).Iter(axis => map(axis, x));
-        Dimension(PhysicalAxis.Vertical).Iter(axis => map(axis, y));
-        return Paired(x, y);
+    private Vector2[] Each(ReadOnlySpan<Vector2> points, Action<Axis, Span<float>> map) {
+        Vector2[] mapped = points.ToArray();
+        Dimensions.Iter(held => {
+            using SpanOwner<float> values = SpanOwner<float>.Allocate(mapped.Length);
+            RefEnumerable<float> lane = MemoryMarshal.Cast<Vector2, float>(mapped.AsSpan()).AsSpan2D(mapped.Length, 2).GetColumn(held.Along.Map(horizontal: 0, vertical: 1));
+            lane.CopyTo(values.Span);
+            map(held.Axis, values.Span);
+            values.Span.CopyTo(lane);
+        });
+        return mapped;
     }
-
-    private Vector2 Each(Vector2 value, Func<Axis, float, float> map) => new(Of(PhysicalAxis.Horizontal, value.X, map), Of(PhysicalAxis.Vertical, value.Y, map));
 
     public sealed record Cartesian(Axis X, Axis Y) : PlotPlane {
         public static Cartesian Unit { get; } = new(new Axis.Linear(AxisRange.Unit), new Axis.Linear(AxisRange.Unit));
@@ -166,15 +147,8 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
 
         internal override Option<Vector2> Rotated(Vector2 value, float radians) => Some(value with { X = Angle.Constrained(value.X + (radians / MathF.Tau * Angle.Domain.Span)) });
 
-        internal override Vector2[] Projected(Vector2[] fractions) {
-            (float[] x, float[] y, float[] sine) = (Lane(fractions, 0), Lane(fractions, 1), new float[fractions.Length]);
-            TensorPrimitives.Multiply(x, 2f, x);
-            TensorPrimitives.SinCosPi(x, sine, x);
-            TensorPrimitives.Multiply(y, 0.5f, y);
-            TensorPrimitives.MultiplyAdd(x, y, 0.5f, x);
-            TensorPrimitives.MultiplyAdd(sine, y, 0.5f, y);
-            return Paired(x, y);
-        }
+        internal override Vector2[] Projected(Vector2[] fractions)
+            => System.Array.ConvertAll(fractions, static at => float.SinCosPi(2f * at.X) switch { var (sin, cos) => new Vector2(0.5f) + (new Vector2(cos, sin) * at.Y / 2f) });
 
         internal override Vector2[] Unprojected(Vector2[] square)
             => Valued(System.Array.ConvertAll(square, static at => at - new Vector2(0.5f) switch {
@@ -290,7 +264,7 @@ public sealed record PlotFrame {
     public PlotPlane Plane { get; init; }
     public SKMatrix Matrix { get; init { field = value; _inverse = value.Inverse; } }
 
-    public SKPoint Point(Vector2 value) => Projected(Plane.Fraction(value));
+    public SKPoint Point(Vector2 value) => Projected(Plane.Wrapped([value]))[0];
 
     public Seq<SKPoint> Points(Seq<Vector2> values) => toSeq(Placed(values));
 
@@ -318,16 +292,14 @@ public sealed record PlotFrame {
     internal Option<int> Nearest(Vector2 raw, Seq<Vector2> detents, float reach) => Closest(detents, Point(raw), None, reach);
 
     internal Option<int> Closest(Seq<Vector2> values, SKPoint local, Option<PhysicalAxis> along, float reach = float.PositiveInfinity) {
-        float[] apart = System.Array.ConvertAll(Placed(values), at => float.MinNumber(Apart(at, local, along), float.PositiveInfinity));
+        Vector2 measured = along.Map(static axis => axis.With(Vector2.Zero, 1f)).IfNone(Vector2.One);
+        float[] apart = System.Array.ConvertAll(Placed(values), at => float.MinNumber(((Vector2)(at - local) * measured).Length(), float.PositiveInfinity));
         return Some(TensorPrimitives.IndexOfMin<float>(apart)).Filter(index => index >= 0 && float.IsFinite(apart[index]) && apart[index] <= reach);
     }
 
-    internal static float Apart(SKPoint point, SKPoint local, Option<PhysicalAxis> along)
-        => along.Match(Some: axis => MathF.Abs(axis.Of((Vector2)point - (Vector2)local)), None: () => SKPoint.Distance(point, local));
-
     internal PlotFrame Translated(SKPoint by) => this with { Matrix = Matrix.PostConcat(SKMatrix.CreateTranslation(by.X, by.Y)) };
 
-    internal SKPoint[] Placed(Seq<Vector2> values) => values.IsEmpty ? [] : Projected(Plane.Fractions(values.AsSpan()));
+    internal SKPoint[] Placed(Seq<Vector2> values) => values.IsEmpty ? [] : Projected(Plane.Wrapped(values.AsSpan()));
 
     internal SKPoint Projected(Vector2 fractions) => Matrix.MapPoint(Plane.Projected([fractions])[0]);
 
@@ -337,14 +309,20 @@ public sealed record PlotFrame {
         return placed;
     }
 
-    internal int Density(Pen pen) => int.Max(2, int.CreateSaturating(MathF.Ceiling(float.Max(MathF.Abs(Matrix.ScaleX), MathF.Abs(Matrix.ScaleY)) * pen.Density)));
+    internal int Density(Pen pen) => int.Max(2, int.CreateSaturating(MathF.Ceiling(MathF.Abs(float.MaxMagnitude(Matrix.ScaleX, Matrix.ScaleY)) * pen.Density)));
 
-    internal SKPoint[] Walked(Vector2[] fractions, bool closed, Pen pen) => Projected(Plane.Separable ? fractions : PlotPlane.Densified(fractions, closed, Density(pen)));
+    internal SKPoint[] Walked(Vector2[] fractions, bool closed, Pen pen) => Projected(Plane.Separable || fractions.Length is 0 ? fractions : PlotPlane.Densified(fractions, closed, Density(pen)));
 
-    internal Option<(float Low, float High)> Window(SKPoint local, float reach)
-        => Plane.Separable
-            ? _inverse.Map(held => (At: held.MapPoint(local).X, Margin: (reach + 1f) / MathF.Abs(Matrix.ScaleX))).Map(static held => (float.Clamp(held.At - held.Margin, 0f, 1f), float.Clamp(held.At + held.Margin, 0f, 1f)))
-            : Some((0f, 1f));
+    internal PlotFrame Near(SKPoint local, float reach)
+        => (from inverse in _inverse.Filter(_ => Plane.Separable)
+            from across in Plane.Dimension(PhysicalAxis.Horizontal)
+            let at = inverse.MapPoint(local).X
+            let margin = (reach + 1f) / MathF.Abs(Matrix.ScaleX)
+            let low = float.Clamp(at - margin, 0f, 1f)
+            let high = float.Clamp(at + margin, 0f, 1f)
+            from shown in AxisRange.Validated(across.Value(low), across.Value(high)).ToOption()
+            from plane in Plane.WithDomain(PhysicalAxis.Horizontal, shown)
+            select new PlotFrame(plane, Matrix.PreConcat(SKMatrix.CreateScaleTranslation(high - low, 1f, low, 0f)))).IfNone(this);
 
     internal Option<Vector2> Valued(SKPoint local) => _inverse.Map(held => Plane.Value(held.MapPoint(local)));
 

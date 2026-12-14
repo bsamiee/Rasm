@@ -57,7 +57,8 @@ fn options(value: &Reading) -> impl IntoIterator<Item = String> { [format!("{val
 
 fn literals() -> impl fmt::Display {
     fmt::from_fn(|formatter| {
-        write!(formatter, "plain")?; //~ literal_write
+        //~v literal_write fix ["write!(formatter, \"plain\")", "formatter.write_str(\"plain\")"]
+        write!(formatter, "plain")?;
         write!(formatter, "{{escaped}}\n")?; //~ literal_write
         write!(formatter, r#"raw "{{value}}""#)?; //~ literal_write
         writeln!(formatter, "row")?; //~ literal_write

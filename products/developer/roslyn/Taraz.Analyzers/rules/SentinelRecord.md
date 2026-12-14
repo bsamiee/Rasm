@@ -4,14 +4,14 @@ Sentinel stands for absence, state absence in the type.
 
 ## [01]-[RULE]
 
-| [INDEX] | [FIELD]  | [VALUE]          |
-| :-----: | :------- | :--------------- |
-|  [01]   | Name     | `SentinelRecord` |
-|  [02]   | Category | `Code.CSharp`    |
-|  [03]   | Severity | Error            |
-|  [04]   | Analyzer | `SentinelRule`   |
-|  [05]   | Code fix | None             |
-|  [06]   | Reported | Compilation end  |
+| [INDEX] | [FIELD]  | [VALUE]                     |
+| :-----: | :------- | :-------------------------- |
+|  [01]   | Name     | `SentinelRecord`            |
+|  [02]   | Category | `Code.CSharp`               |
+|  [03]   | Severity | Error                       |
+|  [04]   | Analyzer | `SentinelRule`              |
+|  [05]   | Code fix | None                        |
+|  [06]   | Reported | At the end of a compilation |
 
 ## [02]-[REFUSES]
 

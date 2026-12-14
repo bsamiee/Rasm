@@ -126,8 +126,8 @@ def _removed(source: Source, start: int, end: int, /) -> _Part:
             return _Part(*source.span(node), "()")
         case _, [ast.stmt()] if not isinstance(node, ast.Module):
             return _Part(first, last, "pass")
-        case _, [ast.stmt(), *_] if (lines := re.compile(r"(?:^[ \t]*#.*\n)*^[ \t]*\Z", re.MULTILINE).search(text, 0, first)) and (
-            rest := re.compile(r"[ \t]*(?:#.*)?(?:\r?\n\s*^|\Z)", re.MULTILINE).match(text, last)
+        case _ if (lines := re.compile(r"(?:^[ \t]*#.*\n)*^[ \t]*\Z", re.MULTILINE).search(text, 0, first)) and (
+            rest := re.compile(r"[ \t]*(?:#.*)?(?:\r?\n\s*^|\Z)" if isinstance(items[0], ast.stmt) else r"[ \t]*(?:(?:,[ \t]*)?(?:#.*)?\r?\n|(?=[)\]]))", re.MULTILINE).match(text, last)
         ):
             return _Part(lines.start(), rest.end())
         case _ if index:

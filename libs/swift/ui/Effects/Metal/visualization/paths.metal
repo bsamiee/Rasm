@@ -85,7 +85,8 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
         const float2 offset = input.ends.zw - input.ends.xy;
         const float squared = length_squared(offset);
         const float t = squared > 0.0F ? saturate(dot(input.local - input.ends.xy, offset) / squared) : 0.0F;
-        const float distance = squared > 0.0F ? field_capsule(input.local, input.ends.xy, input.ends.zw, input.span.x, input.span.z).distance : fast::length(input.local - input.ends.xy) - input.span.x;
+        const float distance =
+            squared > 0.0F ? field_capsule(input.local, input.ends.xy, input.ends.zw, input.span.x, input.span.z).distance : fast::length(input.local - input.ends.xy) - input.span.x;
         const float coverage = sdf_aa_fill(distance, 1.0F);
         const auto flowing = [&]() {
             const float along = mix(input.span.y, input.span.w, t);

@@ -33,7 +33,7 @@ auto move_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, std::
         .and_then([&] { return require(decals.MoveDecalAfter(crc, position == 0 ? ON_NIL_DECAL_CRC : order[position > held ? position : position - 1]), Refusal::declined); });
 }
 
-auto update_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, const ON_Decal& decal) -> std::expected<std::uint32_t, Refusal> {
+auto store_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, const ON_Decal& decal) -> std::expected<std::uint32_t, Refusal> {
     const auto next = static_cast<std::uint32_t>(decal.DecalCRC());
     return require(decals.UpdateDecal(crc, decal), Refusal::declined).transform([next] { return next; });
 }
@@ -43,49 +43,41 @@ auto restage_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, st
     return present(current.get(), Refusal::missing).and_then([&](const ON_Decal& held) {
         ON_Decal staged{held};
         std::invoke(restage, staged);
-        return update_decal(decals, crc, staged);
+        return store_decal(decals, crc, staged);
     });
 }
 
+auto update_decal(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
+    return present(static_cast<const ON_Decal*>(edit.decal), Refusal::invalid).and_then([&](const ON_Decal& decal) { return store_decal(decals, edit.crc, decal); });
+}
+
+auto transform_decal(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
+    return check(std::bit_cast<ON_Xform>(edit.transform)).and_then([&](const ON_Xform& by) { return restage_decal(decals, edit.crc, [&by](ON_Decal& staged) { staged.ApplyTransformation(by); }); });
+}
+
+auto show_decal(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
+    return restage_decal(decals, edit.crc, [&edit](ON_Decal& staged) { staged.SetIsVisible(edit.visible != 0U); });
+}
+
+auto order_decal(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
+    return move_decal(decals, edit.crc, edit.position).transform([&edit] { return edit.crc; });
+}
+
+auto remove_decal(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, Refusal> {
+    return require(decals.RemoveDecal(edit.crc), Refusal::missing).transform([] static { return 0U; });
+}
+
+auto cull_decals(ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit&) -> std::expected<std::uint32_t, Refusal> {
+    return require(decals.CullIdenticalDecals(), Refusal::declined).transform([] static { return 0U; });
+}
+
 constexpr Correspondence decal_edits{
-    Row{
-        .encoded = rasm_rhino_decal_operation_update,
-        .decoded = +[](ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) static -> std::expected<std::uint32_t, Refusal> {
-            return present(static_cast<const ON_Decal*>(edit.decal), Refusal::invalid).and_then([&](const ON_Decal& decal) { return update_decal(decals, edit.crc, decal); });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_decal_operation_transform,
-        .decoded = +[](ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) static -> std::expected<std::uint32_t, Refusal> {
-            return check(std::bit_cast<ON_Xform>(edit.transform)).and_then([&](const ON_Xform& by) {
-                return restage_decal(decals, edit.crc, [&](ON_Decal& staged) { staged.ApplyTransformation(by); });
-            });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_decal_operation_show,
-        .decoded = +[](ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) static -> std::expected<std::uint32_t, Refusal> {
-            return restage_decal(decals, edit.crc, [&](ON_Decal& staged) { staged.SetIsVisible(edit.visible != 0U); });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_decal_operation_order,
-        .decoded = +[](ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) static -> std::expected<std::uint32_t, Refusal> {
-            return move_decal(decals, edit.crc, edit.position).transform([&] { return edit.crc; });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_decal_operation_remove,
-        .decoded = +[](ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit& edit) static -> std::expected<std::uint32_t, Refusal> {
-            return require(decals.RemoveDecal(edit.crc), Refusal::missing).transform([] static { return 0U; });
-        },
-    },
-    Row{
-        .encoded = rasm_rhino_decal_operation_cull,
-        .decoded = +[](ON_DecalObjectAttributesWrapper& decals, const rasm_rhino_decal_edit&) static -> std::expected<std::uint32_t, Refusal> {
-            return require(decals.CullIdenticalDecals(), Refusal::declined).transform([] static { return 0U; });
-        },
-    },
+    Row{.encoded = rasm_rhino_decal_operation_update, .decoded = &update_decal},
+    Row{.encoded = rasm_rhino_decal_operation_transform, .decoded = &transform_decal},
+    Row{.encoded = rasm_rhino_decal_operation_show, .decoded = &show_decal},
+    Row{.encoded = rasm_rhino_decal_operation_order, .decoded = &order_decal},
+    Row{.encoded = rasm_rhino_decal_operation_remove, .decoded = &remove_decal},
+    Row{.encoded = rasm_rhino_decal_operation_cull, .decoded = &cull_decals},
 };
 
 static_assert(decal_edits.rows.size() == magic_enum::enum_count<rasm_rhino_decal_operation>());

@@ -1,0 +1,46 @@
+id: no-comment
+snapshots:
+    "/* first\n   second */":
+        fixed: ' '
+        labels:
+            - source: |-
+                  /* first
+                     second */
+              style: primary
+              start: 0
+              end: 21
+    '// --- [OPERATIONS] note':
+        fixed: ''
+        labels:
+            - source: // --- [OPERATIONS] note
+              style: primary
+              start: 0
+              end: 24
+    // why:
+        fixed: ''
+        labels:
+            - source: // why
+              style: primary
+              start: 0
+              end: 6
+    /// <summary>Reads a value.</summary>:
+        fixed: ''
+        labels:
+            - source: /// <summary>Reads a value.</summary>
+              style: primary
+              start: 0
+              end: 37
+    'class Model { int Total => 1; } // trailing':
+        fixed: 'class Model { int Total => 1; } '
+        labels:
+            - source: // trailing
+              style: primary
+              start: 32
+              end: 43
+    'class Model { int/* unit */Total; }':
+        fixed: class Model { int Total; }
+        labels:
+            - source: /* unit */
+              style: primary
+              start: 17
+              end: 27

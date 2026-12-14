@@ -14,12 +14,9 @@ use crate::{emit, expanded_externally, exported, generated};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Default)]
-pub(crate) struct Pass {
+lint!(|_, _| Pass {
     structs: FxIndexMap<LocalDefId, bool>,
-}
-
-lint!(default Pass; NEEDLESS_STRUCT: "crate-private one-field records that every use builds or destructures whole");
+}; NEEDLESS_STRUCT: "crate-private one-field records that every use builds or destructures whole");
 
 impl Pass {
     fn disqualify(&mut self, held: Ty<'_>, generated: impl FnOnce() -> bool) {

@@ -67,10 +67,10 @@ const receiver = (sourceCode: SourceCode, node: ESTree.Node | undefined, seen: r
     const origin = Scopes.origin(sourceCode, node);
     const binding = node?.type === 'Identifier' ? Scopes.resolve(sourceCode, node) : undefined;
     const definition = Scopes.definition(binding);
-    const stable = binding !== undefined && !binding.references.some((reference) => !reference.init && reference.isWrite());
+    const stable = Scopes.isFixed(binding);
     const callback = definition?.type === 'Parameter' && Nodes.isCallable(definition.node) && definition.node.params[0] === definition.name ? definition.node : undefined;
     const use = callback?.parent.type === 'CallExpression' && callback.parent.arguments[0] === callback ? callback.parent.callee : undefined;
-    const bindingPattern = definition?.node.type === 'VariableDeclarator' && definition.node.parent.type === 'VariableDeclaration' && definition.node.parent.kind === 'const' ? definition.node : undefined;
+    const bindingPattern = Nodes.constant(definition?.node);
     const pattern = bindingPattern?.id;
     const yielded = bindingPattern?.init;
     const packed = (pattern?.type === 'ArrayPattern' || pattern?.type === 'ObjectPattern') && yielded?.type === 'YieldExpression' && yielded.delegate ? yielded.argument : undefined;
@@ -134,8 +134,7 @@ const proofs = Rule.family(import.meta.url, {
                     body === null || !Nodes.isCallable(owner)
                         ? []
                         : owner.params.filter((param) => {
-                              const annotation = 'typeAnnotation' in param ? param.typeAnnotation?.typeAnnotation : undefined;
-                              const type = annotation?.type === 'TSTypeOperator' && annotation.operator === 'readonly' ? annotation.typeAnnotation : annotation;
+                              const type = Nodes.mutable(Nodes.annotation(param));
                               const named = type?.type === 'TSTypeReference' && type.typeName.type === 'Identifier' ? type.typeName : undefined;
                               const array = type?.type === 'TSArrayType' || type?.type === 'TSTupleType' || (named !== undefined && (named.name === 'Array' || named.name === 'ReadonlyArray') && !Scopes.binds(sourceCode.getScope(named), named.name));
                               const predicate = type?.type === 'TSFunctionType' && type.returnType.typeAnnotation.type === 'TSTypePredicate' && !type.returnType.typeAnnotation.asserts;
@@ -143,11 +142,7 @@ const proofs = Rule.family(import.meta.url, {
                               const explicitThis = param.type === 'Identifier' && param.name === 'this';
                               return (
                                   !erased &&
-                                  ((explicitThis &&
-                                      Nodes.has(sourceCode, body, {
-                                          matches: Nodes.is('ThisExpression'),
-                                          enters: (child) => !Nodes.is('FunctionDeclaration', 'FunctionExpression', 'ClassDeclaration', 'ClassExpression')(child),
-                                      })) ||
+                                  ((explicitThis && Nodes.has(sourceCode, body, { matches: Nodes.is('ThisExpression'), enters: (child) => child.type === 'ArrowFunctionExpression' || Nodes.isOwn(child) })) ||
                                       bindings.some(
                                           ({ identifiers, references }) =>
                                               identifiers.some((identifier) => Nodes.contains(param, identifier)) &&

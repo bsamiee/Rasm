@@ -14,10 +14,9 @@ namespace Darkroom.Catalog;
 internal sealed partial class FlareAnchor {
     public static readonly FlareAnchor Frame = new("frame", [], static (position, _, context) => Some<LightAnchor>(new LightAnchor.Screen(context.Extent.Point(position))));
     public static readonly FlareAnchor Sun = new("sun", [GuideRole.Depth], static (_, _, context) =>
-        context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, Sun)).Map(lights => lights.Sun.Bind(direction => Projected(context, new Vector4(direction, 0f)))));
+        context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, Sun)).Map(lights => lights.Sun.Bind(direction => Projected(context, direction))));
     public static readonly FlareAnchor Light = new("light", [GuideRole.Depth], static (_, light, context) =>
-        light.Traverse(target => context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, (Light, target))).Map(lights =>
-            lights.Points.Find(target).Map(static point => new Vector4(point, 1f)) || lights.Directions.Find(target).Map(static direction => new Vector4(direction, 0f)))).As()
+        light.Traverse(target => context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, (Light, target))).Map(lights => lights.Targets.Find(target))).As()
         .Map(located => located.Flatten().Bind(target => Projected(context, target))));
 
     public Seq<GuideRole> Occluders { get; }
@@ -33,14 +32,12 @@ internal sealed record FlareSource(FlareAnchor Anchor, Vector2 Position, bool Oc
 
     public static FlareSource Default { get; } = new(FlareAnchor.Frame, new Vector2(0.5f), Occlusion: true);
 
-    public Seq<GuideRole> Guides => Occlusion ? Anchor.Occluders : [];
-
-    public Seq<Guid> Lights => Light.Filter(_ => Anchor == FlareAnchor.Light).ToSeq();
+    public StageNeeds Needs => new() { Guides = Occlusion ? Anchor.Occluders : [], Lights = Anchor == FlareAnchor.Light ? Light.ToSeq() : [] };
 
     public Fin<Option<(LightAnchor Anchor, Option<PixelPass> Depth)>> Located(PassContext context)
         => Anchor.Locate(Position, Light, context).Map(located =>
             from anchor in located
-            from depth in Guides.IsEmpty ? Some(Option<PixelPass>.None) : context.Guide(GuideRole.Depth).Map(static guide => Some(guide))
+            from depth in Needs.Guides.IsEmpty ? Some(Option<PixelPass>.None) : context.Guide(GuideRole.Depth).Map(static guide => Some(guide))
             select (anchor, depth));
 }
 
@@ -79,9 +76,7 @@ internal sealed record LensFlare(
     public static Seq<(string Name, Func<LensFlare, LensFlare> Look)> Looks { get; } = [
         (nameof(TriangleLens), static _ => TriangleLens), (nameof(RingLens), static _ => RingLens), (nameof(HexLens), static _ => HexLens), (nameof(RoundLens), static _ => RoundLens)];
 
-    public static Seq<GuideRole> Guides(LensFlare state) => state.Source.Guides;
-
-    public static Seq<Guid> Lights(LensFlare state) => state.Source.Lights;
+    public static StageNeeds Needs(LensFlare state) => state.Source.Needs;
 
     public static Fin<Option<PixelPass>> Pass(LensFlare state, PixelPass input, PassContext context)
         => state.Hotspot.IsSome || state.Starburst.IsSome || state.Bar.IsSome || state.Ring.IsSome || state.Ghosts.IsSome
@@ -110,9 +105,7 @@ internal sealed record LightRays(
         1f, 0.1f, FlareSource.Default, ShortSideLength.Create(0.5f * float.Hypot(ReferenceFrame.GreaterSide, 1f)), 0f, new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d),
         GeneratedLayer.Added, 0, Timing.Default);
 
-    public static Seq<GuideRole> Guides(LightRays state) => state.Source.Guides;
-
-    public static Seq<Guid> Lights(LightRays state) => state.Source.Lights;
+    public static StageNeeds Needs(LightRays state) => state.Source.Needs;
 
     public static Fin<Option<PixelPass>> Pass(LightRays state, PixelPass input, PassContext context)
         => from located in state.Source.Located(context)
@@ -121,8 +114,6 @@ internal sealed record LightRays(
                float.Truncate(state.Size * context.Extent.ShortSide), state.Jitter, float.Exp2(state.Layer.Exposure),
                NoiseStream.LightRays.Seed(state.Seed, BitConverter.SingleToUInt32Bits((float)state.Timing.At(context).TotalSeconds))))))
            from staged in shafts.Traverse(shaft => Glare.Spread(input, state.Threshold, state.Softness, _ => shaft.Rays, state.Layer.Mode, 1f, shaft.Anchor.Switch(
-               shaft.Rays,
-               screen: static (_, _) => Seq<Mask>(),
-               projected: static (rays, _) => Seq(new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(rays), Inverted: false))))).As()
+               screen: static _ => Seq<Mask>(), projected: _ => Seq(new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(shaft.Rays), Inverted: false))))).As()
            select staged.Flatten();
 }

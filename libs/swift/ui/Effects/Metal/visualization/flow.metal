@@ -60,7 +60,8 @@ static inline auto flow_seed(const uint particle, const uint salt, const uint se
     return {visualization_clip(cell, float2(1.0F)), cell, 0U};
 }
 
-[[fragment]] auto flow_trails_fade(const Visualization_vertex input [[stage_in]], const texture2d<float, access::read> history [[texture(0)]], const constant float& retention [[buffer(0)]]) -> float4 {
+[[fragment]] auto flow_trails_fade(const Visualization_vertex input [[stage_in]], const texture2d<float, access::read> history [[texture(0)]], const constant float& retention [[buffer(0)]])
+    -> float4 {
     const float4 old = retention > 0.0F ? history.read(uint2(input.position.xy)) : float4(0.0F);
     const float4 faded = old * retention;
     const bool4 stranded = half4(faded) == half4(old);
@@ -87,7 +88,10 @@ static inline auto flow_seed(const uint particle, const uint salt, const uint se
     const float2 local = float2(side.x * (0.5F * travel + reach), side.y * reach);
     const float2 at = 0.5F * (from + end) + along * local.x + float2(-along.y, along.x) * local.y;
     const float opacity = next.z < 0.0F ? 0.0F : saturate(1.0F - next.z / next.w);
-    return {opacity > 0.0F ? visualization_clip(at, viewport.xy) : float4(2.0F, 2.0F, 0.0F, 1.0F), premultiply(visualization_ramp(colors, count, travel / max(viewport.w, FLT_MIN))) * opacity, local, 0.5F * travel};
+    return {opacity > 0.0F ? visualization_clip(at, viewport.xy) : float4(2.0F, 2.0F, 0.0F, 1.0F),
+        premultiply(visualization_ramp(colors, count, travel / max(viewport.w, FLT_MIN))) * opacity,
+        local,
+        0.5F * travel};
 }
 
 [[fragment]] auto flow_trails_fragment(const Trail_vertex input [[stage_in]], const constant float4& viewport [[buffer(0)]]) -> float4 {

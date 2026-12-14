@@ -30,15 +30,16 @@ public sealed record NamedWrite(IO<Unit> Revert, IO<Unit> Release) {
     internal static NamedWrite All(Seq<NamedWrite> writes)
         => new(Products.Each(writes.Rev().Map(static write => write.Revert)).Map(unit), Products.Each(writes.Map(static write => write.Release)).Map(unit));
 
-    internal static IO<Unit> Undone(Seq<NamedWrite> writes) {
-        NamedWrite all = All(writes);
-        return Products.Each(Seq(all.Revert, all.Release)).Map(unit);
-    }
+    internal IO<Unit> Undone => Products.Each(Seq(Revert, Release)).Map(unit);
 
-    internal IO<T> OrUndo<T>(IO<T> body) => body.Catch(error => Undone([this]) >> IO.fail<T>(error)).As();
+    internal IO<T> OrUndo<T>(IO<T> body) => body.Catch(error => Undone >> IO.fail<T>(error)).As();
 }
 
-public sealed record NamedEntry(NamedTable Table, string Name, Option<Guid> Id);
+public sealed record NamedEntry(NamedTable Table, string Name, Option<Guid> Id) {
+    internal static IEqualityComparer<NamedEntry> Identity { get; } = EqualityComparer<NamedEntry>.Create(
+        static (left, right) => (left, right) is ({ } held, { } next) && held.Table == next.Table && held.Id == next.Id && (held.Id.IsSome || held.Table.Comparer.Equals(held.Name, next.Name)),
+        static entry => entry.Id.IsSome ? entry.Id.GetHashCode() : entry.Table.Comparer.GetHashCode(entry.Name));
+}
 
 public abstract record NamedState(NamedTable Table, StateName Name) {
     internal abstract IO<NamedWrite> Save(RhinoDoc doc);
@@ -47,8 +48,6 @@ public abstract record NamedState(NamedTable Table, StateName Name) {
 public abstract record NamedRestore(NamedTable Table, StateName Name) {
     internal abstract IO<NamedWrite> Restore(RhinoDoc doc);
 }
-
-internal sealed record NamedJournal(Seq<NamedWrite> Writes, Seq<uint> Records);
 
 public sealed class NamedChange {
 
@@ -113,7 +112,7 @@ public sealed class NamedChange {
     public static IO<Seq<Committed<Seq<NamedEvent>>>> Apply(RhinoDoc doc, Seq<NamedTable> tables, Seq<NamedChange> changes)
         => from held in NamedTable.Read(doc, tables)
            from valid in IO.lift(changes.Fold(Fin.Succ(held), static (entries, change) => entries.Bind(change._projected)))
-           from journal in atomIO(new NamedJournal([], []))
+           from journal in atomIO((Writes: Seq<NamedWrite>(), Records: Seq<uint>()))
            from applied in toSeq(changes.Segment(static (current, previous, _) => !current.Batches || !previous.Batches))
                .FoldM((Held: held, Committed: Seq<Committed<Seq<NamedEvent>>>()), (state, segment) =>
                    Applied(doc, tables, toSeq(segment), journal, state.Held).Map(step => (step.After, state.Committed.Add(step.Committed)))).As()
@@ -122,7 +121,7 @@ public sealed class NamedChange {
            select applied.Committed;
 
     private static IO<(Seq<NamedEntry> After, Committed<Seq<NamedEvent>> Committed)> Applied(
-        RhinoDoc doc, Seq<NamedTable> tables, Seq<NamedChange> segment, Atom<NamedJournal> journal, Seq<NamedEntry> before)
+        RhinoDoc doc, Seq<NamedTable> tables, Seq<NamedChange> segment, Atom<(Seq<NamedWrite> Writes, Seq<uint> Records)> journal, Seq<NamedEntry> before)
         => from record in Recorded(
                doc, segment,
                segment.TraverseM(change => change._run(doc).Bind(write => IO.lift(() => journal.Swap(held => held with { Writes = held.Writes.Add(write) })))).As())
@@ -143,7 +142,7 @@ public sealed class NamedChange {
               from record in IO.lift(() => Commits.Latest(doc).Filter(serial => serial >= next))
               select record;
 
-    private static IO<Seq<Unit>> Reverted(RhinoDoc doc, Atom<NamedJournal> journal)
+    private static IO<Seq<Unit>> Reverted(RhinoDoc doc, Atom<(Seq<NamedWrite> Writes, Seq<uint> Records)> journal)
         => Products.Each(Seq(
             IO.lift(() => NamedWrite.All(journal.Value.Writes)).Bind(static writes => writes.Revert),
             IO.lift(() => journal.Value.Records).Bind(records => records.TraverseM(_ => Commits.Step(doc, doc.Undo)).As()).Map(unit)));
@@ -153,19 +152,10 @@ public sealed record NamedEvent(Option<NamedEntry> Before, Option<NamedEntry> Af
     public static HostEvent<Seq<NamedEvent>> Changed(ReadModel<Seq<NamedEntry>> catalog, RhinoDoc doc)
         => catalog.Changed(doc).Choose(static pair => Some(Between(pair.Before, pair.After)).Filter(static events => !events.IsEmpty));
 
-    public static Seq<NamedEvent> Between(Seq<NamedEntry> before, Seq<NamedEntry> after) {
-        Func<NamedEntry, Option<NamedEntry>> prior = Paired(before);
-        Func<NamedEntry, Option<NamedEntry>> next = Paired(after);
-        return (before.Map(entry => new NamedEvent(entry, next(entry))).Filter(static change => change.Before.Map(static entry => entry.Name) != change.After.Map(static entry => entry.Name))
-            + after.Filter(entry => prior(entry).IsNone).Map(static entry => new NamedEvent(None, entry))).Strict();
-    }
-
-    private static Func<NamedEntry, Option<NamedEntry>> Paired(Seq<NamedEntry> entries) {
-        ILookup<(NamedTable Table, Option<Guid> Id), NamedEntry> byId = entries.ToLookup(static entry => (entry.Table, entry.Id));
-        ILookup<NamedTable, ILookup<string, NamedEntry>> byName = entries.GroupBy(static entry => entry.Table)
-            .ToLookup(static rows => rows.Key, static rows => rows.ToLookup(static entry => entry.Name, rows.Key.Comparer));
-        return entry => toSeq(entry.Id.IsSome ? byId[(entry.Table, entry.Id)] : byName[entry.Table].SelectMany(rows => rows[entry.Name])).Head;
-    }
+    public static Seq<NamedEvent> Between(Seq<NamedEntry> before, Seq<NamedEntry> after)
+        => (toSeq(before.LeftJoin(after, static held => held, static held => held, static (held, next) => new NamedEvent(held, Optional(next)), NamedEntry.Identity))
+                .Filter(static change => change.Before.Map(static entry => entry.Name) != change.After.Map(static entry => entry.Name))
+            + toSeq(after.Except(before, NamedEntry.Identity)).Map(static entry => new NamedEvent(None, entry))).Strict();
 }
 
 // --- [TABLES] --------------------------------------------------------------------------
@@ -251,7 +241,7 @@ public sealed class NamedTable(string name, IEqualityComparer<string> comparer) 
 
     public static IO<T> Within<T>(RhinoDoc doc, Seq<NamedTable> tables, Option<Guid> viewport, IO<T> body)
         => tables.FoldM(NamedWrite.Undoable, (held, table) => held.OrUndo(table.Hold(doc, viewport)).Map(write => NamedWrite.All([held, write]))).As()
-            .Bind(held => body.Finally(NamedWrite.Undone([held])));
+            .Bind(held => body.Finally(held.Undone));
 
     // --- [RENAMES]
 
@@ -275,15 +265,11 @@ public sealed class NamedTable(string name, IEqualityComparer<string> comparer) 
         RhinoDoc doc, InputPath path, Option<Seq<StateName>> names, Func<File3dm, IEnumerable<T>> rows, Func<T, string> entry, Func<T, Transform, IO<NamedWrite>> write)
         => Archives.Read(new ArchiveSource.Located(path, File3dm.TableTypeFilter.Settings, File3dm.ObjectTypeFilter.None), read =>
             from stored in IO.lift(() => Conversions.Rows(rows(read.Model)))
-            from chosen in IO.lift(names.Match(
-                Some: wanted => Chosen(stored.ToLookup(entry, Comparer), wanted),
-                None: () => stored))
+            let named = stored.ToLookup(entry, Comparer)
+            from chosen in IO.lift(names.Match(Some: wanted => wanted.Traverse(held => toSeq(named[held]).Head.ToFin(Missing(held))).As(), None: () => stored))
             from scaling in Archives.Scaling(read.Model, doc)
             from written in chosen.TraverseM(row => write(row, scaling)).As()
             select NamedWrite.All(written));
-
-    private Fin<Seq<T>> Chosen<T>(ILookup<string, T> stored, Seq<StateName> wanted)
-        => wanted.Traverse(held => toSeq(stored[held]).Head.ToFin(Missing(held))).As();
 
     internal static Func<RhinoDoc, InputPath, Option<Seq<StateName>>, IO<NamedWrite>> Whole(Func<RhinoDoc, InputPath, IO<NamedWrite>> import)
         => (doc, path, names) => IO.lift(() => Fault.Unless(names.IsNone, RhinoReason.Unsupported, names)).Bind(_ => import(doc, path));

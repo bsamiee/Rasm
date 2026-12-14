@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Document.Units;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using SuperLinq;
 using UnitsNet;
 
 namespace Rasm.RhinoCommon.Viewport.Pages;
@@ -124,6 +125,6 @@ public static class Details {
 
     private static Seq<(Guid Id, Vector3d Offset)> Spaced(PaperAxis axis, BoundingBox region, Seq<(Guid Id, BoundingBox Frame)> rows)
         => (rows.Fold(axis.Along(region.Diagonal), (free, row) => free - axis.Along(row.Frame.Diagonal)) / (rows.Count + 1)) switch {
-            var gap => rows.Zip(rows.Scan(gap, (start, row) => start + axis.Along(row.Frame.Diagonal) + gap), (row, start) => (row.Id, Offset: axis.Along(region.Min - row.Frame.Min) + start)),
+            var gap => toSeq(Enumerable.Zip(rows, SuperEnumerable.Scan(rows, gap, (start, row) => start + axis.Along(row.Frame.Diagonal) + gap), (row, start) => (row.Id, Offset: axis.Along(region.Min - row.Frame.Min) + start))),
         };
 }

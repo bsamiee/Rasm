@@ -28,18 +28,14 @@ const WRITTEN: &str = "text written here";
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Default)]
-pub(crate) struct Pass<'tcx> {
+lint!(|_, _| Pass<'tcx> {
     written: FxIndexMap<LocalDefId, Span>,
     conversions: FxHashMap<LocalDefId, FxHashMap<Ty<'tcx>, Ty<'tcx>>>,
     retained: FxHashMap<LocalDefId, bool>,
-}
-
-lint! {
-    default Pass<'_>;
+};
     UNTYPED_ERROR:
         "unmatchable `Result` error types, error variants holding erased, possibly empty, or text sources, and dependency errors built from text",
-}
+);
 
 struct Signature<'pass, 'tcx> {
     pass: &'pass mut Pass<'tcx>,

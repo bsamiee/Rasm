@@ -27,7 +27,7 @@ internal sealed class ViewBody {
     private readonly Option<Func<ViewBody, IO<Unit>>> _listening;
     private readonly Ref<Option<Owned<Unit>>> _listeners = Ref(Option<Owned<Unit>>.None);
     private readonly Atom<Option<bool>> _showing = Atom(Option<bool>.None);
-    private readonly Atom<Option<Standing>> _standing = Atom(Option<Standing>.None);
+    private readonly Atom<Option<(bool Shows, bool Enables, bool Available)>> _standing = Atom(Option<(bool Shows, bool Enables, bool Available)>.None);
 
     private ViewBody(View row, Control content, RowScope nested, RowScope enclosing, BindingGroup group, Seq<IO<Unit>> clicks, Option<Func<ViewBody, IO<Unit>>> listening, EnvIO scope)
         => (_row, Content, Scope, _enclosing, Group, Clicks, _listening, _scope) = (row, content, nested, enclosing, group, clicks, listening, scope);
@@ -102,18 +102,16 @@ internal sealed class ViewBody {
            from enables in Scope.Holds(_row.Enabled)
            from visible in _enclosing.Visibility
            from prior in _standing.ValueIO
-           let next = new Standing(_showing.Value.IfNone(noneValue: false), visible, shows, enables)
-           from stood in unless(prior == Some(next), Stood(next)).As()
-           select unit;
-
-    private IO<Unit> Stood(Standing next)
-        => from held in writeIO(_standing, Some(next))
-           from set in IO.lift(() => {
-               (Content.Visible, Content.Enabled) = (next.Shows, next.Enables);
-               SectionHolder.Fitted(Content);
-           })
-           from availability in Scope.Shown(next.Available)
-           from sections in SectionHolder.HolderVisible(Content, next.Available)
+           let next = (Shows: shows, Enables: enables, Available: _showing.Value == Some(value: true) && visible && shows && enables)
+           from stood in unless(prior == Some(next),
+               from held in writeIO(_standing, Some(next))
+               from set in IO.lift(() => {
+                   (Content.Visible, Content.Enabled) = (shows, enables);
+                   SectionHolder.Fitted(Content);
+               })
+               from availability in Scope.Shown(next.Available)
+               from sections in SectionHolder.HolderVisible(Content, next.Available)
+               select unit).As()
            select unit;
 
     private IO<Unit> Listening(IO<Unit> opened)
@@ -122,10 +120,6 @@ internal sealed class ViewBody {
            from extra in _listening.Traverse(listen => listen(this)).As()
            from reread in opened
            select unit;
-
-    private sealed record Standing(bool Showing, bool Enclosed, bool Shows, bool Enables) {
-        public bool Available => Showing && Enclosed && Shows && Enables;
-    }
 }
 
 internal sealed class HostedView(Panel frame, Func<IO<(ViewBody Body, Control Frame)>> realize) : IDisposable {
@@ -161,10 +155,9 @@ internal sealed class HostedView(Panel frame, Func<IO<(ViewBody Body, Control Fr
            select (body, frame);
 
     internal static IO<(ViewBody Body, Control Frame)> Styled(IO<(ViewBody Body, Control Frame)> opened)
-        => opened.Bind(static held => IO.lift(() => {
-            held.Frame.UseRhinoStyle();
-            return held;
-        }));
+        => from held in opened
+           from styled in IO.lift(() => { held.Frame.UseRhinoStyle(); })
+           select held;
 
     // --- [CALLBACKS]
 
@@ -220,7 +213,7 @@ internal sealed class HostedView(Panel frame, Func<IO<(ViewBody Body, Control Fr
         => Session.Run(when(IO.lift(() => Interlocked.Exchange(ref _closed, 1) is 0), Cleared.Finally(IO.lift(Scope.Dispose))).As());
 }
 
-internal sealed class HostFrame : Panel {
+public class HostFrame : Panel {
     internal HostFrame(Func<IO<(ViewBody Body, Control Frame)>> realize) => Hosted = new HostedView(this, realize);
 
     internal HostedView Hosted { get; }
@@ -259,22 +252,11 @@ internal sealed class HostedWindow : Form {
     }
 }
 
-public abstract class HostedPanel<TSelf, TView> : Panel, IHelp where TSelf : HostedPanel<TSelf, TView>, IDefined<TView> where TView : View {
-    private readonly HostFrame _frame;
-
-    private protected HostedPanel(RhinoDoc document, Func<IO<(ViewBody Body, Control Frame)>, IO<(ViewBody Body, Control Frame)>> finish) {
-        _frame = new HostFrame(() => finish(HostedView.Opened(TSelf.Definition, Some(document), new CommitMode.Immediate(), None)));
-        Content = _frame;
-    }
-
-    private protected HostedView Hosted => _frame.Hosted;
+public abstract class HostedPanel<TSelf, TView> : HostFrame, IHelp where TSelf : HostedPanel<TSelf, TView>, IDefined<TView> where TView : View {
+    private protected HostedPanel(RhinoDoc document, Func<IO<(ViewBody Body, Control Frame)>, IO<(ViewBody Body, Control Frame)>> finish)
+        : base(() => finish(HostedView.Opened(TSelf.Definition, Some(document), new CommitMode.Immediate(), None))) { }
 
     public string HelpUrl => HostedView.HelpUrl(TSelf.Definition);
-
-    protected override void Dispose(bool disposing) {
-        Conversions.Present(disposing, _frame).Iter(static held => held.Dispose());
-        base.Dispose(disposing);
-    }
 }
 
 public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, View.Panel>, IPanel where TSelf : DefinedPanel<TSelf>, IDefined<View.Panel> {
@@ -291,7 +273,6 @@ public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, View.Panel>, IPan
 internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
     private readonly View.Page _row;
     private readonly Option<RhinoDoc> _document;
-    private HostFrame? _frame;
 
     internal DefinedOptionsPage(View.Page row, Option<RhinoDoc> document) : base(row.Caption) {
         (_row, _document) = (row, document);
@@ -307,25 +288,25 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
             failed: null);
 
     public override HostFrame PageControl
-        => _frame ??= new HostFrame(() => HostedView.Styled(HostedView.Opened(_row, _document, _row.Commit, Some(Marking))));
+        => field ??= new HostFrame(() => HostedView.Styled(HostedView.Opened(_row, _document, _row.Commit, Some(Marking))));
 
     public override bool ShowApplyButton => _row.Commit.Drafts;
 
     public override bool ShowDefaultsButton => _row.Store.IsSome;
 
-    public override bool OnActivate(bool active) => active ? PageControl.Hosted.Activated(active) : _frame?.Hosted.Activated(active) ?? true;
+    public override bool OnActivate(bool active) => PageControl.Hosted.Activated(active);
 
     public override void OnHelp() => Session.Run(HelpTopic.Shown(_row.Help));
 
-    public override bool OnApply() => _frame?.Hosted.Run(static body => body.Scope.Apply(body.Group)) ?? true;
+    public override bool OnApply() => PageControl.Hosted.Run(static body => body.Scope.Apply(body.Group));
 
-    public override void OnCancel() => _frame?.Hosted.Run(static body => body.Scope.Revert(body.Group));
+    public override void OnCancel() => PageControl.Hosted.Run(static body => body.Scope.Revert(body.Group));
 
-    public override void OnDefaults() => _frame?.Hosted.Run(static body => body.Scope.Commit(body.Group, body.Group.Defaults).Map(unit));
+    public override void OnDefaults() => PageControl.Hosted.Run(static body => body.Scope.Commit(body.Group, body.Group.Defaults).Map(unit));
 
     public override Result RunScript(RhinoDoc doc, RunMode mode) => HostedView.Scripted(_row, IO.pure(doc), new CommitMode.Immediate());
 
-    public void Dispose() => _frame?.Dispose();
+    public void Dispose() => PageControl.Dispose();
 
     private IO<Unit> Marking(ViewBody body)
         => from listened in body.Scope.Listen(_ => Marked(body))
@@ -341,8 +322,6 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 }
 
 internal sealed class DefinedPropertiesPage(View.PropertiesPage row) : ObjectPropertiesPage, IDisposable {
-    private HostFrame? _frame;
-
     public override string EnglishPageTitle => row.Caption;
 
     public override string LocalPageTitle => row.Title.Local;
@@ -361,7 +340,7 @@ internal sealed class DefinedPropertiesPage(View.PropertiesPage row) : ObjectPro
         => Session.Run(row.Icon.TraverseM(icon => Icons.DrawingIcon(icon, sizeInPixels)).As(), Option<Icon>.None).ValueUnsafe();
 
     public override HostFrame PageControl
-        => _frame ??= new HostFrame(() => HostedView.Styled(HostedView.Opened(row, Optional(new ObjectPropertiesPageEventArgs(this).Document), new CommitMode.Targets(this), Refreshing)));
+        => field ??= new HostFrame(() => HostedView.Styled(HostedView.Opened(row, Optional(new ObjectPropertiesPageEventArgs(this).Document), new CommitMode.Targets(this), Refreshing)));
 
     private Option<PageSubject.Objects> Objects => row.Subject.Switch(objects: static held => Some(held), viewport: static _ => Option<PageSubject.Objects>.None);
 
@@ -374,13 +353,13 @@ internal sealed class DefinedPropertiesPage(View.PropertiesPage row) : ObjectPro
                 failed: false)
             && row.Visible.ForAll(rule => Session.Run(RowScope.Open(Optional(e.Document), new CommitMode.Targets(this)).Bind(rule.Holds), failed: false));
 
-    public override void UpdatePage(ObjectPropertiesPageEventArgs e) => _frame?.Hosted.Reread();
+    public override void UpdatePage(ObjectPropertiesPageEventArgs e) => PageControl.Hosted.Reread();
 
-    public override bool OnActivate(bool active) => active ? PageControl.Hosted.Activated(active) : _frame?.Hosted.Activated(active) ?? true;
+    public override bool OnActivate(bool active) => PageControl.Hosted.Activated(active);
 
     public override void OnHelp() => Session.Run(HelpTopic.Shown(row.Help));
 
-    public void Dispose() => _frame?.Dispose();
+    public void Dispose() => PageControl.Dispose();
 
     public override Result RunScript(ObjectPropertiesPageEventArgs e)
         => HostedView.Scripted(row, IO.lift(() => Conversions.Required(e.Document)), new CommitMode.Targets(this));
@@ -431,7 +410,7 @@ internal static class ViewOps {
     private static IO<(Control Body, bool Fill)> Part((Child Lead, Seq<Child> Run) run, RowScope scope)
         => run.Lead.Switch(
                 (run.Run, Scope: scope),
-                control: static (state, _) => RowTable.Realize(Joined(state.Run.Map(static child => child.AsControl)), state.Scope).Map(static table => table.View),
+                control: static (state, _) => RowTable.Realize(Joined(state.Run.Map(static child => child.AsControl)), state.Scope).Map(static Control (table) => table.View),
                 holder: static (state, holder) => SectionHolder.Hold(holder, state.Scope).Map(static held => (Control)held),
                 container: static (state, container) => Containers.Realize(container, state.Scope))
             .Map(body => (Body: body, Fill: run.Run.Exists(static child => child.Fill)));
@@ -462,15 +441,11 @@ internal static class ViewOps {
     // --- [HANDLERS]
 
     public static IO<Unit> Handled<TArgs>(Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Action<TArgs> react, [CallerArgumentExpression(nameof(add))] string label = "")
-        => Handled<EventHandler<TArgs>, TArgs>(add, remove, static handler => handler, args => fun(react)(args), label);
-
-    public static IO<Unit> Handled<THandler, TArgs>(
-        Action<THandler> add, Action<THandler> remove, Func<EventHandler<TArgs>, THandler> adapt, Func<TArgs, Fin<Unit>> react, [CallerArgumentExpression(nameof(add))] string label = "")
-        where THandler : Delegate
-        => from handler in IO.lift(() => adapt((_, args) => Session.Run(() => react(args), unit, label)))
-           from released in Products.Released(() => remove(handler))
-           from added in IO.lift(() => add(handler))
-           select unit;
+        => use<EventHandler<TArgs>>(() => {
+            EventHandler<TArgs> handler = (_, args) => Session.Run(Fin<Unit> () => fun(react)(args), unit, label);
+            add(handler);
+            return handler;
+        }, remove).Map(unit);
 
     public static HostEvent<TArgs> Admitted<TArgs>(Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Func<TArgs, bool> admits, [CallerArgumentExpression(nameof(add))] string label = "")
         => Subscriptions.On<EventHandler<TArgs>, TArgs>(add, remove, raise => (sender, args) => (admits(args) ? raise : null)?.Invoke(sender, args), label);

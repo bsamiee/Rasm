@@ -19,7 +19,7 @@ public static class ScalarFields {
 
     public static Fin<ScalarField> Distance(GeometryBase source)
         => from bounds in source.GetBoundingBox(accurate: true).ToBounds()
-           from measured in source is Extrusion { CapCount: > 0 } extrusion ? Conversions.Required(extrusion.ToBrep(splitKinkyFaces: false)).Map(GeometryBase (solid) => solid) : Fin.Succ(source)
+           from measured in source is Extrusion { CapCount: > 0 } extrusion ? Conversions.Required(extrusion.ToBrep(splitKinkyFaces: false)).Map(static GeometryBase (solid) => solid) : source
            select (ScalarField)new ScalarField.Measured(point => Proximity.Distance(measured, point.ToPoint3d()), bounds);
 
     public static Fin<ScalarField> Signed(Tolerances tolerances, Interior region)

@@ -14,7 +14,6 @@ import { decodeGoogleBenchmark } from '#/executors/bench/decode';
 
 const GPU_DIAGNOSTICS = ['MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION', 'MTL_CAPTURE_ENABLED', 'MTL_HUD_ENABLED'] as const;
 
-// Counts repeat exactly from the second iteration on, so a warmup past first use and a few iterations settle them
 const COUNTING_FLAGS = ['--benchmark_min_time=16x', '--benchmark_min_warmup_time=0.001'] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

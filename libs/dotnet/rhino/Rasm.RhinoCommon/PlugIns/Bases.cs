@@ -66,9 +66,8 @@ public sealed class PlugInBody {
 
     public bool ShouldCallWriteDocument(FileWriteOptions options)
         => Session.Run(
-            from saved in IO.lift(() => Optional(options.RhinoDoc).Filter(_ => !options.WriteGeometryOnly && options.WriteUserData && !options.WriteSelectedObjectsOnly))
-            from filled in saved.Traverse(doc => _definition.Frames.Fold(IO.pure(value: false), (held, frame) => iff(held, IO.pure(value: true), frame.Filled(doc, options)).As())).As()
-            select filled.Exists(identity),
+            IO.lift(env => options is { WriteGeometryOnly: false, WriteUserData: true, WriteSelectedObjectsOnly: false, RhinoDoc: { } doc }
+                && _definition.Frames.AsEnumerable().Any(frame => frame.Filled(doc, options).Run(env))),
             failed: false);
 
     public void WriteDocument(RhinoDoc doc, BinaryArchiveWriter archive, FileWriteOptions options)

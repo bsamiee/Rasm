@@ -123,11 +123,9 @@ internal sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int See
     public static Fin<Option<PixelPass>> Pass(Letterbox state, PixelPass input, PassContext context)
         => Some(state.Layer.Over(input, state.Style.Layer(state.Window(new Vector2(context.Extent.Width, context.Extent.Height) / context.Extent.ShortSide), context, state.Seed)));
 
-    private DistanceField Window(Vector2 frame) => Window((Aspect.Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect))).IfNone(frame) / 2f) - new Vector2(Inset.Share), Radius.Share);
-
-    private static DistanceField Window(Vector2 half, float radius)
-        => float.Min(half.X, half.Y) switch {
-            <= 0f => new DistanceField.Empty(),
-            var small => new DistanceField.Box(half, float.Min(radius, small) / small),
+    private DistanceField Window(Vector2 frame)
+        => ((Aspect.Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect))).IfNone(frame) / 2f) - new Vector2(Inset.Share)) switch {
+            { X: <= 0f } or { Y: <= 0f } => new DistanceField.Empty(),
+            var half => new DistanceField.Box(half, float.Min(Radius.Share / float.Min(half.X, half.Y), 1f)),
         };
 }

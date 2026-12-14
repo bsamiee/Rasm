@@ -53,14 +53,13 @@ static inline auto sky_scattering(const float3 origin, const float3 ray, const f
     const float mie = anisotropic_phase(cosine, 0.76F);
     const float3 air_scattering = float3(0.005802F, 0.013558F, 0.033100F) * rayleigh;
     const float aerosol_scattering = 0.00365F * atmosphere.turbidity * mie;
-    const auto finished = [](const metal::float2x3 state) { return state; };
     const auto scatter = [&](const auto& self, const metal::float2x3 accumulated, const uint index) -> metal::float2x3 {
         const float3 point = origin + ray * ((float(index) + 0.5F) * step);
         const float2 density = atmosphere_density(point, atmosphere) * step;
         const float2 view = accumulated[1].xy + 0.5F * density;
         const float3 light = transmittance(view + optical_depth(point, sun, atmosphere), atmosphere);
         const metal::float2x3 next = accumulated + metal::float2x3(light * (density.x * air_scattering + density.y * aerosol_scattering), float3(density, 0.0F));
-        return index + 1U < 24U ? self(self, next, index + 1U) : finished(next);
+        return index + 1U < 24U ? self(self, next, index + 1U) : next;
     };
     const auto integrated = scatter(scatter, metal::float2x3(float3(0.0F), float3(0.0F)), 0U);
     const float3 view = transmittance(integrated[1].xy, atmosphere);

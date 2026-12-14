@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <iterator>
 #include <ranges>
 #include <span>
@@ -16,6 +17,7 @@
 #include "bench/deterministic_lcg.hpp"
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
+#include "data/handles/errors.hpp"
 #include "data/handles/pool.hpp"
 #include "handles.hpp"
 

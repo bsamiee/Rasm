@@ -6,7 +6,6 @@
 #include "graphics/shading/optics.h"
 #include "graphics/shading/primitives.h"
 #include "overlay_frame.h"
-#include "overlays.h"
 
 #pragma METAL fp math_mode(relaxed)
 #pragma METAL fp contract(on)
@@ -42,12 +41,7 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
     const uint2 corner = uint2((vertex_id >> 1U) ^ (vertex_id >> 2U), vertex_id >> 2U) & 1U;
     const float2 extent = metal::select(outer_half, inner_half, bool2(vertex_id & 1U));
     const float2 pixel = inst.bounds.xy + half_size + metal::select(-extent, extent, bool2(corner));
-    return Overlay_vertex_out{
-        overlay_to_ndc(pixel, uniforms.viewport.inv_size),
-        pixel,
-        instance_id,
-        uniforms.viewport.inv_pixel_scale,
-    };
+    return overlay_vertex(pixel, instance_id, uniforms.viewport);
 }
 
 [[fragment]] auto window_control_focus_border_fragment(
@@ -69,7 +63,8 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
 
     const half3 primary = half3(inst.primary_color.rgb);
     const half3 secondary = half3(inst.secondary_color.rgb);
-    const auto turn = [&] { return metal::precise::atan2(local.y, local.x) / math_tau + 0.5F; };
+    const float2 spoke = safe_normalize(local);
+    const auto swing = [spoke](const auto turns) { return 0.5F - 0.5F * (spoke.x * metal::fast::cospi(2.0F * turns) + spoke.y * metal::fast::sinpi(2.0F * turns)); };
     const auto pulse = [&](const float speed) { return 0.5H + 0.5H * metal::cospi(2.0H * half(metal::fract(time * speed))); };
     const auto corner_mask = [&](const float fraction) {
         const float2 distance = metal::max(half_size - metal::abs(local), 0.0F);
@@ -78,61 +73,45 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
         const float2 reach = metal::min(half_size, metal::max(half_size * fraction, radius + 4.0F * inst.thickness));
         return half(1.0F - metal::max(metal::smoothstep(reach.x - aa, reach.x + aa, distance.x), metal::smoothstep(reach.y - aa, reach.y + aa, distance.y)));
     };
-    const auto style = [&]() -> half4 {
-        switch (active_style) {
-        case overlay_border_style_rotating_gradient: {
-            const half wave = metal::cospi(half(turn()) - half(metal::fract(time)));
-            return half4(metal::mix(primary, secondary, wave * wave), 1.0H);
-        }
-        case overlay_border_style_aurora:
-            return half4(metal::mix(primary, foil_interference(half(turn()), half(metal::fract(time * 0.25F))), 0.55H), 1.0H);
-        case overlay_border_style_sheen:
-            return half4(metal::mix(primary, secondary, half(specular_sweep_band(local * inv_extent + 0.5F, float2(M_SQRT1_2_F), metal::fract(time * 0.5F), uniforms.sheen_width))), 1.0H);
-        case overlay_border_style_ring:
-            return half4(metal::mix(secondary, primary, half(1.0F - metal::smoothstep(0.0F, metal::max(0.25F * inst.thickness, aa), metal::abs(d_center)))), 1.0H);
-        case overlay_border_style_glow:
-            return half4(metal::mix(primary, half3(inst.glow_color.rgb), 0.35H), 1.0H);
-        case overlay_border_style_dashed: {
-            const float2 scaled = local * inv_extent;
-            const float2 edge = local / metal::max(2.0F * metal::max(metal::abs(scaled.x), metal::abs(scaled.y)), 1e-4F);
-            const float arc = metal::abs(scaled.x) > metal::abs(scaled.y) ? (local.x > 0.0F ? 2.0F * half_size.x + half_size.y + edge.y : 4.0F * half_size.x + 3.0F * half_size.y - edge.y)
-                                                                          : (local.y > 0.0F ? 3.0F * half_size.x + 2.0F * half_size.y - edge.x : half_size.x + edge.x);
-            const float perimeter = metal::max(4.0F * (half_size.x + half_size.y), aa);
-            const float spacing = perimeter / metal::max(metal::round(perimeter / (6.0F * metal::max(inst.thickness, aa))), 1.0F);
-            const float dash = metal::abs(metal::fract(arc / spacing + 0.5F) - 0.5F) * spacing;
-            return half4(primary, half(sdf_aa_fill(dash - spacing * 0.3F, aa)));
-        }
-        case overlay_border_style_breathing_glow: {
-            const half breath = pulse(0.5F);
-            return half4(metal::mix(primary, half3(inst.glow_color.rgb), breath * 0.65H), reduce_transparency ? 1.0H : metal::mix(0.55H, 1.0H, breath));
-        }
-        case overlay_border_style_corner_brackets:
-            return half4(primary, corner_mask(0.2F));
-        case overlay_border_style_neon_pulse: {
-            const half crest = metal::cospi(half(turn()) - half(metal::fract(time)));
-            const half intensity = metal::smoothstep(0.6H, 0.98H, crest * crest);
-            return half4(metal::mix(primary, secondary, intensity) * (1.0H + 0.25H * intensity), reduce_transparency ? 1.0H : metal::mix(0.7H, 1.0H, intensity));
-        }
-        case overlay_border_style_liquid_shimmer: {
-            const float phase = metal::fract(time * 0.4F);
-            const float rim = turn();
-            const half waves = half(0.5F + 0.5F * metal::sinpi(6.0F * rim + 2.0F * phase + 0.65F * metal::sinpi(10.0F * rim - 2.0F * phase)));
-            return half4(metal::mix(primary, secondary, waves), 1.0H);
-        }
-        case overlay_border_style_chromatic_rim: {
-            const half side = half(d_center / metal::max(inst.thickness, aa));
-            const half3 bands = metal::saturate(0.5H + side + half3(-0.35H, 0.0H, 0.35H));
-            return half4(metal::mix(primary, secondary, bands), 1.0H);
-        }
-        case overlay_border_style_magnetic_snap: {
-            const half magnet = corner_mask(0.16F) * metal::mix(0.65H, 1.0H, pulse(1.0F));
-            return half4(metal::mix(primary, secondary, magnet), reduce_transparency ? 1.0H : metal::mix(0.65H, 1.0H, magnet));
-        }
-        case overlay_border_style_solid:
-        default:
-            return half4(primary, 1.0H);
-        }
-    }();
+    const auto aurora = [&] { return half3(swing(-(metal::fract(time * 0.25F) + float3(0.0F, 1.0F / 3.0F, 2.0F / 3.0F)))); };
+    const auto dashed = [&] {
+        const float2 scaled = local * inv_extent;
+        const float2 edge = local / metal::max(2.0F * metal::max(metal::abs(scaled.x), metal::abs(scaled.y)), 1e-4F);
+        const float arc = metal::abs(scaled.x) > metal::abs(scaled.y) ? (local.x > 0.0F ? 2.0F * half_size.x + half_size.y + edge.y : 4.0F * half_size.x + 3.0F * half_size.y - edge.y)
+                                                                      : (local.y > 0.0F ? 3.0F * half_size.x + 2.0F * half_size.y - edge.x : half_size.x + edge.x);
+        const float perimeter = metal::max(4.0F * (half_size.x + half_size.y), aa);
+        const float spacing = perimeter / metal::max(metal::round(perimeter / (6.0F * metal::max(inst.thickness, aa))), 1.0F);
+        const float dash = metal::abs(metal::fract(arc / spacing + 0.5F) - 0.5F) * spacing;
+        return half4(primary, half(sdf_aa_fill(dash - spacing * 0.3F, aa)));
+    };
+    const auto throbbing = [&](const half3 peak, const half level, const half rest) { return half4(metal::mix(primary, peak, level), reduce_transparency ? 1.0H : metal::mix(rest, 1.0H, level)); };
+    const auto neon = [&] {
+        const half crest = half(metal::smoothstep(0.6F, 0.98F, swing(metal::fract(time))));
+        return throbbing(secondary, crest, 0.7H) * half4(half3(1.0H + 0.25H * crest), 1.0H);
+    };
+    const auto shimmer = [&] {
+        const float2 twice = rotation(spoke) * spoke;
+        const float2 thrice = rotation(twice) * spoke;
+        const float phase = math_tau * metal::fract(time * 0.4F);
+        const float ripple = wedge(bearing(phase), rotation(thrice) * twice);
+        return half(0.5F - 0.5F * metal::dot(thrice.yx, bearing(phase - 0.65F * M_PI_F * ripple)));
+    };
+    const auto chromatic = [&] { return metal::saturate(0.5H + half(d_center / metal::max(inst.thickness, aa)) + half3(-0.35H, 0.0H, 0.35H)); };
+    const half4 style = active_style == overlay_border_style_rotating_gradient ? half4(metal::mix(primary, secondary, half(swing(metal::fract(time)))), 1.0H)
+                        : active_style == overlay_border_style_aurora          ? half4(metal::mix(primary, aurora(), 0.55H), 1.0H)
+                        : active_style == overlay_border_style_sheen
+                            ? half4(metal::mix(primary, secondary, half(specular_sweep_band(local * inv_extent + 0.5F, float2(M_SQRT1_2_F), metal::fract(time * 0.5F), uniforms.sheen_width))), 1.0H)
+                        : active_style == overlay_border_style_ring
+                            ? half4(metal::mix(secondary, primary, half(1.0F - metal::smoothstep(0.0F, metal::max(0.25F * inst.thickness, aa), metal::abs(d_center)))), 1.0H)
+                        : active_style == overlay_border_style_glow            ? half4(metal::mix(primary, half3(inst.glow_color.rgb), 0.35H), 1.0H)
+                        : active_style == overlay_border_style_dashed          ? dashed()
+                        : active_style == overlay_border_style_breathing_glow  ? throbbing(metal::mix(primary, half3(inst.glow_color.rgb), 0.65H), pulse(0.5F), 0.55H)
+                        : active_style == overlay_border_style_corner_brackets ? half4(primary, corner_mask(0.2F))
+                        : active_style == overlay_border_style_neon_pulse      ? neon()
+                        : active_style == overlay_border_style_liquid_shimmer  ? half4(metal::mix(primary, secondary, shimmer()), 1.0H)
+                        : active_style == overlay_border_style_chromatic_rim   ? half4(metal::mix(primary, secondary, chromatic()), 1.0H)
+                        : active_style == overlay_border_style_magnetic_snap   ? throbbing(secondary, corner_mask(0.16F) * metal::mix(0.65H, 1.0H, pulse(1.0F)), 0.65H)
+                                                                               : half4(primary, 1.0H);
 
     const auto rail_coverage = [&] {
         const float2 along = in.pixel - inst.bounds.xy;

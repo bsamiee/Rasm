@@ -21,8 +21,8 @@ use rustc_middle::ty::Ty;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_span::{Span, Symbol};
 
-use super::{Cause, body_output, failure_cause, receiver_and_arguments, singular, unread, untyped_kind};
-use crate::{associated_trait, emit, expanded_externally, fn_item_value, is_error, path, paths, pointee, result_parts};
+use super::{Cause, body_output, failure_cause, singular, unread, untyped_kind};
+use crate::{associated_trait, emit, expanded_externally, fn_item_value, is_error, path, paths, pointee, receiver_and_arguments, result_parts};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

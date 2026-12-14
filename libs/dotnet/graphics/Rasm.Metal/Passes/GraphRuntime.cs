@@ -115,9 +115,7 @@ internal static class Tensors {
 
     private static IO<Seq<MPSGraphTensorData>> Data(Seq<MPSImage> images)
         => images.TraverseM(static image =>
-            from batch in image.Texture.Wrap().Bind(static view => use(() => NSArray<MPSImage>.FromNSObjects(view)))
-            from data in use(() => new MPSGraphTensorData(batch))
-            select data).As();
+            image.Texture.Wrap().Bind(static view => use(() => NSArray<MPSImage>.FromNSObjects(view))).Bind(static batch => use(() => new MPSGraphTensorData(batch)))).As();
 
     extension(MPSGraph graph) {
 

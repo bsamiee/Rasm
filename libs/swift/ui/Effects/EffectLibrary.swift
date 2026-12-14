@@ -30,10 +30,6 @@ internal enum EffectShaderID: String, CaseIterable, Sendable {
     case orbitingRefractiveDrops = "orbiting_refractive_drops"
     case volumetricJellySDF = "volumetric_jelly_sdf"
     case waterCausticRefraction = "water_caustic_refraction"
-    case iridescentFoil = "iridescent_foil"
-    case microGlitter = "micro_glitter"
-    case metallicCoat = "metallic_coat"
-    case specularSweep = "specular_sweep"
     case physicalBloom = "physical_bloom"
     case proceduralLensFlare = "procedural_lens_flare"
     case volumetricGodRays = "volumetric_god_rays"
@@ -102,11 +98,11 @@ internal enum EffectShaderID: String, CaseIterable, Sendable {
     internal var traits: (usage: Shader.UsageType, uniformBytes: Int, dithersColor: Bool) {
         let effect = MemoryLayout<EffectUniforms>.size
         return switch self {
-        case .iridescentFoil, .metallicCoat, .proceduralLensFlare, .backlitIconTile, .ambientWashMesh, .wideGamutColorSpace, .primaryCDLGrade, .perceptualColorMixer, .parametricCurvesLUT, .hdrToneMap,
-            .lensVignette, .themeBackdrop, .warpStarfieldNebula, .volumetricDepthFog, .multiBasisNoiseField, .plasmaEnergyField, .reactionDiffusionPattern:
+        case .proceduralLensFlare, .backlitIconTile, .ambientWashMesh, .wideGamutColorSpace, .primaryCDLGrade, .perceptualColorMixer, .parametricCurvesLUT, .hdrToneMap, .lensVignette, .themeBackdrop,
+            .warpStarfieldNebula, .volumetricDepthFog, .multiBasisNoiseField, .plasmaEnergyField, .reactionDiffusionPattern:
             (.colorEffect, effect, true)
-        case .microGlitter, .specularSweep, .w3cCompositeBlend, .falseColorThermal, .chromaKeyMatte, .thresholdEdgeMatte, .photographicFilmGrain, .ditherQuantize, .proceduralLightningBolt,
-            .aaPatternGrid, .sdfShapeComposer, .fluidDustVeil, .bokehParticleField:
+        case .w3cCompositeBlend, .falseColorThermal, .chromaKeyMatte, .thresholdEdgeMatte, .photographicFilmGrain, .ditherQuantize, .proceduralLightningBolt, .aaPatternGrid, .sdfShapeComposer,
+            .fluidDustVeil, .bokehParticleField:
             (.colorEffect, effect, false)
         case .heatVibrationWarp, .brownConradyLensWarp, .projectionReproject, .curvedEdgeScrollWarp, .interactiveLiquify, .waveEquationWarp, .meshDeformWarp: (.distortionEffect, effect, false)
         case .clearGlassSurface: (.layerEffect, MemoryLayout<ClearGlassUniforms>.size, false)
@@ -131,11 +127,11 @@ internal enum EffectShaderID: String, CaseIterable, Sendable {
 
     private var colorRoles: [ColorRole] {
         switch self {
-        case .backdropBlur, .perceptualColorMixer, .w3cCompositeBlend, .chromaKeyMatte, .glassReliefSurface, .orbitingRefractiveDrops, .waterCausticRefraction, .iridescentFoil, .microGlitter,
-            .specularSweep, .physicalBloom, .volumetricGodRays, .subjectRimLight, .volumetricDepthFog, .fluidDustVeil, .aaPatternGrid, .jumpFloodOutline:
+        case .backdropBlur, .perceptualColorMixer, .w3cCompositeBlend, .chromaKeyMatte, .glassReliefSurface, .orbitingRefractiveDrops, .waterCausticRefraction, .physicalBloom, .volumetricGodRays,
+            .subjectRimLight, .volumetricDepthFog, .fluidDustVeil, .aaPatternGrid, .jumpFloodOutline:
             [.primary]
-        case .thresholdEdgeMatte, .asciiGlyphMosaic, .glassEnclosureBevel, .organicLiquidGlass, .volumetricJellySDF, .metallicCoat, .proceduralLensFlare, .backlitIconTile, .ambientWashMesh,
-            .themeBackdrop, .warpStarfieldNebula, .multiBasisNoiseField, .reactionDiffusionPattern, .plasmaEnergyField, .proceduralLightningBolt, .bokehParticleField, .sdfShapeComposer:
+        case .thresholdEdgeMatte, .asciiGlyphMosaic, .glassEnclosureBevel, .organicLiquidGlass, .volumetricJellySDF, .proceduralLensFlare, .backlitIconTile, .ambientWashMesh, .themeBackdrop,
+            .warpStarfieldNebula, .multiBasisNoiseField, .reactionDiffusionPattern, .plasmaEnergyField, .proceduralLightningBolt, .bokehParticleField, .sdfShapeComposer:
             [.primary, .secondary]
         case .halftoneScreen: [.secondary]
         case .clearGlassSurface, .liquidLensSurface: [.primary, .secondary]
@@ -349,7 +345,7 @@ public enum EffectLibrary: Sendable {
         return Pass(function, bindings: Dictionary(uniqueKeysWithValues: textureBindings + bufferBindings), library: .bundle(bundle), constants: constants, grid: grid)
     }
 
-    internal static func seed(_ function: String, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = [], arguments: any MTLBuffer, record: Int = 0) -> Pass {
+    internal static func seed(_ function: String, arguments: any MTLBuffer, record: Int = 0, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = []) -> Pass {
         pass(function, textures: textures, buffers: buffers, grid: .indirect(arguments: arguments, offset: record * MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride))
     }
 
@@ -358,7 +354,7 @@ public enum EffectLibrary: Sendable {
         let (width, height) = (source.width, source.height)
         let exponent = Int.bitWidth - (max(width, height) - 1).leadingZeroBitCount
         let count = exponent == 0 ? 0 : exponent + 1
-        let labels = try (0..<min(count + 1, 2)).map { index throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "\(label).\(index)") }
+        let labels = try (0..<min(count + 1, 2)).map { index throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Sint, label: "\(label).\(index)") }
         let passes = (0..<count).map { index in
             let step = Int32(1) << max(0, exponent - index - 1)
             return pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(step)])

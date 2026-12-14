@@ -1,8 +1,6 @@
-using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using System.Text;
 using LanguageExt.ClassInstances;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -119,8 +117,6 @@ public static class ConfiguredExporterExtensions {
 }
 
 public static class ProcessEnvironment {
-    private static readonly SearchValues<char> s_keyChars = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_");
-
     static ProcessEnvironment() => RuntimeHelpers.RunClassConstructor(typeof(Sdk).TypeHandle);
 
     public static Unit Inject(IDictionary<string, string?> environment, Option<string> program) {
@@ -137,14 +133,6 @@ public static class ProcessEnvironment {
     public static string Key(Option<string> program, string name)
         => program.Match(Some: held => $"{held}_{name}", None: () => name) switch {
             "" => "_",
-            [>= '0' and <= '9', ..] and var raw => Normalized($"_{raw}"),
-            var raw => Normalized(raw),
+            var raw => string.Concat((char.IsAsciiDigit(raw[0]) ? $"_{raw}" : raw).Select(static letter => char.IsAsciiLetterOrDigit(letter) ? char.ToUpperInvariant(letter) : '_')),
         };
-
-    private static string Normalized(string raw)
-        => string.Create(raw.Length, raw, static (key, held) => {
-            held.CopyTo(key);
-            key.ReplaceAnyExcept(s_keyChars, '_');
-            ignore(Ascii.ToUpperInPlace(key, out _));
-        });
 }

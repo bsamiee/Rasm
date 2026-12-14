@@ -11,7 +11,7 @@ namespace Arches;
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 internal sealed partial class ArchForm {
-    public static readonly ArchForm Profile = new(nameof(Profile), static (tolerances, arch) => arch.Intrados(tolerances).Whole(arch.Frame).Map(static GeometryBase (profile) => profile));
+    public static readonly ArchForm Profile = new(nameof(Profile), static (tolerances, arch) => arch.Intrados(tolerances).Soffit(arch.Frame).Map(static GeometryBase (profile) => profile));
     public static readonly ArchForm Body = new(nameof(Body), static (tolerances, arch) => ArchGeometry.Body(tolerances, arch).Map(static GeometryBase (body) => body));
 
     [UseDelegateFromConstructor]

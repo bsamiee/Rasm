@@ -153,6 +153,50 @@ CASES = frozendict(
             return lambda folder=gettempdir(): folder  # expect: TRZ119 `anyio.gettempdir`
     """),
 )
+REPAIRS = frozendict(
+    tested=(
+        dedent("""\
+            import re
+
+            def found(text: str, rows: list[str]) -> tuple[bool, ...]:
+                return (
+                    bool(re.findall("a", text)),
+                    len(re.findall("b", text)) == 0,
+                    bool([row for row in rows if row.strip()]),
+                    len([row for row in rows if row or text]) == 0,
+                )
+        """),
+        dedent("""\
+            import re
+
+            def found(text: str, rows: list[str]) -> tuple[bool, ...]:
+                return (
+                    bool(re.search("a", text)),
+                    re.search("b", text) is None,
+                    any(row.strip() for row in rows),
+                    not any(row or text for row in rows),
+                )
+        """),
+    ),
+    awaited=(
+        dedent("""\
+            from tempfile import gettempdir
+
+            import anyio
+
+            async def waited() -> str:
+                await anyio.sleep(0)
+                return gettempdir()
+        """),
+        dedent("""\
+            import anyio
+
+            async def waited() -> str:
+                await anyio.sleep(0)
+                return await anyio.gettempdir()
+        """),
+    ),
+)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -160,3 +204,8 @@ CASES = frozendict(
 def test_search_reports_match_an_observable_cost_or_unspecified_order(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """A finding identifies an allocation, a capture contract, or an unspecified order."""
     assert unmatched[case] == ((), ())
+
+
+def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
+    """An existence test stops at its first match, and a blocking call awaits its event loop's own member."""
+    assert repaired[repair] == REPAIRS[repair][1]

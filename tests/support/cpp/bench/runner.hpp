@@ -32,31 +32,26 @@ concept Gpu_submission = std::invocable<Submit&> && std::same_as<std::invoke_res
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// Returns the last result, or the one a skipped case stopped at
 template <Workload Run, std::invocable... Refill>
 auto measure_batch(benchmark::State& state, benchmark::IterationCount batch, Run run, Refill... refill) -> std::invoke_result_t<Run&> {
     Measurement measurement{state};
-    auto last = std::ranges::fold_left(
+    return measurement.finish(std::ranges::fold_left(
         std::views::iota(0ULL) | std::views::take_while([&](auto) { return state.KeepRunningBatch(batch); }), std::invoke_result_t<Run&>{}, [&](auto, auto) -> std::invoke_result_t<Run&> {
             auto result = std::invoke(run);
             benchmark::DoNotOptimize(result);
             (measurement.outside(refill), ...);
             return result;
-        });
-    measurement.finish();
-    return last;
+        }));
 }
 
 template <Workload Run>
 auto measure(benchmark::State& state, Run run) -> std::invoke_result_t<Run&> {
     Measurement measurement{state};
-    auto last = std::accumulate(state.begin(), state.end(), std::invoke_result_t<Run&>{}, [&](auto held, auto) -> std::invoke_result_t<Run&> {
+    return measurement.finish(std::accumulate(state.begin(), state.end(), std::invoke_result_t<Run&>{}, [&](auto held, auto) -> std::invoke_result_t<Run&> {
         auto result = state.skipped() ? std::move(held) : std::invoke(run);
         benchmark::DoNotOptimize(result);
         return result;
-    });
-    measurement.finish();
-    return last;
+    }));
 }
 
 template <Gpu_submission Submit>

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Widgets;
@@ -171,42 +172,36 @@ public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
 
 public static class Scalars {
     extension<T>(Property<T>) where T : System.Numerics.INumberBase<T> {
+        [OverloadResolutionPriority(1)]
         public static Scalar operator +(Property<T> left, Scalar right) => left[0] + right;
 
         public static Scalar operator +(Scalar left, Property<T> right) => left + right[0];
 
-        public static Scalar operator +(Property<T> left, Property<T> right) => left[0] + right[0];
-
+        [OverloadResolutionPriority(1)]
         public static Scalar operator -(Property<T> left, Scalar right) => left[0] - right;
 
         public static Scalar operator -(Scalar left, Property<T> right) => left - right[0];
 
-        public static Scalar operator -(Property<T> left, Property<T> right) => left[0] - right[0];
-
         public static Scalar operator -(Property<T> value) => -value[0];
 
+        [OverloadResolutionPriority(1)]
         public static Scalar operator *(Property<T> left, Scalar right) => left[0] * right;
 
         public static Scalar operator *(Scalar left, Property<T> right) => left * right[0];
 
-        public static Scalar operator *(Property<T> left, Property<T> right) => left[0] * right[0];
-
+        [OverloadResolutionPriority(1)]
         public static Scalar operator /(Property<T> left, Scalar right) => left[0] / right;
 
         public static Scalar operator /(Scalar left, Property<T> right) => left / right[0];
 
-        public static Scalar operator /(Property<T> left, Property<T> right) => left[0] / right[0];
-
+        [OverloadResolutionPriority(1)]
         public static Scalar operator <(Property<T> left, Scalar right) => left[0] < right;
 
         public static Scalar operator <(Scalar left, Property<T> right) => left < right[0];
 
-        public static Scalar operator <(Property<T> left, Property<T> right) => left[0] < right[0];
-
+        [OverloadResolutionPriority(1)]
         public static Scalar operator >(Property<T> left, Scalar right) => left[0] > right;
 
         public static Scalar operator >(Scalar left, Property<T> right) => left > right[0];
-
-        public static Scalar operator >(Property<T> left, Property<T> right) => left[0] > right[0];
     }
 }

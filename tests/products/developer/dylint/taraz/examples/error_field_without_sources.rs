@@ -21,19 +21,24 @@ struct Unread {
 
 fn parsed(text: &str) -> Result<u16, Unread> { text.parse().map_err(|source| Unread { text: text.to_owned(), source }) }
 
-fn displayed(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %error, "port unread")) } //~ error_field_without_sources
+//~v error_field_without_sources fix ["error", "::std::error::Report::new(error)"]
+fn displayed(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %error, "port unread")) }
 
-fn debugged(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = ?error, "port unread")) } //~ error_field_without_sources
+//~v error_field_without_sources fix ["error", "::std::error::Report::new(error)"]
+fn debugged(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = ?error, "port unread")) }
 
 fn erased(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = error as &(dyn Error + 'static), "port unread")) }
 
-fn sourced(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %error.source, "port unread")) } //~ error_field_without_sources
+//~v error_field_without_sources fix ["error.source", "::std::error::Report::new(&error.source)"]
+fn sourced(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %error.source, "port unread")) }
 
-fn spanned(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| drop(tracing::info_span!("port", { EXCEPTION_MESSAGE } = %error))) } //~ error_field_without_sources
+//~v error_field_without_sources fix ["error", "::std::error::Report::new(error)"]
+fn spanned(text: &str) -> Result<u16, Unread> { parsed(text).inspect_err(|error| drop(tracing::info_span!("port", { EXCEPTION_MESSAGE } = %error))) }
 
 fn recorded(text: &str) -> Result<u16, Unread> {
     parsed(text).inspect_err(|error| {
-        tracing::info_span!("port", { EXCEPTION_MESSAGE } = Empty).record(EXCEPTION_MESSAGE, display(error)); //~ error_field_without_sources
+        //~v error_field_without_sources fix ["error", "::std::error::Report::new(error)"]
+        tracing::info_span!("port", { EXCEPTION_MESSAGE } = Empty).record(EXCEPTION_MESSAGE, display(error));
     })
 }
 

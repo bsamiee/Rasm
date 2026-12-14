@@ -71,7 +71,10 @@ public sealed class HostModeRule() : RuleSource(Descriptors.s_mainThreadDispatch
                     _ => false,
                 }
                 && (dispatch ? Descriptors.s_mainThreadDispatch : Descriptors.s_unattendedDialog) is var descriptor
-                ? [Diagnostic.Create(descriptor, call.Syntax.GetLocation(), Label(call.TargetMethod))]
+                ? [Edit.Report(descriptor, call.Syntax.GetLocation(),
+                    modal && Root(call).Descendants().Where(probe => Target(probe) is { } read && Among(read, [.. headless, .. batch])).ToImmutableArray() is [var partial]
+                        ? [(partial.Syntax.GetLocation(), (FormattableString)$"{host.RhinoApp}.IsRunningUnattended")]
+                        : [], Label(call.TargetMethod))]
                 : [];
 
             bool Covered(ImmutableArray<ISymbol> probes, bool expected)

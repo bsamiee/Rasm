@@ -73,9 +73,8 @@ class ErrorCollectedSearch(Rule):
             spelled = f"{callee.removesuffix(call.callee.name)}search" if isinstance(call.callee, MemberExpr) else file.spelling(f"{resolved(call.callee).partition('.')[0]}.search")
             return None if spelled is None or any(call.arg_names) else f"{spelled}{file.text(call).removeprefix(callee)}"
 
-        def tested(site: Context, call: CallExpr, test: str) -> Self:
-            search = searching(call)
-            return cls.at(site, f"`{file.line(site)}` collects every regex match, test `search` against `None` for an existence check", () if search is None else (Edit.of(site, f"{search}{test}"),))
+        def tested(site: Context, call: CallExpr, test: str) -> tuple[Edit, ...]:
+            return () if (search := searching(call)) is None else (Edit.of(site, f"{search}{test}"),)
 
         taken = chain(
             ((found, _collected(source)) for found, source in firsts(file)),
@@ -97,5 +96,9 @@ class ErrorCollectedSearch(Rule):
                 for site, call in taken
                 if call is not None
             ),
-            *(tested(site, call, test) for site, held, test in chain(counted, ((found, found, "") for found in file.truths)) if (call := _collected(held)) is not None),
+            *(
+                cls.at(site, f"`{file.line(site)}` collects every regex match, test `search` against `None` for an existence check", tested(site, call, test))
+                for site, held, test in chain(counted, ((found, found, "") for found in file.truths))
+                if (call := _collected(held)) is not None
+            ),
         )

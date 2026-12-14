@@ -107,17 +107,18 @@ internal sealed record Quantiles(PixelExtent Extent, PixelExtent Strip, int Lowe
 }
 
 internal sealed record LevelPicks(PixelExtent Extent, int Count) : GraphPass {
-    internal override Seq<TensorImage> Feeds => [new TensorImage(Extent, 4), new TensorImage(Extent, 4)];
+    internal override Seq<TensorImage> Feeds => [new TensorImage(Extent, 4)];
     internal override Seq<TensorImage> Targets => [new TensorImage(PixelExtent.Validated(Count, 1).ThrowIfFail(), 4)];
 
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         int count = Extent.Width * Extent.Height;
-        MPSGraphTensor valid = graph.GreaterThan(graph.Plane(feeds[1], 3, count), graph.Scalar(0d), name: null);
-        MPSGraphTensor level = graph.If(valid, graph.Plane(feeds[1], 0, count), graph.Scalar(double.PositiveInfinity));
+        MPSGraphTensor lights = graph.Shape(graph.Colors(feeds[0]), [count, 3]);
+        MPSGraphTensor valid = graph.GreaterThan(graph.Plane(feeds[0], 3, count), graph.Scalar(0d), name: null);
+        MPSGraphTensor level = graph.If(valid, graph.Shape(graph.ReductionMaximum(lights, [1], name: null), [count]), graph.Scalar(double.PositiveInfinity));
         MPSGraphTensor shares = graph.Values([.. Enumerable.Range(0, Count).Select(pick => (pick + 0.5f) / Count)], MPSDataType.Float32);
         MPSGraphTensor index = graph.RankIndex(graph.Covered(valid), shares, nearestRank: false);
         MPSGraphTensor place = graph.Pick(graph.ArgSort(level, 0, descending: false, name: null), index);
-        MPSGraphTensor colors = graph.Pick(graph.Shape(graph.Colors(feeds[0]), [count, 3]), place);
+        MPSGraphTensor colors = graph.Pick(lights, place);
         return [graph.Shape(graph.Join([colors, graph.Constant(1d, [Count, 1], MPSDataType.Float32)], 1), Targets[0].Shape)];
     }
 }
@@ -173,8 +174,8 @@ internal static class Sorting {
 
     private static (int Lower, int Upper) Tails(long count, Seq<float> ranks) {
         const long Deepest = 1L << 10;
-        (long lower, long upper) = (Depth(ranks.Filter(static rank => rank < 0.5f)), Depth(ranks.Filter(static rank => rank >= 0.5f).Map(static rank => 1f - rank)));
-        return long.Max(lower, upper) <= long.Min(Deepest, count) ? ((int)lower, (int)upper) : (0, 0);
+        (long shallow, long deep) = (Depth(ranks.Filter(static rank => rank < 0.5f)), Depth(ranks.Filter(static rank => rank >= 0.5f).Map(static rank => 1f - rank)));
+        return long.Max(shallow, deep) <= long.Min(Deepest, count) ? ((int)shallow, (int)deep) : (0, 0);
 
         long Depth(Seq<float> shares)
             => (long)BitOperations.RoundUpToPowerOf2((ulong)shares.Fold(0L, (deepest, share) => long.Max(deepest, (long)Math.Ceiling(count * (double)share) + 1L)));

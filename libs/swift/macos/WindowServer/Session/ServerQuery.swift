@@ -103,7 +103,6 @@ public struct WindowRecord: Hashable, Sendable, Identifiable {
         public static let spaces = Self(rawValue: 1 << 0)
         public static let title = Self(rawValue: 1 << 1)
         public static let cornerRadii = Self(rawValue: 1 << 2)
-        /// Limits the query to windows ordered in at the time of observation.
         public static let onscreen = Self(rawValue: 1 << 3)
         public static let all: Self = [.spaces, .title, .cornerRadii]
     }
@@ -121,7 +120,6 @@ public struct WindowRecord: Hashable, Sendable, Identifiable {
     package internal(set) var attributes: UInt32 = 0
     package internal(set) var tags: WindowTags = []
     public internal(set) var cornerRadii: BezelRadii?
-    /// The observed membership, or `nil` when the query did not obtain it.
     public internal(set) var spaceMembership: [UInt64]?
     package internal(set) var hasPrivateMetadata = true
 
@@ -268,7 +266,6 @@ public struct WindowFilterPolicy: Codable, Equatable, Sendable {
 extension ServerConnection {
     // --- [WINDOWS]
 
-    /// Returns `nil` when no window catalog could be read. Pass an empty ID list to read the catalog.
     public func observedWindows(_ ids: [CGWindowID] = [], reading fields: WindowRecord.Fields = .all) -> [WindowRecord]? { withQueryConnection { queryID in transport.windows(queryID, ids, fields) } }
 
     package func windows(_ ids: [CGWindowID] = [], reading fields: WindowRecord.Fields = .all) -> [WindowRecord] { observedWindows(ids, reading: fields) ?? [] }
@@ -299,7 +296,6 @@ extension ServerConnection {
         Dictionary(managedDisplays().compactMap { display in display.currentSpaceID.map { spaceID in (display.displayUUID, spaceID) } }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// Returns `nil` when membership cannot be confirmed for the window.
     public func spaceMembership(of windowID: CGWindowID) -> [UInt64]? { windowID == kCGNullWindowID ? nil : withQueryConnection { queryID in transport.windowSpaces(queryID, windowID, 0x7) } }
 
     private func destination(of target: NativeSpaceTarget, on displayUUID: UUID?) async throws(WindowServerError) -> NativeSpaceSwitch {
@@ -322,7 +318,6 @@ extension ServerConnection {
         }
     }
 
-    /// Returns the confirmed active Space and its previous value on the resolved display.
     @discardableResult public func switchSpace(
         to target: NativeSpaceTarget, settlingWithin timeout: Duration, on displayUUID: UUID? = nil, pollInterval: Duration = .milliseconds(32), clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) -> NativeSpaceSwitch {

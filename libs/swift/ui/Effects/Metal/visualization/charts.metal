@@ -28,7 +28,10 @@ struct Series_extent {
         const float4 highs = select(float4(-INFINITY), values, finite);
         const float4 kept = select(float4(0.0F), values, finite);
         const uint4 counted = uint4(finite);
-        return {min(low, min(min3(lows.x, lows.y, lows.z), lows.w)), max(high, max(max3(highs.x, highs.y, highs.z), highs.w)), energy + dot(kept, kept), hits + counted.x + counted.y + counted.z + counted.w};
+        return {min(low, min(min3(lows.x, lows.y, lows.z), lows.w)),
+            max(high, max(max3(highs.x, highs.y, highs.z), highs.w)),
+            energy + dot(kept, kept),
+            hits + counted.x + counted.y + counted.z + counted.w};
     }
 };
 
@@ -91,7 +94,7 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const uint end = max(first + 1U, hi);
     const uint whole = first + ((end - first) & ~3U);
     const auto fold = [&](const auto& self, const uint index, const Series_extent held) -> Series_extent {
-        return index < whole ? self(self, index + 4U * width, held.with(float4(*reinterpret_cast<const device packed_float4*>(values + index)), bool4(true))) : held;
+        return index < whole ? self(self, index + 4U * width, held.with(float4(values[index], values[index + 1U], values[index + 2U], values[index + 3U]), bool4(true))) : held;
     };
     const uint rest = whole + lane;
     const Series_extent blocks = fold(fold, first + 4U * lane, {INFINITY, -INFINITY, 0.0F, 0U});
@@ -140,7 +143,8 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
                 return outside * outside;
             };
             const float envelope = summary.w == ends.z ? spanned() : summary.w > 0.0F ? isolated() : INFINITY;
-            const float joined = isfinite(endpoints.y) && isfinite(next.x) ? length_squared(segment_offset(float2(across, heights.y), float2(0.0F), float2(pitch, project(next.x) - project(endpoints.y)))) : INFINITY;
+            const float joined =
+                isfinite(endpoints.y) && isfinite(next.x) ? length_squared(segment_offset(float2(across, heights.y), float2(0.0F), float2(pitch, project(next.x) - project(endpoints.y)))) : INFINITY;
             return self(self, column + 1U, next, min(closest, min(across * across + envelope, joined)));
         };
         return column < last ? measured() : closest;
@@ -252,7 +256,12 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const float radius = max(data.z, 0.5F);
     const float2 local = (strip_corner(corner) * 2.0F - 1.0F) * (radius + style.z + 1.0F);
     const float2 at = (data.xy - view.xy) / view.zw * style.xy;
-    return {visualization_clip(at + local, style.xy), local, premultiply(palette[as_type<uint>(appearance.x)]) * strength, premultiply(config[3]) * strength, float2(radius, style.z), as_type<uint>(data.w)};
+    return {visualization_clip(at + local, style.xy),
+        local,
+        premultiply(palette[as_type<uint>(appearance.x)]) * strength,
+        premultiply(config[3]) * strength,
+        float2(radius, style.z),
+        as_type<uint>(data.w)};
 }
 
 [[fragment]] auto scatter_marks(const Scatter_vertex input [[stage_in]]) -> float4 {

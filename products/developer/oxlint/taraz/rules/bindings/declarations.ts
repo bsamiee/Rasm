@@ -104,28 +104,9 @@ const declarations = Rule.family(import.meta.url, {
                 const type = unparenthesized(typeAnnotation);
                 const target = type.type === 'TSTypeReference' ? rootName(type.typeName) : undefined;
                 const direct = PRIMITIVES.has(type.type) || (type.type === 'TSImportType' && type.qualifier !== null);
-                const parameters = typeParameters?.params;
-                const args = type.type === 'TSTypeReference' || type.type === 'TSImportType' ? type.typeArguments?.params : undefined;
-                const transparent =
-                    (target !== undefined || direct) &&
-                    (parameters?.length ?? 0) === (args?.length ?? 0) &&
-                    (parameters?.every((parameter, index) => {
-                        const input = args?.[index];
-                        const argument = input === undefined ? undefined : unparenthesized(input);
-                        return (
-                            parameter.name.name !== target?.name &&
-                            parameter.constraint === null &&
-                            parameter.default === null &&
-                            !parameter.const &&
-                            !parameter.in &&
-                            !parameter.out &&
-                            argument?.type === 'TSTypeReference' &&
-                            argument.typeArguments === null &&
-                            argument.typeName.type === 'Identifier' &&
-                            argument.typeName.name === parameter.name.name
-                        );
-                    }) ??
-                        true);
+                const parameters = typeParameters?.params ?? [];
+                const args = type.type === 'TSTypeReference' || type.type === 'TSImportType' ? (type.typeArguments?.params ?? []) : [];
+                const transparent = (target !== undefined || direct) && parameters.map((parameter) => sourceCode.getText(parameter)).join() === args.map((argument) => sourceCode.getText(unparenthesized(argument))).join() && parameters.every(({ name }) => name.name !== target?.name);
                 const variable = transparent ? Scopes.lookup(sourceCode.getScope(node), id.name) : undefined;
                 const secondName = variable !== undefined && (target === undefined ? variable.defs.length === 1 : canRead(sourceCode, target, variable));
                 return secondName ? aliased(node, sourceCode.getText(type), id.name, typeParameters === null ? replaced(sourceCode, node, variable, Edits.remove(sourceCode, node), sourceCode.getText(type)) : undefined) : [];
@@ -186,32 +167,20 @@ const declarations = Rule.family(import.meta.url, {
             'VariableDeclarator[id.type=/^(Array|Object)Pattern$/u]': (node: ESTree.VariableDeclarator, { sourceCode }) => {
                 const { id, init } = node;
                 const literal = init?.type === 'TSAsExpression' && Nodes.isConst(init.typeAnnotation) ? init.expression : init;
-                const tuple =
-                    id.type === 'ArrayPattern' && literal?.type === 'ArrayExpression' && id.elements.length <= literal.elements.length && id.elements.every((element) => element === null || element.type === 'Identifier') && literal.elements.every((element) => element !== null && element.type !== 'SpreadElement')
-                        ? { count: literal.elements.length, bound: id.elements.filter((element) => element !== null).length }
-                        : undefined;
-                const keys = id.type === 'ObjectPattern' && literal?.type === 'ObjectExpression' && literal.properties.every((property) => property.type === 'Property' && property.kind === 'init' && !property.method) ? new Set(literal.properties.map(Nodes.key)) : undefined;
-                const record =
-                    id.type === 'ObjectPattern' &&
-                    literal?.type === 'ObjectExpression' &&
-                    keys?.size === literal.properties.length &&
-                    !keys.has(undefined) &&
-                    !keys.has('__proto__') &&
-                    id.properties.every((property) => property.type === 'Property' && property.value.type === 'Identifier' && keys.has(Nodes.key(property)))
-                        ? { count: keys.size, bound: new Set(id.properties.map(Nodes.key)).size }
-                        : undefined;
-                const data = tuple ?? record;
                 const { parent } = node;
-                const values =
-                    literal?.type === 'ArrayExpression' && id.type === 'ArrayPattern'
-                        ? id.elements.map((element, position) => [element, literal.elements[position]] as const)
-                        : literal?.type === 'ObjectExpression' && id.type === 'ObjectPattern'
-                          ? literal.properties.map((property) => [id.properties.find((held) => Nodes.key(held) === Nodes.key(property)), property] as const)
-                          : [];
-                const steps = values.map(([target, value]) => `const ${target === null || target === undefined ? '' : sourceCode.getText(target.type === 'Property' ? target.value : target)} = ${value === null || value === undefined ? '' : sourceCode.getText(value.type === 'Property' ? value.value : value)};`);
+                const fields = literal?.type === 'ObjectExpression' && literal.properties.every((property) => property.type === 'Property' && property.kind === 'init' && !property.method) ? literal.properties : [];
+                const keys = new Set(fields.map(Nodes.key));
+                const isTuple =
+                    id.type === 'ArrayPattern' && literal?.type === 'ArrayExpression' && id.elements.length <= literal.elements.length && id.elements.every((element) => element === null || element.type === 'Identifier') && literal.elements.every((element) => element !== null && element.type !== 'SpreadElement');
+                const isRecord = id.type === 'ObjectPattern' && keys.size === fields.length && !keys.has(undefined) && !keys.has('__proto__') && id.properties.every((property) => property.type === 'Property' && property.value.type === 'Identifier' && keys.has(Nodes.key(property)));
+                const tuple = isTuple ? literal.elements.map((value, position) => [id.elements[position], value] as const) : [];
+                const record = isRecord ? fields.map((field) => [id.properties.find((held) => Nodes.key(held) === Nodes.key(field)), field] as const) : [];
+                const pairs = [...tuple, ...record].map((pair) => pair.map((side) => (side?.type === 'Property' ? side.value : side)));
+                const bound = pairs.filter(([target]) => target !== null && target !== undefined).length;
+                const steps = pairs.map((pair) => `const ${pair.map((side) => (side === null || side === undefined ? '' : sourceCode.getText(side))).join(' = ')};`);
                 const isStatement = parent.type === 'VariableDeclaration' && parent.kind === 'const' && parent.declarations.length === 1 && (parent.parent.type === 'BlockStatement' || parent.parent.type === 'Program');
-                const unpacked = isStatement && sourceCode.getCommentsInside(parent).length === 0 ? (fixer: Fixer) => fixer.replaceText(parent, steps.join('\n')) : undefined;
-                return data !== undefined && data.bound > 0 && (id.typeAnnotation ?? null) === null ? [{ node, messageId: data.bound < data.count ? 'dropped' : 'packed', data, to: unpacked }] : [];
+                const unpacked = isStatement && sourceCode.getCommentsInside(parent).length === 0 && (id.type !== 'ObjectPattern' || id.properties.length === bound) ? (fixer: Fixer) => fixer.replaceText(parent, steps.join('\n')) : undefined;
+                return bound > 0 && (id.typeAnnotation ?? null) === null ? [{ node, messageId: bound < pairs.length ? 'dropped' : 'packed', data: { bound, count: pairs.length }, to: unpacked }] : [];
             },
         },
     },

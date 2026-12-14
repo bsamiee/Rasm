@@ -22,6 +22,17 @@
         <Using Include="Taraz.Analyzers.Semantics" Static="true" />
     </ItemGroup>
 
+    <ItemGroup Label="Code Fixes" Condition="$(FixesRules)">
+        <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" />
+        <Compile Include="$(RuleProject)/Descriptors.cs;$(MSBuildThisFileDirectory)RuleCodeFix.cs;$(MSBuildThisFileDirectory)Analysis/Edits.cs;$(MSBuildThisFileDirectory)Analysis/TemplateRows.cs" />
+        <AdditionalFiles Include="$(RuleProject)/AnalyzerReleases.Shipped.md;$(RuleProject)/AnalyzerReleases.Unshipped.md" />
+        <UpToDateCheckInput Include="$(RuleProject)/$([System.IO.Path]::GetFileName('$(RuleProject)')).csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Packed Fixes" Condition="'$(IsPackable)' == 'true'">
+        <ProjectReference Include="$(RuleProject).CodeFixes/$(MSBuildProjectName).CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="CodeFix" PrivateAssets="all" />
+    </ItemGroup>
+
     <ItemGroup Label="Templates"> <!-- Analyzer and code fix parse the rows and bind them in the consumer's compilation -->
         <Compile Remove="Templates/**/*.cs" />
         <EmbeddedResource Include="$(RuleProject)/Templates/**/*.cs;$(MSBuildThisFileDirectory)Analysis/Templates/*.cs" LogicalName="%(Filename)%(Extension)" />

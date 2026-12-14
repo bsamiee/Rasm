@@ -1,27 +1,11 @@
 language: swiftlang
 severity: error
-utils:
-    void-group-head:
-        kind: call_expression
-        all:
-            - has: { nthChild: 1, kind: simple_identifier, regex: '^with(Throwing)?TaskGroup$', pattern: $SCOPE }
-            - has:
-                  kind: call_suffix
-                  has:
-                      kind: value_arguments
-                      has:
-                          kind: value_argument
-                          nthChild: 1
-                          all:
-                              - has: { field: name, regex: '^of$' }
-                              - has: { field: value, regex: '^(Void|\(\))\.self$' }
 rule:
     kind: call_expression
+    regex: '^((try|await)[\t-\r ]+)*with(Throwing)?TaskGroup[\t-\r ]*\([\t-\r ]*of:[\t-\r ]*(Void|\(\))\.self[\t-\r ]*[,)]'
+    pattern: $SITE
     all:
-        - any:
-              - matches: void-group-head
-              - has: { nthChild: 1, kind: await_expression, has: { field: expr, matches: void-group-head } }
-              - has: { nthChild: 1, kind: try_expression, has: { field: expr, kind: await_expression, has: { field: expr, matches: void-group-head } } }
+        - not: { has: { nthChild: 1, kind: navigation_expression } }
         - has:
               kind: call_suffix
               has:
@@ -35,11 +19,8 @@ rule:
                                 pattern: $G
                                 not:
                                     any:
-                                        - inside: { kind: lambda_parameter }
-                                        - inside: { kind: navigation_suffix }
-                                        - inside:
-                                              kind: navigation_expression
-                                              has:
-                                                  field: suffix
-                                                  regex: '^\.(addTask|addTaskUnlessCancelled|addImmediateTask|addImmediateTaskUnlessCancelled|cancelAll|isCancelled|isEmpty)$'
+                                        - inside: { kind: 'lambda_parameter, navigation_suffix' }
+                                        - inside: { kind: navigation_expression, has: { field: suffix, regex: '^\.(addTask|addTaskUnlessCancelled|addImmediateTask|addImmediateTaskUnlessCancelled|cancelAll|isCancelled|isEmpty)$' } }
+transform:
+    SCOPE: { replace: { source: $SITE, replace: '(?s)^(?:(?:try|await)[\t-\r ]+)*(\w+).*$', by: '$1' } }
 message: '`$SCOPE(of: Void.self)` keeps each finished child in a group its body never iterates, call `withDiscardingTaskGroup`, or `withThrowingDiscardingTaskGroup` for `withThrowingTaskGroup`'

@@ -47,14 +47,15 @@ public static class DimensionStyles {
             ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
             _ => Option<Guid>.None,
         }));
-        return row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || Kind.Live(doc).Exists(child => child.ParentId == row.Id);
+        ILookup<Guid, Guid> children = Kind.Live(doc).ToLookup(static style => style.ParentId, static style => style.Id);
+        return row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || children[row.Id].Any(child => doc.DimStyles.Find(child, ignoreDeleted: true) is not null);
     }
 
     internal static IO<Seq<RowSpec<DimensionStyle>>> Ordered(RhinoDoc doc, Seq<DimensionStyleSpec> specs)
         => from declared in IO.lift(() => specs.ToLookup(static spec => spec.Name, Kind.Names))
            from edges in specs.TraverseM(spec => Source(doc, declared, spec)).As()
            let dependents = edges.Somes().ToLookup(static edge => edge.Source)
-           from order in IO.lift(specs.ToBidirectionalGraph(spec => dependents[spec], allowParallelEdges: false).Condensed.SourceFirst)
+           from order in IO.lift(specs.ToBidirectionalGraph(spec => dependents[spec], allowParallelEdges: false).SourceFirst)
            select order.Map(spec => new RowSpec<DimensionStyle>(spec.Name, spec.Source.Map(source => Copied(Rows.Find(doc.DimStyles, source))).ToSeq() + spec.Edits))
                .Strict();
 

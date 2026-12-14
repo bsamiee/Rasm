@@ -8,5 +8,6 @@ namespace Taraz.Analyzers.CodeFixes;
 
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(TarazCodeFix))]
 public sealed class TarazCodeFix() : RuleCodeFix(
+    typeof(Descriptors),
     new Fix(Descriptors.s_singleReader, SingleReader.FoldedAsync),
     new Fix(Descriptors.s_coveredCatchAll, CatchAllArm.RemovedAsync));

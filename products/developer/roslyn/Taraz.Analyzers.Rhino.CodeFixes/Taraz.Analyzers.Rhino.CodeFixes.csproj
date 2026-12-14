@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Code fixes that rewrite each Taraz.Analyzers.Rhino finding into the form its rule requires</Description>
+    </PropertyGroup>
+</Project>

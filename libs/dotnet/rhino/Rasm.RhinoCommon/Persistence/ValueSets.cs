@@ -97,7 +97,7 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
 public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
     public static ValueDiff Unchanged { get; } = new(HashMap<EntryKey, Change<string>>());
 
-    public ValueSet Before() => Recalled(static change => Prior(change));
+    public ValueSet Before() => Recalled(Prior);
 
     public ValueSet After() => Recalled(static change => change.ToOption());
 
@@ -155,12 +155,11 @@ public sealed record BindingGroup(Seq<ValueBinding> Bindings) {
            select ValueDiff.Together(written);
 
     internal IO<Seq<IO<ValueDiff>>> Prepared(ValueSet incoming, HashSet<EntryKey> locks)
-        => from unlocked in IO.lift(() => incoming.Entries.AsIterable().Filter(entry => !locks.Contains(entry.Key)).ToLookup(static entry => entry.Key.Owner, StringComparer.Ordinal))
-           from prepared in Products.Each(Bindings
-               .Map(binding => (binding.Prepare, Values: new ValueSet(toHashMap(binding.Owners.Bind(owner => toSeq(unlocked[owner]))))))
-               .Filter(static row => !row.Values.Entries.IsEmpty)
-               .Map(static row => row.Prepare(row.Values)))
-           select prepared;
+        => IO.lift(() => incoming.Entries.AsIterable().Filter(entry => !locks.Contains(entry.Key)).ToLookup(static entry => entry.Key.Owner, StringComparer.Ordinal))
+            .Bind(unlocked => Products.Each(Bindings
+                .Map(binding => (binding.Prepare, Values: new ValueSet(toHashMap(binding.Owners.Bind(owner => toSeq(unlocked[owner]))))))
+                .Filter(static row => !row.Values.Entries.IsEmpty)
+                .Map(static row => row.Prepare(row.Values))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

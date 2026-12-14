@@ -265,8 +265,8 @@ fn synced(offset: u64) -> Result<u64, SyncError> {
 fn typed(text: &str) -> Result<u16, PortError> { Ok(text.parse()?) }
 
 fn checked(text: &str) -> Result<u16, PortError> {
-    let present = if text.is_empty() { Err("port text is empty") } else { Ok(text) }; //~ untyped_error
-    //
+    //~v untyped_error
+    let present = if text.is_empty() { Err("port text is empty") } else { Ok(text) };
     //~v untyped_error
     let spelled = |digits: &str| if digits.is_empty() { Err(String::from("port text is empty")) } else { digits.parse::<u16>().map_err(|_error: ParseIntError| String::from("port is not a number")) };
     let typed = |digits: &str| -> Result<u16, PortError> { Ok(digits.parse()?) };

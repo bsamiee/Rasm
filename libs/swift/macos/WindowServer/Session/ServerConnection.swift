@@ -569,7 +569,6 @@ public final class ServerConnection: Sendable {
 
     public var observedWindowIDs: Set<CGWindowID> { state.withLock(\.observed) }
 
-    /// Replaces the windows registered for individual notifications on this connection.
     public func setObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { _ in Set(windowIDs) } }
 
     package func addObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { observed in observed.union(windowIDs) } }
@@ -578,7 +577,6 @@ public final class ServerConnection: Sendable {
 
     package func flushScheduledWindowNotifications() throws(WindowServerError) { _ = try eventThread.runLoop.run { [self] () throws(WindowServerError) -> Set<CGWindowID> in try submit().get() } }
 
-    /// Delivers the selected events in arrival order. Retain the connection while consuming the stream.
     public func notifications(for kinds: Set<WindowServerNotification>) throws(WindowServerError) -> some AsyncSequence<WindowServerEvent, WindowServerError> & Sendable {
         let stream = try eventThread.runLoop.run { [self] () throws(WindowServerError) -> AsyncThrowingStream<WindowServerEvent, any Error> in
             _ = try submit().get()

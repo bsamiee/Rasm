@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -234,44 +235,39 @@ auto fill_of(const Reader& reader, rasm_rhino_range fill, const ON_Plane& plane,
 
 // --- [SHAPES]
 
-auto is_capped(const rasm_rhino_shape& shape) noexcept -> bool { return magic_enum::enum_flags_test(shape.flags, rasm_rhino_shape_flags_capped); }
-
 auto normal_of(const rasm_rhino_shape& shape) noexcept -> CRhinoWidgetGeometry::eDrawNormal {
     const bool backward = magic_enum::enum_flags_test(shape.flags, rasm_rhino_shape_flags_normal_backward);
     return magic_enum::enum_flags_test(shape.flags, rasm_rhino_shape_flags_normal_forward) ? (backward ? CRhinoWidgetGeometry::dn_both : CRhinoWidgetGeometry::dn_forward)
                                                                                            : (backward ? CRhinoWidgetGeometry::dn_backward : CRhinoWidgetGeometry::dn_none);
 }
 
+struct Recording {
+    std::reference_wrapper<Recorder> recorder;
+    bool capped;
+    CRhinoWidgetGeometry::eDrawNormal normal;
+    const CRhinoWidgetGeometry::CSweep* _Nullable sweep;
+};
+
 struct Shape_row {
-    auto (*record)(Recorder& recorder, const rasm_rhino_shape& shape, const CRhinoWidgetGeometry::CSweep* _Nullable sweep) -> void;
+    auto (*record)(const Recording& to) -> void;
     eRhSnapGeom snaps;
 };
 
 constexpr std::array shape_rows{
     Shape_row{
-        .record = [](Recorder& recorder,
-                      const rasm_rhino_shape&,
-                      const CRhinoWidgetGeometry::CSweep* _Nullable) static { Shape_source{}.AddBoxToDrawCache(recorder, ON_Xform::IdentityTransformation, ON_nil_uuid); },
+        .record = [](const Recording& to) static { Shape_source{}.AddBoxToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid); },
         .snaps = sng_box,
     },
     Shape_row{
-        .record =
-            [](Recorder& recorder, const rasm_rhino_shape& shape, const CRhinoWidgetGeometry::CSweep* _Nullable) static {
-                Shape_source{}.AddPlaneToDrawCache(recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, is_capped(shape), normal_of(shape));
-            },
+        .record = [](const Recording& to) static { Shape_source{}.AddPlaneToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, to.capped, to.normal); },
         .snaps = sng_plane_uvw,
     },
     Shape_row{
-        .record = [](Recorder& recorder,
-                      const rasm_rhino_shape&,
-                      const CRhinoWidgetGeometry::CSweep* _Nullable sweep) static { Shape_source{}.AddEllipsoidToDrawCache(recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, sweep); },
+        .record = [](const Recording& to) static { Shape_source{}.AddEllipsoidToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, to.sweep); },
         .snaps = sng_sphere,
     },
     Shape_row{
-        .record =
-            [](Recorder& recorder, const rasm_rhino_shape& shape, const CRhinoWidgetGeometry::CSweep* _Nullable sweep) static {
-                Shape_source{}.AddCylinderToDrawCache(recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, is_capped(shape), sweep);
-            },
+        .record = [](const Recording& to) static { Shape_source{}.AddCylinderToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, to.capped, to.sweep); },
         .snaps = sng_cylinder,
     },
 };
@@ -285,7 +281,12 @@ auto record_shape(const rasm_rhino_shape& shape) -> std::vector<Stroke> {
     sweep.iNumLon = shape.sweep.longitudes;
     sweep.iHighlightLatMod = shape.sweep.latitude_highlight;
     sweep.iHighlightLonMod = shape.sweep.longitude_highlight;
-    shape_rows[std::to_underlying(shape.kind)].record(recorder, shape, identical(shape.sweep, rasm_rhino_sweep{}) ? nullptr : &sweep);
+    shape_rows[std::to_underlying(shape.kind)].record({
+        .recorder = recorder,
+        .capped = magic_enum::enum_flags_test(shape.flags, rasm_rhino_shape_flags_capped),
+        .normal = normal_of(shape),
+        .sweep = identical(shape.sweep, rasm_rhino_sweep{}) ? nullptr : &sweep,
+    });
     return std::move(recorder).take();
 }
 
@@ -331,7 +332,7 @@ auto build_geometry(const Reader& reader, const rasm_rhino_geometry_primitive& g
     return reader.rows().geometries[geometry.geometry].visit(Overloaded{
         [&](const std::shared_ptr<const ON_Curve>& curve) { return outlined(reader, fill, stroke_of(std::unique_ptr<ON_Curve>{curve->DuplicateCurve()}, {})); },
         [&](const std::shared_ptr<const ON_Hatch>& hatch) {
-            std::vector<Stroke> strokes = std::views::iota(0, hatch->LoopCount())
+            std::vector<Stroke> strokes = std::views::indices(hatch->LoopCount())
                                           | std::views::transform([&hatch](int loop) { return Stroke{.curve = std::unique_ptr<ON_Curve>{hatch->LoopCurve3d(loop)}}; })
                                           | std::ranges::to<std::vector>();
             std::erase_if(strokes, [](const Stroke& stroke) { return stroke.curve == nullptr; });
@@ -402,7 +403,11 @@ auto cache_of(const Reader& reader, std::uint32_t primitive) -> Primitive_cache 
         [&reader, fill = row.fill](const rasm_rhino_geometry_primitive& geometry) { return build_geometry(reader, geometry, fill); },
         [&reader, fill = row.fill](const rasm_rhino_sector& sector) { return build_sector(reader, sector, fill); },
         [&reader, fill = row.fill](const rasm_rhino_path& path) { return build_path(reader, path, fill); },
-        [&reader](const rasm_rhino_ruler& ruler) { return Primitive_cache{.strokes = stroke_of(ruler_curve_of(reader, ruler), {})}; },
+        [&reader](const rasm_rhino_ruler& ruler) {
+            auto track = track_of(reader, reader.rows().rails[ruler.rail]);
+            auto curve = track ? ruler_curve_of(reader, ruler, *track) : nullptr;
+            return Primitive_cache{.strokes = stroke_of(std::move(curve), {}), .track = std::move(track)};
+        },
         [](const rasm_rhino_shape& shape) { return Primitive_cache{.strokes = record_shape(shape)}; },
         [&reader](const rasm_rhino_label& label) { return build_label(reader, label); },
         [](const auto&) { return Primitive_cache{}; },

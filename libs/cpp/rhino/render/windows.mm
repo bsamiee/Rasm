@@ -133,7 +133,6 @@ auto copy_overlay(const CRhinoDib& dib, std::span<std::uint8_t> pixels, std::siz
         std::size_t last;
     } rows{.bytes = pixels, .stride = stride, .components = components, .last = static_cast<std::size_t>(dib.Height()) - 1U};
 
-    // Each pixel writes its own bytes, so the host spreads rows across its threads.
     dib.ProcessPixels(
         [](const CRhinoDib::Pixel& pixel, void* context) static {
             const auto& output = *static_cast<const Rows*>(context);

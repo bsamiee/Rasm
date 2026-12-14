@@ -3,6 +3,8 @@
 #include <CoreFoundation/CFBase.h>
 #include <stdint.h>
 
+#include "weak_symbol.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -17,9 +19,7 @@ enum : int32_t {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[clang::weak_import, gnu::nothrow]] CF_RETURNS_RETAINED CF_REFINED_FOR_SWIFT CFTypeRef _Nullable ls_copy_meta_application_information_item(int32_t session, CFStringRef key) __asm__(
-    "__LSCopyMetaApplicationInformationItem");
-static __typeof__(&ls_copy_meta_application_information_item) _Nullable const spi_weak_ls_copy_meta_application_information_item = &ls_copy_meta_application_information_item;
+SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFTypeRef _Nullable, ls_copy_meta_application_information_item, _LSCopyMetaApplicationInformationItem, int32_t session, CFStringRef key);
 
 #pragma clang assume_nonnull end
 

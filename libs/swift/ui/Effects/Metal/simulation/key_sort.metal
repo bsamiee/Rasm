@@ -57,10 +57,8 @@ template [[host_name("descending_key_exchange_2")]] [[kernel]] decltype(exchange
 template [[host_name("descending_key_exchange_3")]] [[kernel]] decltype(exchange<3U>) exchange<3U>;
 template [[host_name("descending_key_exchange_4")]] [[kernel]] decltype(exchange<4U>) exchange<4U>;
 
-[[kernel, required_threads_per_threadgroup(block_length / 2U, 1, 1)]] void descending_key_blocks(device uint2* const keys [[buffer(0)]],
-    constant Key_step& settings [[buffer(1)]],
-    const uint group [[threadgroup_position_in_grid]],
-    const uint lane [[thread_position_in_threadgroup]]) {
+[[kernel, required_threads_per_threadgroup(block_length / 2U, 1, 1)]] void descending_key_blocks(
+    device uint2* const keys [[buffer(0)]], constant Key_step& settings [[buffer(1)]], const uint group [[threadgroup_position_in_grid]], const uint lane [[thread_position_in_threadgroup]]) {
     threadgroup uint2 block[block_length];
     const uint first = group * block_length;
     const uint2 pair = 2U * lane + uint2(0U, 1U);

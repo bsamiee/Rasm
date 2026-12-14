@@ -1,4 +1,4 @@
-"""TRZ107, TRZ108, TRZ109: rules whose finding depends on the Python version refurb types against, over one build per version on each side of every gate."""
+"""TRZ107, TRZ108, TRZ109, TRZ124: rules whose finding or fix depends on the Python version refurb types against, over one build per version on each side of every gate."""
 
 import ast
 from collections.abc import Iterable
@@ -9,12 +9,13 @@ from hypothesis import example, given, strategies
 import pytest
 from refurb_taraz.flattening import ErrorChainFlattening
 from refurb_taraz.frozen_mappings import ErrorLiteralMappingProxy
+from refurb_taraz.partials import ErrorPartialAttribute
 from refurb_taraz.subscripts import ErrorUnsubscriptableBuiltin
 lazy from refurb.error import Error
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-RULES = (ErrorChainFlattening, ErrorLiteralMappingProxy, ErrorUnsubscriptableBuiltin)
+RULES = (ErrorChainFlattening, ErrorLiteralMappingProxy, ErrorPartialAttribute, ErrorUnsubscriptableBuiltin)
 CASES = frozendict(
     flattened=dedent("""\
         from itertools import chain as joined
@@ -95,6 +96,37 @@ CASES = frozendict(
         type Lazy = memoryview[int]
     """),
 )
+REPAIRS = frozendict({
+    "flat": (
+        dedent("""\
+            from itertools import chain
+
+            def flat(rows: tuple[tuple[int, ...], ...]) -> tuple[object, ...]:
+                return chain(*rows), 0
+        """),
+        dedent("""\
+            from itertools import chain
+
+            def flat(rows: tuple[tuple[int, ...], ...]) -> tuple[object, ...]:
+                return chain.from_iterable(rows), 0
+        """),
+    ),
+    "bound": (
+        dedent("""\
+            from functools import partial
+
+            class Codec:
+                decode = partial(int, base=2)
+        """),
+        dedent("""\
+            from functools import partial
+
+            class Codec:
+                decode = staticmethod(partial(int, base=2))
+        """),
+    ),
+    "subscripted": ("View = memoryview[int]\n", "View = memoryview\n"),
+})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -146,3 +178,9 @@ def test_generator_unpacking_keeps_late_source_failure(findings: frozendict[str,
     assert (next(flattened), next(flattened)) == (7, 11)
     with pytest.raises(LookupError, match="later row"):
         next(flattened)
+
+
+@pytest.mark.parametrize("version", ["3.13"], scope="module")
+def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
+    """Each rewrite holds on the version it is typed against."""
+    assert repaired[repair] == REPAIRS[repair][1]

@@ -194,7 +194,8 @@ public sealed partial class SkinBody {
                 Some: static plugIn => LocalText.Of("Loading {0}", arguments: [plugIn]),
                 None: static () => LocalText.Of("Loading plug-ins")),
             ready: static _ => LocalText.Of("Preparing viewports")).Local;
-        (bar.Indeterminate, bar.Value) = state.Percent.Match(Some: static percent => (false, percent), None: () => (true, bar.Value));
+        bar.Indeterminate = state.Percent.IsNone;
+        state.Percent.Iter(percent => bar.Value = percent);
     }
 
     private IO<StackLayout> Layout(Option<Control> mark, Control detail)

@@ -146,7 +146,7 @@ static inline auto lattice_neighbor(const int4 cell, const float4 offset) -> int
 
 static inline auto gradient_shift(const uint field) -> float4 { return 100.0F * (1.0F + unit_draws(int4(0), field)); }
 
-static inline auto gradient_noise(const int rank, const float4 point, const uint field, const float4 shift) -> float {
+[[gnu::always_inline]] static inline auto gradient_noise(const int rank, const float4 point, const uint field, const float4 shift) -> float {
 #pragma METAL fp math_mode(safe)
     constexpr float repeat = 100000.0F;
     const float4 magnitude = ranked(metal::abs(point), rank);
@@ -175,15 +175,17 @@ static inline auto gradient_noise(const int rank, const float4 point, const uint
 static inline auto gradient_noise(const float2 point, const uint field) -> float { return gradient_noise(2, float4(point, 0.0F, 0.0F), field); }
 
 static inline auto noise_distorted(const int rank, const float4 point, const float distortion, const uint field) -> float4 {
-    const auto moved = [&](const auto... axis) { return float4((axis < rank ? distortion * gradient_noise(rank, point, branch(field, uint(axis))) : 0.0F)...); };
-    return distortion == 0.0F ? point : point + moved(0, 1, 2, 3);
+    const auto moved = [&](const auto& self, const float4 held, const int axis) -> float4 {
+        return axis < rank ? self(self, held + float4(int4(0, 1, 2, 3) == axis) * (distortion * gradient_noise(rank, point, branch(field, uint(axis)))), axis + 1) : held;
+    };
+    return distortion == 0.0F ? point : moved(moved, point, 0);
 }
 
 static inline auto white(const int dimensions, const float4 point, const uint field) -> float4 { return unit_draws(lattice_split(point, dimensions).cell, field); }
 
 // --- [CELLS]
 
-static inline auto cell_order(const float4 delta, const int rank, const float exponent) -> float {
+[[gnu::always_inline]] static inline auto cell_order(const float4 delta, const int rank, const float exponent) -> float {
     const float count = float(rank);
     const float4 magnitude = metal::abs(delta);
     const float largest = metal::max(metal::max(magnitude.x, magnitude.y), metal::max(magnitude.z, magnitude.w));
@@ -352,40 +354,27 @@ static inline auto octave_fold(const T initial, const Place origin, const rasm_m
     return fold(fold, initial, origin, 1.0F, 0);
 }
 
-static inline auto fbm(const int dimensions, const float4 point, const rasm_metal_octaves_parameters octaves, const uint field) -> float {
+static inline auto fractal(const int rank, const uint variant, const float4 point, const rasm_metal_octaves_parameters octaves, const float offset, const float gain, const uint field) -> float {
     const float4 shift = gradient_shift(field);
-    const auto averaged = [&](const float3 held, const float4 scaled, const float amplitude, const float weight) {
-        const float2 sums = held.xy + float2(gradient_noise(dimensions, scaled, field, shift), 1.0F) * amplitude;
-        return float3(sums, metal::mix(held.z, sums.x / sums.y, weight));
+    const bool averaged = variant == rasm_metal_fractal_code_fbm;
+    const bool hybrid = variant == rasm_metal_fractal_code_hybrid_multifractal;
+    const bool ridged = variant == rasm_metal_fractal_code_ridged_multifractal;
+    const auto stepped = [&](const float3 held, const float4 scaled, const float amplitude, const float weight) {
+        const bool live = !hybrid || held.y > 0.001F;
+        const float level = live ? gradient_noise(rank, scaled, field, shift) : 0.0F;
+        const float2 sums = held.yz + float2(level, 1.0F) * amplitude;
+        const float crest = (offset - metal::abs(level)) * (offset - metal::abs(level)) * held.y;
+        const float signal = (level + offset) * amplitude;
+        const float raised = metal::min(held.y, 1.0F) * signal;
+        return averaged ? float3(metal::mix(held.x, sums.x / sums.y, weight), sums)
+               : ridged ? float3(held.x + crest * amplitude, metal::clamp(crest * gain, 0.0F, 1.0F), 0.0F)
+               : hybrid ? metal::select(held, float3(held.x + weight * raised, gain * raised, 0.0F), bool3(live))
+                        : float3(held.x * (held.y + weight * signal), 1.0F, 0.0F);
     };
-    return octave_fold(float3(0.0F), point, octaves, averaged, [](const float3 held) { return held.z; });
-}
-
-static inline auto ridged_folded(const int rank, const float4 point, const rasm_metal_octaves_parameters octaves, const float offset, const float gain, const uint field) -> float {
-    const float4 shift = gradient_shift(field);
-    const auto ridged = [&](const float2 held, const float4 scaled, const float amplitude, const float) {
-        const float ridge = offset - metal::abs(gradient_noise(rank, scaled, field, shift));
-        const float signal = ridge * ridge * held.y;
-        return float2(held.x + signal * amplitude, metal::clamp(signal * gain, 0.0F, 1.0F));
-    };
-    const rasm_metal_octaves_parameters whole = rasm_metal_octaves_parameters{metal::floor(octaves.detail), octaves.roughness, octaves.lacunarity};
-    return octave_fold(float2(0.0F, 1.0F), point, whole, ridged, [](const float2 held) { return held.x; });
-}
-
-static inline auto fractal_folded(const rasm_metal_noise_source_parameters source, const float4 point, const uint field) -> float {
-    const float4 shift = gradient_shift(field);
-    const auto signal = [&](const float4 scaled, const float amplitude) { return (gradient_noise(source.dimensions, scaled, field, shift) + source.first) * amplitude; };
-    const auto multiplied = [&](const float2 held, const float4 scaled, const float amplitude, const float weight) { return float2(held.x * (held.y + weight * signal(scaled, amplitude)), 1.0F); };
-    const auto raised = [&](const float2 held, const float4 scaled, const float amplitude, const float weight) {
-        const float level = held.y > 0.001F ? metal::min(held.y, 1.0F) * signal(scaled, amplitude) : 0.0F;
-        return held.y > 0.001F ? float2(held.x + weight * level, source.second * level) : held;
-    };
-    const auto leading = [](const float2 held) { return held.x; };
-    return source.variant == rasm_metal_fractal_code_fbm                   ? fbm(source.dimensions, point, source.octaves, field)
-           : source.variant == rasm_metal_fractal_code_hybrid_multifractal ? octave_fold(float2(0.0F, 1.0F), point, source.octaves, raised, leading)
-           : source.variant == rasm_metal_fractal_code_ridged_multifractal
-               ? ridged_folded(source.dimensions, point, source.octaves, source.first, source.second, field)
-               : octave_fold(float2(1.0F, float(source.variant == rasm_metal_fractal_code_multifractal)), point, source.octaves, multiplied, leading);
+    const bool product = variant == rasm_metal_fractal_code_multifractal;
+    const float3 initial = float3(float(!averaged && !hybrid && !ridged), float(product || hybrid || ridged), 0.0F);
+    const rasm_metal_octaves_parameters whole = rasm_metal_octaves_parameters{ridged ? metal::floor(octaves.detail) : octaves.detail, octaves.roughness, octaves.lacunarity};
+    return octave_fold(initial, point, whole, stepped, [](const float3 held) { return held.x; });
 }
 
 // --- [VORONOI]
@@ -455,9 +444,9 @@ static inline auto wave_level(const rasm_metal_wave_profile_code profile, const 
 
 // --- [SOURCES]
 
-static inline auto basis_sample(const rasm_metal_noise_source_parameters source, const float4 point, const uint field) -> Noise_sample {
+[[gnu::always_inline]] static inline auto basis_sample(const int rank, const rasm_metal_noise_source_parameters source, const float4 point, const uint field) -> Noise_sample {
     const auto perlin = [&]() -> float {
-        const float folded = fractal_folded(source, noise_distorted(source.dimensions, point, source.distortion, branch(field, 0U)), branch(field, 1U));
+        const float folded = fractal(rank, source.variant, noise_distorted(rank, point, source.distortion, branch(field, 0U)), source.octaves, source.first, source.second, branch(field, 1U));
         return metal::select(folded, 0.5F + 0.5F * folded, source.variant == rasm_metal_fractal_code_fbm);
     };
     const auto magic = [&]() -> float {
@@ -469,31 +458,44 @@ static inline auto basis_sample(const rasm_metal_noise_source_parameters source,
         const float2 phase = travel - metal::rint(travel);
         const float periods = phase.x - phase.y + source.first / math_tau;
         const auto bent = [&]() -> float {
-            const float detail = fbm(source.dimensions, float4(point.xy, 0.0F, 0.0F) * (math_tau / 20.0F * source.second), source.octaves, branch(field, 0U));
+            const float detail = fractal(rank, rasm_metal_fractal_code_fbm, float4(point.xy, 0.0F, 0.0F) * (math_tau / 20.0F * source.second), source.octaves, 0.0F, 0.0F, branch(field, 0U));
             return periods + source.distortion * detail / math_tau;
         };
         return wave_level(source.profile, source.distortion == 0.0F ? periods : bent());
     };
     const auto level = [&]() -> float {
         return source.basis == rasm_metal_noise_basis_code_perlin  ? perlin()
-               : source.basis == rasm_metal_noise_basis_code_gabor ? 0.5F + 0.5F * gabor(source.dimensions, point, source.first, source.second, source.third, field).y
+               : source.basis == rasm_metal_noise_basis_code_gabor ? 0.5F + 0.5F * gabor(rank, point, source.first, source.second, source.third, field).y
                : source.basis == rasm_metal_noise_basis_code_magic ? magic()
                : source.basis == rasm_metal_noise_basis_code_wave  ? wave()
-                                                                   : white(source.dimensions, point, field).x;
+                                                                   : white(rank, point, field).x;
     };
     return source.basis == rasm_metal_noise_basis_code_voronoi
-               ? voronoi_sample(static_cast<rasm_metal_voronoi_feature_code>(source.variant), source.dimensions, point, source.octaves, source.first, source.second, source.third, field)
+               ? voronoi_sample(static_cast<rasm_metal_voronoi_feature_code>(source.variant), rank, point, source.octaves, source.first, source.second, source.third, field)
                : Noise_sample{level(), point};
 }
 
-static inline auto noise_sample(const rasm_metal_noise_source_parameters source, const float4 point, const uint field) -> Noise_sample {
+static inline auto noise_sample(const int rank, const rasm_metal_noise_source_parameters source, const float4 point, const uint field) -> Noise_sample {
     const bool wave = source.basis == rasm_metal_noise_basis_code_wave;
     const bool bands = wave && source.variant == rasm_metal_wave_type_code_bands && source.distortion == 0.0F;
     const float4 origin = float4(metal::select(source.drift_x, 0.0F, bands), source.drift_y, 0.0F, 0.0F);
     const float4 phase = float4(metal::select(0.0F, -source.drift_x, bands), 0.0F, source.evolution, 0.0F);
     const float4 site = (point - origin) / float4(source.scale_x, source.scale_y, source.scale_x, 1.0F) + phase;
     const float2 turn = wave ? metal::fmod(point.xz, float2(source.scale_x)) / source.scale_x + float2(-source.drift_x, source.evolution) : site.xz;
-    const Noise_sample found = basis_sample(source, float4(metal::select(site.x, turn.x, bands), site.y, turn.y, site.w), field);
+    const Noise_sample found = basis_sample(rank, source, float4(metal::select(site.x, turn.x, bands), site.y, turn.y, site.w), field);
     return Noise_sample{found.value, metal::select(found.site, site, bool4(wave))};
+}
+
+template <typename Sample>
+static inline auto ranked_sample(const int rank, const Sample& sample) -> Noise_sample {
+    return rank == 1 ? sample(1) : rank == 2 ? sample(2) : rank == 3 ? sample(3) : sample(4);
+}
+
+static inline auto basis_sample(const rasm_metal_noise_source_parameters source, const float4 point, const uint field) -> Noise_sample {
+    return ranked_sample(source.dimensions, [&](const int rank) __attribute__((always_inline)) { return basis_sample(rank, source, point, field); });
+}
+
+static inline auto noise_sample(const rasm_metal_noise_source_parameters source, const float4 point, const uint field) -> Noise_sample {
+    return ranked_sample(source.dimensions, [&](const int rank) __attribute__((always_inline)) { return noise_sample(rank, source, point, field); });
 }
 #endif

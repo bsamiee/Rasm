@@ -6,41 +6,6 @@
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float film_bandwidths[] = {0.041F, 0.040F, 0.041F, 0.043F, 0.045F};
-constexpr constant float film_coherence[] = {
-    1.000000F,
-    0.988813F,
-    0.955997F,
-    0.903707F,
-    0.835270F,
-    0.754840F,
-    0.666977F,
-    0.576229F,
-    0.486752F,
-    0.402021F,
-    0.324652F,
-    0.256340F,
-    0.197899F,
-    0.149382F,
-    0.110251F,
-    0.079560F,
-    0.056135F,
-    0.038726F,
-    0.026121F,
-    0.017227F,
-    0.011109F,
-    0.007008F,
-    0.004318F,
-    0.002604F,
-    0.001534F,
-    0.000884F,
-    0.000498F,
-    0.000274F,
-    0.000148F,
-    0.000078F,
-    0.000040F,
-    0.000020F,
-    0.000000F,
-};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -65,10 +30,7 @@ struct Surface_lighting {
     float coat;
     float coat_roughness;
     float sheen;
-    float film_thickness;
-    float film_index;
-    float substrate_index;
-    float film_weight;
+    float4 film;
 };
 
 struct Surface_lobes {
@@ -77,9 +39,8 @@ struct Surface_lobes {
     float3 f0;
     float3 diffuse;
     float3 cloth;
-    float3 film;
+    float4 film;
     float2 width_squared;
-    float film_weight;
     float cloth_exponent;
     float coat;
     float coat_alpha;
@@ -108,15 +69,14 @@ static inline auto film_reflectance(const float angle, const float3 optical) -> 
     const auto wavelength = [&](const uint band) {
         const float lambda = optical_cie_d65_lambdas[band];
         const float sigma = 2.0F * M_PI_F * path * film_bandwidths[band] / (lambda * lambda);
-        const float entry = metal::clamp(sigma / 0.15F, 0.0F, 32.0F);
-        const uint lo = uint(entry);
-        const float contrast = metal::mix(film_coherence[lo], film_coherence[metal::min(lo + 1U, 32U)], metal::fract(entry));
-        const float phase = 2.0F * contrast * metal::fast::cospi(2.0F * path / lambda);
+        const float phase = 2.0F * metal::fast::exp(-0.5F * sigma * sigma) * metal::fast::cospi(2.0F * path / lambda);
         const float2 power = metal::saturate((sum_squared + product * phase) / (1.0F + product * product + product * phase));
         return optical_cie_d65_weights[band] * (0.5F * (power.x + power.y));
     };
     return wavelength(0U) + wavelength(1U) + wavelength(2U) + wavelength(3U) + wavelength(4U);
 }
+
+static inline auto film_color(const float3 base, const float angle, const float4 film) -> float3 { return base + film.w * film_reflectance(angle, film.xyz) * (1.0F - base); }
 
 // --- [MICROFACETS]
 
@@ -143,9 +103,8 @@ static inline auto surface_lobes(const Surface_lighting surface) -> Surface_lobe
         metal::mix(float3(0.04F), surface.base, surface.metalness),
         surface.base * ((1.0F - surface.metalness) * M_1_PI_F),
         metal::sqrt(metal::max(surface.base, 0.0F)) * (surface.sheen * (2.0F + 1.0F / cloth_alpha) * (0.5F * M_1_PI_F)),
-        float3(surface.film_thickness, surface.film_index, surface.substrate_index),
+        surface.film,
         stretched * stretched,
-        surface.film_weight,
         0.5F / cloth_alpha,
         surface.coat,
         surface.coat_roughness * surface.coat_roughness};
@@ -160,7 +119,7 @@ static inline auto lit_lobe(const Surface_lobes surface, const float4 source) ->
         const float vo_h = metal::saturate(metal::dot(view, half_vector));
         const float2 broad = metal::min(metal::sqrt(surface.width_squared + source.w * source.w), 1.0F);
         const float3 fresnel = metal::mix(surface.f0, 1.0F, fresnel_schlick(vo_h, 0.0F));
-        const float3 reflected = surface.film_weight > 0.0F ? metal::mix(fresnel, film_reflectance(vo_h, surface.film), surface.film_weight) : fresnel;
+        const float3 reflected = surface.film.w > 0.0F ? metal::mix(fresnel, film_reflectance(vo_h, surface.film.xyz), surface.film.w) : fresnel;
         const float3 body = surface.diffuse * (1.0F - reflected) + reflected * normal_distribution(half_vector, broad) * visible_distribution(view, light, broad);
         const auto draped = [&]() -> float3 {
             return surface.cloth * metal::fast::powr(metal::max(1e-5F, 1.0F - half_vector.z * half_vector.z), surface.cloth_exponent) / metal::max(4.0F * (light.z + no_v - light.z * no_v), 1e-4F);
@@ -203,7 +162,6 @@ static inline auto shade_finish(const Surface_lighting surface, const Surface_wo
 
 static inline auto finish_color(const Surface_material sample, const float3 normal, const float variance, const Surface_words words) -> float3 {
     const float4 surface = words[8];
-    const float4 film = words[9];
     const float3 across = float3(sample.grain, 0.0F);
     const float3 projected = across - normal * metal::dot(across, normal);
     const float3 fallback = metal::cross(normal, float3(0.0F, 1.0F, 0.0F));
@@ -220,10 +178,7 @@ static inline auto finish_color(const Surface_material sample, const float3 norm
         surface.y,
         surface.z,
         sample.sheen,
-        film.x,
-        film.y,
-        film.z,
-        film.w,
+        words[9],
     };
     return shade_finish(lighting, words, 10U);
 }

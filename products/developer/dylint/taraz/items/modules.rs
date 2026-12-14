@@ -38,16 +38,13 @@ use crate::{
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Default)]
-pub(crate) struct Pass {
+lint!(|_, _| Pass {
     sites: FxIndexMap<LocalDefId, Option<(LocalDefId, HirId)>>,
     forwards: FxHashSet<HirId>,
-}
-
-lint!(default Pass;
+};
     ORPHAN_MODULE: "source files and `mod.rs` folders in a module's folder that no module of the package declares and no Cargo target names",
     SINGLE_READER: "crate-private free items and inherent methods with one reference site when their declarations can move to the reader",
-    FORWARDING_FUNCTION: "a function or inherent method that calls another operation with each unchanged argument and returns the same result"
+    FORWARDING_FUNCTION: "a function or inherent method that calls another operation with each unchanged argument and returns the same result",
 );
 
 impl Pass {

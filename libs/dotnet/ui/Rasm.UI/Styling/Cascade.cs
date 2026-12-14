@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using Rasm.UI.Motion;
 using Rasm.UI.Media;
@@ -38,20 +39,14 @@ internal sealed record RoleStyle {
         float compact = States.Contains(StyleState.Compact) ? 0.8f : 1f;
         HashMap<Metric, float> scaled = s_defaulted.Union(Cascaded.Metrics, Merge: static (_, _, over) => over).Map((metric, value) =>
             enclosing.Filter(_ => metric.Inherited && !Cascaded.Metrics.ContainsKey(metric)).Map(held => held.Metrics[metric]).IfNone(() => value * metric.Scale(theme, compact)));
-        Shape = Cascaded.Shape.IfNone(s_roundedShape);
         Metrics = Shape is Shape.Icon && !Cascaded.Metrics.ContainsKey(Metric.Extent) ? scaled.SetItem(Metric.Extent, scaled[Metric.Icon]) : scaled;
         Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(Cascaded.Face);
-        Transition = Cascaded.Transition.IfNone(s_instant);
         UnderGlass = enclosing.Exists(static held => held.UnderGlass || held.Glass.IsSome);
         Fills = Cascaded.Fills.IfNone(s_nativeFills).Filter(fill => !UnderGlass || fill is not Material.Glass).Strict();
         Glass = Fills.Choose(static fill => fill.SwitchPartially(@default: static _ => None, glass: static glass => Some(glass))).Head;
         Solid = Fills.Choose(static fill => fill.BaseColor).Head;
-        Strokes = Cascaded.Strokes.IfNone(s_nativeStrokes);
         HalfStroke = Strokes.IsEmpty ? 0f : Metrics[Metric.Stroke] / 2f;
-        Shadows = Cascaded.Shadows.IfNone([]);
-        Filters = Cascaded.Filters.IfNone([]);
-        Timed = Fills.Exists(static fill => fill.Timed) || Strokes.Exists(static stroke => stroke.Timed) || Filters.Exists(static filter => filter.Timed);
-        Pointing = Fills.Exists(static fill => fill.Pointing) || Filters.Exists(static filter => filter.Pointing);
+        Inputs = PaintInputs.Of((Fills.Map(static fill => fill.Inputs) + Filters.Map(static filter => filter.Inputs)).Add(new(Strokes.Exists(static stroke => stroke.Timed), Pointing: false, [])));
         Overhang = float.Max(float.Max(HalfStroke, Glass.Map(static _ => Material.Glass.Band(1f)).IfNone(0f)), Shadow.Outset(Shadows)) + Filter.Outset(Filters);
     }
 
@@ -65,7 +60,7 @@ internal sealed record RoleStyle {
     internal ViewStyle Cascaded { get; }
     internal HashMap<Metric, float> Metrics { get; }
     internal TextFace Face { get; }
-    internal TimingCurve Transition { get; }
+    internal TimingCurve Transition => Cascaded.Transition.IfNone(s_instant);
     internal bool Dimmed { get; }
     internal (float Linear, float Encoded) Opacity { get; }
     internal float Overhang { get; }
@@ -74,22 +69,22 @@ internal sealed record RoleStyle {
     // --- [CHANNELS]
 
     internal Seq<Material> Fills { get; }
-    internal Seq<Stroke> Strokes { get; }
+    internal Seq<Stroke> Strokes => Cascaded.Strokes.IfNone(s_nativeStrokes);
     internal ColorValue Text => Cascaded.Text.IfNone(s_nativeText);
-    internal Seq<Shadow> Shadows { get; }
-    internal Seq<Filter> Filters { get; }
-    internal Shape Shape { get; }
+    internal Seq<Shadow> Shadows => Cascaded.Shadows.IfNone([]);
+    internal Seq<Filter> Filters => Cascaded.Filters.IfNone([]);
+    internal Shape Shape => Cascaded.Shape.IfNone(s_roundedShape);
     internal Option<ColorValue> Solid { get; }
     internal Option<Material.Glass> Glass { get; }
-    internal bool Timed { get; }
-    internal bool Pointing { get; }
+    internal PaintInputs Inputs { get; }
     internal float HalfStroke { get; }
 }
 
 internal sealed record Cascade(Theme Theme, StyleSheet Sheet, RoleStyle Enclosing, SKColorF Background) {
-    private readonly Memoized _memo = new();
+    private readonly ConcurrentDictionary<(StyleRole Role, HashSet<StyleState> States), RoleStyle> _resolved = new();
+    private readonly ConcurrentDictionary<(Option<StyleRole> Role, HashSet<StyleState> States, bool Inherits, bool Backs), Cascade> _entered = new();
 
-    private Cascade(Cascade original) => (Theme, Sheet, Enclosing, Background, _memo) = (original.Theme, original.Sheet, original.Enclosing, original.Background, new Memoized());
+    private Cascade(Cascade original) => (Theme, Sheet, Enclosing, Background, _resolved, _entered) = (original.Theme, original.Sheet, original.Enclosing, original.Background, new(), new());
 
     public bool Equals([NotNullWhen(true)] Cascade? other)
         => ReferenceEquals(this, other) || (other is not null && Background == other.Background && Theme == other.Theme && Enclosing == other.Enclosing && Sheet == other.Sheet);
@@ -98,30 +93,22 @@ internal sealed record Cascade(Theme Theme, StyleSheet Sheet, RoleStyle Enclosin
 
     internal static Cascade Root(Theme theme, StyleSheet sheet, StyleRole root) => new(theme, sheet, new RoleStyle(theme, sheet, root, [], None), theme.Background);
 
-    internal RoleStyle Resolve(StyleRole role, HashSet<StyleState> states) => _memo.Resolved.FindOrAdd((role, states), () => new RoleStyle(Theme, Sheet, role, states, Enclosing));
+    internal RoleStyle Resolve(StyleRole role, HashSet<StyleState> states)
+        => _resolved.GetOrAdd((role, states), static (key, held) => new RoleStyle(held.Theme, held.Sheet, key.Role, key.States, held.Enclosing), this);
 
-    internal Cascade Entered(View node)
-        => (node.Sheet.Styles.IsEmpty, node.Role.IsNone && node.States.IsEmpty) switch {
-            (true, true) => this,
-            (false, true) => this with { Sheet = Sheet.Combine(node.Sheet) },
-            (true, false) => _memo.Entered.FindOrAdd((node.Role, node.States, node.Inherits, node.AcceptsBackground), () => Under(node)),
-            (false, false) => (this with { Sheet = Sheet.Combine(node.Sheet) }).Under(node),
-        };
-
-    private Cascade Under(View node) {
-        RoleStyle style = Resolve(node.Role.IfNone(Enclosing.Role), node.Role.IsNone || node.Inherits ? node.States.Union(Enclosing.States) : node.States);
-        return node.Role.Match(
-            Some: _ => this with {
-                Sheet = style.Cascaded.Within.IsEmpty ? Sheet : Sheet.Combine(new StyleSheet(style.Cascaded.Within)),
-                Enclosing = style,
-                Background = style.Solid.Filter(_ => node.AcceptsBackground).Bind(value => Theme.Color(value, style))
-                    .Map(color => color.Alpha < 1f ? color.ToUnicolour().Blend(Background.ToUnicolour(), BlendMode.Normal).ToSKColorF() : color).IfNone(Background),
-            },
-            None: () => this with { Enclosing = style });
-    }
-
-    private sealed class Memoized {
-        internal AtomHashMap<(StyleRole Role, HashSet<StyleState> States), RoleStyle> Resolved { get; } = AtomHashMap<(StyleRole Role, HashSet<StyleState> States), RoleStyle>();
-        internal AtomHashMap<(Option<StyleRole> Role, HashSet<StyleState> States, bool Inherits, bool Backs), Cascade> Entered { get; } = AtomHashMap<(Option<StyleRole> Role, HashSet<StyleState> States, bool Inherits, bool Backs), Cascade>();
+    internal Cascade Entered(View node) {
+        Cascade sheeted = node.Sheet.Styles.IsEmpty ? this : this with { Sheet = Sheet.Combine(node.Sheet) };
+        return node.Role.IsNone && node.States.IsEmpty ? sheeted : sheeted._entered.GetOrAdd(
+            (node.Role, node.States, node.Role.IsNone || node is View.Text or View.Glyph, node.AcceptsBackground), static (key, held) => {
+                RoleStyle style = held.Resolve(key.Role.IfNone(held.Enclosing.Role), key.Inherits ? key.States.Union(held.Enclosing.States) : key.States);
+                return key.Role.Match(
+                    Some: _ => held with {
+                        Sheet = style.Cascaded.Within.IsEmpty ? held.Sheet : held.Sheet.Combine(new StyleSheet(style.Cascaded.Within)),
+                        Enclosing = style,
+                        Background = style.Solid.Filter(_ => key.Backs).Bind(value => held.Theme.Color(value, style))
+                            .Map(color => color.Alpha < 1f ? color.ToUnicolour().Blend(held.Background.ToUnicolour(), BlendMode.Normal).ToSKColorF() : color).IfNone(held.Background),
+                    },
+                    None: () => held with { Enclosing = style });
+            }, sheeted);
     }
 }

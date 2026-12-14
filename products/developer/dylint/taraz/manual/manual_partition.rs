@@ -6,7 +6,7 @@ use itertools::Itertools as _;
 use rustc_hir::{Block, BodyId, Expr, ExprKind, LetStmt, Pat, PatKind, Stmt, StmtKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 
-use crate::{collects_vec, emit, expanded_externally, parameters_match, repeatable};
+use crate::{collects_vec, emit, expanded_externally, parameters_match, receiver_and_arguments, repeatable};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,20 +39,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             }?;
             let collected_ty = cx.typeck_results().expr_ty(collected);
             (fn_def_id(cx, collected).is_diag_item(cx, sym::iterator_collect_fn) && collected_ty.is_diag_item(cx, sym::Vec)).then_some(())?;
-            let receiver = |call: &'tcx Expr<'tcx>| match call.kind {
-                ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver]) => Some(receiver),
-                _ => None,
-            };
-            let filtered = if fn_def_id(cx, iterator).is_diag_item(cx, sym::iter_copied) { receiver(iterator)? } else { iterator };
-            let (iterated, predicate) = match filtered.kind {
-                ExprKind::MethodCall(_, iterated, [predicate], _) | ExprKind::Call(_, [iterated, predicate]) => Some((iterated, predicate)),
+            let filtered = if fn_def_id(cx, iterator).is_diag_item(cx, sym::iter_copied) { receiver_and_arguments(iterator)?.1 } else { iterator };
+            let (iterated, closure) = match receiver_and_arguments(filtered)? {
+                (_, iterated, [Expr { kind: ExprKind::Closure(closure), .. }]) => Some((iterated, closure)),
                 _ => None,
             }?;
-            let closure = match predicate.kind {
-                ExprKind::Closure(closure) => Some(closure),
-                _ => None,
-            }?;
-            let source = receiver(iterated)?.peel_borrows();
+            let source = receiver_and_arguments(iterated)?.1.peel_borrows();
             (fn_def_id(cx, filtered).is_diag_item(cx, sym::iter_filter)
                 && fn_def_id(cx, iterated).is_diag_item(cx, sym::slice_iter)
                 && match source.kind {

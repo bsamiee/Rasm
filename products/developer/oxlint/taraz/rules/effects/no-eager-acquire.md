@@ -23,3 +23,7 @@ import { Effect } from 'effect';
 
 Effect.acquireRelease(Effect.sync(() => new Worker(url)), terminate);
 ```
+
+## [04]-[FIX]
+
+Editors suggest `Effect.sync` around a constructor written inside `Effect.succeed`.

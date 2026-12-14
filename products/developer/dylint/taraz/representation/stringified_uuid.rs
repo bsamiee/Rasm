@@ -1,15 +1,14 @@
-use clippy_utils::macros::{FormatArgsStorage, find_format_arg_expr, root_macro_call_first_node};
+use clippy_utils::macros::{FormatArgsStorage, root_macro_call_first_node};
 use clippy_utils::paths::PathNS;
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::{expr_or_init, fn_def_id, sym};
-use rustc_ast::{FormatArgsPiece, FormatOptions, FormatTrait};
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::Ty;
 
-use crate::{Access, Place, Renderings, access, associated_trait, constructed, emit, expanded_externally, is_text, paths, place};
+use crate::{Access, Place, Renderings, access, associated_trait, constructed, displayed, emit, expanded_externally, is_text, paths, place};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -29,13 +28,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let rendered = |value: &'tcx Expr<'tcx>| {
                 let value = expr_or_init(cx, value);
                 match value.kind {
-                    _ if let Some(call) = root_macro_call_first_node(cx, value).filter(|call| cx.tcx.is_diagnostic_item(sym::format_macro, call.def_id)) => {
-                        let args = self.format_args.get(cx, value, call.expn)?;
-                        (matches!((args.arguments.all_args(), &args.template), ([argument], [FormatArgsPiece::Placeholder(placeholder)])
-                        if placeholder.format_trait == FormatTrait::Display && placeholder.format_options == FormatOptions::default()
-                            && find_format_arg_expr(value, argument).is_some_and(|value| identifier(typeck.expr_ty(value)))))
-                        .then_some((call.span, value.hir_id))
-                    }
+                    _ if let Some(call) = root_macro_call_first_node(cx, value).filter(|call| cx.tcx.is_diagnostic_item(sym::format_macro, call.def_id)) =>
+                        displayed(cx, &self.format_args, value, &call).filter(|shown| identifier(typeck.expr_ty(shown))).map(|_| (call.span, value.hir_id)),
                     ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver])
                         if fn_def_id(cx, value).and_then(|method| associated_trait(cx.tcx, method)).is_diag_item(cx, sym::ToString) && identifier(typeck.expr_ty(receiver)) =>
                         Some((value.span, value.hir_id)),

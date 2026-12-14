@@ -30,7 +30,7 @@ public sealed record PointRow(Option<Point3d> Value, Func<Edit<Point3d>, IO<Unit
                    from sent in axes.Traverse(static axis => axis.DataValue).As()
                        .Traverse(at => row.Edited(edit.Mapped(_ => new Point3d(at[0], at[1], at[2])))).As()
                    select unit)).As()
-           from line in RowTable.Lined(fields.Map(static field => new TableCell(field, scaleWidth: true)))
+           from line in Containers.Grid(new TableRow(fields.Map(static field => new TableCell(field, scaleWidth: true))))
            select new RowCells(line, latest.Bind(row => shows.Map((show, axis) => show(row.Value.Map(point => point[axis]))).TraverseM(static shown => shown).As()).Map(unit));
 }
 
@@ -44,7 +44,7 @@ public sealed record DateSpanRow(Option<DateInterval> Value, DateInterval Limits
                latest.Bind(row => row.Edited(edit.Mapped(day => new DateInterval(day, LocalDate.Max(day, Conversions.Present(end.Value).Map(static held => held.Date).IfNone(row.Limits.End)))))))
            from showEnd in Values.Bound(end, Dated(end), static _ => false, None, edit =>
                latest.Bind(row => row.Edited(edit.Mapped(day => new DateInterval(LocalDate.Min(day, Conversions.Present(start.Value).Map(static held => held.Date).IfNone(row.Limits.Start)), day)))))
-           from line in RowTable.Lined([new TableCell(start, scaleWidth: true), new TableCell(end, scaleWidth: true)])
+           from line in Containers.Grid(new TableRow(new TableCell(start, scaleWidth: true), new TableCell(end, scaleWidth: true)))
            select new RowCells(line,
                from row in latest
                from bounded in IO.lift(() => {

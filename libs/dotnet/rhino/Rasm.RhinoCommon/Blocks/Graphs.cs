@@ -1,7 +1,6 @@
 using QuikGraph;
 using QuikGraph.Algorithms;
 using QuikGraph.Algorithms.Condensation;
-using QuikGraph.Algorithms.TopologicalSort;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.Telemetry;
 using Rhino;
@@ -28,19 +27,14 @@ public sealed record DefinitionGraph {
 
     public Seq<MemberReference> Dangling { get; }
 
-    public IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> Components => Nesting.Condensed;
-
     // --- [ORDER]
 
-    public Seq<Guid> Removable(HashSet<Guid> stale, HashSet<Guid> rewritten) {
-        IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> components = Components;
-        return toSeq(components.SourceFirstBidirectionalTopologicalSort(TopologicalSortDirection.Backward)).Fold(
-            (Components: HashSet<AdjacencyGraph<Guid, SEquatableEdge<Guid>>>(), Vertices: Seq<Guid>()), (removable, component) =>
-                component.Vertices.All(id => stale.Contains(id) && !Placements.ContainsKey(id))
-                && components.OutEdges(component).All(edge => removable.Components.Contains(edge.Target) || edge.Target.Vertices.All(rewritten.Contains))
-                    ? (removable.Components.Add(component), removable.Vertices + toSeq(component.Vertices))
-                    : removable).Vertices;
-    }
+    public Seq<Guid> Removable(HashSet<Guid> stale, HashSet<Guid> rewritten)
+        => Nesting.Components.Rev().Fold((Clear: HashSet<Guid>(), Removed: Seq<Guid>()), (held, component) => {
+            HashSet<Guid> reached = held.Clear.AddRange(component);
+            bool removed = component.ForAll(id => stale.Contains(id) && !Placements.ContainsKey(id) && Nesting.OutEdges(id).All(edge => reached.Contains(edge.Target)));
+            return (removed || component.ForAll(rewritten.Contains) ? reached : held.Clear, removed ? held.Removed + component : held.Removed);
+        }).Removed;
 
     // --- [SOURCES]
 
@@ -89,24 +83,26 @@ public sealed record DefinitionGraph {
 
 public static class Graphs {
 
-    // --- [CONDENSATION]
+    // --- [COMPONENTS]
 
-    extension<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> graph) where TEdge : IEdge<TVertex> {
+    extension<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> graph) where TVertex : notnull where TEdge : IEdge<TVertex> {
         public IMutableBidirectionalGraph<AdjacencyGraph<TVertex, TEdge>, CondensedEdge<TVertex, TEdge, AdjacencyGraph<TVertex, TEdge>>> Condensed
             => graph.CondensateStronglyConnected<TVertex, TEdge, AdjacencyGraph<TVertex, TEdge>>();
-    }
 
-    // --- [ORDER]
+        public Seq<Seq<TVertex>> Components {
+            get {
+                System.Collections.Generic.Dictionary<TVertex, int> found = new(graph.VertexCount);
+                _ = graph.StronglyConnectedComponents(found);
+                return toSeq(found.GroupBy(static row => row.Value, static row => row.Key).OrderByDescending(static component => component.Key)).Map(static component => toSeq(component).Strict()).Strict();
+            }
+        }
 
-    extension<TVertex, TEdge>(IBidirectionalGraph<AdjacencyGraph<TVertex, TEdge>, CondensedEdge<TVertex, TEdge, AdjacencyGraph<TVertex, TEdge>>> components) where TEdge : IEdge<TVertex> {
-        public Seq<Seq<TVertex>> Cycles
-            => toSeq(components.Vertices).Filter(static component => component.EdgeCount > 0).Map(static component => toSeq(component.Vertices).Strict()).Strict();
+        public Seq<Seq<TVertex>> Cycles => graph.Components.Filter(component => component.Count > 1 || graph.ContainsEdge(component[0], component[0])).Strict();
 
         public Fin<Seq<TVertex>> SourceFirst
-            => components.Cycles switch {
-                { IsEmpty: true } => toSeq(components.SourceFirstBidirectionalTopologicalSort()).Bind(static component => toSeq(component.Vertices)).Strict(),
-                var cycles => Error.Many(cycles.Map(static cycle => (Error)Fault.Of(RhinoReason.Repeated, cycle))),
-            };
+            => graph.Cycles is { IsEmpty: false } cycles
+                ? Error.Many(cycles.Map(static cycle => (Error)Fault.Of(RhinoReason.Repeated, cycle)))
+                : toSeq(graph.TopologicalSort()).Strict();
     }
 
     // --- [REACH]
@@ -115,28 +111,25 @@ public static class Graphs {
         TVertex root, Func<TVertex, IO<TRead>> read, Func<TRead, Seq<TEdge>> edges) where TVertex : notnull where TEdge : IEdge<TVertex>
         => from first in read(root)
            from walked in Monad.recur(
-               new Reach<TVertex, TRead, TEdge>([], [], []).Visited(root, first, edges),
-               state => state.Pending.TryDequeue() switch {
-                   var (rest, next) => next.Match(
-                       Some: vertex => state.Visits.ContainsKey(vertex)
-                           ? IO.pure(Next.Loop<Reach<TVertex, TRead, TEdge>, Reach<TVertex, TRead, TEdge>>(state with { Pending = rest }))
-                           : (read(vertex).Map(Fin.Succ) | @catch(static error => error.IsExpected && !error.IsCancellation, static error => IO.pure(Fin.Fail<TRead>(error))))
-                               .Map(reading => Next.Loop<Reach<TVertex, TRead, TEdge>, Reach<TVertex, TRead, TEdge>>((state with { Pending = rest }).Visited(vertex, reading, edges))),
-                       None: () => IO.pure(Next.Done<Reach<TVertex, TRead, TEdge>, Reach<TVertex, TRead, TEdge>>(state))),
-               }).As()
+               new Reach<TVertex, TRead, TEdge>([], [], []).Joined([(root, first)], edges),
+               state => state.Frontier.IsEmpty
+                   ? IO.pure(Next.Done<Reach<TVertex, TRead, TEdge>, Reach<TVertex, TRead, TEdge>>(state))
+                   : state.Frontier.TraverseM(vertex => (read(vertex).Map(Fin.Succ) | @catch(static error => error.IsExpected && !error.IsCancellation, static error => IO.pure(Fin.Fail<TRead>(error))))
+                       .Map(reading => (vertex, reading))).As().Map(layer => Next.Loop<Reach<TVertex, TRead, TEdge>, Reach<TVertex, TRead, TEdge>>(state.Joined(layer, edges)))).As()
            select (walked.Order.ToBidirectionalGraph(
-                   vertex => walked.Visits[vertex].Edges.Filter(edge => System.Collections.Generic.EqualityComparer<TVertex>.Default.Equals(edge.Source, vertex) || walked.Visits[edge.Source].Reading.IsFail),
+                   vertex => walked.Visits[vertex].Edges.Filter(edge => walked.Visits[edge.Source].Reading.IsFail || edge.Source.Equals(vertex)),
                    allowParallelEdges: true).ToArrayBidirectionalGraph(),
                walked.Visits.Map(static visit => visit.Reading));
 
-    private sealed record Reach<TVertex, TRead, TEdge>(Que<TVertex> Pending, Seq<TVertex> Order, HashMap<TVertex, (Fin<TRead> Reading, Seq<TEdge> Edges)> Visits)
+    private sealed record Reach<TVertex, TRead, TEdge>(Seq<TVertex> Order, HashMap<TVertex, (Fin<TRead> Reading, Seq<TEdge> Edges)> Visits, Seq<TVertex> Frontier)
         where TVertex : notnull where TEdge : IEdge<TVertex> {
-        public Reach<TVertex, TRead, TEdge> Visited(TVertex vertex, Fin<TRead> reading, Func<TRead, Seq<TEdge>> edges) {
-            Seq<TEdge> incident = reading.ToSeq().Bind(edges).Strict();
+        public Reach<TVertex, TRead, TEdge> Joined(Seq<(TVertex Vertex, Fin<TRead> Reading)> layer, Func<TRead, Seq<TEdge>> edges) {
+            Seq<(TVertex Vertex, (Fin<TRead> Reading, Seq<TEdge> Edges) Visit)> visited = layer.Map(row => (row.Vertex, (row.Reading, row.Reading.ToSeq().Bind(edges).Strict()))).Strict();
+            HashMap<TVertex, (Fin<TRead> Reading, Seq<TEdge> Edges)> visits = Visits.AddRange(visited);
             return new(
-                incident.Fold(Pending, (queue, edge) => queue.Enqueue(System.Collections.Generic.EqualityComparer<TVertex>.Default.Equals(edge.Source, vertex) ? edge.Target : edge.Source)),
-                Order.Add(vertex),
-                Visits.Add(vertex, (reading, incident)));
+                Order + visited.Map(static row => row.Vertex),
+                visits,
+                visited.Bind(static row => row.Visit.Edges.Map(edge => edge.GetOtherVertex(row.Vertex))).Filter(vertex => !visits.ContainsKey(vertex)).Distinct().Strict());
         }
     }
 }

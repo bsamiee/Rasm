@@ -132,7 +132,7 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     private Option<IMTLTexture> Acquired(TextureKey key, CacheEntry entry) {
         Option<CacheEntry> live = Some(entry with { Holds = entry.Holds + 1 })
-            .Filter(held => held.Holds > 1 || held.Texture.SetPurgeableState(MTLPurgeableState.NonVolatile) is not MTLPurgeableState.Empty);
+            .Filter(static held => held.Holds > 1 || held.Texture.SetPurgeableState(MTLPurgeableState.NonVolatile) is not MTLPurgeableState.Empty);
         live.Match(Some: held => _entries[key] = held, None: () => Evicted([new(key, entry)]));
         return live.Map(static held => held.Texture);
     }
@@ -165,7 +165,7 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     private long Shed(long before) {
         Seq<IMTLResource> stale = toSeq(_spares).Filter(spare => spare.Use < before).Map(static spare => spare.Resource).Strict();
-        long freed = stale.Fold(0L, static (sum, resource) => sum + (long)resource.AllocatedSize);
+        long freed = stale.Sum(static resource => (long)resource.AllocatedSize);
         _spares.RemoveAll(spare => spare.Use < before);
         stale.Iter(Emptied);
         return freed;

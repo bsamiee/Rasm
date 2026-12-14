@@ -1,4 +1,4 @@
-import type { ESTree } from '@oxlint/plugins';
+import type { ESTree, SourceCode } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
@@ -31,6 +31,8 @@ const isEntry = (node: ESTree.Node): boolean => {
     return (inGuard && Nodes.isMainGuard(parent)) || atEnd || (!inGuard && parent !== null && parent.type !== 'Program' && !Nodes.isCallable(node) && isEntry(parent));
 };
 
+const invocations = (sourceCode: SourceCode, node: ESTree.Node): readonly ESTree.CallExpression[] => Scopes.uses(sourceCode, node).map(Nodes.call).filter(Nodes.is('CallExpression'));
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runtimes = Rule.family(import.meta.url, {
@@ -48,26 +50,24 @@ const runtimes = Rule.family(import.meta.url, {
                 const starts = name === 'contextEffect' || ((RUNNER.test(name) || name === 'context') && Nodes.call(node) !== undefined);
                 return starts && object.type === 'CallExpression' && Members.isCore(sourceCode, object.callee, { ManagedRuntime: ['make'] }) ? [{ node: object, messageId: 'abandoned' }] : [];
             },
-            Program: (_, { sourceCode }) =>
-                Members.uses(sourceCode, { Effect: RUNNER })
-                    .filter((member) => Members.isCore(sourceCode, member, { Effect: RUNNER }))
-                    .flatMap((member) => {
-                        const configured = Members.of(sourceCode, member)?.name.endsWith('With') === true;
-                        const invocations = Scopes.uses(sourceCode, member).map(Nodes.call).filter(Nodes.is('CallExpression'));
-                        return configured ? invocations.flatMap((call) => Scopes.uses(sourceCode, call).map(Nodes.call).filter(Nodes.is('CallExpression'))) : invocations;
-                    })
-                    .flatMap(({ callee }) => {
-                        const callback = Nodes.closest(callee, Nodes.isCallable);
-                        const nested =
-                            callback?.generator === false &&
-                            Scopes.uses(sourceCode, callback).some((use) => {
-                                const { parent } = use;
-                                const property = parent?.type === 'Property' && parent.value === use && parent.parent.type === 'ObjectExpression' ? parent.parent : undefined;
-                                const holder = property?.parent ?? parent;
-                                return holder?.type === 'CallExpression' && holder.arguments.some((argument) => argument === (property ?? use)) && Members.isCore(sourceCode, Nodes.head(holder), CALLBACKS);
-                            });
-                        return nested ? [{ node: callee, messageId: 'nested', data: { name: sourceCode.getText(callee) } }] : [];
-                    }),
+        },
+        uses: { Effect: RUNNER },
+        member: (member, { sourceCode }) => {
+            const configured = Members.of(sourceCode, member)?.name.endsWith('With') === true;
+            return (Members.isCore(sourceCode, member, { Effect: RUNNER }) ? invocations(sourceCode, member) : [])
+                .flatMap((call) => (configured ? invocations(sourceCode, call) : [call]))
+                .flatMap(({ callee }) => {
+                    const callback = Nodes.closest(callee, Nodes.isCallable);
+                    const nested =
+                        callback?.generator === false &&
+                        Scopes.uses(sourceCode, callback).some((use) => {
+                            const { parent } = use;
+                            const property = parent?.type === 'Property' && parent.value === use && parent.parent.type === 'ObjectExpression' ? parent.parent : undefined;
+                            const holder = property?.parent ?? parent;
+                            return holder?.type === 'CallExpression' && holder.arguments.some((argument) => argument === (property ?? use)) && Members.isCore(sourceCode, Nodes.head(holder), CALLBACKS);
+                        });
+                    return nested ? [{ node: callee, messageId: 'nested', data: { name: sourceCode.getText(callee) } }] : [];
+                });
         },
     },
     'no-run-outside-program': {
@@ -76,17 +76,15 @@ const runtimes = Rule.family(import.meta.url, {
         messages: {
             outside: '`{{name}}` runs where a module can be imported, call it in the last statement of a module exporting nothing, or under `if (import.meta.main)`',
         },
-        check: {
-            Program: (_, { sourceCode }) =>
-                Members.uses(sourceCode, { BrowserRuntime: ['runMain'], BunRuntime: ['runMain'], NodeRuntime: ['runMain'] })
-                    .flatMap((member) => Scopes.uses(sourceCode, member).map(Nodes.call).filter(Nodes.is('CallExpression')))
-                    .flatMap((invocation) => {
-                        const options = Scopes.origin(sourceCode, invocation.arguments[0]);
-                        const configure = invocation.arguments.length === 0 || (invocation.arguments.length === 1 && (options?.type === 'ObjectExpression' || (options !== undefined && Scopes.isGlobal(sourceCode, options, 'undefined')) || Nodes.call(invocation) !== undefined));
-                        return configure ? Scopes.uses(sourceCode, invocation).map(Nodes.call).filter(Nodes.is('CallExpression')) : [invocation];
-                    })
-                    .flatMap((call) => (isEntry(call) ? [] : [{ node: call.callee, messageId: 'outside', data: { name: sourceCode.getText(call.callee) } }])),
-        },
+        uses: { BrowserRuntime: ['runMain'], BunRuntime: ['runMain'], NodeRuntime: ['runMain'] },
+        member: (member, { sourceCode }) =>
+            invocations(sourceCode, member)
+                .flatMap((invocation) => {
+                    const options = Scopes.origin(sourceCode, invocation.arguments[0]);
+                    const configure = invocation.arguments.length === 0 || (invocation.arguments.length === 1 && (options?.type === 'ObjectExpression' || (options !== undefined && Scopes.isGlobal(sourceCode, options, 'undefined')) || Nodes.call(invocation) !== undefined));
+                    return configure ? invocations(sourceCode, invocation) : [invocation];
+                })
+                .flatMap((call) => (isEntry(call) ? [] : [{ node: call.callee, messageId: 'outside', data: { name: sourceCode.getText(call.callee) } }])),
     },
 });
 

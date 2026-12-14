@@ -400,8 +400,8 @@ cargo_metadata = "0.23.1"
 
 # --- [LINTING]
 
-clippy_utils   = { git = "https://github.com/rust-lang/rust-clippy", rev = "2dd71153b54873bce06a89b65653f346fb528d13" } # Each rev builds on one nightly, so it moves with `rust-toolchain.toml` through `cargo dylint upgrade` alone
-dylint_linting = "6.6.0"                                                                                                # Tracks the installed `cargo-dylint` release
+clippy_utils   = { git = "https://github.com/rust-lang/rust-clippy", rev = "2dd71153b54873bce06a89b65653f346fb528d13" }
+dylint_linting = "6.6.0"
 
 # --- [TESTING]
 
@@ -487,7 +487,7 @@ redundant_imports             = "warn"                                          
 redundant_lifetimes           = "warn"                                                             # Lifetime parameters bounds make equal to another named lifetime
 rust_2018_idioms              = { level = "warn", priority = -1 }                                  # Hidden path lifetimes, inferable outlives bounds, and unused `extern crate` items
 single_use_lifetimes          = "warn"                                                             # Named lifetimes used once, where `'_` states the same
-unexpected_cfgs               = { level = "warn", check-cfg = ["cfg(dylint_lib, values(any()))"] } # Declares Dylint's `dylint_lib` key for its documented `cfg_attr` form
+unexpected_cfgs               = { level = "warn", check-cfg = ["cfg(dylint_lib, values(any()))"] }
 unnameable_types              = "warn"                                                             # Types public signatures expose that consumers cannot name
 unreachable_pub               = "warn"                                                             # `pub` items unreachable from the crate root, where visibility states the reach consumers have
 unsafe_code                   = "warn"                                                             # Each FFI call takes a localized `#[expect(unsafe_code, reason = "..")]`
@@ -677,7 +677,7 @@ debug = "line-tables-only" # Dependency frames keep file and line without variab
 debug = "line-tables-only" # Backtraces name file and line, read on macOS from the build folder's objects; skips LTO and serial CGUs so `cargo dylint` compiles lint libraries in parallel
 
 [profile.release.package.taraz]
-debug = "full" # Dylint loads lint libraries from their `release` build
+debug = "full"
 
 [profile.bench]
 codegen-units = 1

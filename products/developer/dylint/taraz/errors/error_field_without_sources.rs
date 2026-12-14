@@ -1,10 +1,13 @@
 use clippy_utils::paths::PathNS;
 use clippy_utils::source::walk_span_to_context;
+use clippy_utils::sugg::Sugg;
+use clippy_utils::sym;
+use clippy_utils::ty::implements_trait;
 use rustc_hir::Expr;
-use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty;
+use rustc_lint::{LateContext, LateLintPass, std_or_core};
+use rustc_middle::ty::{self, Ty};
 
-use crate::{Gate, Recorded, emit, is_error, path};
+use crate::{Gate, Recorded, emit, is_error, path, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -25,7 +28,21 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && let span = walk_span_to_context(value.span, call.ctxt()).unwrap_or(call)
         {
             emit(cx, ERROR_FIELD_WITHOUT_SOURCES, expr.hir_id, span, format!("tracing field records error `{}` outside `Report`", held.peel_refs()), |diag| {
-                diag.help(format!("record `std::error::Report::new(error)` with `%` or `field::display`{}", self.report));
+                let help = format!("record `std::error::Report::new(error)` with `%` or `field::display`{}", self.report);
+                let reference = held.is_ref();
+                if formatted
+                    && std_or_core(cx) == Some("std")
+                    && cx
+                        .tcx
+                        .get_diagnostic_item(sym::Error)
+                        .is_some_and(|error| implements_trait(cx, if reference { held } else { Ty::new_imm_ref(cx.tcx, cx.tcx.lifetimes.re_erased, held) }, error, &[]))
+                {
+                    let mut applicability = self.report.applicability();
+                    let written = Sugg::hir_with_context(cx, value, call.ctxt(), "..", &mut applicability);
+                    suggest(cx, value.hir_id, diag, span, help, format!("::std::error::Report::new({})", if reference { written } else { written.addr() }), applicability);
+                } else {
+                    diag.help(help);
+                }
             });
         }
     }

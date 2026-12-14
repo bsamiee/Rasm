@@ -182,7 +182,6 @@ private:
     auto judge(const CRhinoPickContext& context, std::optional<const CRhinoObject&> candidate, bool ignore_selection, bool ignore_locking, bool ignore_visibility) const -> bool {
         const Protected_region region;
         return contain(false, [&] {
-            // Callbacks can change the next snapshot while Rhino traverses its own filter array
             const auto rules = gate_.run([this] { return current_; });
             return std::ranges::all_of(rules->filters, [&](const auto& entry) {
                 const auto filter = entry.lock();

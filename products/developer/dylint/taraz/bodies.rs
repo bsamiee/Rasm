@@ -13,6 +13,7 @@ use rustc_hir::def_id::DefId;
 use rustc_hir::{Body, BodyId, Expr, ExprKind, HirId, HirIdMap, PatExpr, PatKind, UnOp};
 use rustc_lint::LateContext;
 use rustc_middle::ty::{self, FieldDef, Ty, TyCtxt, TypeckResults, TypingEnv, VariantDef};
+use rustc_span::Span;
 
 use crate::{associated_trait, signature};
 
@@ -35,6 +36,14 @@ pub(crate) fn constructed<'tcx>(typeck: &TypeckResults<'tcx>, expr: &'tcx Expr<'
         _ => None,
     }?;
     Some((variant, fields.map_either(|fields| fields.iter().map(move |field| (&variant.fields[typeck.field_index(field.hir_id)], field.expr)), |arguments| iter::zip(&variant.fields, arguments))))
+}
+
+pub(crate) const fn receiver_and_arguments<'hir>(call: &'hir Expr<'hir>) -> Option<(Span, &'hir Expr<'hir>, &'hir [Expr<'hir>])> {
+    match call.kind {
+        ExprKind::MethodCall(segment, receiver, arguments, _) => Some((segment.ident.span, receiver, arguments)),
+        ExprKind::Call(callee, [receiver, arguments @ ..]) => Some((callee.span, receiver, arguments)),
+        _ => None,
+    }
 }
 
 pub(crate) fn literal_or_const(typeck: &TypeckResults<'_>, expr: &Expr<'_>) -> bool {

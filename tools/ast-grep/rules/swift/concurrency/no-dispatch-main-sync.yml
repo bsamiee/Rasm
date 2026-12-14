@@ -2,13 +2,6 @@ language: swiftlang
 severity: error
 rule:
     kind: navigation_expression
-    all:
-        - has:
-              field: target
-              kind: navigation_expression
-              all:
-                  - has: { field: target, regex: '^(Dispatch(\.|::))?DispatchQueue$' }
-                  - has: { field: suffix, has: { field: suffix, regex: '^main$' } }
-        - has: { field: suffix, has: { field: suffix, regex: '^sync$' } }
+    regex: '^(Dispatch(\.|::))?DispatchQueue[\t-\r ]*\.main[\t-\r ]*\.sync$'
     pattern: $CALL
 message: '`$CALL` blocks the calling thread on the main queue and deadlocks when called from or waited on by the main thread, hop with `@MainActor` or `await MainActor.run` instead'

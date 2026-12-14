@@ -11,14 +11,12 @@ namespace Taraz.Analyzers;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-/// <summary>Code a template parameter stands for, <paramref name="Over"/> listing the loop and lambda variables a delegate parameter takes.</summary>
 internal sealed record Operand(IOperation Value, ImmutableArray<ISymbol> Over);
 
 internal sealed record Bindings(ImmutableDictionary<int, Operand> Operands, ImmutableDictionary<int, ITypeSymbol> Types, ImmutableDictionary<ISymbol, ISymbol> Locals) {
     internal static readonly Bindings s_empty = new(ImmutableDictionary<int, Operand>.Empty, ImmutableDictionary<int, ITypeSymbol>.Empty, ImmutableDictionary.Create<ISymbol, ISymbol>(SymbolEqualityComparer.Default));
 }
 
-/// <summary>Template bound against the references of one compilation.</summary>
 internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, IAnonymousFunctionOperation Written, LambdaExpressionSyntax Call, SemanticModel Model) {
 
     // --- [ROOTS]
@@ -27,7 +25,6 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
 
     private bool Expression => Written.Syntax is LambdaExpressionSyntax { ExpressionBody: not null };
 
-    /// <summary>First step naming an operation worth indexing, past the declarations opening a statement template.</summary>
     private int Anchor => Steps.Select(static (step, index) => (step, index)).First(static row => row.step is not IVariableDeclarationGroupOperation).index;
 
     internal IOperation Root => Expression ? Sole(Written.Body)! : Steps[Anchor] is IExpressionStatementOperation { Operation: var called } ? Stripped(called) : Steps[Anchor];
@@ -48,7 +45,6 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
     private (Bindings Held, Location Span, ImmutableArray<object> Parts)? Whole(IOperation subject)
         => Matches(Root, subject, Bindings.s_empty).FirstOrDefault(Sound) is { } match ? (match, subject.Syntax.GetLocation(), Rendered(match)) : null;
 
-    /// <summary>Matches consecutive statements, the returned local of the template naming the local that keeps the result.</summary>
     private (Bindings Held, Location Span, ImmutableArray<object> Parts)? Run(IOperation subject, CancellationToken token) {
         ILocalSymbol? returned = Steps is [.., IReturnOperation { ReturnedValue: { } value }] ? (Stripped(value) as ILocalReferenceOperation)?.Local : null;
         ImmutableArray<IOperation> pattern = returned is null ? Steps : Steps.RemoveAt(Steps.Length - 1);
@@ -67,7 +63,6 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
         static Location Spanned(IOperation first, IOperation last) => Location.Create(first.Syntax.SyntaxTree, TextSpan.FromBounds(first.Syntax.SpanStart, last.Syntax.Span.End));
     }
 
-    /// <summary>Refuses a match that would drop, repeat, or reorder an operand with effects.</summary>
     private bool Sound(Bindings match) {
         ILookup<int, SyntaxNode> written = Uses(Written.Syntax);
         ILookup<int, SyntaxNode> called = Uses(Call);
@@ -157,7 +152,6 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
                 : [typed with { Operands = typed.Operands.Add(parameter.Ordinal, new(value, over)) }]
             : [];
 
-    /// <summary>Refuses code that means something else once it moves, a `base` call or the receiver of a `?.` chain.</summary>
     private static bool Detachable(IOperation value)
         => value.DescendantsAndSelf().All(held => held.Syntax is not BaseExpressionSyntax
             && (held is not IConditionalAccessInstanceOperation || Chain(held.Parent, static outer => outer.Parent).TakeWhile(outer => outer != value.Parent).Any(static outer => outer is IConditionalAccessOperation)));
@@ -202,7 +196,7 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
 
     // --- [RENDERING]
 
-    private ImmutableArray<object> Rendered(Bindings match) => [.. Parts(Call.ExpressionBody!, match)];
+    private ImmutableArray<object> Rendered(Bindings match) => [.. Parts(Call.ExpressionBody, match)];
 
     private IEnumerable<object> Parts(SyntaxNodeOrToken piece, Bindings match)
         => (piece.AsNode(), piece.AsNode() is ExpressionSyntax expression ? Model.GetSymbolInfo(expression).Symbol : null) switch {
@@ -226,7 +220,6 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
 
     private static string Shown(SyntaxNode code) => string.Join(" ", code.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-    /// <summary>Binds the call in place, so a name, conversion, or constraint it misses at the site refuses the finding.</summary>
     private bool Binds(Bindings match, IOperation subject)
         => subject.SemanticModel is { } model && SyntaxFactory.ParseExpression(string.Concat(Rendered(match).Select(static part => part switch {
                 ExpressionSyntax node => $"({node})",
@@ -235,12 +228,12 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
             }))) is var call
             && model.GetSpeculativeSymbolInfo(subject.Syntax.SpanStart, call, SpeculativeBindingOption.BindAsExpression) is { Symbol: not null }
             && (!Expression || subject.Parent is IExpressionStatementOperation
-                || SymbolEqualityComparer.Default.Equals(model.GetSpeculativeTypeInfo(subject.Syntax.SpanStart, call, SpeculativeBindingOption.BindAsExpression).Type, subject.Type));
+                || (model.GetSpeculativeTypeInfo(subject.Syntax.SpanStart, call, SpeculativeBindingOption.BindAsExpression).Type is { } found && subject.Type is { } wanted
+                    && model.Compilation.ClassifyCommonConversion(found, wanted) is { IsImplicit: true } conversion && (conversion.IsIdentity || conversion.IsReference)));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-/// <summary>Templates bound once per set of references.</summary>
 internal static class Templates {
     private static readonly ConditionalWeakTable<IAssemblySymbol, Tuple<ImmutableArray<IAssemblySymbol>, ImmutableArray<Template>>> s_bound = new();
 
@@ -271,7 +264,6 @@ internal static class Templates {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-/// <summary>Reports every hand-written form a template states, members indexed by symbol and operators by kind, type, and operand count.</summary>
 public abstract class TemplateSource() : RuleSource([.. TemplateRows.s_rows.Select(static row => row.Rule)]) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         ILookup<bool, Template> templates = Templates.For(compilation).ToLookup(static template => Target(template.Root) is not null);

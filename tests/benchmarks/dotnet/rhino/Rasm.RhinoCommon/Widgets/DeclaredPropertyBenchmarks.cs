@@ -12,7 +12,7 @@ namespace Rasm.RhinoCommon.Benchmarks.Widgets;
 [BenchmarkCategory("Widgets")]
 public class DeclaredPropertyBenchmarks {
     private static readonly UnitsAndTolerances s_units = UnitsAndTolerances.Validated(LengthUnit.Meters,
-        Tolerances.Validated(0.001d, 0.01d, Math.PI / 180d).ThrowIfFail(), DistanceDisplayMode.Decimal, 3).ThrowIfFail();
+        Tolerances.Validated(0.001d, 0.01d, double.DegreesToRadians(1d)).ThrowIfFail(), DistanceDisplayMode.Decimal, 3).ThrowIfFail();
     private Seq<Point3d> _stations = [];
     private Seq<DeclaredProperty<Seq<Point3d>>> _properties = [];
 
@@ -21,7 +21,7 @@ public class DeclaredPropertyBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _stations = toSeq(Range(0, Stations)).Map(static index => new Point3d(index, Math.Cos(index), Math.Sin(index))).Strict();
+        _stations = toSeq(Range(0, Stations)).Map(static index => Math.SinCos(index) switch { var (sin, cos) => new Point3d(index, cos, sin) }).Strict();
         _properties = Declare();
         Verify();
     }

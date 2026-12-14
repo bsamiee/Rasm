@@ -13,6 +13,13 @@ public sealed class QualifiedNameRule() : RuleSource(Descriptors.s_shadowedName,
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         ConcurrentDictionary<SyntaxTree, ILookup<string, SimpleNameSyntax>> unqualified = new();
         ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<INamespaceSymbol, bool>> ambiguous = new();
+        Lazy<ImmutableHashSet<string>> owners = new(() => [
+            with(StringComparer.Ordinal),
+            .. Spaces(compilation.GlobalNamespace).Select(static space => space.Name),
+            .. compilation.SyntaxTrees.SelectMany(static tree => tree.GetRoot() is CompilationUnitSyntax unit ? unit.DescendantNodes(static node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax).OfType<UsingDirectiveSyntax>() : [])
+                .Where(static import => import.StaticKeyword.RawKind is not 0).Select(static import => import.NamespaceOrType.GetLastToken().ValueText),
+        ]);
+        static IEnumerable<INamespaceSymbol> Spaces(INamespaceSymbol space) => space.GetNamespaceMembers().SelectMany(static nested => Spaces(nested).Prepend(nested));
         static bool Looked(SimpleNameSyntax name)
             => name.Parent switch {
                 QualifiedNameSyntax qualified => qualified.Right != name,
@@ -21,8 +28,8 @@ public sealed class QualifiedNameRule() : RuleSource(Descriptors.s_shadowedName,
                 MemberBindingExpressionSyntax => false,
                 _ => true,
             };
-        static bool Used(ExpressionSyntax node)
-            => !node.Ancestors().Any(static held => held is UsingDirectiveSyntax)
+        bool Used(ExpressionSyntax node, ExpressionSyntax left)
+            => left is SimpleNameSyntax or QualifiedNameSyntax or MemberAccessExpressionSyntax && owners.Value.Contains(left.GetLastToken().ValueText) && !node.Ancestors().Any(static held => held is UsingDirectiveSyntax)
             && !(node.FirstAncestorOrSelf<BaseNamespaceDeclarationSyntax>() is { Name: var declared } && declared.Span.Contains(node.Span));
         static ISymbol? Typed(ISymbol found)
             => found switch {
@@ -63,13 +70,16 @@ public sealed class QualifiedNameRule() : RuleSource(Descriptors.s_shadowedName,
                     : []),
             new SyntaxRule([SyntaxKind.AliasQualifiedName], static (node, analysis) =>
                 node is AliasQualifiedNameSyntax { Alias.Identifier.RawKind: (int)SyntaxKind.GlobalKeyword } qualified
-                && Same(analysis.SemanticModel.GetSymbolInfo(qualified, analysis.CancellationToken).Symbol,
-                    analysis.SemanticModel.GetSpeculativeSymbolInfo(qualified.SpanStart, qualified.Name, SpeculativeBindingOption.BindAsTypeOrNamespace).Symbol)
-                    ? [Edit.Report(Descriptors.s_aliasQualifier, qualified.GetLocation(), qualified.GetLocation(), $"{qualified.Name}", qualified)]
+                && analysis.SemanticModel.GetSpeculativeSymbolInfo(
+                    qualified.FirstAncestorOrSelf<DocumentationCommentTriviaSyntax>()?.ParentTrivia.Token.SpanStart ?? qualified.SpanStart,
+                    SyntaxFactory.ParseTypeName(qualified.Name.ToString()), SpeculativeBindingOption.BindAsTypeOrNamespace).Symbol is { } named
+                    ? Same(analysis.SemanticModel.GetSymbolInfo(qualified, analysis.CancellationToken).Symbol, named)
+                        ? [Edit.Report(Descriptors.s_aliasQualifier, qualified.GetLocation(), qualified.GetLocation(), $"{qualified.Name}", qualified)]
+                        : named.DeclaringSyntaxReferences.Any(held => analysis.Compilation.ContainsSyntaxTree(held.SyntaxTree)) ? [Diagnostic.Create(Descriptors.s_aliasQualifier, qualified.GetLocation(), qualified)] : []
                     : []),
             new SyntaxRule([SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression], (node, analysis) => node switch {
-                QualifiedNameSyntax qualified when Used(qualified) => Qualified(qualified, qualified.Left, qualified.Right, analysis.SemanticModel, analysis.CancellationToken),
-                MemberAccessExpressionSyntax access when Used(access) => Qualified(access, access.Expression, access.Name, analysis.SemanticModel, analysis.CancellationToken),
+                QualifiedNameSyntax qualified when Used(qualified, qualified.Left) => Qualified(qualified, qualified.Left, qualified.Right, analysis.SemanticModel, analysis.CancellationToken),
+                MemberAccessExpressionSyntax access when Used(access, access.Expression) => Qualified(access, access.Expression, access.Name, analysis.SemanticModel, analysis.CancellationToken),
                 _ => [],
             }),
         ];

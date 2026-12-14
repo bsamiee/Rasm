@@ -21,3 +21,7 @@ import { Effect } from 'effect';
 
 Effect.tryPromise((signal) => fetch('https://example.test', { signal })).pipe(Effect.timeout('2 seconds'));
 ```
+
+## [04]-[FIX]
+
+Editors suggest declaring `signal` on the callback and passing it in the options object, unless the options already name a signal.

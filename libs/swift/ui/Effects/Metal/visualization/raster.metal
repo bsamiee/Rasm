@@ -37,7 +37,7 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     const float2 shifted = sample + float2(0.5F);
     const int2 base = int2(floor(shifted));
     const float2 f = fract(shifted);
-    const auto at = [&](const int2 offset) { return unit_draws(int4(base + offset, 0, 0), seed).x; };
+    const auto at = [&](const int2 offset) { return unit_draws(pcg(uint3(as_type<uint2>(base + offset), seed))).x; };
     return mix(mix(at(int2(0, 0)), at(int2(1, 0)), f.x), mix(at(int2(0, 1)), at(int2(1, 1)), f.x), f.y);
 }
 
@@ -122,12 +122,14 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
         return (select(center, high, has_high) - select(center, low, has_low)) / (units * max(1.0F, float(int(has_low) + int(has_high))));
     };
     const float2 slope = float2(gradient(int2(1, 0), options.x), gradient(int2(0, 1), options.y)) * options.z;
-    const float3 normal = normalize(float3(-slope, 1.0F));
+    const float rise = fast::length(slope);
+    const float2 downhill = rise > 1e-19F ? slope / rise : float2(0.0F);
+    const float3 normal = fast::normalize(float3(-slope, 1.0F));
     const auto illuminate = [&](const auto& self, const uint index, const float2 sum) -> float2 {
         const auto lit = [&]() {
             const float4 ray = lights[index];
-            const float plane = length(ray.xy);
-            const float aspect = length_squared(slope) > FLT_MIN && plane > 0.0F ? 0.25F + 0.75F * abs(dot(normalize(slope), ray.xy / plane)) : 1.0F;
+            const float plane = fast::length(ray.xy);
+            const float aspect = rise > 1e-19F && plane > 0.0F ? 0.25F + 0.75F * abs(dot(downhill, ray.xy / plane)) : 1.0F;
             const float weight = ray.w * aspect;
             return sum + float2(saturate(dot(normal, ray.xyz)) * weight, weight);
         };
@@ -135,7 +137,7 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     };
     const float2 lit = illuminate(illuminate, 0U, float2(0.0F));
     const float intensity = mix(options.w, 1.0F, lit.y > 0.0F ? lit.x / lit.y : 0.0F);
-    const float steepness = atan(length(slope)) * (2.0F * M_1_PI_F);
+    const float steepness = fast::atan(rise) * (2.0F * M_1_PI_F);
     const float4 tone = visualization_ramp(ramp, counts.x, steepness);
     output.write(isfinite(center) ? premultiply(float4(tone.rgb * intensity, tone.a)) : float4(0.0F), gid);
 }
@@ -153,15 +155,15 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     const bool axis = counts.z != 0U;
     const float2 noise_extent = extent / config.x;
     const auto integrate = [&](const float sense) {
+        const float2 stride = config.y / (extent * float(counts.y));
         const auto samples = [&](const auto& self, const uint index, const float4 state, const float2 sum) -> float2 {
             const auto step = [&]() __attribute__((always_inline)) {
-                const float2 stride = config.y / (extent * float(counts.y));
                 const float2 initial = lic_heading(vectors, state.xy, state.zw, sense, axis);
                 const float2 midpoint = state.xy + initial * stride * 0.5F;
                 const float2 heading = lic_heading(vectors, midpoint, initial, sense, axis);
                 const float2 next = state.xy + heading * stride;
                 const float phase = float(index) / (float(counts.y) + 1.0F);
-                const float weight = (0.5F + 0.5F * cospi(phase)) * (0.7F + 0.3F * cospi(2.0F * (phase - config.z) * sense));
+                const float weight = (0.5F + 0.5F * fast::cospi(phase)) * (0.7F + 0.3F * fast::cospi(2.0F * (phase - config.z) * sense));
                 const float draw = viz_noise(next * noise_extent + float2(config.z, -config.z), counts.w);
                 const bool valid = all(next > 0.0F) && all(next < 1.0F) && any(heading != 0.0F);
                 return valid ? self(self, index + 1U, float4(next, heading), sum + float2(draw * weight, weight)) : sum;
@@ -172,7 +174,7 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     };
     const float2 integrated = integrate(-1.0F) + integrate(1.0F) + float2(viz_noise(at * noise_extent, counts.w), 1.0F);
     const float streak = saturate(0.5F + (integrated.x / integrated.y - 0.5F) * config.w * fast::sqrt(integrated.y));
-    const float magnitude = length(particle_flow_sample(vectors, at).xy);
+    const float magnitude = fast::length(particle_flow_sample(vectors, at).xy);
     const float4 color = visualization_ramp(ramp, counts.x, saturate((magnitude - range.x) / range.y));
     output.write(isfinite(magnitude) ? premultiply(float4(color.rgb * mix(1.0F - range.z, 1.0F + range.z, streak), color.a)) : float4(0.0F), gid);
 }
@@ -195,9 +197,10 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     const uint bins = ring.get_height();
     const float2 uv = (float2(gid) + 0.5F) / float2(texture_extent(output));
     const uint age = min(uint((1.0F - uv.x) * float(width)), width - 1U);
-    const uint column = (history.x + width - 1U - age) % width;
+    const uint unwrapped = history.x + width - 1U - age;
+    const uint column = unwrapped >= width ? unwrapped - width : unwrapped;
     const float across = 1.0F - uv.y;
-    const float bin = min(history.w != 0U ? exp2(mix(mapping.z, mapping.w, across)) : mix(mapping.z, mapping.w, across), float(bins - 1U));
+    const float bin = min(history.w != 0U ? fast::exp2(mix(mapping.z, mapping.w, across)) : mix(mapping.z, mapping.w, across), float(bins - 1U));
     const uint nearest = uint(bin);
     const auto resolved = [&]() {
         const float a = ring.read(uint2(column, nearest)).r;

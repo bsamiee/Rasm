@@ -105,7 +105,7 @@ public enum SurfaceFinishEffect: InlineSurfaceEffect {
         }
     }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass { pass(context: context, coverage: nil) }
+    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass { pass(context: context, coverage: CoverageField()) }
 
     public func masked(by coverage: CoverageField) -> MaskedFinish { MaskedFinish(finish: self, coverage: coverage) }
 
@@ -125,31 +125,18 @@ public enum SurfaceFinishEffect: InlineSurfaceEffect {
         case coat
         case sweep
         case glare
-
-        var shader: EffectShaderID? {
-            switch self {
-            case .foil: .iridescentFoil
-            case .glitter: .microGlitter
-            case .coat: .metallicCoat
-            case .sweep: .specularSweep
-            case .glare: nil
-            }
-        }
     }
 
-    private func pass(context: EffectContext, coverage: CoverageField?) -> InlinePass {
+    private func pass(context: EffectContext, coverage: CoverageField) -> InlinePass {
         let (kind, uniforms) = parameters(context)
-        let direct = kind.shader
-        switch (coverage, direct) {
-        case (nil, let shader?): return .color(shader.shader(uniforms))
-        default:
-            let binding = (coverage ?? CoverageField()).binding
-            let function = ShaderFunction(library: EffectLibrary.shaderLibrary, name: binding.image == nil ? "surface_finish" : "image_surface_finish")
-            let colors = [uniforms.primary, uniforms.secondary].map { Shader.Argument.color(EffectContext.color(inLinearDisplayP3: $0)) }
-            let data = withUnsafeBytes(of: uniforms) { bytes in unsafe Data(bytes) }
-            let arguments: [Shader.Argument] = [.boundingRect, .data(data)] + colors + [.float(Float(kind.rawValue))] + binding.arguments + (binding.image.map { [$0] } ?? [])
-            return .color(Shader(function: function, arguments: arguments))
-        }
+        let binding = coverage.binding
+        let function = ShaderFunction(library: EffectLibrary.shaderLibrary, name: binding.image == nil ? "surface_finish" : "image_surface_finish")
+        let colors = [uniforms.primary, uniforms.secondary].map { Shader.Argument.color(EffectContext.color(inLinearDisplayP3: $0)) }
+        let data = withUnsafeBytes(of: uniforms) { bytes in unsafe Data(bytes) }
+        let arguments: [Shader.Argument] = [.boundingRect, .data(data)] + colors + [.float(Float(kind.rawValue))] + binding.arguments + (binding.image.map { [$0] } ?? [])
+        var shader = Shader(function: function, arguments: arguments)
+        shader.dithersColor = kind == .foil || kind == .coat
+        return .color(shader)
     }
 
     // --- [PARAMETERS]

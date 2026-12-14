@@ -31,10 +31,7 @@ public static class Linetypes {
         static (doc, row) => doc.Linetypes.Add(row),
         static (doc, row, index) => doc.Linetypes.Modify(row, index, quiet: true),
         static doc => doc.Linetypes.GetUnusedLinetypeName()) {
-        InUse = static doc => {
-            HashSet<int> sectioned = toHashSet(SectionStyles.Kind.Live(doc).Map(static style => style.BoundaryLinetypeIndex));
-            return row => row.InUse || row.Index == doc.Linetypes.CurrentLinetypeIndex || sectioned.Contains(row.Index);
-        },
+        InUse = SectionStyles.Uses<Linetype>(static (doc, row) => row.InUse || row.Index == doc.Linetypes.CurrentLinetypeIndex, static style => style.BoundaryLinetypeIndex),
         Unchanged = Some(Unchanged),
     };
 

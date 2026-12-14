@@ -50,16 +50,6 @@ auto ends_line(wchar_t point) -> bool { return point == L'\0' || ON_FontGlyph::I
 
 auto is_numeral(const ON_FontGlyph* glyph) -> bool { return glyph->CodePoint() >= ON__UINT32{'0'} && glyph->CodePoint() <= ON__UINT32{'9'}; }
 
-auto tabular_advance_of(const ON_Font& font) -> std::optional<int> {
-    auto advances = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::transform([&font](ON__UINT32 point) {
-        return borrowed(font.CodePointGlyph(point)).transform([](const ON_FontGlyph& glyph) { return glyph.GlyphBox().m_advance.i; });
-    }) | std::views::join;
-    const auto [least, most] = std::ranges::fold_left(advances,
-        std::ranges::min_max_result{std::numeric_limits<int>::max(), std::numeric_limits<int>::min()},
-        [](const auto& held, int advance) static { return std::ranges::min_max_result{std::min(held.min, advance), std::max(held.max, advance)}; });
-    return least < most ? std::optional{most} : std::nullopt;
-}
-
 auto text_xform_of(ON_2dPoint at, double angle) -> ON_Xform {
     return ON_Xform::RotationTransformationFromAngleRadians(-angle, ON_3dVector::ZAxis, ON_3dPoint{at}) * ON_Xform::TranslationTransformation(ON_2dVector{at})
            * ON_Xform::DiagonalTransformation(1.0, -1.0, 1.0);
@@ -86,7 +76,8 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle
 }
 
 auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, double size, double dpi) -> Run {
-    const ON_Font& font = rows.fonts[row.font];
+    const auto& [face, tabular] = rows.fonts[row.font];
+    const ON_Font& font = face;
     const double height = size * dpi;
     const double tracking = row.tracking * dpi;
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
@@ -104,8 +95,8 @@ auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, dou
         const int lines = ON_FontGlyph::GetGlyphList(held.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, true, 1.0, box);
         const bool laid = lines > 0 && box.IsSet();
         const bool paired = lines == 1 && laid && found.UnsignedCount() == held.UnsignedLength();
-        const std::optional<int> tabular = paired && std::ranges::any_of(found, is_numeral) ? tabular_advance_of(font) : std::nullopt;
-        const std::span<const ON_FontGlyph* const> cells = std::span{found}.first(paired && (std::fabs(tracking) > 0.0 || tabular) ? found.UnsignedCount() : 0U);
+        const bool spread = std::fabs(tracking) > 0.0 || (tabular && std::ranges::any_of(found, is_numeral));
+        const std::span<const ON_FontGlyph* const> cells = std::span{found}.first(paired && spread ? found.UnsignedCount() : 0U);
         std::vector<ON_2dPoint> positions;
         positions.reserve(cells.size());
         const double end = std::ranges::fold_left(cells, 0.0, [&](double start, const ON_FontGlyph* glyph) {

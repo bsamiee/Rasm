@@ -51,12 +51,11 @@ internal sealed record FrameDifference(PixelExtent Extent) : GraphPass {
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         (MPSGraphTensor test, MPSGraphTensor reference) = (graph.Colors(feeds[0]), graph.Colors(feeds[1]));
         MPSGraphTensor delta = graph.Absolute(graph.Sub(reference, test), name: null);
-        MPSGraphTensor opaque = graph.Constant(1d, [1, Extent.Height, Extent.Width, 1], MPSDataType.Float32);
         MPSGraphTensor error = graph.Sum(graph.Square(delta, name: null), [1, 2, 3]);
         MPSGraphTensor energy = graph.Sum(graph.Square(reference, name: null), [1, 2, 3]);
         MPSGraphTensor peak = graph.Max(graph.ReductionMaximum(reference, [1, 2, 3], name: null), graph.ReductionMaximum(test, [1, 2, 3], name: null));
         MPSGraphTensor totals = graph.Join([error, energy, peak, graph.Constant(1d, [1, 1, 1, 1], MPSDataType.Float32)], 3);
-        return [graph.Join([graph.Join([delta, opaque], 3), graph.Expand(totals, [1, 1, Extent.Width, 4])], 1)];
+        return [graph.Join([graph.Pad(delta, MPSGraphPaddingMode.Constant, [0, 0, 0, 0], [0, 0, 0, 1], 1d, name: null), graph.Expand(totals, [1, 1, Extent.Width, 4])], 1)];
     }
 }
 

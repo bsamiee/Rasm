@@ -19,3 +19,7 @@ Array.range(0, list.length - 1);
 ```ts
 list.keys().toArray();
 ```
+
+## [04]-[FIX]
+
+Editors suggest `[...items.keys()]` for a range from `0` over a proven array.

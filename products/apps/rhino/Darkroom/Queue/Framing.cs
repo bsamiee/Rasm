@@ -35,14 +35,12 @@ internal sealed class OverscanFrame {
         => PixelExtent.Validated(Grown(frame.Width, overscan), Grown(frame.Height, overscan)).Map(padded => new OverscanFrame(frame, padded));
 
     public IO<Unit> Widen(ViewportInfo view)
-        => from aspect in IO.lift(() => view.FrustumAspect = (double)Frame.Width / Frame.Height)
-           from held in IO.lift(() => Fault.Unless(
-                   view.GetFrustum(out double left, out double right, out double bottom, out double top, out double near, out double far), DarkroomReason.Frustum, view.Id)
-               .Map(_ => (Left: left, Right: right, Bottom: bottom, Top: top, Near: near, Far: far)))
-           let x = (held.Right - held.Left) * Pad.Width / Frame.Width
-           let y = (held.Top - held.Bottom) * Pad.Height / Frame.Height
+        => from framed in IO.lift(() => view.FrustumAspect = (double)Frame.Width / Frame.Height)
            from widened in IO.lift(() => Fault.Unless(
-               view.SetFrustum(held.Left - x, held.Right + x, held.Bottom - y, held.Top + y, held.Near, held.Far), DarkroomReason.Frustum, view.Id))
+                   view.GetFrustum(out double left, out double right, out double bottom, out double top, out double near, out double far), DarkroomReason.Frustum, view.Id)
+               .Bind(_ => ((right - left) * Pad.Width / Frame.Width, (top - bottom) * Pad.Height / Frame.Height) switch {
+                   var (x, y) => Fault.Unless(view.SetFrustum(left - x, right + x, bottom - y, top + y, near, far), DarkroomReason.Frustum, view.Id),
+               }))
            select widened;
 
     private static int Grown(int side, double overscan) => int.CreateSaturating((2d * Math.Round(overscan * side, MidpointRounding.ToEven)) + side);

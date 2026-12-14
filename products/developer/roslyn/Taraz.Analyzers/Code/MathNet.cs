@@ -39,9 +39,9 @@ public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
                 .Where(name => string.Equals(name.Identifier.ValueText, range.Name, StringComparison.Ordinal) && Same(model.GetSymbolInfo(name, token).Symbol, range)).ToImmutableArray() is { IsEmpty: false } reads
             && reads.All(name => name.Parent is MemberAccessExpressionSyntax { Expression: var subject } access && subject == name
                 && model.GetOperation(access, token) is IPropertyReferenceOperation property && Among(property.Property, spectrum) && !Quoted(property));
-        return !Shipped(svd, "MathNet.Numerics") ? [] : [new Rule.Members<IInvocationOperation>([svd!], (call, analysis) =>
+        return !Shipped(svd, "MathNet.Numerics") ? [] : [new Rule.Members<IInvocationOperation>([svd], (call, analysis) =>
             call is { Arguments: [{ Value: { ConstantValue: { HasValue: true, Value: true } } vectors } supplied], Syntax: InvocationExpressionSyntax { Expression: var callee } }
-            && SymbolEqualityComparer.Default.Equals(call.TargetMethod.ContainingAssembly, svd!.ContainingAssembly)
+            && SymbolEqualityComparer.Default.Equals(call.TargetMethod.ContainingAssembly, svd.ContainingAssembly)
             && !Quoted(call)
             && (UsesSpectrum(call)
                 || (call.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { RefKind: RefKind.None } local } } && LocalOnly(call, local))

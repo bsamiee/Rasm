@@ -21,7 +21,7 @@ from mypy.util import correct_relative_import, split_target
 
 
 class Project(msgspec.Struct, frozen=True, kw_only=True):
-    """Names files load, import, and publish, each keyed by its module or class and its own name."""
+    """Names files load, import, and publish, each keyed by its module or class and its own name, and the names strings spell, whose readers no tree resolves."""
 
     modules: frozenset[str]
     loads: Mapping[tuple[str, str], int]
@@ -29,6 +29,7 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
     imported: frozenset[tuple[str, str]]
     public: frozenset[tuple[str, str]]
     members: Mapping[str, frozenset[str]]
+    spelled: frozenset[str]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -137,6 +138,7 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
         )
         for module, alias, source in statements
     )
+    literals = tuple(part.value for parts in nodes.values() for part in parts if isinstance(part, ast.Constant) and isinstance(part.value, str))
     qualified = frozenset(
         (source, tail.partition(".")[0])
         for module, parts in nodes.items()
@@ -163,13 +165,7 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
         public=frozenset((
             *chain.from_iterable(map(_entries, roots)),
             *((module, name) for module, names in exports.items() if not any(part.startswith("_") for part in module.split(".")) for name in names),
-            *(
-                (source, name)
-                for literal in chain.from_iterable(nodes.values())
-                if isinstance(literal, ast.Constant) and isinstance(literal.value, str)
-                for source, colon, name in (literal.value.partition(":"),)
-                if colon and source in trees
-            ),
+            *((source, name) for literal in literals for source, colon, name in (literal.partition(":"),) if colon and source in trees),
             *(
                 key
                 for module, source, name in imports
@@ -178,6 +174,7 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
             ),
         )),
         members=MappingProxyType({name: frozenset(readers) for name, readers in _grouped((name, module) for module, parts in nodes.items() for name in _members(parts)).items()}),
+        spelled=frozenset(literal.rpartition(".")[2] for literal in literals),
     )
 
 

@@ -71,5 +71,8 @@ public static class UserStrings {
 
     public static IO<HashMap<EqStringOrdinalIgnoreCase, string, string>> Entries(RhinoDoc doc, KeyName section)
         => IO.lift(() => toHashMap<EqStringOrdinalIgnoreCase, string, string>(
-            toSeq(doc.Strings.GetEntryNames(section)).Map(entry => (entry, doc.Strings.GetValue(section, entry)))));
+            from index in Enumerable.Range(0, doc.Strings.Count)
+            let key = doc.Strings.GetKey(index)
+            where key.StartsWith($"{section}{DocumentKey.Separator}", StringComparison.OrdinalIgnoreCase)
+            select (key[(((string)section).Length + 1)..], doc.Strings.GetValue(index))));
 }

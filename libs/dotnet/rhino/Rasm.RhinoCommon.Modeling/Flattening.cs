@@ -38,13 +38,13 @@ public static class Flattening {
 
     private static IO<UnrollResult> Unrolled(Tolerances tolerances, UnrollSource source, Option<double> explode, Seq<Curve> curves, Seq<Point3d> points, Seq<TextDot> dots)
         => (from unroller in IO.lift(() => {
-                Unroller created = source.Switch(surface: static surface => new Unroller(surface), brep: static brep => new Unroller(brep));
-                (created.AbsoluteTolerance, created.RelativeTolerance, created.ExplodeOutput, created.ExplodeSpacing) = (tolerances.Absolute, tolerances.Relative, explode.IsSome, explode.IfNone(created.ExplodeSpacing));
-                created.AddFollowingGeometry(curves);
-                created.AddFollowingGeometry(points);
-                created.AddFollowingGeometry(dots);
-                return created;
-            })
+            Unroller created = source.Switch(surface: static surface => new Unroller(surface), brep: static brep => new Unroller(brep));
+            (created.AbsoluteTolerance, created.RelativeTolerance, created.ExplodeOutput, created.ExplodeSpacing) = (tolerances.Absolute, tolerances.Relative, explode.IsSome, explode.IfNone(created.ExplodeSpacing));
+            created.AddFollowingGeometry(curves);
+            created.AddFollowingGeometry(points);
+            created.AddFollowingGeometry(dots);
+            return created;
+        })
             from unrolled in IO.lift(() => (Flat: unroller.PerformUnroll(out Curve[] curves, out Point3d[] points, out TextDot[] dots), Curves: curves, Points: points, Dots: dots))
             from flatCurves in Products.Acquired(Products.Many(() => unrolled.Curves, required: false))
             from flatDots in Products.Acquired(Products.Many(() => unrolled.Dots, required: false))
@@ -58,20 +58,22 @@ public static class Flattening {
     // --- [SQUISHING]
 
     public static IO<SquishResult> Squish(SquishSource source, SquishParameters parameters, Seq<GeometryBase> marks)
-        => use(static () => new Squisher()).Bind(squisher =>
-            (from flatMarks in IO.lift(static () => new List<GeometryBase>())
-             from registered in Products.Released(() => flatMarks.ForEach(static mark => mark?.Dispose()))
-             from flat in Products.Acquired(Products.Of<GeometryBase>(() => source.Switch(
-                 (Squisher: squisher, Parameters: parameters, Marks: marks, Flat: flatMarks),
-                 surface: static (run, surface) => run.Squisher.SquishSurface(run.Parameters, surface, run.Marks, run.Flat),
-                 mesh: static (run, mesh) => run.Squisher.SquishMesh(run.Parameters, mesh, run.Marks, run.Flat))))
-             from slots in Slots(flatMarks)
-             from mesh2d in Products.Acquired(Products.Of(squisher.Get2dMesh))
-             from mesh3d in Products.Acquired(Products.Of(squisher.Get3dMesh))
-             select new SquishResult(
-                 flat, marks.Zip(slots).Strict(), mesh2d, mesh3d,
-                 Conversions.Rows(squisher.GetLengthConstrained2dLines()).Zip(Conversions.Rows(squisher.GetLengthConstrained3dLines())).Strict(),
-                 Conversions.Rows(squisher.GetAreaConstrainedTrianglesIndices()))).BracketFail()).Bracket();
+        => use(static () => new Squisher()).Bind(squisher => Squished(squisher, source, parameters, marks)).Bracket();
+
+    private static IO<SquishResult> Squished(Squisher squisher, SquishSource source, SquishParameters parameters, Seq<GeometryBase> marks)
+        => (from flatMarks in IO.lift(static () => new List<GeometryBase>())
+            from registered in Products.Released(() => flatMarks.ForEach(static mark => mark?.Dispose()))
+            from flat in Products.Acquired(Products.Of(() => source.Switch<(Squisher Squisher, SquishParameters Parameters, Seq<GeometryBase> Marks, List<GeometryBase> Flat), GeometryBase?>(
+                (squisher, parameters, marks, flatMarks),
+                surface: static (run, surface) => run.Squisher.SquishSurface(run.Parameters, surface, run.Marks, run.Flat),
+                mesh: static (run, mesh) => run.Squisher.SquishMesh(run.Parameters, mesh, run.Marks, run.Flat))))
+            from slots in Slots(flatMarks)
+            from mesh2d in Products.Acquired(Products.Of(squisher.Get2dMesh))
+            from mesh3d in Products.Acquired(Products.Of(squisher.Get3dMesh))
+            select new SquishResult(
+                flat, marks.Zip(slots).Strict(), mesh2d, mesh3d,
+                Conversions.Rows(squisher.GetLengthConstrained2dLines()).Zip(Conversions.Rows(squisher.GetLengthConstrained3dLines())).Strict(),
+                Conversions.Rows(squisher.GetAreaConstrainedTrianglesIndices()))).BracketFail();
 
     public static IO<Seq<(GeometryBase Flat, Option<GeometryBase> Source)>> SquishBack(GeometryBase squished, Seq<GeometryBase> marks)
         => from back in IO.lift(() => Conversions.Required(Squisher.SquishBack2dMarks(squished, marks)))

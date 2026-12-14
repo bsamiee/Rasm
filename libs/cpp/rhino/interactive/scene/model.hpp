@@ -76,6 +76,11 @@ struct Geometry : std::variant<std::shared_ptr<const ON_Curve>,
     using variant::variant;
 };
 
+struct Font {
+    std::reference_wrapper<const ON_Font> face;
+    std::optional<int> tabular;
+};
+
 struct Part_facts {
     std::vector<std::uint32_t> reads;
     std::vector<std::uint32_t> writes;
@@ -109,7 +114,7 @@ struct Rows {
     std::vector<rasm_rhino_key_edit> keys;
     std::vector<rasm_rhino_range> texts;
     std::vector<ON_UUID> objects;
-    std::vector<std::reference_wrapper<const ON_Font>> fonts;
+    std::vector<Font> fonts;
     std::vector<Geometry> geometries;
     ankerl::unordered_dense::map<std::uint64_t, ON_wString> strings;
     std::vector<std::uint32_t> owners;
@@ -133,23 +138,6 @@ struct Rows {
 
 // --- [VALUES]
 
-struct Scale {
-    ON_Interval range;
-    bool logarithmic{};
-
-    auto fraction_of(double value) const -> double { return reach().NormalizedParameterAt(measured(value)); }
-
-    auto value_at(double fraction) const -> std::optional<double> {
-        const double at = reach().ParameterAt(fraction);
-        return std::isnormal(reach().Length()) ? std::optional{logarithmic ? std::exp(at) : at} : std::nullopt;
-    }
-
-private:
-    auto measured(double value) const -> double { return logarithmic ? std::log(value) : value; }
-
-    auto reach() const -> ON_Interval { return ON_Interval{measured(range[0]), measured(range[1])}; }
-};
-
 struct Value {
     double current{};
     double initial{};
@@ -159,7 +147,6 @@ struct Value {
     rasm_rhino_transition transition{};
 };
 
-// Grips share one gesture, so one component can move under several grips' motions
 struct Active_edit {
     std::flat_set<std::uint32_t> parts;
     std::flat_multiset<std::uint32_t> components;

@@ -69,8 +69,8 @@ public struct TrailAgents: Equatable, Sendable {
         let stepKey = SIMD2(seed, frame)
         let relaxation = SIMD2(exp(-decay * deltaTime), 1 - exp(-diffusion * deltaTime))
         let passes = [
-            EffectLibrary.seed("trail_agents_seed", buffers: [.buffer(cache.agents), .value(extent), .value(seed)], arguments: cache.seeds),
-            EffectLibrary.seed("field_zero", textures: [cache.trail], arguments: cache.seeds, record: 1),
+            EffectLibrary.seed("trail_agents_seed", arguments: cache.seeds, buffers: [.buffer(cache.agents), .value(extent), .value(seed)]),
+            EffectLibrary.seed("field_zero", arguments: cache.seeds, record: 1, textures: [cache.trail]),
             Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
             EffectLibrary.pass(
                 "trail_agents", textures: [cache.trail, food], buffers: [.buffer(cache.agents), .buffer(cache.deposits), .value(sensing), .value(motion), .value(stepKey)], grid: points),
@@ -145,7 +145,7 @@ public struct LiquidParticles: Equatable, Sendable {
         let solver = SIMD4(dt, pressure, min(max(0, viscosity), 1), min(max(0, restitution), 1))
         let optical = SIMD4(Float(cellSize), restDensity, refraction, max(0, highlight))
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
-        let seedPoints = EffectLibrary.seed("liquid_particles_seed", buffers: [.buffer(cache.particles), .value(spawnPixels), .value(seed)], arguments: cache.seeds)
+        let seedPoints = EffectLibrary.seed("liquid_particles_seed", arguments: cache.seeds, buffers: [.buffer(cache.particles), .value(spawnPixels), .value(seed)])
         let accumulate = [
             Pass.fill(cache.masses, range: 0..<cache.masses.length, value: 0),
             EffectLibrary.pass("liquid_grid_scatter", buffers: [.buffer(cache.particles), .buffer(cache.masses), .value(size), .value(scale)], grid: points),

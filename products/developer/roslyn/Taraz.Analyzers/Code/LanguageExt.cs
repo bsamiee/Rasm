@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Analyzer.Utilities;
@@ -19,9 +18,6 @@ public sealed class ResultLiftRule() : RuleSource(Descriptors.s_resultLift) {
 
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
-        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
-        INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));
-        INamedTypeSymbol? quoted = types.Resolved(typeof(Expression<>));
         ImmutableArray<(INamedTypeSymbol? Owner, ImmutableArray<(string Name, int Arity)> Factories)> rows = [
             (LanguageExtTypes.Module(package.Fin), [("Succ", 1), ("Fail", 1)]),
             (LanguageExtTypes.Module(package.Either), [("Right", 2), ("Left", 2)]),
@@ -54,9 +50,8 @@ public sealed class ResultLiftRule() : RuleSource(Descriptors.s_resultLift) {
                 && Among(target, targets)
                 && operation.SemanticModel?.ClassifyConversion(value, target) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: { Parameters: [{ Type: var convertedFrom }] } conversion }
                 && SymbolEqualityComparer.Default.Equals(convertedFrom, parameter.Type)
-                && !CapturesText(operation, caller)
-                && Ancestor<IConversionOperation>(operation, held => Same(held.Type, quoted)) is null
                 && !Inferred(operation)
+                && !Quoted(operation)
                 && Scope(operation.Syntax) is { } scope
                 ? new Lift(operation, target, conversion, value, scope)
                 : null;
@@ -242,10 +237,13 @@ public sealed class SeqSpreadRule() : RuleSource(Descriptors.s_seqSpread) {
                 _ => false,
             };
         return LanguageExtTypes.For(compilation).Seq is not { } seq ? [] : [new Rule.Operations<ICollectionExpressionOperation>([OperationKind.CollectionExpression], (collection, _) =>
-            Same(collection.Type, seq) && collection.Elements is { Length: 2 } elements && elements[0] is ISpreadOperation { Operand: var spread } && elements[1] is not ISpreadOperation
+            Same(collection.Type, seq) && collection.Elements.OfType<ISpreadOperation>().ToImmutableArray() is [{ Operand: var spread } copied] && collection.Elements.Remove(copied) is { IsEmpty: false } added
+            && (added.Length + 1 == collection.Elements.Length) && (collection.Elements[0] == copied || (added.Length is 1 && collection.Elements[1] == copied))
             && SymbolEqualityComparer.Default.Equals(spread.Type, collection.Type) && Variable(Stripped(spread)) is { } held && Stepped(collection, held)
             && (held is IParameterSymbol || (Consumer(collection) is ISimpleAssignmentOperation { Target: ILocalReferenceOperation target } && Same(target.Local, held)))
-                ? [Edit.Report(Descriptors.s_seqSpread, collection.Syntax.GetLocation(), collection.Syntax.GetLocation(), $"{spread}.Add({elements[1]})", collection.Syntax, held.Name, elements[1].Syntax)]
+                ? [Edit.Report(Descriptors.s_seqSpread, collection.Syntax.GetLocation(), collection.Syntax.GetLocation(), collection.Elements[0] == copied
+                    ? FormattableStringFactory.Create($"{{0}}{string.Concat(added.Select(static (_, index) => FormattableString.Invariant($".Add({{{index + 1}}})")))}", [spread, .. added])
+                    : $"{spread}.Cons({added[0]})", collection.Syntax, held.Name, added[0].Syntax)]
                 : [])];
     }
 }
@@ -626,10 +624,10 @@ public sealed class FinInEffectRule() : RuleSource(Descriptors.s_finInEffect) {
         return results.IsEmpty ? [] : [
             new SymbolRule([SymbolKind.Method, SymbolKind.Property, SymbolKind.Field, SymbolKind.Parameter], (symbol, _) =>
                 (symbol switch {
-                    IMethodSymbol { MethodKind: MethodKind.Ordinary, IsOverride: false } method => [(method.ReturnType, method.Locations.FirstOrDefault())],
-                    IPropertySymbol { IsOverride: false } property => [(property.Type, property.Locations.FirstOrDefault())],
+                    IMethodSymbol { MethodKind: MethodKind.Ordinary, IsOverride: false } method when !Contracted(method) => [(method.ReturnType, method.Locations.FirstOrDefault())],
+                    IPropertySymbol { IsOverride: false } property when !Contracted(property) => [(property.Type, property.Locations.FirstOrDefault())],
                     IFieldSymbol { IsImplicitlyDeclared: false } field => [(field.Type, field.Locations.FirstOrDefault())],
-                    IParameterSymbol { ContainingSymbol: IMethodSymbol { IsOverride: false } } parameter => [(parameter.Type, parameter.Locations.FirstOrDefault())],
+                    IParameterSymbol { ContainingSymbol: IMethodSymbol { IsOverride: false } owner } parameter when !Contracted(owner) => [(parameter.Type, parameter.Locations.FirstOrDefault())],
                     _ => Enumerable.Empty<(ITypeSymbol Type, Location? At)>(),
                 }).Where(held => Doubled(held.Type)).Select(static held => Diagnostic.Create(Descriptors.s_finInEffect, held.At, held.Type.ToDisplayString(s_shown)))),
             new Rule.Operations<IOperation>([OperationKind.VariableDeclarator, OperationKind.Invocation], (operation, _) =>
@@ -742,10 +740,8 @@ public sealed class PreludeShadowRule() : RuleSource(Descriptors.s_preludeShadow
             return values.Contains(name.ValueText)
                 && node.SemanticModel.GetImportScopes(declared.SpanStart, node.CancellationToken).SelectMany(static scope => scope.Imports).Any(import => Same(import.NamespaceOrType, prelude))
                 && !(declared is PropertyDeclarationSyntax property
-                    && node.SemanticModel.GetDeclaredSymbol(property, node.CancellationToken) is { ContainingType: var owner } member
-                    && (member.IsOverride || !member.ExplicitInterfaceImplementations.IsEmpty
-                        || owner.AllInterfaces.SelectMany(face => face.GetMembers(member.Name)).OfType<IPropertySymbol>()
-                            .Any(contract => Same(owner.FindImplementationForInterfaceMember(contract), member))))
+                    && node.SemanticModel.GetDeclaredSymbol(property, node.CancellationToken) is { } member
+                    && (member.IsOverride || Contracted(member)))
                 ? [Diagnostic.Create(Descriptors.s_preludeShadow, name.GetLocation(), name.ValueText)]
                 : [];
         })];
@@ -821,6 +817,13 @@ public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) 
 public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownFailureInLift) {
     internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
+        ControlFlow flow = ControlFlow.For(compilation);
+        ImmutableArray<ISymbol> succeeded = Declared(compilation, "P:LanguageExt.Fin`1.IsSucc", "P:LanguageExt.Option`1.IsSome", "P:LanguageExt.Either`2.IsRight", "P:LanguageExt.Validation`2.IsSuccess");
+        ImmutableArray<ISymbol> failed = Declared(compilation, "P:LanguageExt.Fin`1.IsFail", "P:LanguageExt.Option`1.IsNone", "P:LanguageExt.Either`2.IsLeft", "P:LanguageExt.Validation`2.IsFail");
+        bool Proven(IInvocationOperation call, IOperation held, CancellationToken token)
+            => Variable(Stripped(held)) is { } read && !References(call, read).Any(Written) && flow.Guarded(call, (condition, holds) =>
+                Stripped(condition.Operation) is IPropertyReferenceOperation { Instance: { } tested, Property: var outcome }
+                && Same(Variable(Stripped(tested)), read) && Among(outcome, holds ? succeeded : failed), token);
         INamedTypeSymbol? fallible = WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName("LanguageExt.Traits.Fallible`2");
         bool Fallible(INamedTypeSymbol carrier)
             => carrier.AllInterfaces.Prepend(carrier).Any(face => Same(face, package.Kind) && face.TypeArguments is [var trait, ..] && trait.AllInterfaces.Any(held => Same(held, fallible)));
@@ -842,7 +845,7 @@ public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownF
                     : null;
         return fallible is null ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
             Receiver(call) is { Type: INamedTypeSymbol { TypeArguments: [.., var element] } carrier } held && Throws(call, element) && Fallible(carrier)
-            && Carried(call, carrier, analysis.CancellationToken) is { } carried
+            && Carried(call, carrier, analysis.CancellationToken) is { } carried && !Proven(call, held, analysis.CancellationToken)
                 ? [Diagnostic.Create(Descriptors.s_thrownFailureInLift, call.Syntax.GetLocation(), call.Syntax, carried.ToDisplayString(s_shown), held.Syntax)]
                 : [])];
     }
@@ -860,8 +863,9 @@ public sealed class TriedDisposeRule() : RuleSource(Descriptors.s_triedDispose) 
         IOperation? Released(IOperation value)
             => Stripped(value) switch {
                 IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: var method, Instance: { } instance } } when releases.Any(release => Implements(method, release)) => instance,
-                IDelegateCreationOperation { Target: IAnonymousFunctionOperation function } =>
-                    function.Body.Descendants().OfType<IInvocationOperation>().FirstOrDefault(called => called.Instance is not null && releases.Any(release => Implements(called.TargetMethod, release)))?.Instance,
+                IDelegateCreationOperation { Target: IAnonymousFunctionOperation function }
+                    when function.Body.Descendants().Where(static step => step is IInvocationOperation or IObjectCreationOperation).ToImmutableArray() is [IInvocationOperation { Instance: { } released } called]
+                        && releases.Any(release => Implements(called.TargetMethod, release)) => released,
                 _ => null,
             };
         return lifts.IsEmpty || runs.IsEmpty ? [] : [new Rule.Members<IInvocationOperation>([.. runs], (run, _) =>

@@ -10,6 +10,7 @@ using BitFaster.Caching.Lru;
 using CommunityToolkit.HighPerformance;
 using CoreFoundation;
 using Foundation;
+using MathNet.Numerics.RootFinding;
 using Metal;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
@@ -301,7 +302,7 @@ internal static class ShaderCalls {
                 return new Aces_parameters { tables = bind(tables), rendering = rendering, inverted = aces.Inverted.Flag };
             }).Called(Named(aces))],
             eetf: static (_, eetf) => [Parameters.Of(new Eetf_parameters {
-                source = (float)eetf.Source.Nits.ToDouble(), peak = (float)eetf.Peak.Nits.ToDouble(), black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Range.Parameters,
+                source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Range.Parameters,
             }).Called(Named(eetf))],
             negativeDesaturation: static (_, desaturation) => [Parameters.NoArguments.Called(Named(desaturation))],
             pbrNeutral: static (_, neutral) => [Parameters.NoArguments.Called(Named(neutral))],
@@ -371,16 +372,11 @@ internal static class ShaderCalls {
             opaque: static opaque => Parameters.NoArguments.Called(Named(opaque)),
             unpremultiply: static _ => Unpremultiply,
             premultiply: static _ => Premultiply,
-            edgeSource: static edge => edge.Source.Switch(
-                color: static _ => Parameters.NoArguments,
-                hue: static _ => Parameters.NoArguments,
-                saturation: static _ => Parameters.NoArguments,
-                value: static _ => Parameters.NoArguments,
-                alpha: static _ => Parameters.NoArguments,
-                luma: static luma => Parameters.Of(new Edge_source_luma_parameters { luminance = luma.Working.Luminance })).Called(Named(edge, edge.Source)),
+            edgeSource: static edge => (edge.Source is EdgeSource.Luma luma ? Parameters.Of(new Edge_source_luma_parameters { luminance = luma.Working.Luminance }) : Parameters.NoArguments)
+                .Called(Named(edge, edge.Source)),
             bokehDepth: static depth => {
-                double focalLength = depth.Focus.FocalLength.Meters.ToDouble();
-                double focusDistance = depth.Focus.FocusDistance.Meters.ToDouble();
+                double focalLength = (double)depth.Focus.FocalLength.Meters;
+                double focusDistance = (double)depth.Focus.FocusDistance.Meters;
                 float roundedFocusDistance = (float)focusDistance;
                 Vector2 windowSize = depth.Lens.Window.Size;
                 double pixelsPerDiameter = depth.Lens.Extent.ShortSide / (2d * float.Min(windowSize.X, windowSize.Y));
@@ -872,17 +868,13 @@ internal static class ShaderCalls {
         const float FocusScaling = 1.75f;
         const float Field = 5f * ReferenceLuminance;
         const float C = ConeScale * 43f * SurroundNc;
+        const float Adapted = (Field + 1f) * (Field + 1f);
+        const float K4 = 1f / (Adapted * Adapted);
 
-        static Vector3 CompressedVec(Vector3 value)
-            => new(Compressed(value.X), Compressed(value.Y), Compressed(value.Z));
+        static float Compressed(float value)
+            => float.Pow(float.Abs(value), ConeExponent) switch { var response => float.CopySign(response / (ConeOffset + response), value) };
 
-        static float Compressed(float value) {
-            float response = float.Pow(float.Abs(value), ConeExponent);
-            return float.CopySign(response / (ConeOffset + response), value);
-        }
-
-        float k4 = float.Pow(1f / (Field + 1f), 4f);
-        float adaptation = (0.2f * k4 * Field) + (0.1f * (1f - k4) * (1f - k4) * float.Pow(Field, 1f / 3f));
+        float adaptation = (0.2f * K4 * Field) + (0.1f * (1f - K4) * (1f - K4) * float.Cbrt(Field));
         float white = Compressed(adaptation);
         float gamma = SurroundC * (1.48f + float.Sqrt(Background / ReferenceLuminance));
 
@@ -890,20 +882,13 @@ internal static class ShaderCalls {
             => float.CopySign(ReferenceLuminance * float.Pow(Compressed(float.Abs(luminance) * adaptation / ReferenceLuminance) / white, gamma), luminance);
 
         float a = 1f / ((2f + 1f + (1f / 20f)) * white);
-        Vector3 col0 = new(2f * a, C, C / 9f);
-        Vector3 col1 = new(a, -12f / 11f * C, C / 9f);
-        Vector3 col2 = new(a / 20f, C / 11f, -2f / 9f * C);
-        Matrix4x4 aabMatrix = new(
-            col0.X, col0.Y, col0.Z, 0f,
-            col1.X, col1.Y, col1.Z, 0f,
-            col2.X, col2.Y, col2.Z, 0f,
-            0f, 0f, 0f, 1f);
-        _ = Matrix4x4.Invert(aabMatrix, out Matrix4x4 invAab);
-        Vector3 invCol0 = new(invAab.M11, invAab.M12, invAab.M13);
-        Vector3 invCol1 = new(invAab.M21, invAab.M22, invAab.M23);
-        Vector3 invCol2 = new(invAab.M31, invAab.M32, invAab.M33);
+        Matrix4x4 aabFromCone = Matrix4x4.Create(
+            new Vector4(2f * a, C, C / 9f, 0f),
+            new Vector4(a, -12f / 11f * C, C / 9f, 0f),
+            new Vector4(a / 20f, C / 11f, -2f / 9f * C, 0f),
+            Vector4.UnitW);
 
-        float peak = (float)rendering.Peak.Nits.ToDouble();
+        float peak = (float)rendering.Peak.Nits;
         float ceiling = peak / ReferenceLuminance;
         float hit = float.Lerp(RoofLow, RoofHigh, float.Log(ceiling) / float.Log(St2084Peak / ReferenceLuminance));
         float m1 = 0.5f * (ceiling + float.Sqrt(ceiling * (ceiling + (4f * TonescaleFlare))));
@@ -914,61 +899,43 @@ internal static class ShaderCalls {
         float logPeak = float.Log10(ceiling);
         float limitJ = Lightness(peak);
         float forwardLimit = 8f * hit;
+        Matrix4x4 reachToCone = AcesRendering.ReachToCone * adaptation;
+        Matrix4x4 limitToCone = rendering.LimitToCone * adaptation;
 
-        static rasm_metal_packed_float3x3 Matrix3(Vector3 c0, Vector3 c1, Vector3 c2) => new() { c0 = c0, c1 = c1, c2 = c2 };
+        static rasm_metal_packed_float3x3 Packed(Matrix4x4 rows) => new() { c0 = rows.X.AsVector3(), c1 = rows.Y.AsVector3(), c2 = rows.Z.AsVector3() };
 
-        static Matrix4x4 ScaledRows(Matrix4x4 m, float scale) => new(
-            m.M11 * scale, m.M12 * scale, m.M13 * scale, 0f,
-            m.M21 * scale, m.M22 * scale, m.M23 * scale, 0f,
-            m.M31 * scale, m.M32 * scale, m.M33 * scale, 0f,
-            0f, 0f, 0f, 1f);
+        Vector3 Opponent(Matrix4x4 toCone, Vector3 rgb)
+            => Vector3.TransformNormal(rgb, toCone) switch { var cone => Vector3.TransformNormal(new Vector3(Compressed(cone.X), Compressed(cone.Y), Compressed(cone.Z)), aabFromCone) };
 
-        static rasm_metal_packed_float3x3 PackedRows(Matrix4x4 m)
-            => Matrix3(new Vector3(m.M11, m.M12, m.M13), new Vector3(m.M21, m.M22, m.M23), new Vector3(m.M31, m.M32, m.M33));
-
-        Matrix4x4 reachToCone = ScaledRows(AcesRendering.ReachToCone, adaptation);
-        Matrix4x4 limitToCone = ScaledRows(rendering.LimitToCone, adaptation);
-
-        static Vector3 TransformVec(Matrix4x4 m, Vector3 v)
-            => new((m.M11 * v.X) + (m.M21 * v.Y) + (m.M31 * v.Z), (m.M12 * v.X) + (m.M22 * v.Y) + (m.M32 * v.Z), (m.M13 * v.X) + (m.M23 * v.Y) + (m.M33 * v.Z));
-
-        float HueOf(Matrix4x4 toCone, Vector3 rgb) {
-            Vector3 aab = TransformVec(aabMatrix, CompressedVec(TransformVec(toCone, rgb)));
-            return aab.X <= 0f ? 0f : (float.Atan2(aab.Z, aab.Y) * (180f / MathF.PI)) switch {
-                < 0f and var hue => hue + Hues,
-                var hue => hue,
+        float HueOf(Matrix4x4 toCone, Vector3 rgb)
+            => Opponent(toCone, rgb) switch {
+                { X: <= 0f } => 0f,
+                var aab => float.RadiansToDegrees(float.Atan2(aab.Z, aab.Y)) switch { < 0f and var hue => hue + Hues, var hue => hue },
             };
-        }
 
         float achromatic = float.Pow(limitJ / ReferenceLuminance, 1f / gamma);
-        Vector3[] corners = [
-            new(1f, 0f, 0f), new(1f, 1f, 0f), new(0f, 1f, 0f), new(0f, 1f, 1f), new(0f, 0f, 1f), new(1f, 0f, 1f),
-        ];
-        float Reach(Vector3 corner, float lo, float hi, int remaining)
-            => (0.5f * (lo + hi), remaining > 0 && hi - lo > 1e-3f) switch {
-                (var mid, false) => mid,
-                (var mid, true) when TransformVec(aabMatrix, CompressedVec(TransformVec(reachToCone, corner * mid))).X < achromatic => Reach(corner, mid, hi, remaining - 1),
-                (var mid, true) => Reach(corner, lo, mid, remaining - 1),
-            };
+        Vector3[] corners = [Vector3.UnitX, new(1f, 1f, 0f), Vector3.UnitY, new(0f, 1f, 1f), Vector3.UnitZ, new(1f, 0f, 1f)];
+        Vector3 Reached(Vector3 corner)
+            => corner * (Brent.TryFindRoot(scale => Opponent(reachToCone, corner * (float)scale).X - achromatic, 0d, forwardLimit, 1e-6, 100, out double root) ? (float)root : forwardLimit);
         float[] sorted = [.. corners.SelectMany(corner => new[] {
-            HueOf(reachToCone, corner * Reach(corner, 0f, forwardLimit, 40)),
+            HueOf(reachToCone, Reached(corner)),
             HueOf(limitToCone, corner * ceiling),
         }).Distinct().Order()];
         int first = sorted[0] is 0f ? 0 : 1;
         Seq<int> counts = toSeq(sorted).Fold((Counts: Seq<int>(), Last: -1), (held, hue) =>
-            int.Min(int.Max((int)float.Round(hue, MidpointRounding.AwayFromZero), held.Last is -1 ? first : held.Last), Hues - 1) switch {
+            int.Min(int.Max(int.CreateSaturating(float.Round(hue, MidpointRounding.AwayFromZero)), held.Last is -1 ? first : held.Last), Hues - 1) switch {
                 var nearest when nearest != held.Last => (held.Counts.Add(nearest), nearest),
                 var nearest when held.Counts.Count >= 2 && held.Counts[^2] != held.Counts[^1] - 1 => (held.Counts.Init.Add(held.Counts[^1] - 1).Add(nearest), nearest),
                 var nearest => (held.Counts.Add(int.Min(nearest + 1, Hues - 1)), nearest + 1),
             }).Counts;
 
         Aces_rendering result = new() {
-            aab_from_cone = Matrix3(col0, col1, col2),
-            cone_from_aab = Matrix3(invCol0, invCol1, invCol2),
-            reach_to_cone = PackedRows(reachToCone),
-            reach_from_cone = PackedRows(ScaledRows(AcesRendering.ReachFromCone, 1f / adaptation)),
-            limit_to_cone = PackedRows(limitToCone),
-            limit_from_cone = PackedRows(ScaledRows(rendering.LimitFromCone, 1f / adaptation)),
+            aab_from_cone = Packed(aabFromCone),
+            cone_from_aab = new() { c0 = new Vector3(460f / (1403f * a)), c1 = new Vector3(451f, -891f, -220f) / (1403f * C), c2 = new Vector3(288f, -261f, -6300f) / (1403f * C) },
+            reach_to_cone = Packed(reachToCone),
+            reach_from_cone = Packed(AcesRendering.ReachFromCone * (1f / adaptation)),
+            limit_to_cone = Packed(limitToCone),
+            limit_from_cone = Packed(rendering.LimitFromCone * (1f / adaptation)),
             adaptation = adaptation,
             white = white,
             gamma = gamma,

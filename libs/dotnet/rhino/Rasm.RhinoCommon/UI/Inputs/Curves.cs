@@ -71,11 +71,7 @@ internal sealed record CurvePlot(CurveChannel Channel) {
             (1f - (float)Channel.Along.Scale.Fraction(Channel.Along, point.Y)) * (size.Height - 1f));
 
     public Option<int> Nearest(PointF at, SizeF size)
-        => Channel.Points
-            .Map((point, index) => (Distance: PointF.Distance(Placed(point, size), at), Index: index))
-            .Filter(static held => held.Distance <= Handle * 2f)
-            .Min<Seq, (float Distance, int Index)>()
-            .Map(static near => near.Index);
+        => Surfaces.Nearest(Channel.Points, point => PointF.Distance(Placed(point, size), at), Handle * 2f);
 
     // --- [DRAWING]
 
@@ -131,22 +127,16 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
                let channel = row.Channel(view.State.Channel.Name)
                from drawn in view.Show(view.State with {
                    Channel = channel,
-                   References = toSeq(row.Channels).Filter(other => !string.Equals(other.Name, channel.Name, StringComparison.Ordinal) && other.Across == channel.Across && other.Along == channel.Along).Map(static other => other.Fit),
+                   References = toSeq(row.Channels).Filter(other => !ReferenceEquals(other, channel) && other.Across == channel.Across && other.Along == channel.Along).Map(static other => other.Fit),
                    Picked = view.State.Picked.Filter(at => at < channel.Points.Count),
                })
                from tipped in IO.lift(() => { view.ToolTip = $"{label.Local}: {LocalText.Of(channel.Caption).Local}"; })
                from inputs in across.Show
                from outputs in along.Show
                select unit
-           from dragged in Surfaces.Dragged(view, at => view.State.Plotted(at, view.Size), edit => Dragged(active, view, edit) >> shown)
-           from pressed in Subscriptions.On<MouseEventArgs>(h => view.MouseDown += h, h => view.MouseDown -= h).Attach(args =>
-               from picked in IO.lift(() => args.Buttons is MouseButtons.Primary || !view.IsMouseCaptured ? view.State.Nearest(args.Location, view.Size) : view.State.Picked)
-               from chosen in view.Show(view.State with { Picked = picked })
-               from added in when(picked.IsNone && args.Buttons is MouseButtons.Primary, Inserted(active, view, [view.State.Plotted(args.Location, view.Size).X])).As()
-               from redrawn in shown
-               select unit)
-           from keys in Subscriptions.Inline<KeyEventArgs>(h => view.KeyDown += h, h => view.KeyDown -= h).Attach(args =>
-               when(args.Key is Keys.Delete or Keys.Backspace, Removed(active, view).Bind(_ => IO.lift(() => { args.Handled = true; })).Bind(_ => shown)).As())
+           from dragged in Surfaces.Dragged(view, at => view.State.Plotted(at, view.Size), edit => Moved(active, view, (index, channel) => edit.Mapped(point => channel.Moved(index, point))) >> shown)
+           from handled in Surfaces.Handled(view, at => view.State.Nearest(at, view.Size), at => view.Show(view.State with { Picked = at }),
+               at => Inserted(active, view, [view.State.Plotted(at, view.Size).X]), Removed(active, view), shown)
            from chooser in toSeq(first.Channels).Count is 1
                ? IO.pure(Option<CommandControl>.None)
                : CommandControl.Button(new Command<Invoke>.Choice(new CommandAppearance("curve-channels", label.English), toSeq(first.Channels).Map(channel =>
@@ -159,10 +149,7 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
                        new Invoke.Effect(_ => active.Bind(read).Bind(xs => Inserted(active, view, xs)).Bind(_ => shown))),
                    IconSlot.Small, scope)).As()
            from body in chooser.Match(
-               Some: held => Containers.Frame(() => new StackLayout(new StackLayoutItem(held.Control, HorizontalAlignment.Left), new StackLayoutItem(view, HorizontalAlignment.Stretch)) {
-                   Spacing = RhinoLayout.StackedSpacing(Orientation.Vertical, RhinoLayout.SpacingType.Table),
-                   HorizontalContentAlignment = HorizontalAlignment.Stretch,
-               }).Map(static stack => (Control)stack),
+               Some: held => Containers.Stacked(RhinoLayout.SpacingType.Table, new StackLayoutItem(held.Control, HorizontalAlignment.Left), new StackLayoutItem(view)),
                None: () => IO.pure<Control>(view))
            select new RowCells(body, shown.Bind(_ => Products.Each(chooser.Map(static held => held.Refresh).ToSeq() + picker.Map(static held => held.Refresh).ToSeq())).Map(unit)) {
                Pick = picker.Map(static held => held.Control),
@@ -172,11 +159,7 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
 
     private static IO<(Control Control, IO<Unit> Show)> Axis(Surface<CurvePlot> view, IO<CurveChannel> active, Lens<Vector2, float> axis, Func<CurveChannel, NumberRange> range)
         => from first in active
-           from field in NumberFields.Scalar(range(first), edit =>
-               from channel in active
-               from moved in (from index in view.State.Picked from point in channel.Points.At(index) select (Index: index, Point: point))
-                   .Traverse(held => channel.Edited(edit.Mapped(value => channel.Moved(held.Index, axis.Set((float)value, held.Point))))).As()
-               select unit)
+           from field in NumberFields.Scalar(range(first), edit => Moved(active, view, (index, channel) => edit.Mapped(value => channel.Moved(index, axis.Set((float)value, channel.Points[index])))))
            select ((Control)field.Control,
                from ranged in field.Control.Ranged(range(view.State.Channel))
                from enabled in IO.lift(() => { field.Control.Enabled = view.State.PickedPoint.IsSome; })
@@ -232,8 +215,8 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
                select unit).As()
            select unit;
 
-    private static IO<Unit> Dragged(IO<CurveChannel> active, Surface<CurvePlot> view, Edit<Vector2> edit)
+    private static IO<Unit> Moved(IO<CurveChannel> active, Surface<CurvePlot> view, Func<int, CurveChannel, Edit<Seq<Vector2>>> edit)
         => from channel in active
-           from moved in view.State.Picked.Traverse(index => channel.Edited(edit.Mapped(point => channel.Moved(index, point)))).As()
+           from moved in view.State.Picked.Filter(index => index < channel.Points.Count).Traverse(index => channel.Edited(edit(index, channel))).As()
            select unit;
 }

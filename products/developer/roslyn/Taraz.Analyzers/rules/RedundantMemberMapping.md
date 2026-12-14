@@ -4,14 +4,14 @@ Explicit property mapping repeats Mapperly’s naming convention.
 
 ## [01]-[RULE]
 
-| [INDEX] | [FIELD]  | [VALUE]                      |
-| :-----: | :------- | :--------------------------- |
-|  [01]   | Name     | `RedundantMemberMapping`     |
-|  [02]   | Category | `Code.Mapperly`              |
-|  [03]   | Severity | Error                        |
-|  [04]   | Analyzer | `RedundantMemberMappingRule` |
-|  [05]   | Code fix | None                         |
-|  [06]   | Reported | Per attribute                |
+| [INDEX] | [FIELD]  | [VALUE]                          |
+| :-----: | :------- | :------------------------------- |
+|  [01]   | Name     | `RedundantMemberMapping`         |
+|  [02]   | Category | `Code.Mapperly`                  |
+|  [03]   | Severity | Error                            |
+|  [04]   | Analyzer | `RedundantMemberMappingRule`     |
+|  [05]   | Code fix | `TarazCodeFix`                   |
+|  [06]   | Reported | Per syntax, symbol, or operation |
 
 ## [02]-[REFUSES]
 

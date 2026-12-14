@@ -32,7 +32,7 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
     private static Seq<Graduation> Spanned(IEnumerable<(QuantityValue Count, int Divisions)> rows, Func<QuantityValue, double> value, ValueFormat format, double span)
         => toSeq(rows.Select(row => new Graduation(value(row.Count), row.Divisions, format)).TakeWhile(static row => double.IsFinite(row.Step)).TakeUntil(row => row.Step >= span)).Strict();
 
-    private static (double Radix, string Separator, int Padding) Piece(double radix, string separator) => (radix, separator, int.Max(0, (int)Math.Ceiling(Math.Log10(radix))));
+    private static (double Radix, string Separator, int Padding) Piece(double radix, string separator) => (radix, separator, int.Max(0, int.CreateSaturating(Math.Ceiling(Math.Log10(radix)))));
 
     // --- [NUMBERS]
 

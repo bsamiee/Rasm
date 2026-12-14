@@ -118,22 +118,21 @@ public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameRul
         Diagnostic("TRZ3022").WithLocation(6).WithArguments("global::System"));
 
     [Fact]
-    public Task ReportsGlobalQualifierWhenTheHidingTypeBelongsToAReference() {
+    public Task KeepsGlobalQualifierWhenTheHidingTypeBelongsToAReference() {
         CSharpAnalyzerTest<QualifiedNameRule> test = new() {
             TestCode = """
                 namespace Vendor;
                 internal static class Clock {
-                    internal static {|#0:global::System|}.DateTime UnixEpoch => new(1970, 1, 1);
+                    internal static global::System.DateTime UnixEpoch => new(1970, 1, 1);
                 }
                 """,
         };
         test.TestState.AdditionalProjects["Dependency"].Sources.Add("""
             namespace Vendor;
-            /// <summary>Hides the framework namespace from other projects in this namespace.</summary>
             public sealed class System;
             """);
         test.TestState.AdditionalProjectReferences.Add("Dependency");
-        return VerifyAsync(test, Diagnostic("TRZ3022").WithLocation(0).WithArguments("global::System"));
+        return VerifyAsync(test);
     }
 
     [Fact]
@@ -151,7 +150,6 @@ public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameRul
         };
         test.TestState.AdditionalProjects["Dependency"].Sources.Add("""
             namespace Vendor;
-            /// <summary>A grid cell.</summary>
             public sealed class Cell;
             """);
         test.TestState.AdditionalProjectReferences.Add("Dependency");

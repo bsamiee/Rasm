@@ -95,16 +95,12 @@ internal sealed record Glitch(
             (float)Tear.Pixels(context.Extent), (float)TearPeriod.Pixels(context.Extent), Field(context)));
 
     private Func<double, Vector4, WarpSample> Sampled(PixelPass.Generated plane)
-        => Sampled(
-            plane, Vector2.TransformNormal(new Vector2(-Split * plane.Extent.ShortSide, 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians.ToDouble())),
-            Moves ? Some(Moved(plane)) : None);
-
-    private Func<double, Vector4, WarpSample> Sampled(PixelPass.Generated plane, Vector2 reach, Option<CoordinateMap.Offsets> moved)
-        => (share, gains) => new WarpSample(Joined(moved, new CoordinateMap.Offsets(
-            plane, new Matrix4x4(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, (float)(share * reach.X), (float)(share * reach.Y), 0f, 0f, 0f, 0f, 0f, 1f), Sampling.Linear, (Wrap, Wrap))), gains);
-
-    private static CoordinateMap Joined(Option<CoordinateMap.Offsets> moved, CoordinateMap.Offsets split)
-        => moved.Match(Some: CoordinateMap (first) => new CoordinateMap.Composed(first, split), None: () => split);
+        => (Reach: Vector2.TransformNormal(new Vector2(-Split * plane.Extent.ShortSide, 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians.ToDouble())), Moved: Moves ? Some(Moved(plane)) : None) switch {
+            var (reach, moved) => (share, gains) => new CoordinateMap.Offsets(
+                plane, new Matrix4x4(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, (float)(share * reach.X), (float)(share * reach.Y), 0f, 0f, 0f, 0f, 0f, 1f), Sampling.Linear, (Wrap, Wrap)) switch {
+                    var split => new WarpSample(moved.Map(CoordinateMap (first) => new CoordinateMap.Composed(first, split)).IfNone(split), gains),
+                },
+        };
 
     private CoordinateMap.Offsets Moved(PixelPass.Generated plane) => new(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap));
 

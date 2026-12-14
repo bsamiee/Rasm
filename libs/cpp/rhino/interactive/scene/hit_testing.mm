@@ -28,15 +28,15 @@ namespace {
 auto selected(List& list, Evaluation& evaluation, const Selection& selection) {
     return indices_of(parts_of(list, selection))
            | std::views::transform([&list, &evaluation](std::uint32_t part) { return Reader{list, evaluation, part}; })
-           | std::views::filter(
-               [selection](const Reader& reader) { return is_selected(reader, selection) && state_of(reader.list(), reader.part(), reader.list().interaction) != rasm_rhino_style_state_disabled; });
+           | std::views::filter([selection](const Reader& reader) { return is_selected(reader, selection) && !is_disabled(reader.list(), reader.part()); });
 }
 
-auto shown_in(List& list, const CRhinoViewport& viewport) -> std::optional<Evaluation&> {
-    const auto renewed = [&](Evaluation& held) -> std::optional<Evaluation&> {
-        return borrowed(viewport.DisplayPipeline()).and_then(view_of).and_then([&](const View& view) -> std::optional<Evaluation&> { return prepare(list, view, held.at); });
+auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen = std::nullopt) -> std::optional<Evaluation&> {
+    const auto held = list.evaluation(viewport.RuntimeSerialNumber());
+    const auto renewed = [&](Clock::time_point at) {
+        return borrowed(viewport.DisplayPipeline()).and_then(view_of).and_then([&](const View& view) -> std::optional<Evaluation&> { return prepare(list, view, at); });
     };
-    return list.evaluation(viewport.RuntimeSerialNumber()).and_then([&](Evaluation& held) { return held.defined == list.defined ? std::optional<Evaluation&>{held} : renewed(held); });
+    return held && held->defined == list.defined ? held : (held ? std::optional{held->at} : unseen).and_then(renewed);
 }
 
 auto placed_parts(const Reader& reader) {
@@ -166,7 +166,6 @@ auto list_bounds(List& list, Evaluation& evaluation, std::optional<const CRhinoV
             return box;
         });
     };
-    // A referenced document object moves without a list revision
     const bool held = !list.rows->referencing && evaluation.viewport == (viewport ? viewport->RuntimeSerialNumber() : 0U);
     return hidden ? ON_BoundingBox::EmptyBoundingBox : held && evaluation.bounds ? *evaluation.bounds : held ? evaluation.bounds.emplace(measured()) : measured();
 }
@@ -234,12 +233,7 @@ auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& conte
     const auto viewport = borrowed<const CRhinoViewport>(CRhinoViewport::FromViewportId(context.m_snap_viewport_id)).or_else([&] {
         return borrowed<const CRhinoViewport>(context.m_view == nullptr ? nullptr : &context.m_view->ActiveViewport());
     });
-    return viewport
-        .and_then([&](const CRhinoViewport& active) {
-            return shown_in(list, active).or_else([&] -> std::optional<Evaluation&> {
-                return borrowed(active.DisplayPipeline()).and_then(view_of).and_then([&](const View& view) -> std::optional<Evaluation&> { return prepare(list, view, now); });
-            });
-        })
+    return viewport.and_then([&](const CRhinoViewport& active) { return shown_in(list, active, now); })
         .transform([&](Evaluation& evaluation) {
             return std::ranges::count_if(selected(list, evaluation, selection), [&](const Reader& reader) {
                 return std::ranges::count_if(placed_parts(reader), [&](const ON_Xform& transform) { return snap_parts(reader, object, context, event, transform); }) != 0;

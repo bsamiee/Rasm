@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Document.Files;
 using Rasm.RhinoCommon.Document.Tables;
@@ -119,16 +118,12 @@ public static class AttributeEdits {
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<DecalState>> Decals(ObjectAttributes attributes)
-        => IO.lift(() => DocumentRows.Read<Seq<DecalState>>(nameof(Decals), context => {
-            rasm_rhino_status status = NativeMethods.rasm_rhino_document_decals_read((void*)ConstPointer(attributes), (void*)context, &ReceiveDecals);
-            GC.KeepAlive(attributes);
-            return status;
-        })).OnUiThread();
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveDecals(void* context, rasm_rhino_decal_state* rows, nuint count)
-        => DocumentRows.Receive(context, () => LanguageExt.Seq.createRange(new ReadOnlySpan<rasm_rhino_decal_state>(rows, checked((int)count)))
-            .Map(static row => new DecalState(row.crc, row.asset, row.visible is not 0)).Strict());
+        => IO.lift(() => DocumentRows.Rows<rasm_rhino_decal_state, DecalState>(
+            nameof(Decals), static rows => rows.Map(static row => new DecalState(row.crc, row.asset, row.visible is not 0)), context => {
+                rasm_rhino_status status = NativeMethods.rasm_rhino_document_decals_read((void*)ConstPointer(attributes), (void*)context, &DocumentRows.Delivered);
+                GC.KeepAlive(attributes);
+                return status;
+            })).OnUiThread();
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
     private static extern nint ConstPointer(CommonObject attributes);
@@ -151,38 +146,24 @@ public static class AttributeEdits {
     // --- [FACTS]
 
     extension(ObjectAttributes attributes) {
-        public bool HasCustomLinetype {
-            get {
-                using Linetype? held = attributes.GetCustomLinetype();
-                return held is not null;
-            }
-        }
+        public bool HasCustomLinetype => Held(attributes.GetCustomLinetype());
 
-        public bool HasCustomSectionStyle {
-            get {
-                using SectionStyle? held = attributes.GetCustomSectionStyle();
-                return held is not null;
-            }
-        }
+        public bool HasCustomSectionStyle => Held(attributes.GetCustomSectionStyle());
 
-        public bool HasCustomMeshing {
-            get {
-                using MeshingParameters? held = attributes.CustomMeshingParameters;
-                return held is not null;
-            }
-        }
+        public bool HasCustomMeshing => Held(attributes.CustomMeshingParameters);
 
-        public Seq<MeshModifier> MeshModifiers {
-            get {
-                File3dmMeshModifiers held = attributes.File3dmMeshModifiers;
-                return toSeq(MeshModifier.Items).Filter(modifier => modifier.IsAttached(held)).Strict();
-            }
-        }
+        public Seq<MeshModifier> MeshModifiers
+            => attributes.File3dmMeshModifiers is { } held ? toSeq(MeshModifier.Items).Filter(modifier => modifier.IsAttached(held)).Strict() : [];
 
         public Option<(Seq<Guid> Viewports, bool Active)> ActiveInViewports
-            => Conversions.Present(attributes.GetActiveInViewportOverrides(out Guid[] ids, out bool active), (Viewports: Conversions.Rows(ids), Active: active));
+            => attributes.GetActiveInViewportOverrides(out Guid[] ids, out bool active) ? Some((Viewports: Conversions.Rows(ids), Active: active)) : None;
 
         public Option<bool> ActiveInViewport(Guid viewport) => Conversions.Present(attributes.HasActiveInViewportOverride(viewport, out bool active), active);
+    }
+
+    private static bool Held(IDisposable? owned) {
+        owned?.Dispose();
+        return owned is not null;
     }
 
     extension(Decal decal) {

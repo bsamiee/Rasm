@@ -27,3 +27,7 @@ const State = Schema.TaggedUnion({ Idle: {}, Busy: { id: Schema.String } });
 const start = State.cases.Idle.make({});
 State.guards.Idle(start);
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` writes `Schema.TaggedUnion` for a union of tagged structs. Editors suggest the owner's guard for a tag comparison and its constructor for a tagged literal.

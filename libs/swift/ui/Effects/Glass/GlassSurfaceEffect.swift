@@ -17,11 +17,9 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
         case water
     }
 
-    /// The material supplies the reference refractive index unless `refractiveIndex` overrides it.
     case clearGlass(
         cornerRadii: SIMD4<Float>? = nil, continuousCorners: Bool = true, tint: Color? = nil, tintOpacity: CGFloat = 0.08, rimColor: Color? = nil, rimOpacity: CGFloat = 0.32, feather: CGFloat = 1.5,
         bend: CGFloat = 0.12, dispersion: CGFloat = 2.5, frost: CGFloat = 0.8, rimWidth: CGFloat = 1.25, refractiveIndex: CGFloat? = nil, specularStrength: CGFloat = 0.24, material: Material = .bk7)
-    /// The material supplies the reference refractive index unless `refractiveIndex` overrides it.
     case liquidLens(
         cornerRadius: CGFloat? = nil, thickness: CGFloat = 14, refractiveIndex: CGFloat? = nil, dispersion: CGFloat = 1.2, fresnelStrength: CGFloat = 0.65, bandAngle: Angle = .degrees(35),
         bandWidth: CGFloat = 0.22, tint: Color? = nil, tintOpacity: CGFloat = 0.06, rimColor: Color? = nil, rimOpacity: CGFloat = 0.45, continuousCorners: Bool = true, material: Material = .bk7)

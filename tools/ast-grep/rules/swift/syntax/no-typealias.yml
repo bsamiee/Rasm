@@ -1,181 +1,101 @@
 id: no-typealias
 language: swiftlang
 severity: error
-files: ['**/*.swift']
 rule: { kind: typealias_declaration }
-message: 'Use the underlying type directly and remove the type alias'
-note: 'Infer an associated type from the conforming member or bind it in the conforming type’s generic parameters.'
+message: 'Use the underlying type directly and remove the type alias, an associated type is inferred from the conforming member or bound in the conforming type’s generic parameters'
 ---
 id: no-module-alias
 language: swiftlang
 severity: error
 files: ['**/Package.swift', '**/Package@swift-*.swift']
 utils:
-    nil-value:
-        any:
-            - kind: nil_literal
-            - kind: tuple_expression
-              has: { stopBy: { not: { kind: tuple_expression } }, kind: nil_literal }
-    empty-dictionary:
-        kind: dictionary_literal
-        not: { has: { field: key, pattern: $_ } }
+    nil-value: { any: [{ kind: nil_literal }, { kind: tuple_expression, has: { stopBy: { not: { kind: tuple_expression } }, kind: nil_literal } }] }
+    empty-dictionary: { kind: dictionary_literal, not: { has: { field: key, pattern: $_ } } }
 rule:
     any:
         - kind: value_argument
           has: { field: name, regex: '^moduleAliases$' }
-          not:
-              has:
-                  field: value
-                  any:
-                      - matches: nil-value
-                      - matches: empty-dictionary
-                      - kind: tuple_expression
-                        has: { stopBy: { not: { kind: tuple_expression } }, matches: empty-dictionary }
-          inside:
-              stopBy: { kind: call_expression }
-              kind: call_expression
-              has: { kind: 'prefix_expression, navigation_expression', regex: '^(?:(?:PackageDescription\s*\.\s*)?Target\s*\.\s*Dependency\s*)?\.\s*product(?:Item)?$' }
+          not: { has: { field: value, any: [{ matches: nil-value }, { matches: empty-dictionary }, { kind: tuple_expression, has: { stopBy: { not: { kind: tuple_expression } }, matches: empty-dictionary } }] } }
+          inside: { stopBy: { kind: call_expression }, kind: call_expression, has: { nthChild: 1, regex: '^(?:(?:PackageDescription\s*\.\s*)?Target\s*\.\s*Dependency\s*)?\.\s*product(?:Item)?$' } }
         - kind: value_argument
           has: { field: name, regex: '^name$' }
           not: { has: { field: value, matches: nil-value } }
           inside:
               stopBy: { kind: call_expression }
-              kind: call_expression
-              all:
-                  - has: { kind: 'prefix_expression, navigation_expression', regex: '^(?:(?:PackageDescription\s*\.\s*)?Package\s*\.\s*Dependency\s*)?\.\s*package$' }
-                  - has:
-                        kind: call_suffix
-                        has: { kind: value_arguments, has: { kind: value_argument, has: { field: name, regex: '^(path|url)$' } } }
+              matches: { swift-labelled-call: { label: { regex: '^(path|url)$' }, value: { regex: '' } } }
+              has: { nthChild: 1, regex: '^(?:(?:PackageDescription\s*\.\s*)?Package\s*\.\s*Dependency\s*)?\.\s*package$' }
         - kind: 'line_string_literal, raw_string_literal, multi_line_string_literal'
           regex: '^#*(?:"-module-alias"|"""\s*-module-alias\s*""")#*$'
-          inside:
-              stopBy: { kind: call_expression }
-              kind: call_expression
-              has: { kind: 'prefix_expression, navigation_expression', regex: '^(?:(?:PackageDescription\s*\.\s*)?SwiftSetting\s*)?\.\s*unsafeFlags$' }
+          inside: { stopBy: { kind: call_expression }, kind: call_expression, has: { nthChild: 1, regex: '^(?:(?:PackageDescription\s*\.\s*)?SwiftSetting\s*)?\.\s*unsafeFlags$' } }
 message: 'Give packages and modules distinct identities at their source and depend on them by those identities'
 ---
 id: no-forwarded-configuration
 language: swiftlang
 severity: error
-files: ['**/*.swift']
 utils:
-    public-member:
-        has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^public$' } }
-    unattributed:
-        not: { has: { kind: modifiers, has: { kind: attribute } } }
-    instance-property:
-        not: { has: { kind: modifiers, has: { kind: 'property_modifier, member_modifier' } } }
-    stated-type:
-        has: { kind: type_annotation, has: { field: name, pattern: $TYPE } }
-    preset-model:
-        has:
-            field: body
-            kind: class_body
-            has:
-                kind: property_declaration
-                all:
-                    - matches: public-member
-                    - matches: unattributed
-                    - has: { kind: modifiers, has: { kind: property_modifier, regex: '^static$' } }
-                    - has: { kind: value_binding_pattern, regex: '^let$' }
-                    - has: { field: name, has: { field: bound_identifier, pattern: $PRESET } }
-                    - has: { field: value, pattern: Self() }
-    held-model:
-        kind: property_declaration
-        all:
-            - matches: public-member
-            - matches: unattributed
-            - matches: instance-property
-            - has: { kind: value_binding_pattern, regex: '^let$' }
-            - has: { field: name, has: { field: bound_identifier, pattern: $OWNER } }
-            - has: { kind: type_annotation, has: { field: name, kind: user_type, pattern: $MODEL } }
+    published: { has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^public$' }, not: { has: { kind: attribute } } } }
+    constant: { has: { kind: value_binding_pattern, regex: '^let$' } }
+    static: { has: { kind: modifiers, has: { kind: property_modifier, regex: '^static$' } } }
+    instance: { not: { has: { kind: modifiers, has: { kind: 'property_modifier, member_modifier' } } } }
+    stated-type: { has: { kind: type_annotation, has: { field: name, pattern: $TYPE } } }
     configuration:
         kind: class_declaration
         all:
-            - matches: public-member
+            - has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^public$' } }
             - has: { field: name, kind: type_identifier, pattern: $MODEL }
             - has: { field: declaration_kind, regex: '^struct$' }
+    preset-model:
+        matches: configuration
+        has: { field: body, kind: class_body, has: { kind: property_declaration, all: [{ matches: published }, { matches: static }, { matches: constant }, { has: { field: name, has: { field: bound_identifier, pattern: $PRESET } } }, { has: { field: value, pattern: Self() } }] } }
+    held-model:
+        kind: property_declaration
+        all:
+            - matches: published
+            - matches: instance
+            - matches: constant
+            - has: { field: name, has: { field: bound_identifier, pattern: $OWNER } }
+            - has: { kind: type_annotation, has: { field: name, kind: user_type, pattern: $MODEL } }
     stored-field:
         kind: property_declaration
         all:
-            - matches: public-member
-            - matches: unattributed
-            - matches: instance-property
+            - matches: published
+            - matches: instance
             - has: { field: name, has: { field: bound_identifier, pattern: $MEMBER } }
             - not: { has: { field: computed_value, kind: computed_property } }
-    projected-field:
-        kind: navigation_expression
-        pattern: $VALUE
-        has: { field: suffix, has: { field: suffix, kind: simple_identifier, pattern: $MEMBER } }
+    projected-field: { kind: navigation_expression, pattern: $VALUE, has: { field: suffix, has: { field: suffix, kind: simple_identifier, pattern: $MEMBER } } }
     instance-projection:
         matches: projected-field
         has:
             field: target
             any:
                 - { kind: simple_identifier, pattern: $OWNER }
-                - kind: navigation_expression
-                  all:
-                      - has: { field: target, kind: self_expression }
-                      - has: { field: suffix, has: { field: suffix, kind: simple_identifier, pattern: $OWNER } }
+                - { kind: navigation_expression, all: [{ has: { field: target, kind: self_expression } }, { has: { field: suffix, has: { field: suffix, kind: simple_identifier, pattern: $OWNER } } }] }
 rule:
     kind: property_declaration
     all:
-        - matches: public-member
-        - matches: unattributed
+        - matches: published
         - any:
               - all:
-                    - has: { kind: modifiers, has: { kind: property_modifier, regex: '^static$' } }
-                    - has: { kind: value_binding_pattern, regex: '^let$' }
-                    - has:
-                          field: value
-                          matches: projected-field
-                          has:
-                              field: target
-                              kind: navigation_expression
-                              all:
-                                  - has: { field: target, kind: simple_identifier, pattern: $MODEL }
-                                  - has: { field: suffix, has: { field: suffix, kind: simple_identifier, pattern: $PRESET } }
+                    - matches: static
+                    - matches: constant
+                    - has: { field: value, matches: projected-field, has: { field: target, kind: navigation_expression, all: [{ has: { field: target, kind: simple_identifier, pattern: $MODEL } }, { has: { field: suffix, has: { field: suffix, kind: simple_identifier, pattern: $PRESET } } }] } }
                     - any:
-                          - not: { has: { kind: type_annotation } }
-                            inside:
-                                kind: class_body
-                                has:
-                                    all:
-                                        - matches: configuration
-                                        - matches: preset-model
-                                        - has: { field: body, kind: class_body, has: { matches: stored-field } }
-                          - matches: stated-type
-                            inside:
-                                kind: class_body
-                                has:
-                                    all:
-                                        - matches: configuration
-                                        - matches: preset-model
-                                        - has: { field: body, kind: class_body, has: { all: [{ matches: stored-field }, { matches: stated-type }] } }
+                          - { not: { has: { kind: type_annotation } }, inside: { kind: class_body, has: { all: [{ matches: preset-model }, { has: { field: body, kind: class_body, has: { matches: stored-field } } }] } } }
+                          - { matches: stated-type, inside: { kind: class_body, has: { all: [{ matches: preset-model }, { has: { field: body, kind: class_body, has: { all: [{ matches: stored-field }, { matches: stated-type }] } } }] } } }
               - all:
-                    - matches: instance-property
+                    - matches: instance
                     - matches: stated-type
                     - has:
                           field: computed_value
                           kind: computed_property
                           has:
                               kind: statements
-                              all:
-                                  - has:
-                                        any:
-                                            - matches: instance-projection
-                                            - kind: control_transfer_statement
-                                              regex: '^return\b'
-                                              has: { field: result, matches: instance-projection }
-                                  - not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } }
+                              has: { any: [{ matches: instance-projection }, { kind: control_transfer_statement, regex: '^return\b', has: { field: result, matches: instance-projection } }] }
+                              not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } }
                     - inside:
                           kind: class_body
                           all:
-                              - inside:
-                                    kind: class_declaration
-                                    not: { has: { kind: inheritance_specifier, not: { regex: '^(Swift(\.|::))?Sendable$' } } }
+                              - inside: { kind: class_declaration, not: { has: { kind: inheritance_specifier, not: { regex: '^(Swift(\.|::))?Sendable$' } } } }
                               - has: { matches: held-model }
-                              - has:
-                                    matches: configuration
-                                    has: { field: body, kind: class_body, has: { all: [{ matches: stored-field }, { matches: stated-type }] } }
+                              - has: { matches: configuration, has: { field: body, kind: class_body, has: { all: [{ matches: stored-field }, { matches: stated-type }] } } }
 message: 'Read the configuration value directly at `$VALUE`'

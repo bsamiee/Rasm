@@ -169,14 +169,13 @@ public sealed partial class Child {
         => Descendants.Bind(static child => child.IsHolder ? child.AsHolder.Sections : []);
 
     private Seq<Child> Nested
-        => Switch(
-            control: static _ => Seq<Child>(),
-            holder: static _ => Seq<Child>(),
-            container: static row => row.Switch(
+        => IsContainer
+            ? AsContainer.Switch(
                 split: static split => toSeq(split.First) + toSeq(split.Second),
                 tabs: static tabs => toSeq(tabs.Pages).Bind(static page => toSeq(page.Body)),
                 disclosure: static disclosure => toSeq(disclosure.Body),
-                tiles: static _ => Seq<Child>()));
+                tiles: static _ => Seq<Child>())
+            : [];
 
     private Seq<Child> Descendants => toSeq(SuperEnumerable.TraverseDepthFirst(this, static child => child.Nested));
 }

@@ -23,3 +23,7 @@ import { Effect } from 'effect';
 Effect.forkChild(run, { uninterruptible: true });
 Effect.forkDetach(Effect.uninterruptible(run), { startImmediately: true });
 ```
+
+## [04]-[FIX]
+
+Editors suggest the `uninterruptible` option on forks without other options. It covers the whole fiber from its first step.

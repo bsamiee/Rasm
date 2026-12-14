@@ -2,6 +2,7 @@ use core::fmt::{self, Display, Formatter};
 
 use rustc_attr_ir::{RustcVersion, StableSince};
 use rustc_attr_parsing::parse_version;
+use rustc_errors::Applicability;
 use rustc_feature::{ACCEPTED_LANG_FEATURES, UNSTABLE_LANG_FEATURES};
 use rustc_hir::def_id::DefId;
 use rustc_middle::middle::stability::EvalResult;
@@ -55,6 +56,13 @@ impl Gate {
     }
 
     pub(crate) const fn open(self) -> bool { !matches!(self, Self::Closed) }
+
+    pub(crate) const fn applicability(self) -> Applicability {
+        match self {
+            Self::Open => Applicability::MachineApplicable,
+            Self::Feature(_) | Self::Closed => Applicability::MaybeIncorrect,
+        }
+    }
 }
 
 impl Display for Gate {

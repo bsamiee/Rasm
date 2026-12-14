@@ -73,19 +73,19 @@ static inline auto match_projection(const float coordinate) -> float { return (2
 }
 
 [[kernel]] void finishing_stipple_cells(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device atomic_uint* const grid [[buffer(0)]], const uint2 id [[thread_position_in_grid]]) {
+    metal::texture2d<short, metal::access::write> output [[texture(0)]], const device atomic_uint* const grid [[buffer(0)]], const uint2 id [[thread_position_in_grid]]) {
     const uint index = atomic_load_explicit(grid + pixel_index(id, output.get_width()), memory_order_relaxed);
-    output.write(float4(index == UINT_MAX ? float2(-1.0F) : float2(id), -1.0F, -1.0F), id);
+    output.write(short4(index == UINT_MAX ? short2(-1) : short2(id), -1, -1), id);
 }
 
 [[kernel]] void finishing_stipple_measure(metal::texture2d<float, metal::access::read> source [[texture(0)]],
-    metal::texture2d<float, metal::access::read> cells [[texture(1)]],
+    metal::texture2d<short, metal::access::read> cells [[texture(1)]],
     const device atomic_uint* const grid [[buffer(0)]],
     device atomic_uint* const sums [[buffer(1)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const float2 nearest = cells.read(id).xy;
-    const uint owner = atomic_load_explicit(grid + pixel_index(uint2(max(nearest, 0.0F)), cells.get_width()), memory_order_relaxed);
-    const uint weight = owner != UINT_MAX && nearest.x >= 0.0F ? uint(round(darkness(source.read(id)) * 255.0F)) : 0U;
+    const short2 nearest = cells.read(id).xy;
+    const uint owner = atomic_load_explicit(grid + pixel_index(uint2(max(nearest, short2(0))), cells.get_width()), memory_order_relaxed);
+    const uint weight = owner != UINT_MAX && nearest.x >= 0 ? uint(round(darkness(source.read(id)) * 255.0F)) : 0U;
     const auto deposited = [&] {
         device atomic_uint* const moment = sums + owner * 6U;
         return weighted_sum(moment, weight * id.x) | weighted_sum(moment + 2U, weight * id.y) | weighted_sum(moment + 4U, weight);
@@ -121,14 +121,14 @@ static inline auto match_projection(const float coordinate) -> float { return (2
 
 [[kernel]] void finishing_stipple_dots(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> cells [[texture(2)]],
+    metal::texture2d<short, metal::access::read> cells [[texture(2)]],
     const device atomic_uint* const grid [[buffer(0)]],
     const device float2* const seeds [[buffer(1)]],
     const constant float4* const style [[buffer(2)]],
     const uint2 id [[thread_position_in_grid]]) {
     const float2 point = viewport::sample_position(id);
-    const auto coverage = [&](const float2 nearest) {
-        const uint2 pixel = uint2(max(nearest, 0.0F));
+    const auto coverage = [&](const short2 nearest) {
+        const uint2 pixel = uint2(max(nearest, short2(0)));
         const uint owner = atomic_load_explicit(grid + pixel_index(pixel, cells.get_width()), memory_order_relaxed);
         const auto dot = [&] {
             const float amount = sqrt(darkness(source.read(pixel)));
@@ -136,7 +136,7 @@ static inline auto match_projection(const float coordinate) -> float { return (2
             const float distance = length(point - seeds[owner]);
             return (1.0F - smoothstep(max(0.0F, radius - 0.5F), radius + 0.5F, distance)) * smoothstep(0.0F, 0.12F, amount);
         };
-        return owner != UINT_MAX && nearest.x >= 0.0F ? dot() : 0.0F;
+        return owner != UINT_MAX && nearest.x >= 0 ? dot() : 0.0F;
     };
     const int reach = max(1, int(ceil(style[0].y)));
     const auto visit = [&](const int2 offset) { return coverage(cells.read(distribution_edge, int2(id), offset).xy); };

@@ -68,10 +68,10 @@ internal static partial class Layouts {
                     Seq<Key> at = path.Add(member.Segment);
                     return (Layout: Built(pass, inner, at, member.View, pass.Prior.Find(at) || earlier.Find(held => held.Path == at)), member.Ordinal);
                 }).Strict();
-            (Seq<(LayoutNode Layout, int Ordinal)> layers, Seq<(LayoutNode Layout, int Ordinal)> placed) = built.Partition(static member => member.Layout.View.Floats);
+            (Seq<(LayoutNode Layout, int Ordinal)> layers, Seq<(LayoutNode Layout, int Ordinal)> placed) = built.Partition(static member => member.Layout.View is View.Layer);
             Seq<LayoutNode> members = placed.Map(static member => member.Layout).Strict();
             LayoutNode layout = node.Written.Match(
-                Some: text => (LayoutNode)new LayoutNode.Text(Typesetting.Set(pass.Shaping, text, inner, Typesetting.Resolve(pass.Shaping, inner, inner.Enclosing), float.PositiveInfinity, pass.Culture)) {
+                Some: text => (LayoutNode)new LayoutNode.Text(new Paragraph(pass.Shaping, text, inner, Typesetting.Resolve(pass.Shaping, inner, inner.Enclosing), pass.Culture).At(float.PositiveInfinity)) {
                     Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing,
                 },
                 None: () => new LayoutNode.Box { Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing }) with {
@@ -95,58 +95,35 @@ internal static partial class Layouts {
 
     [SmartEnum]
     internal sealed partial class IntrinsicSize {
-        public static readonly IntrinsicSize MinContent = new(Narrowest, static (child, _) => child.Sized(PhysicalAxis.Horizontal).Floor(Least(child)));
-        public static readonly IntrinsicSize MaxContent = new(Unbroken, static (child, along) => Basis(child, along, float.PositiveInfinity));
-
-        [UseDelegateFromConstructor]
-        public partial float Boxed(LayoutNode layout, PhysicalAxis along, float measure);
+        public static readonly IntrinsicSize MinContent = new(static (child, _) => child.Sized(PhysicalAxis.Horizontal).Floor(Least(child)));
+        public static readonly IntrinsicSize MaxContent = new(static (child, along) => Basis(child, along, float.PositiveInfinity));
 
         [UseDelegateFromConstructor]
         public partial float Reach(LayoutNode child, PhysicalAxis along);
 
         public float Widest(Seq<LayoutNode> children, PhysicalAxis along) => children.Map(child => Reach(child, along)).Max(0f);
 
-        private float Flowed(LayoutNode layout, View.Flex flex, PhysicalAxis along, float measure, bool summed)
-            => Summed(summed
-                ? layout.Children.Map(child => Reach(child, along))
-                : (flex.Wraps ? Broken(layout.Children, flex.Axis, measure, 2f * layout.Inset, Gap(layout)) : [layout.Children]).Map(line => Widest(line, along)), Gap(layout));
-
-        private static float Narrowest(LayoutNode layout, PhysicalAxis along, float measure)
-            => Floored(layout, (2f * layout.Inset) + layout.Switch(
-                (Along: along, Measure: measure),
-                box: static (held, box) => box.View.SwitchPartially(
-                    (Layout: box, held.Along, held.Measure),
-                    @default: static (held, _) => MinContent.Widest(held.Layout.Children, held.Along),
-                    flex: static (held, flex) => MinContent.Flowed(held.Layout, flex, held.Along, held.Measure, flex.Axis == held.Along && !flex.Wraps),
-                    grid: static (_, _) => 0f,
-                    lazy: static (_, _) => 0f,
-                    overlay: static (held, _) => MinContent.Widest(held.Layout.Children.Head.ToSeq(), held.Along),
-                    choice: static (held, _) => MinContent.Widest(held.Layout.Members.Last.ToSeq(), held.Along),
-                    scroll: static (_, _) => 0f,
-                    plot: static (_, _) => 0f,
-                    glyph: static (held, _) => held.Layout.Style.Metrics[Metric.Icon],
-                    image: static (_, _) => 0f),
-                text: static (_, text) => text.Typeset.Paragraph.MinContent));
-
-        private static float Unbroken(LayoutNode layout, PhysicalAxis along, float measure)
-            => Floored(layout, float.Min((2f * layout.Inset) + layout.Switch(
-                (Along: along, Measure: measure),
-                box: static (held, box) => box.View.SwitchPartially(
-                    (Layout: box, held.Along, held.Measure),
-                    @default: static (held, _) => MaxContent.Widest(held.Layout.Children, held.Along),
-                    flex: static (held, flex) => MaxContent.Flowed(held.Layout, flex, held.Along, held.Measure, flex.Axis == held.Along),
+        public float Boxed(LayoutNode layout, PhysicalAxis along, float measure) {
+            float boxed = (2f * layout.Inset) + layout.Switch(
+                (Fit: this, Along: along, Measure: measure),
+                box: static (held, box) => held.Fit == MinContent && box.View is View.Grid or View.Lazy or View.Scroll or View.Plot or View.Image ? 0f : box.View.SwitchPartially(
+                    (held.Fit, Layout: box, held.Along, held.Measure),
+                    @default: static (held, _) => held.Fit.Widest(held.Layout.Children, held.Along),
+                    flex: static (held, flex) => Summed(flex.Axis == held.Along && (held.Fit == MaxContent || !flex.Wraps)
+                        ? held.Layout.Children.Map(child => held.Fit.Reach(child, held.Along))
+                        : (flex.Wraps ? Broken(held.Layout.Children, flex.Axis, held.Measure, 2f * held.Layout.Inset, Gap(held.Layout)) : [held.Layout.Children]).Map(line => held.Fit.Widest(line, held.Along)), Gap(held.Layout)),
                     grid: static (held, grid) => Lattice.Of(held.Layout, grid).Extent(held.Along),
                     lazy: static (held, lazy) => Lattice.Of(held.Layout, lazy).Extent(held.Along),
-                    overlay: static (held, _) => MaxContent.Widest(held.Layout.Children.Head.ToSeq(), held.Along),
-                    choice: static (held, choice) => MaxContent.Widest((held.Along == choice.Axis ? held.Layout.Members : held.Along.Map(horizontal: held.Layout.Members, vertical: held.Layout.Children)).Take(1), held.Along),
-                    scroll: static (held, _) => MaxContent.Widest(Scroller.Panes(held.Layout), held.Along),
-                    plot: static (held, _) => MaxContent.Widest(held.Layout.Children.Filter(static child => child.View.Pinned.IsNone), held.Along),
+                    overlay: static (held, _) => held.Fit.Widest(held.Layout.Children.Take(1), held.Along),
+                    choice: static (held, choice) => held.Fit.Widest((held.Fit == MinContent ? held.Layout.Members.Last : (held.Along == choice.Axis || held.Along == PhysicalAxis.Horizontal ? held.Layout.Members : held.Layout.Children).Head).ToSeq(), held.Along),
+                    scroll: static (held, _) => held.Fit.Widest(Scroller.Panes(held.Layout), held.Along),
+                    plot: static (held, _) => held.Fit.Widest(held.Layout.Children.Filter(static child => child.View.Pinned.IsNone), held.Along),
                     glyph: static (held, _) => held.Layout.Style.Metrics[Metric.Icon],
                     image: static (held, image) => held.Along.Of(image.Source.Info.Size) / (float)image.Density),
-                text: static (held, text) => MathF.Ceiling(held.Along.Of(text.Typeset.Size))),
-                layout.View.Role.IsSome && along == PhysicalAxis.Horizontal ? layout.Style.Metrics[Metric.Measure] : float.PositiveInfinity));
-
-        private static float Floored(LayoutNode layout, float boxed) => layout.View.Role.IsSome ? float.Max(boxed, layout.Style.Metrics[Metric.Extent]) : boxed;
+                text: static (held, text) => held.Fit == MinContent ? text.Typeset.Paragraph.MinContent : MathF.Ceiling(held.Along.Of(text.Typeset.Size)));
+            return layout.View.Role.IsNone ? boxed
+                : float.Max(layout.Style.Metrics[Metric.Extent], this == MaxContent && along == PhysicalAxis.Horizontal ? float.Min(boxed, layout.Style.Metrics[Metric.Measure]) : boxed);
+        }
     }
 
     private static float IntrinsicHeight(LayoutNode layout, float width) => Aspect(layout.View).Map(aspect => width / (float)aspect).IfNone(() => IntrinsicSize.MaxContent.Boxed(layout, PhysicalAxis.Vertical, width));

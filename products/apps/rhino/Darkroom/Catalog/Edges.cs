@@ -34,14 +34,11 @@ internal sealed partial class EdgeRendering {
 
 [SmartEnum<string>]
 internal sealed partial class LineClass {
-    public static readonly LineClass Outer = new("outer", static outline => outline.Outer, static outline => outline.Alignment);
-    public static readonly LineClass Inner = new("inner", static outline => outline.Inner, static _ => 0f);
+    public static readonly LineClass Outer = new("outer", static outline => (outline.Outer, outline.Alignment));
+    public static readonly LineClass Inner = new("inner", static outline => (outline.Inner, 0f));
 
     [UseDelegateFromConstructor]
-    public partial ContourStroke Stroke(GeometryOutline state);
-
-    [UseDelegateFromConstructor]
-    public partial float Alignment(GeometryOutline state);
+    public partial (ContourStroke Stroke, float Alignment) Drawn(GeometryOutline state);
 }
 
 [SmartEnum<string>]
@@ -85,10 +82,6 @@ internal sealed record ContourStroke(ShortSideLength Width, Unicolour Color) {
     public static ContourStroke Default { get; } = new(ShortSideLength.Create(3f / ReferenceFrame.Height), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d));
 
     public Option<UnitsNet.Length> World { get; init; }
-
-    public Fin<ContourLine> Line(Seq<(ContourMarks Marks, PixelPass Guide)> sources, float alignment, PassContext context, Option<(double Near, PixelPass Taper)> taper)
-        => ContourWidth.Of(Width.Pixels(context.Extent), World.Map(static world => world.Meters.ToDouble()), context.Camera, taper)
-            .Map(width => new ContourLine(sources, alignment, width, RampTables.Light(Color, context)));
 }
 
 internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStroke Outer, float Alignment, ContourStroke Inner, Seq<RampStop> TaperRamp, BlendingMode Mode)
@@ -109,8 +102,8 @@ internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStr
 
     public Option<Unicolour> Paper { get; init; }
 
-    public static Seq<GuideRole> Guides(GeometryOutline state)
-        => GuideRole.Depth.Cons(toSeq(OutlineSource.Items).Filter(source => source.Route(state).IsSome).Map(static source => source.Role)).Distinct();
+    public static StageNeeds Needs(GeometryOutline state)
+        => new() { Guides = GuideRole.Depth.Cons(toSeq(OutlineSource.Items).Filter(source => source.Route(state).IsSome).Map(static source => source.Role)).Distinct() };
 
     public static Fin<Option<PixelPass>> Pass(GeometryOutline state, PixelPass input, PassContext context)
         => (from depth in context.Guide(GuideRole.Depth)
@@ -127,8 +120,9 @@ internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStr
                 from table in KernelTables.Data(toSeq(ramp.Samples))
                 select (near.Meters.ToDouble(), table)).As()
             from lines in toSeq(LineClass.Items)
-                .Map(line => (Class: line, Sources: drawn.Sources.Filter(source => source.Line == line).Map(static source => source.Mark)))
+                .Map(line => (Style: line.Drawn(state), Sources: drawn.Sources.Filter(source => source.Line == line).Map(static source => source.Mark)))
                 .Filter(static line => !line.Sources.IsEmpty)
-                .Traverse(line => line.Class.Stroke(state).Line(line.Sources, line.Class.Alignment(state), context, taper)).As()
+                .Traverse(line => ContourWidth.Of(line.Style.Stroke.Width.Pixels(context.Extent), line.Style.Stroke.World.Map(static world => world.Meters.ToDouble()), context.Camera, taper)
+                    .Map(width => new ContourLine(line.Sources, line.Style.Alignment, width, RampTables.Light(line.Style.Stroke.Color, context)))).As()
             select (PixelPass)new PixelPass.Filtered(input, new ImageFilter.Outlines(drawn.Depth, lines, state.Paper.Map(paper => RampTables.Light(paper, context)), state.Mode))).As();
 }

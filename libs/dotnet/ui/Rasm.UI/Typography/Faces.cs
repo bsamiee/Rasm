@@ -4,6 +4,7 @@ using Rasm.UI.Controls.Primitives;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
 using SkiaSharp;
+using SuperLinq;
 using Topten.RichTextKit;
 
 namespace Rasm.UI.Typography;
@@ -22,11 +23,9 @@ public sealed record Span(string Text) {
 
     public static Seq<Span> Cut(Seq<Span> runs, Seq<int> offsets) {
         Seq<int> cuts = toSeq(offsets.Distinct().Order()).Strict();
-        return (from held in runs.Zip(runs.Scan(0, static (start, run) => start + run.Text.Length))
-                let edges = held.Second.Cons(cuts.Filter(at => at > held.Second && at < held.Second + held.First.Text.Length)).Add(held.Second + held.First.Text.Length)
-                from cut in edges.Zip(edges.Tail)
-                where cut.First < cut.Second
-                select held.First with { Text = held.First.Text[(cut.First - held.Second)..(cut.Second - held.Second)] }).Strict();
+        return toSeq(runs.Offsets(0, static (start, run) => start + run.Text.Length, (run, start) => cuts.Filter(at => at > start && at < start + run.Text.Length).Map(at => at - start).AsEnumerable()
+                .Prepend(0).Append(run.Text.Length).Window(2, edges => run with { Text = run.Text[edges[0]..edges[1]] }))
+            .SelectMany(identity).Where(static run => run.Text.Length > 0)).Strict();
     }
 }
 

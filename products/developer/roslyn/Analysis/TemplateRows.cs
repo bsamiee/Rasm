@@ -8,7 +8,6 @@ namespace Taraz.Analyzers;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-/// <summary>Templates embedded in the assembly, parsed once per process.</summary>
 internal static class TemplateRows {
     private const string Imports = """
         global using System; global using System.Collections.Generic; global using System.Collections.Immutable; global using System.IO;
@@ -33,9 +32,7 @@ internal static class TemplateRows {
     }
 
     private static DiagnosticDescriptor Described(MethodDeclarationSyntax method)
-        => RulePages.Template(
-            ((LiteralExpressionSyntax)method.AttributeLists[0].Attributes[0].ArgumentList!.Arguments[0].Expression).Token.ValueText,
-            string.Join(" ", method.GetLeadingTrivia().Select(static trivia => trivia.GetStructure()).OfType<DocumentationCommentTriviaSyntax>().SelectMany(static comment => comment.Content).OfType<XmlElementSyntax>()
-                .SelectMany(static element => element.Content).OfType<XmlTextSyntax>().SelectMany(static text => text.TextTokens).Select(static token => token.ValueText.Trim()).Where(static line => line.Length > 0)),
-            method.SyntaxTree.FilePath, method.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+        => method.AttributeLists[0].Attributes[0].ArgumentList!.Arguments is [{ Expression: LiteralExpressionSyntax id }, { Expression: LiteralExpressionSyntax reason }]
+            ? RulePages.Template(id.Token.ValueText, reason.Token.ValueText, method.SyntaxTree.FilePath, method.GetLocation().GetLineSpan().StartLinePosition.Line + 1)
+            : throw new InvalidOperationException(method.Identifier.ValueText);
 }

@@ -62,21 +62,11 @@ public abstract partial record View {
 
     internal static View Divider(PhysicalAxis container) => new Box { Role = StyleRole.Divider, Accessible = new Accessible { Role = AccessRole.Separator } }.Stretched(container.Cross);
 
-    internal bool Paints => MapPartially(@default: false, mark: true, text: true, glyph: true, image: true, slot: true);
-
     internal bool AcceptsBackground => MapPartially(@default: true, mark: false, image: false);
-
-    internal bool Inherits => MapPartially(@default: false, text: true, glyph: true);
-
-    internal bool Floats => MapPartially(@default: false, layer: true);
 
     internal bool Animated => SwitchPartially(@default: static _ => false, glyph: static glyph => glyph.Art.Animated, image: static image => image.Source.Switch(still: static _ => false, encoded: static encoded => encoded.FrameCount > 1));
 
     internal bool Hovers => SwitchPartially(@default: static _ => false, plot: static plot => plot.Hovered.IsSome);
-
-    internal bool Points => SwitchPartially(@default: static _ => false, plot: static plot => plot.Pointed.IsSome || plot.Crosshair.IsSome);
-
-    internal bool Watches => Part.IsSome || SwitchPartially(@default: static _ => false, plot: static plot => plot.Hovered.IsSome || plot.Pointed.IsSome);
 
     internal Option<Text> Written
         => SwitchPartially(@default: static _ => None, mark: static mark => mark.Figure.SwitchPartially(@default: static _ => Option<Text>.None, label: static label => Some(new Text(label.Spans))), text: static text => Some(text));

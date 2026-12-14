@@ -18,7 +18,6 @@
 #include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
 #include "rhino/core/interop.hpp"
-#include "rhino/document/objects.hpp"
 #include "rhino/document/text.hpp"
 
 namespace rasm::rhino::document {

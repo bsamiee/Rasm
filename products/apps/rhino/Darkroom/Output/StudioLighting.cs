@@ -140,7 +140,6 @@ internal sealed partial class ReferencePreset {
 
 [SmartEnum<string>]
 internal sealed partial class ReferenceDistribution {
-    private static readonly Seq<Gel> s_gels = toSeq(Gel.Items);
     private static readonly Seq<(Vector3 Color, Vector2 Slot)> s_vividGels = [
         (new(1.4f, 0.12f, 0.85f), new(-0.62f, 0.18f)), (new(0.15f, 0.75f, 1.35f), new(0.62f, 0.18f)), (new(1.35f, 0.55f, 0.05f), new(0f, 0.58f)),
         (new(0.25f, 1.05f, 0.35f), new(-0.38f, -0.42f)), (new(0.75f, 0.25f, 1.35f), new(0.38f, -0.42f))];
@@ -148,10 +147,10 @@ internal sealed partial class ReferenceDistribution {
 
     public static readonly ReferenceDistribution Balanced = new("balanced", static random => new() {
         Highlights = toSeq(Range(0, random.Count(1, 3))).Map(_ => new Highlight(
-            new(random.Uniform(-0.8d, 0.8d), random.Uniform(-0.7d, 0.85d)), random.Uniform(0.7d, 2.4d), random.Uniform(0.5d, 1.1d), random.Pick(s_gels).Color)).Strict(),
+            new(random.Uniform(-0.8d, 0.8d), random.Uniform(-0.7d, 0.85d)), random.Uniform(0.7d, 2.4d), random.Uniform(0.5d, 1.1d), random.Pick(toSeq(Gel.Items)).Color)).Strict(),
         Level = random.Uniform(0.03d, 0.5d),
         Gradient = new(random.Uniform(0d, 0.6d), random.Uniform(0d, 0.6d)),
-        Tint = random.Pick(s_gels).Color,
+        Tint = random.Pick(toSeq(Gel.Items)).Color,
         Rim = random.Chance(0.4d) ? random.Uniform(0d, 1.2d) : 0f,
         Vignette = random.Chance(0.5d) ? random.Uniform(0d, 0.5d) : 0f,
         Blinds = random.Pick([0f, 0f, 0f, 5f, 7f]),

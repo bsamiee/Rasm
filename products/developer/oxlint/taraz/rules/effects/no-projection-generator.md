@@ -22,3 +22,7 @@ Effect.gen(function* () {
 const load = Effect.sync(read);
 Effect.map(load, (entry) => entry.count);
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` writes `Effect.map` with the generator's binding and result, or the Effect itself when it returns the result unchanged.

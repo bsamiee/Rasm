@@ -95,7 +95,7 @@ internal sealed record MapDisplacement(ShortSideLength Softness, Vector2 Amount,
 
     private Option<MapReading> Moving => Reading.Filter(_ => Amount != Vector2.Zero);
 
-    static StageFiles IPixelStage<MapDisplacement>.Files(MapDisplacement state) => new() { Images = state.Moving.Bind(_ => state.Source).ToSeq() };
+    static StageNeeds IPixelStage<MapDisplacement>.Needs(MapDisplacement state) => new() { Images = state.Moving.Bind(_ => state.Source).ToSeq() };
 
     public static Fin<Option<PixelPass>> Pass(MapDisplacement state, PixelPass input, PassContext context)
         => state.Moving.Match(

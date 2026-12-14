@@ -144,6 +144,36 @@ CASES = frozendict(
             return plain(width=80, **options)
     """),
 )
+REPAIRS = frozendict(
+    restated=(
+        dedent("""\
+            def scaled(value: int, *, factor: int = 2, offset: int = 0) -> int:
+                return value * factor + offset
+
+            print(scaled(3, factor=2), scaled(3, factor=5, offset=0))
+            print(
+                scaled(
+                    4,
+                    # Doubles.
+                    factor=2,  # restated
+                    offset=1,
+                )
+            )
+        """),
+        dedent("""\
+            def scaled(value: int, *, factor: int = 2, offset: int = 0) -> int:
+                return value * factor + offset
+
+            print(scaled(3), scaled(3, factor=5))
+            print(
+                scaled(
+                    4,
+                    offset=1,
+                )
+            )
+        """),
+    )
+)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -178,3 +208,8 @@ def test_omitting_a_reported_keyword_leaves_the_call_result_and_output_unchanged
         for kept, omitted in ((ast.unparse(call), ast.unparse(ast.Call(call.func, call.args, [keyword for keyword in call.keywords if keyword is not dropped]))),)
         if _ran(omitted, namespace) != _ran(kept, namespace)
     ] == []
+
+
+def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:
+    """Each restated keyword goes with its separator, or with its line and the comments on it."""
+    assert repaired[repair] == REPAIRS[repair][1]

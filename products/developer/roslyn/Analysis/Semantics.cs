@@ -58,7 +58,6 @@ internal static class Semantics {
 
     internal static AttributeData? Marked(ISymbol symbol, INamedTypeSymbol? attribute) => symbol.GetAttributes().FirstOrDefault(data => attribute is not null && Same(data.AttributeClass, attribute));
 
-    /// <summary>Names an attribute as source spells it before any binding.</summary>
     internal static bool Spelled(AttributeSyntax attribute, ImmutableArray<INamedTypeSymbol> types)
         => attribute.Name.GetLastToken().ValueText is var name && types.Any(type => type.Name.StartsWith(name, StringComparison.Ordinal) && type.Name.Length - name.Length is 0 or 9);
 
@@ -67,7 +66,6 @@ internal static class Semantics {
 
     internal static bool Sourced(ISymbol symbol) => symbol.Locations.Any(static location => location.IsInSource);
 
-    /// <summary>Finds whether source outside this compilation can read its internals, the project's own tests aside, as a test only an internal member serves reads that member's owner instead.</summary>
     internal static bool Befriended(Compilation compilation, AnalyzerOptions options)
         => WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(InternalsVisibleToAttribute)) is var friend
         && (options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("build_property.TestAssemblyName", out string? named) ? named : null) is var tests
@@ -88,6 +86,10 @@ internal static class Semantics {
         || (type is IArrayTypeSymbol array && Mentions(array.ElementType, held));
 
     internal static bool Implements(IMethodSymbol method, ISymbol member) => Same(method, member) || Same(method.ContainingType?.FindImplementationForInterfaceMember(member), method);
+
+    internal static bool Contracted(ISymbol member)
+        => member.ContainingType is { } owner && owner.AllInterfaces.SelectMany(static face => face.GetMembers())
+            .Any(contract => contract.Kind == member.Kind && Same(owner.FindImplementationForInterfaceMember(contract), member));
 
     internal static bool Fulfills(IMethodSymbol method, Func<ISymbol, bool> contract)
         => Overridden(method).Any(contract)
@@ -137,7 +139,6 @@ internal static class Semantics {
             && Marked(parameter, caller)?.ConstructorArguments is [{ Value: string captured }]
             && string.Equals(name, captured, StringComparison.Ordinal));
 
-    /// <summary>Finds code read as data, an expression tree or text a caller argument captures, where a rewrite changes what runs.</summary>
     internal static bool Quoted(IOperation operation)
         => operation.SemanticModel is { Compilation: var compilation } && WellKnownTypeProvider.GetOrCreate(compilation) is var types
         && ((types.Resolved(typeof(Expression<>)) is { } tree && Ancestor<IConversionOperation>(operation, cast => Same(cast.Type, tree)) is not null)
@@ -155,7 +156,6 @@ internal static class Semantics {
             _ => null,
         };
 
-    /// <summary>Reads every reference to a local or parameter in the body holding an operation, the body walked once for all its callers.</summary>
     internal static IEnumerable<IOperation> References(IOperation operation, ISymbol variable)
         => s_references.GetValue(Root(operation), static root => root.DescendantsAndSelf().Where(static held => Variable(held) is not null)
             .ToLookup(static held => Variable(held)!, SymbolEqualityComparer.Default))[variable];

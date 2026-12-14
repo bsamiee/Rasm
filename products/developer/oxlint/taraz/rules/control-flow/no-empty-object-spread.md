@@ -17,3 +17,7 @@ const options = { ...(limit === undefined ? {} : { limit }) };
 ```ts
 const options = { ...(limit !== undefined && { limit }) };
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` writes `test && fields` when the test is a boolean expression, inverting it when the empty object comes first.

@@ -297,6 +297,7 @@
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "Delaunator": "[1.0.11, )",
           "GraphShape": "[1.2.1, )",
           "HarfBuzzSharp": "[15.0.0.100, )",
           "HarfBuzzSharp.NativeAssets.Linux": "[15.0.0.100, )",
@@ -309,7 +310,6 @@
           "NodaTime": "[3.3.7, )",
           "ProjNET": "[2.1.0, )",
           "QuikGraph": "[2.5.0, )",
-          "RBush.Signed": "[4.0.0, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "Singulink.Collections.Weak": "[3.0.2, )",
           "SkiaSharp": "[4.159.0, )",
@@ -343,6 +343,12 @@
         "requested": "[8.4.2, )",
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
+      },
+      "Delaunator": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.11, )",
+        "resolved": "1.0.11",
+        "contentHash": "1G1A/OtQwv/Dad2N+u8RCtUTRsdbz9oqjvxYXZMcmxfUYMpUZ4AV0cU4qUM/EDZa0iTemSbYMNg3ICYO7fFNgg=="
       },
       "GraphShape": {
         "type": "CentralTransitive",
@@ -567,12 +573,6 @@
         "requested": "[2.5.0, )",
         "resolved": "2.5.0",
         "contentHash": "sG+mrPpXwxlXknRK5VqWUGiOmDACa9X+3ftlkQIMgOZUqxVOQSe0+HIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
-      },
-      "RBush.Signed": {
-        "type": "CentralTransitive",
-        "requested": "[4.0.0, )",
-        "resolved": "4.0.0",
-        "contentHash": "aP5KQxL5RnFNGW1f0euYVBfCatkLw5iEzMRJcXKq8LWWP4Cp3+qoSq1tDDL2vvJ2rM0ychmVMa2VaEKLS6uX4w=="
       },
       "Singulink.Collections.Weak": {
         "type": "CentralTransitive",

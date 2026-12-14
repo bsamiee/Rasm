@@ -254,11 +254,11 @@ internal sealed unsafe class WidgetPeer<T>(
             rasm_rhino_display_event_kind.moved => Moved(ValuesOf(raised)),
             rasm_rhino_display_event_kind.dropped => Dropped(ValuesOf(raised), raised.replacement),
             rasm_rhino_display_event_kind.ran => IO.pure(new EditArgument(TextOf(raised), Conversions.Present(raised.@object.id), raised.point))
-                .Bind(argument => Committed(at => at.Declared.Ran(at.State, raised.edit, argument))),
+                .Bind(argument => Committed(at => at.Declared.Ran(at.State, raised.edit, argument), Applied)),
             rasm_rhino_display_event_kind.canceled => Canceled,
             rasm_rhino_display_event_kind.transforming => binding.Transforming.Traverse(send => send(raised.xform)).As().Map(static _ => rasm_rhino_status.done),
             rasm_rhino_display_event_kind.transformed => binding.Transformed.Match(
-                Some: transform => Committed(_ => IO.pure<Func<T, Fin<T>>>(state => transform(state, raised.xform))),
+                Some: transform => Committed(_ => IO.pure<Func<T, Fin<T>>>(state => transform(state, raised.xform)), Applied),
                 None: static () => IO.pure(rasm_rhino_status.done)),
             rasm_rhino_display_event_kind.grips_deleted => Deleted(toSeq(new ReadOnlySpan<uint>(raised.parts, checked((int)raised.part_count)).ToArray()), raised.replacement),
             rasm_rhino_display_event_kind.removed => Residence(new WidgetResidence.Removed(raised.@object.id)),
@@ -291,11 +291,8 @@ internal sealed unsafe class WidgetPeer<T>(
                from valid in IO.lift(Fault.Unless(values.Length == at.List.Values.Rows.Length, RhinoReason.Mismatched, typeof(T)))
                let change = at.Declared.Stepped(values, finished.Pressed)
                from next in IO.lift(change(original))
-               from installed in Lowered(at, next, held: false)
-               from written in installed.Traverse(shown => OrRestored(shown, original, shell.Match(
-                   Some: construct => Replaced(construct, next, replacement),
-                   None: () => Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, change))))).As()
-               select installed.IsSome ? rasm_rhino_status.done : rasm_rhino_status.declined)
+               from settled in Settled(at, original, next, Stored(change, next, replacement))
+               select settled)
            select outcome;
 
     private IO<rasm_rhino_status> Canceled
@@ -304,17 +301,29 @@ internal sealed unsafe class WidgetPeer<T>(
                .Traverse(static restore => restore).As().Finally(Edited(new Edit<Func<T, Fin<T>>>.Cancel()))
            select rasm_rhino_status.done;
 
-    private IO<rasm_rhino_status> Committed(Func<Accepted, IO<Func<T, Fin<T>>>> step)
+    private IO<rasm_rhino_status> Committed(Func<Accepted, IO<Func<T, Fin<T>>>> step, Func<Func<T, Fin<T>>, T, IO<Unit>> write)
         => from at in Current
            from stepped in step(at).Map(change => change(at.State).Map(next => (Change: change, Next: next)))
                | @catch(static error => error.IsExpected, static error => IO.pure(Fin.Fail<(Func<T, Fin<T>> Change, T Next)>(error)))
            from answer in stepped.Match(
-               Succ: moved =>
-                   from installed in Lowered(at, moved.Next, held: false)
-                   from written in installed.Traverse(shown => OrRestored(shown, at.State, Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, moved.Change)))).As()
-                   select installed.IsSome ? rasm_rhino_status.done : rasm_rhino_status.declined,
+               Succ: moved => Settled(at, at.State, moved.Next, write(moved.Change, moved.Next)),
                Fail: error => Refusing(at, error, held: false))
            select answer;
+
+    private IO<rasm_rhino_status> Deleted(Seq<uint> parts, void** replacement)
+        => binding.GripsDeleted.Match(
+            Some: remove => Committed(_ => IO.pure<Func<T, Fin<T>>>(state => remove(state, parts)), (change, next) => Stored(change, next, replacement)),
+            None: static () => IO.pure(rasm_rhino_status.declined));
+
+    private IO<rasm_rhino_status> Settled(Accepted at, T original, T next, IO<Unit> write)
+        => from installed in Lowered(at, next, held: false)
+           from written in installed.Traverse(shown => OrRestored(shown, original, write)).As()
+           select installed.IsSome ? rasm_rhino_status.done : rasm_rhino_status.declined;
+
+    private IO<Unit> Stored(Func<T, Fin<T>> change, T next, void** replacement)
+        => shell.Match(Some: construct => Replaced(construct, next, replacement), None: () => Applied(change, next));
+
+    private IO<Unit> Applied(Func<T, Fin<T>> change, T _) => Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, change));
 
     private IO<Unit> Edited(Edit<Func<T, Fin<T>>> edit) => IO.pure(edit).Bind(binding.Edited);
 
@@ -407,18 +416,6 @@ internal sealed unsafe class WidgetPeer<T>(
         _ = advanced ? at.List.Values.Rewritten(values) : default;
         return advanced;
     }
-
-    private IO<rasm_rhino_status> Deleted(Seq<uint> parts, void** replacement)
-        => binding.GripsDeleted.Match(
-            Some: remove => shell.Match(
-                Some: construct =>
-                    from at in Current
-                    from state in IO.lift(remove(at.State, parts))
-                    from installed in Lowered(at, state, held: false)
-                    from written in installed.Traverse(shown => OrRestored(shown, at.State, Replaced(construct, state, replacement))).As()
-                    select installed.IsSome ? rasm_rhino_status.done : rasm_rhino_status.declined,
-                None: () => Committed(_ => IO.pure<Func<T, Fin<T>>>(state => remove(state, parts)))),
-            None: static () => IO.pure(rasm_rhino_status.declined));
 
     private IO<Unit> Replaced(Func<T, IO<RhinoObject>> construct, T state, void** replacement)
         => IO.lift(Fault.Unless(replacement is not null, RhinoReason.Invalid, host)).Bind(_ => construct(state).Bracket(
@@ -536,32 +533,33 @@ public static unsafe class Hosts {
 
     [SupportedOSPlatform("macos")]
     internal static IO<rasm_rhino_handle> Attach(ShownWidget shown, WidgetHost host)
-        => Native.Acquire(host, (session, attached) => host.Switch(
-            (Session: (nint)session, List: shown.Handle, Out: (nint)attached),
-            overlay: static (state, held) => Add((rasm_rhino_session*)state.Session, state.List, rasm_rhino_host_kind.overlay, new() {
-                overlay = new() {
-                    viewport = held.Viewport.IfNone(Guid.Empty),
-                    owner = held.Owner.IfNone(Guid.Empty),
-                    document = held.Document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u),
-                },
-            }, (rasm_rhino_handle*)state.Out),
-            objectHost: static (state, held) => {
-                fixed (Guid* ids = held.Associated.AsSpan()) {
-                    rasm_rhino_status status = Add((rasm_rhino_session*)state.Session, state.List, rasm_rhino_host_kind.widget, new() {
+        => Native.Acquire(host, (session, attached) => {
+            fixed (Guid* pinned = (host is WidgetHost.ObjectHost { Associated: var associated } ? associated : []).AsSpan()) {
+                (rasm_rhino_host_kind kind, rasm_rhino_host_data data) = host.Switch<nint, (rasm_rhino_host_kind Kind, rasm_rhino_host_data Data)>(
+                    (nint)pinned,
+                    overlay: static (_, held) => (rasm_rhino_host_kind.overlay, new() {
+                        overlay = new() {
+                            viewport = held.Viewport.IfNone(Guid.Empty),
+                            owner = held.Owner.IfNone(Guid.Empty),
+                            document = held.Document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u),
+                        },
+                    }),
+                    objectHost: static (ids, held) => (rasm_rhino_host_kind.widget, new() {
                         widget = new() {
-                            associated = ids,
+                            associated = (Guid*)ids,
                             associated_count = (nuint)held.Associated.Count,
                             attributes = (void*)held.Attributes.Map(static attributes => AttributePointer(attributes)).IfNone(nint.Zero),
                             document = held.Document.RuntimeSerialNumber,
                             follows = held.Follows,
                         },
-                    }, (rasm_rhino_handle*)state.Out);
-                    GC.KeepAlive(held.Attributes);
-                    return status;
-                }
-            },
-            phantom: static (state, held) => Add((rasm_rhino_session*)state.Session, state.List, rasm_rhino_host_kind.phantom, new() { phantom = held.Document.RuntimeSerialNumber }, (rasm_rhino_handle*)state.Out),
-            grips: static (state, held) => Add((rasm_rhino_session*)state.Session, state.List, rasm_rhino_host_kind.grips, new() { grips = new() { document = held.Document.RuntimeSerialNumber, id = held.Object } }, (rasm_rhino_handle*)state.Out)));
+                    }),
+                    phantom: static (_, held) => (rasm_rhino_host_kind.phantom, new() { phantom = held.Document.RuntimeSerialNumber }),
+                    grips: static (_, held) => (rasm_rhino_host_kind.grips, new() { grips = new() { document = held.Document.RuntimeSerialNumber, id = held.Object } }));
+                rasm_rhino_status status = Add(session, shown.Handle, kind, data, attached);
+                GC.KeepAlive(host);
+                return status;
+            }
+        });
 
     [SupportedOSPlatform("macos")]
     internal static rasm_rhino_status Add(rasm_rhino_session* session, rasm_rhino_handle list, rasm_rhino_host_kind kind, rasm_rhino_host_data data, rasm_rhino_handle* attached) {
@@ -658,9 +656,9 @@ public static unsafe class Hosts {
 
     private static HostEvent<Unit> Selections(RhinoDoc doc)
         => Subscriptions.Merged(
-            Subscriptions.On<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h)
-                .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Signal,
-            Subscriptions.On<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h)
+            Subscriptions.Merged(
+                    Subscriptions.On<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h),
+                    Subscriptions.On<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h))
                 .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Signal,
             Subscriptions.On<RhinoDeselectAllObjectsEventArgs>(static h => RhinoDoc.DeselectAllObjects += h, static h => RhinoDoc.DeselectAllObjects -= h)
                 .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Signal);
@@ -686,17 +684,18 @@ public static unsafe class Hosts {
         };
 
     private static Row Field<T>(WidgetBinding<T> binding, DeclaredProperty<T> property, MeasureComponent component, int at, UnitsAndTolerances units) where T : notnull
-        => component.Format.Switch(
+        => component.Format.SwitchPartially(
             (Binding: binding, Property: property, Component: component, At: at, Units: units),
+            @default: static (held, _) => Row.Of(held.Property.Captioned(held.At), Values.Number(
+                Some(held.Component.Shown(held.Property.Values[held.At])),
+                held.Component.Displayed,
+                edit => Sent(held.Binding, held.Property, held.At, edit.Mapped(held.Component.Held)))),
             length: static (held, _) => Row.Of(held.Property.Captioned(held.At), Values.Distance(
                 Some(Quantities.From(held.Property.Values[held.At], held.Units.LengthUnit)),
                 Quantities.From(held.Component.Range.Low, held.Units.LengthUnit),
                 Quantities.From(held.Component.Range.High, held.Units.LengthUnit),
                 Space.Model,
                 edit => Sent(held.Binding, held.Property, held.At, edit.Mapped(length => Quantities.As(length, held.Units.LengthUnit))))),
-            angle: static (held, _) => Numbered(held.Binding, held.Property, held.Component, held.At),
-            number: static (held, _) => Numbered(held.Binding, held.Property, held.Component, held.At),
-            split: static (held, _) => Numbered(held.Binding, held.Property, held.Component, held.At),
             item: static (held, item) => Listed(held.Binding, held.Property, item, held.At));
 
     private static Row Listed<T>(WidgetBinding<T> binding, DeclaredProperty<T> property, ValueFormat.Item item, int at) where T : notnull
@@ -706,9 +705,6 @@ public static unsafe class Hosts {
                 Some((int)Math.Round(property.Values[at], MidpointRounding.ToEven)),
                 item.Labels.Map(static (label, index) => new ChoiceItem<int>(index, label)),
                 edit => Sent(binding, property, at, edit.Mapped(static index => (double)index))));
-
-    private static Row Numbered<T>(WidgetBinding<T> binding, DeclaredProperty<T> property, MeasureComponent component, int at) where T : notnull
-        => Row.Of(property.Captioned(at), Values.Number(Some(component.Shown(property.Values[at])), component.Displayed, edit => Sent(binding, property, at, edit.Mapped(component.Held))));
 
     private static IO<Unit> Sent<T>(WidgetBinding<T> binding, DeclaredProperty<T> property, int at, Edit<double> edit) where T : notnull
         => binding.Edited(edit.Mapped(value => property.With(at, value)));
@@ -726,12 +722,9 @@ public static unsafe class Hosts {
             })));
 
     private static OptionType<double> Typed(Measure measure, MeasureComponent component)
-        => component.Format.Switch(
+        => component.Format.SwitchPartially(
             (Measure: measure, Component: component),
-            length: static (held, _) => Ranged(held.Measure, held.Component),
-            angle: static (held, _) => Ranged(held.Measure, held.Component),
-            number: static (held, _) => Ranged(held.Measure, held.Component),
-            split: static (held, _) => Ranged(held.Measure, held.Component),
+            @default: static (held, _) => Ranged(held.Measure, held.Component),
             item: static (held, item) => Picked(held.Measure, item));
 
     private static OptionType<double> Picked(Measure measure, ValueFormat.Item item)

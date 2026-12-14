@@ -77,7 +77,7 @@ public abstract partial record RenderSettingsSource {
     // --- [DICTIONARY]
 
     public static DictionaryOwner Dictionary(RenderSettingsSource source)
-        => new(Read(source, static scope => IO.lift(() => scope.Settings.UserDictionary.Clone())),
+        => new(Read(source, static scope => IO.lift(() => ArchivableDictionaries.Held(scope.Settings).Clone())),
             edit => Edit(source, scope => IO.lift(() => edit(scope.Settings.UserDictionary)))) {
             Document = source.Document,
         };

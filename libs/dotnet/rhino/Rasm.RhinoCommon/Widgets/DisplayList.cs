@@ -88,10 +88,6 @@ internal sealed class Pool<T>(rasm_rhino_display_pool kind) : Pool(kind) where T
     }
 
     public void Reserve(int count) => Add(count, static (_, _) => { }, unit);
-
-    private static readonly EqualityComparer<T> s_bytes = EqualityComparer<T>.Create(static (left, right) => Equal(in left, in right));
-
-    public uint Interned(T row) => Rows.IndexOf(row, s_bytes) is >= 0 and var found ? (uint)found : Add(row);
 }
 
 [SupportedOSPlatform("macos")]
@@ -120,14 +116,14 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
     private readonly Pool<rasm_rhino_range> _texts = new(rasm_rhino_display_pool.texts);
     private readonly Pool<char> _characters = new(rasm_rhino_display_pool.characters);
     private readonly Pool<nint> _geometries = new(rasm_rhino_display_pool.geometries);
+    private readonly Pool<rasm_rhino_font> _fonts = new(rasm_rhino_display_pool.fonts);
 
     public Pool<double> Values { get; } = new(rasm_rhino_display_pool.values);
     public Pool<rasm_rhino_scalar> Scalars { get; } = new(rasm_rhino_display_pool.scalars);
     public Pool<rasm_rhino_stop> Stops { get; } = new(rasm_rhino_display_pool.stops);
-    public Pool<rasm_rhino_font> Fonts { get; } = new(rasm_rhino_display_pool.fonts);
 
     private Pool[] Shapes
-        => field ??= [_components, _operations, Scalars, _pieces, _formats, _graduations, Stops, _gradients, _styles, Fonts, _readoutRuns, _rails, _motions, _joins, _drags, _primitives, _parts, _cells, _panels, _keys, _objects, _texts, _characters];
+        => field ??= [_components, _operations, Scalars, _pieces, _formats, _graduations, Stops, _gradients, _styles, _fonts, _readoutRuns, _rails, _motions, _joins, _drags, _primitives, _parts, _cells, _panels, _keys, _objects, _texts, _characters];
 
     private Pool[] All => field ??= [.. Shapes.Append(Values).Append(_geometries).OrderBy(static pool => pool.Kind)];
 
@@ -157,6 +153,7 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
         public Dictionary<string, rasm_rhino_range> Strings { get; } = [with(StringComparer.Ordinal)];
         public Dictionary<(ValueFormat Format, int Digits), uint> Formats { get; } = [];
         public Dictionary<Rail, uint> Rails { get; } = [with(ReferenceEqualityComparer.Instance)];
+        public Dictionary<(string Family, Font.FontWeight Weight, Font.FontStyle Slant, Font.FontStretch Stretch), uint> Fonts { get; } = [];
         public List<Error> Faults { get; } = [];
 
         public void Clear() {
@@ -172,6 +169,7 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
             Strings.Clear();
             Formats.Clear();
             Rails.Clear();
+            Fonts.Clear();
             Faults.Clear();
         }
     }
@@ -236,6 +234,10 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
         => text.Length is 0 ? default
         : _lowering.Strings.TryGetValue(text, out rasm_rhino_range held) ? held
         : _lowering.Strings[text] = _characters.Add(text.AsSpan());
+
+    public uint Lowered((string Family, Font.FontWeight Weight, Font.FontStyle Slant, Font.FontStretch Stretch) font)
+        => _lowering.Fonts.TryGetValue(font, out uint at) ? at
+        : _lowering.Fonts[font] = _fonts.Add(new rasm_rhino_font { family = Lowered(font.Family), weight = font.Weight, style = font.Slant, stretch = font.Stretch });
 
     public uint Lowered(GeometryBase geometry) => Crossed(geometry, owned: false);
 
@@ -464,13 +466,10 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
             carry: static (state, held) => new rasm_rhino_input { kind = rasm_rhino_input_kind.carry, edit = held.Drop.Index, onto = held.Onto, candidate_style = state.Candidate });
 
     private static Option<Property> Held(PartInput input)
-        => input.Switch(
-            passive: static _ => None,
-            press: static _ => None,
+        => input.SwitchPartially<Option<Property>>(
+            @default: static _ => None,
             choose: static held => Some(held.Of),
-            hold: static held => held.Drag.Motions.Last.Map(static motion => motion.By),
-            enclose: static _ => None,
-            carry: static _ => None);
+            hold: static held => held.Drag.Motions.Last.Map(static motion => motion.By));
 
     private static rasm_rhino_range Run(Property property) => new() { first = property.First, count = (uint)property.Measure.Components.Count };
 
@@ -692,8 +691,9 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
     private uint Crossed(ViewportInfo viewport) => Crossed(viewport, held => new Crossing(held, Interop.NativeNonConstPointer(viewport), None, Owned: false));
 
     private uint Crossed(CommonObject held, Func<CommonObject, Crossing> crossing) {
-        _ = _lowering.Crossings.ContainsKey(held) || _lowering.Crossings.TryAdd(held, crossing(held));
-        return (uint)_lowering.Crossings.IndexOf(held);
+        int at = _lowering.Crossings.IndexOf(held);
+        _ = at >= 0 || _lowering.Crossings.TryAdd(held, crossing(held));
+        return (uint)(at >= 0 ? at : _lowering.Crossings.Count - 1);
     }
 
     private static Option<uint> Digest(GeometryBase geometry)

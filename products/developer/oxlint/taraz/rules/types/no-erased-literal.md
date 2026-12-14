@@ -19,3 +19,7 @@ const ids: unknown = [1, 2];
 const point = { x: 1, y: 2 } satisfies Point;
 const ids = [1, 2];
 ```
+
+## [04]-[FIX]
+
+`oxlint --fix` removes the annotation.

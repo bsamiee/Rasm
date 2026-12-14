@@ -65,6 +65,14 @@ struct Halo {
     float spread;
 };
 
+struct Brush {
+    Pen_key pen;
+    ON_Color color;
+    std::optional<Halo> halo;
+    double margin;
+    double extent;
+};
+
 struct Vertex {
     ON_3dPoint local;
     ON_3dPoint screen;
@@ -269,47 +277,29 @@ auto dash_lines(Stroke& stroke, const ON_Curve& curve, const CRhinoDisplayPipeli
     return filled(std::span{dashes.lines});
 }
 
-auto draw_stroke_curve(State& state,
-    CRhinoDisplayPipeline& pipeline,
-    Stroke& stroke,
-    const ON_Curve& curve,
-    std::optional<CRhinoCacheHandle&> handle,
-    const View& view,
-    const Pen_key& pen,
-    ON_Color color,
-    const std::optional<Halo>& halo,
-    double margin) -> void {
+auto draw_stroke(State& state, CRhinoDisplayPipeline& pipeline, Stroke& stroke, const View& view, const Brush& brush) -> void {
+    const Pen_key& pen = brush.pen;
     const auto engine = borrowed(pipeline.Engine());
-    auto* const cache = handle ? &*handle : nullptr;
     const auto styled = engine && (pen.dashed() || pen.halo_thickness > 0.0F) ? pen_for(state, pen) : std::nullopt;
-    const auto paint = [&] {
-        const bool dashed = engine && pen.dashed();
-        const auto lines = dashed ? dash_lines(stroke, curve, pipeline, view, pen, margin) : std::nullopt;
-        const auto layer = [&](ON_Color layer_color, float width) {
-            const auto paint_dashes = [&] {
-                std::ranges::for_each(lines, [&](std::span<const ON_Line> shown) { engine->DrawLinesNoClip(static_cast<int>(shown.size()), shown.data(), layer_color, width); });
+    const auto trace = [&](const ON_Curve& curve, CRhinoCacheHandle* _Nullable cache) {
+        const auto paint = [&] {
+            const bool dashed = engine && pen.dashed();
+            const auto lines = dashed ? dash_lines(stroke, curve, pipeline, view, pen, brush.margin) : std::nullopt;
+            const auto layer = [&](ON_Color color, float width) {
+                const auto paint_dashes = [&] {
+                    std::ranges::for_each(lines, [&](std::span<const ON_Line> shown) { engine->DrawLinesNoClip(static_cast<int>(shown.size()), shown.data(), color, width); });
+                };
+                dashed ? paint_dashes() : pipeline.DrawCurve(curve, color, width, cache);
             };
-            dashed ? paint_dashes() : pipeline.DrawCurve(curve, layer_color, width, cache);
+            std::ranges::for_each(brush.halo, [&](const Halo& held) { without_depth_writes(pipeline, [&] { layer(held.color, pen.thickness + held.spread); }); });
+            layer(brush.color, pen.thickness);
         };
-        std::ranges::for_each(halo, [&](const Halo& held) { without_depth_writes(pipeline, [&] { layer(held.color, pen.thickness + held.spread); }); });
-        layer(color, pen.thickness);
+        styled ? engine->DrawCurve(curve, *styled, cache) : paint();
     };
-    styled ? engine->DrawCurve(curve, *styled, cache) : paint();
-}
-
-auto draw_shaft(State& state,
-    CRhinoDisplayPipeline& pipeline,
-    Stroke& stroke,
-    std::optional<const Shaft&> shaft,
-    const View& view,
-    const Pen_key& pen,
-    ON_Color color,
-    const std::optional<Halo>& halo,
-    double margin) -> void {
+    const auto shaft = shaft_of(state, pipeline, stroke, view, brush.extent);
     const ON_Interval domain = stroke.curve->Domain();
-    const auto native = [&](const ON_Curve& curve, std::optional<CRhinoCacheHandle&> cache) { draw_stroke_curve(state, pipeline, stroke, curve, cache, view, pen, color, halo, margin); };
-    std::ranges::for_each(shaft ? shaft->span : std::optional{domain},
-        [&](const ON_Interval& span) { span == domain ? native(*stroke.curve, stroke.cache) : native(ON_CurveProxy{stroke.curve.get(), span}, std::nullopt); });
+    std::ranges::for_each(
+        shaft ? shaft->span : std::optional{domain}, [&](const ON_Interval& span) { span == domain ? trace(*stroke.curve, &stroke.cache) : trace(ON_CurveProxy{stroke.curve.get(), span}, nullptr); });
 }
 
 auto draw_heads(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Shaft& shaft, ON_Color color) -> void {
@@ -332,7 +322,6 @@ auto draw_cache(State& state, const Reader& reader, std::uint32_t primitive, con
     });
     const bool shares_halo = built.strokes.size() > 1U || ticks;
     const auto alone = shares_halo ? std::nullopt : halo;
-    const double margin = (0.5 * look.width + look.halo_width) * look.dpi;
     const auto trace = [&](float spread, const std::optional<ON_Color>& stroked, const std::optional<ON_Color>& inked) {
         const float thickness = static_cast<float>(look.width * look.dpi) + spread;
         const auto tick = [&](const ON_Color& color) {
@@ -340,7 +329,7 @@ auto draw_cache(State& state, const Reader& reader, std::uint32_t primitive, con
                 std::ranges::for_each(borrowed(pipeline.Engine()), [&](CRhinoDisplayEngine& engine) { engine.DrawLinesNoClip(static_cast<int>(lines.size()), lines.data(), color, thickness); });
             });
         };
-        const auto draw_stroke = [&](Stroke& stroke) {
+        const auto outline = [&](Stroke& stroke) {
             std::ranges::for_each(stroke.inked ? inked : stroked, [&](const ON_Color& color) {
                 const Pen_key pen{
                     .color = std::bit_cast<std::int32_t>(argb_of(color)),
@@ -349,11 +338,11 @@ auto draw_cache(State& state, const Reader& reader, std::uint32_t primitive, con
                     .thickness = thickness,
                     .halo_thickness = alone ? alone->spread : 0.0F,
                 };
-                draw_shaft(state, pipeline, stroke, shaft_of(state, pipeline, stroke, view, look.extent * look.dpi), view, pen, color, alone, margin);
+                draw_stroke(state, pipeline, stroke, view, {.pen = pen, .color = color, .halo = alone, .margin = (0.5 * look.width + look.halo_width) * look.dpi, .extent = look.extent * look.dpi});
             });
         };
         std::ranges::for_each(stroked, tick);
-        std::ranges::for_each(built.strokes, draw_stroke);
+        std::ranges::for_each(built.strokes, outline);
     };
     const auto draw_ends = [&](Stroke& stroke) {
         std::ranges::for_each(stroke.inked ? ink : plain, [&](const ON_Color& color) { std::ranges::for_each(stroke.shaft, [&](const Shaft& shaft) { draw_heads(pipeline, stroke, shaft, color); }); });

@@ -457,79 +457,79 @@ warn_required_dynamic_aliases = true
 disable    = [
     # --- [RUFF_CODES]
 
-    "#pathlib",      # Ruff owns pathlib modernization. Refurb's suffix and touch rewrites can change results
-    "FURB105",       # Ruff runs FURB105
-    "FURB110",       # Ruff runs FURB110
-    "FURB116",       # Ruff runs FURB116
-    "FURB136",       # Ruff runs FURB136
-    "FURB140",       # Starmap suggestion ignores comprehension `if` filters, Ruff's FURB140 checks them
-    "FURB152",       # Ruff runs FURB152
-    "FURB154",       # Ruff runs FURB154
-    "FURB156",       # Ruff runs FURB156
-    "FURB157",       # Ruff runs FURB157
-    "FURB161",       # Ruff runs FURB161
-    "FURB162",       # Ruff runs FURB162
-    "FURB163",       # Ruff runs FURB163
-    "FURB164",       # Ruff runs FURB164
-    "FURB166",       # Ruff runs FURB166
-    "FURB167",       # Ruff runs FURB167
-    "FURB168",       # Ruff runs FURB168
-    "FURB169",       # Ruff runs FURB169
-    "FURB171",       # Ruff runs FURB171
-    "FURB180",       # Ruff runs FURB180
-    "FURB188",       # Ruff runs FURB188
-    "FURB189",       # Ruff runs FURB189
-    "FURB192",       # Ruff runs FURB192
+    "#pathlib",
+    "FURB105",
+    "FURB110",
+    "FURB116",
+    "FURB136",
+    "FURB140",
+    "FURB152",
+    "FURB154",
+    "FURB156",
+    "FURB157",
+    "FURB161",
+    "FURB162",
+    "FURB163",
+    "FURB164",
+    "FURB166",
+    "FURB167",
+    "FURB168",
+    "FURB169",
+    "FURB171",
+    "FURB180",
+    "FURB188",
+    "FURB189",
+    "FURB192",
 
     # --- [RUFF_EQUIVALENTS]
 
-    "FURB108",       # Ruff PLR1714 reports the form
-    "FURB111",       # Ruff PLW0108 reports the form
-    "FURB112",       # Ruff C408 reports the form
-    "FURB114",       # Ruff SIM208 reports the form
-    "FURB119",       # Ruff RUF010 reports the form
-    "FURB121",       # Ruff SIM101 reports the form
-    "FURB125",       # Ruff PLR1711 reports the form
-    "FURB128",       # Ruff PLR1712 reports the form
-    "FURB130",       # Ruff SIM118 reports the form
-    "FURB134",       # Ruff UP033 reports the form
-    "FURB135",       # Ruff PERF102 reports the form
-    "FURB137",       # Ruff C400, C401, C409, and C419 report the form
-    "FURB138",       # Ruff PERF401 reports the form
-    "FURB160",       # Ruff PLW0127 reports the form
-    "FURB176",       # Ruff DTZ003 and DTZ004 report the form
+    "FURB108",
+    "FURB111",
+    "FURB112",
+    "FURB114",
+    "FURB119",
+    "FURB121",
+    "FURB125",
+    "FURB128",
+    "FURB130",
+    "FURB134",
+    "FURB135",
+    "FURB137",
+    "FURB138",
+    "FURB160",
+    "FURB176",
 
     # --- [REJECTED_REWRITES]
 
-    "FURB107",       # Rewrites to `contextlib.suppress` `banned-api` rejects, Ruff SIM105 and S110 report swallowed exceptions
-    "FURB109",       # Rewrites to a tuple membership Ruff PLR6201 rejects
-    "FURB118",       # Rewrites to `operator` functions typeshed types as returning `Any`, `banned-api` rejects the getters
-    "FURB124",       # Chained `x is y is z` compares outer operands mypy comparison-overlap rejects when types differ
-    "FURB126",       # Dropping a trailing `case _` arm fails mypy exhaustive-match
-    "FURB173",       # Merged literal `{...} | d` infers its own value type, mypy rejects it at target parameter type
+    "FURB107",
+    "FURB109",
+    "FURB118",
+    "FURB124",
+    "FURB126",
+    "FURB173",
 
     # --- [CHANGED_RESULTS]
 
-    "FURB106",       # `expandtabs` differs from its replacement unless tabs lead the string
-    "FURB183",       # `str(value)` calls `__str__`, formatting calls `__format__`
-    "FURB184",       # Matches names with no type or binding check, chaining drops annotations and reused bindings
-    "FURB186",       # In-place sorting changes list identity and aliases, functional code retains `sorted`
-    "FURB187",       # In-place reversal changes list identity and aliases, Ruff's reverse-copy rule preserves a copied result
-    "FURB190",       # Unbound `str` methods lose receiver overrides and reject bytes accepted by an untyped lambda
+    "FURB106",
+    "FURB183",
+    "FURB184",
+    "FURB186",
+    "FURB187",
+    "FURB190",
 
     # --- [RECEIVER_TYPES]
 
-    "FURB113",       # Named receiver types do not prove exact builtin list mutation
-    "FURB132",       # Named receiver types do not prove exact builtin mutation, hashing, or equality
-    "FURB142",       # Named receiver types do not prove exact builtin set mutation
+    "FURB113",
+    "FURB132",
+    "FURB142",
 
-    # --- [RASM_CHECKS]
+    # --- [PLUGIN_CHECKS]
 
-    "FURB120",       # Crashes on argument lists the mypy cache drops (`'FuncItem' arguments undefined`), RASM102 reports same-module restated defaults
-    "FURB179",       # Reports `reduce(add, ...)` over arithmetic values as list concatenation, TRZ107 owns `chain` flattening per Python version
+    "FURB120",
+    "FURB179",
 ]
 enable_all = true
-mypy_args  = ["-n0"] # Serial mypy build, as refurb reads each module tree from the main process and parallel workers leave none
+mypy_args  = ["-n0"]
 quiet      = true
 
 # --- [RUFF] -----------------------------------------------------------------------------
@@ -651,8 +651,8 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 "**/tests/**"                                                   = ["assert", "implicit-namespace-package"]                                     # pytest imports each test file by rootdir path, a test root holds no package
 "tests/libs/python/runtime/telemetry/test_records.py"           = ["banned-api"]                                                               # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
 "tests/products/cli/foundry/test_checks.py"                     = ["import-private-name"]                                                      # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
-"tests/products/developer/refurb/taraz/test_defaults.py"        = ["eval", "exec"]                                                             # The oracle runs each reported call with and without its keyword
-"tests/products/developer/refurb/taraz/test_python_versions.py" = ["eval"]                                                                     # The oracle evaluates each expression and its proposed replacement over drawn rows
+"tests/products/developer/refurb/taraz/test_defaults.py"        = ["eval", "exec"]
+"tests/products/developer/refurb/taraz/test_python_versions.py" = ["eval"]
 "tests/libs/python/runtime/telemetry/test_process.py"           = ["banned-api"]                                                               # Cases log through third-party stdlib loggers and read the logger class the scope restores
 "tests/support/python/blender_host/bootstrap.py"                = ["import-outside-top-level", "import-private-name", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
 "tests/support/python/blender_host/plugin.py"                   = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown

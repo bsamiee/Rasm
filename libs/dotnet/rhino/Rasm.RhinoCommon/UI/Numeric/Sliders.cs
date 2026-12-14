@@ -26,7 +26,7 @@ public sealed record SliderRow(Option<double> Value, NumberRange Range, Func<Edi
                from sent in latest.Bind(current => current.Edited(edit))
                select unit)
            from kept in atomicIO(() => following.Value = Some(moved))
-           from line in RowTable.Lined([new TableCell(track, scaleWidth: true), new TableCell(field.Control)])
+           from line in Containers.Grid(new TableRow(new TableCell(track, scaleWidth: true), field.Control))
            select new RowCells(line,
                from current in latest
                from ranged in field.Control.Ranged(current.Range)

@@ -1,4 +1,3 @@
-// pkl-lsp reads package URLs. rasm:upgrade moves both imports to the hk release of the flake.
 amends "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Config.pkl"
 
 import "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Builtins.pkl"
@@ -8,11 +7,10 @@ import "pkl:platform"
 // --- [SETTINGS] ------------------------------------------------------------------------
 
 local class Dependent extends Step {
-  recheck_on: List<String>? // Forge's hk: a selected input widens the run to every file of the step
-  dependency_sources: List<String>? // Forge's hk: related_files_list in the template context
+  recheck_on: List<String>?
+  dependency_sources: List<String>?
 }
 
-// pklr drops amendments on objects built by spread, so lifting Builtins Step -> Dependent copies fields by name
 local function rechecked(step: Step, inputs: List<String>): Dependent = new Dependent {
   required = step.required
   glob = step.glob
@@ -60,7 +58,6 @@ local function rechecked(step: Step, inputs: List<String>): Dependent = new Depe
   recheck_on = inputs
 }
 
-// Builtin tests run in an empty directory, so a step naming a repository config gets that file in every case
 local function configuredTests(
   tests: Mapping<String, StepTest>,
   configs: Mapping<String, String>,
@@ -93,7 +90,6 @@ local function refusedPathsTest(refused: List<String>, accepted: List<String>): 
   }
 }
 
-// String arrays of the TOML keys `keys` matches, as Pkl ships no TOML parser
 local function tomlStrings(text: String, keys: String): List<String> =
   Regex(#"(?ms)^(?:\#(keys))\s*=\s*\[(.*?)\]"#)
     .findMatchesIn(text)
@@ -101,7 +97,6 @@ local function tomlStrings(text: String, keys: String): List<String> =
       Regex(#""([^"]+)""#).findMatchesIn(row.groups[1].value).map((item) -> item.groups[1].value)
     )
 
-// Ignore-file patterns as hk globs: a pattern holding no slash matches at any depth
 local function anyDepth(patterns: List<String>): List<String> =
   patterns.map((pattern) -> if (pattern.contains("/")) pattern else "**/\(pattern)")
 
@@ -110,11 +105,11 @@ local nxPlugins = (new json.Parser {}.parse(read("../nx.json").text) as Dynamic)
 local typescript =
   nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript").options
 local clangFormatConfig = "**/{.clang-format,_clang-format}"
-local checkDependsKeep = Set("pmd") // pmd reads class files emitted by javac into ARTIFACTS_DIR/javac
+local checkDependsKeep = Set("pmd")
 
 fail_fast = false
 recheck_after_fix = true
-display_skip_reasons = List() // Each CI lane skips every other lane's steps by profile
+display_skip_reasons = List()
 
 // --- [LANES] ---------------------------------------------------------------------------
 
@@ -122,7 +117,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
   // --- [LINT]
 
   ["lint"] {
-    // Exact extensions covered by tools/ast-grep/rules and sgconfig.yml injections
     ["ast-grep"] = new Dependent {
       glob =
         "**/*.{sh,bash,c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,m,mm,metal,cs,java,json,py,py3,pyi,swift,swiftinterface,yml,yaml}"
@@ -306,9 +300,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       fix { command { argv = jactionlint + List("--fix", "{{files}}") } }
     }
     ["oxfmt"] = (rechecked(Builtins.oxfmt, List(".oxfmtrc.json"))) {
-      // oxfmt formats clang configs as YAML
       glob = (super.glob as List<String>) + List(clangFormatConfig, "**/.clang-tidy", "**/.clangd")
-      // `check_diff` formats through stdin, where the config's `ignorePatterns` never apply
       exclude =
         (super.exclude as List<String>)
           + anyDepth(
@@ -320,7 +312,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       apply_check_diff = false
       depends = "ryl"
     }
-    // pkl exits 0 once `--write` formats a file (apple/pkl#1340), so the builtin's exit 11 wrapper goes
     ["pkl-format"] = (Builtins.pkl_format) {
       cache = true
       depends = "editorconfig-checker"
@@ -375,7 +366,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         }
         effect = "read"
       }
-      // Writes a file only when Invoke-Formatter changes its text
       fix = new CommandSpec {
         command = new Command {
           argv =
@@ -389,11 +379,10 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       }
       diagnostic_format = "gcc"
     }
-    // ryl.toml states the files ryl lints and skips, so hk selects the same set
     ["ryl"] = (rechecked(Builtins.ryl, List(".config/ryl.toml"))) {
       local config = read("ryl.toml").text
       local ryl = List("ryl", "check", "--no-progress")
-      types = null // The builtin's YAML type would drop the Markdown and clang configs `[files]` lists
+      types = null
       glob = anyDepth(tomlStrings(config, "yaml|markdown"))
       exclude = anyDepth(tomlStrings(config, "exclude"))
       depends = "jactionlint"
@@ -405,7 +394,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     }
     ["shellcheck"] = (Builtins.shellcheck) {
       cache = true
-      // SC2250 can be enabled by the host, so the backtick cases use braced variables.
       tests {
         local function braced(source: String): String = source.replaceAll("\"$x\"", "\"${x}\"")
         for (
@@ -459,7 +447,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     ["google-java-format"] = (Builtins.google_java_format) {
       cache = true
       local formatter = List("google-java-format", "--aosp")
-      // The builtin cases expect Google style, and AOSP indents by four
       local aosp =
         """
         public class Test {
@@ -490,16 +477,16 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       glob = "**/*.java"
       local off =
         List(
-          "AddNullMarkedToClass", // Both null-marking fixes import JSpecify, absent from Ghidra's script classpath
-          "DefaultPackage", // Ghidra loads scripts in the default package from script folders
-          "ImmutableMemberCollection", // Fix uses Guava collections that Ghidra's Gson cannot decode
-          "Java8ApiChecker", // Java 8 API restrictions conflict with scripts targeting Ghidra's JDK
-          "MissingJavadoc", // Ghidra scripts use section dividers and need no Javadoc
+          "AddNullMarkedToClass",
+          "DefaultPackage",
+          "ImmutableMemberCollection",
+          "Java8ApiChecker",
+          "MissingJavadoc",
           "RequireExplicitNullMarking",
-          "UnnecessaryLambda", // Rejects functions held in fields, the form a function value takes
-          "Var" // AGENTS.md disallows checks that require `@Var` on reassigned locals
+          "UnnecessaryLambda",
+          "Var"
         )
-      local lint = "-path" // Ghidra's release omits JARs its manifests list in `Class-Path`
+      local lint = "-path"
       check = new CommandSpec {
         command =
           "javac -J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -XDcompilePolicy=simple --should-stop=ifError=FLOW -processorpath \"${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (flakenv allow)}\" \"-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless\" -Xlint:all,\(lint) -Werror -d \"${ARTIFACTS_DIR:?}/javac\" -cp \"\(ghidraClasspath)\" -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}}"
@@ -507,7 +494,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       }
       diagnostic_format = "gcc"
     }
-    // PMD's incremental cache keys each file to the ruleset and classpath it last saw
     ["pmd"] = new Dependent {
       local ruleset = ".config/pmd.xml"
       glob = "**/*.java"
@@ -565,7 +551,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         command = new Command { argv = List("vulture", "{{files}}") }
         effect = "read"
       }
-      diagnostic_format = "gcc" // `path:line: message (confidence)`, which the column-less form reads
+      diagnostic_format = "gcc"
     }
   }
 
@@ -620,7 +606,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
   // --- [CPP]
 
   ["cpp"] {
-    // Checks run `check` alone, as a check-first pass would format each failing file twice
     ["clang-format"] = (rechecked(Builtins.clang_format, List(".clang-format", clangFormatConfig))) {
       local clangFormat = List("clang-format", "--fail-on-incomplete-format")
       glob = "**/*.{c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp}"
@@ -644,7 +629,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       workspace_indicator = ".clang-tidy"
       cache = true
       check = new CommandSpec {
-        // `--verify-config` parses no `CustomChecks` query, so a run over an empty unit parses each one
         command =
           #"clang-tidy --verify-config --config-file={{workspace_indicator}} && clang-tidy --experimental-custom-checks --config-file={{workspace_indicator}} --checks='-*,custom-*' --warnings-as-errors='*' --quiet /dev/null -- -xc++"#
         effect = "read"
@@ -671,7 +655,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
     ["vcpkg"] = new Step {
       glob = "**/vcpkg.json"
       cache = true
-      // vcpkg formats a manifest in place alone, so a scratch copy prints the formatted text
       check_diff = new CommandSpec {
         command = new Command {
           argv =
@@ -733,7 +716,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       }
       ["swiftlint"] = (rechecked(Builtins.swiftlint, List(swiftlintConfig, "Package.swift"))) {
         cache = true
-        // `--force-exclude` keeps the config's `excluded` folders out of explicit paths
         local swiftlint =
           List(
             "swiftlint",
@@ -784,7 +766,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
   // --- [LOCAL]
 
   ["local"] {
-    // Nx `check` owns stylelint, oxlint, tsc, and metal in CI, so all four run locally alone
     ["stylelint"] = (
       rechecked(
         Builtins.stylelint,
@@ -802,7 +783,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
             Builtins.stylelint.tests["check bad file"].write["stylelint.config.mjs"]
         })
     }
-    // The config's `options.denyWarnings` fails a run on any finding, so no `--deny-warnings`
     ["oxlint"] = (
       rechecked(
         Builtins.ox_lint,
@@ -843,7 +823,6 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
           },
         )
     }
-    // One build over each file's nearest tsconfig, the root solution's files going to tsconfig.node.json
     ["tsc"] = new Step {
       glob = "**/*.{ts,tsx,mts,cts}"
       shell = "bash -o errexit -o pipefail -c"
@@ -907,7 +886,6 @@ local function buildSteps(includeDepends: Boolean): Mapping<String, Step> = new 
 
 // --- [HOOKS] ---------------------------------------------------------------------------
 
-// Read-only `check` runs every independent step in parallel; `fix` preserves write ordering
 hooks {
   ["check"] {
     fix = false

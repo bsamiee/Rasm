@@ -1,0 +1,6 @@
+id: swift-labelled-call
+language: swiftlang
+arguments: [label, value]
+rule:
+    kind: call_expression
+    has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, all: [{ has: { field: name, matches: label } }, { has: { field: value, matches: value } }] } } }

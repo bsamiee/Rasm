@@ -12,6 +12,7 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.UI.Theme;
 using Wacton.Unicolour;
+using static Rasm.RhinoCommon.Widgets.WidgetStyleSheet;
 
 namespace Rasm.RhinoCommon.Widgets;
 
@@ -19,84 +20,90 @@ namespace Rasm.RhinoCommon.Widgets;
 
 [SmartEnum]
 public sealed partial class WidgetRole {
-    public static readonly WidgetRole Handle = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
-        Point = PointStyle.RoundControlPoint, Extent = Some(Scalar.PointSize * 5d), Fill = Some<WidgetPaint>(WidgetStyleSheet.Ground), Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1.75d), OccludedOpacity = 0.30d,
-        States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Fill = Some<WidgetPaint>(WidgetStyleSheet.Feedback) })),
+    public static readonly WidgetRole Handle = new(s_viewportStates.Combine(new WidgetStyle {
+        Point = PointStyle.RoundControlPoint, Extent = Some(Scalar.PointSize * 5d), Fill = Some<WidgetPaint>(Ground), Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.75d), OccludedOpacity = 0.30d,
+        States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Fill = Some<WidgetPaint>(Feedback) })),
     }));
-    public static readonly WidgetRole Axis = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
-        Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1.75d), Extent = Some<Scalar>(GumballSettings.TipLength), Inner = Some<Scalar>(GumballSettings.TipWidth), OccludedOpacity = 1d,
+    public static readonly WidgetRole Axis = new(s_viewportStates with { Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.75d), OccludedOpacity = 1d });
+    public static readonly WidgetRole Line = new(s_viewportStates with { Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.5d), OccludedOpacity = 0.30d });
+    public static readonly WidgetRole Trace = new(s_viewportStates with { Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1d), OccludedOpacity = 0.30d });
+    public static readonly WidgetRole Guide = new(Trace.Style with { Dash = (4d, 4d) });
+    public static readonly WidgetRole Sweep = new(s_viewportStates.Combine(new WidgetStyle {
+        Fill = Tint(Ink, 0.16d), OccludedOpacity = 0.30d, States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Fill = Tint(Ink, 0.24d) })),
     }));
-    public static readonly WidgetRole Line = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1.5d), OccludedOpacity = 0.30d }));
-    public static readonly WidgetRole Trace = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1d), OccludedOpacity = 0.30d }));
-    public static readonly WidgetRole Guide = new(static () =>
-        WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1d), Dash = (4d, 4d), OccludedOpacity = 0.30d }));
-    public static readonly WidgetRole Sweep = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
-        Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.16d), OccludedOpacity = 0.30d, States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.24d) })),
-    }));
-    public static readonly WidgetRole Preview = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Feedback), Width = Some<Scalar>(1d) }));
-    public static readonly WidgetRole Tick = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
-        Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1.25d), Halo = WidgetStyleSheet.Tint(WidgetStyleSheet.Ground, 0.75d), OccludedOpacity = 0.30d,
-    }));
-    public static readonly WidgetRole TickLabel = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
-        Ink = Some<WidgetPaint>(WidgetStyleSheet.Ink), FontSize = Some<Scalar>(11d), Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ground, 0.86d), Stroke = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.12d), Width = Some<Scalar>(1d),
-        Corner = Some<Scalar>(3d), Inset = new Vector2d(4d, 1d), Gap = 4d, OccludedOpacity = 0.30d,
-    }));
-    public static readonly WidgetRole Readout = new(static () => WidgetStyleSheet.s_floatingStates);
-    public static readonly WidgetRole Snap = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
-        Stroke = Some<WidgetPaint>(WidgetStyleSheet.Tracking), Width = Some<Scalar>(1d), Dash = (3d, 3d), Point = PointStyle.RoundControlPoint, Extent = Some<Scalar>(3d), Opacity = Some<Scalar>(0.45d),
+    public static readonly WidgetRole Preview = new(s_viewportStates with { Stroke = Some<WidgetPaint>(Feedback), Width = Some<Scalar>(1d) });
+    public static readonly WidgetRole Tick = new(s_viewportStates with { Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.25d), Halo = Tint(Ground, 0.75d), OccludedOpacity = 0.30d });
+    public static readonly WidgetRole TickLabel = new(s_viewportStates with {
+        Ink = Some<WidgetPaint>(Ink),
+        FontSize = Some<Scalar>(11d),
+        Fill = Tint(Ground, 0.86d),
+        Stroke = Tint(Ink, 0.12d),
+        Width = Some<Scalar>(1d),
+        Corner = Some<Scalar>(3d),
+        Inset = new Vector2d(4d, 1d),
+        Gap = 4d,
+        OccludedOpacity = 0.30d,
+    });
+    public static readonly WidgetRole Readout = new(s_floatingStates);
+    public static readonly WidgetRole Snap = new(s_viewportStates.Combine(new WidgetStyle {
+        Stroke = Some<WidgetPaint>(Tracking), Width = Some<Scalar>(1d), Dash = (3d, 3d), Point = PointStyle.RoundControlPoint, Extent = Some<Scalar>(3d), Opacity = Some<Scalar>(0.45d),
         States = HashMap((WidgetStyleState.Selected, new WidgetStyle {
-            Fill = Some<WidgetPaint>(WidgetStyleSheet.Captured), Stroke = Some<WidgetPaint>(WidgetStyleSheet.Captured), Halo = Some<WidgetPaint>(WidgetStyleSheet.GroundHalo), Extent = Some<Scalar>(6d), Opacity = Some<Scalar>(1d),
+            Fill = Some<WidgetPaint>(Captured), Stroke = Some<WidgetPaint>(Captured), Halo = Some<WidgetPaint>(GroundHalo), Extent = Some<Scalar>(6d), Opacity = Some<Scalar>(1d),
         })),
     }));
-    public static readonly WidgetRole Modified = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
-        Point = PointStyle.RoundControlPoint, Extent = Some(Scalar.PointSize), Fill = Some<WidgetPaint>(WidgetStyleSheet.Modified), Stroke = Some<WidgetPaint>(WidgetStyleSheet.Modified), Width = Some<Scalar>(1d),
+    public static readonly WidgetRole Modified = new(s_viewportStates with {
+        Point = PointStyle.RoundControlPoint,
+        Extent = Some(Scalar.PointSize),
+        Width = Some<Scalar>(1d),
         OccludedOpacity = 0.30d,
+        Fill = Some<WidgetPaint>(WidgetStyleSheet.Modified),
+        Stroke = Some<WidgetPaint>(WidgetStyleSheet.Modified),
+    });
+    public static readonly WidgetRole Marquee = new(s_viewportStates with {
+        Stroke = Some<WidgetPaint>(Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowStrokeColor))),
+        Fill = Some<WidgetPaint>(Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowFillColor))),
+        Width = Some<Scalar>(1d),
+        OccludedOpacity = 1d,
+    });
+    public static readonly WidgetRole Candidate = new(s_viewportStates with { Stroke = Some<WidgetPaint>(Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.EditCandidateColor))) });
+    public static readonly WidgetRole Falloff = new(s_viewportStates with { Fill = Some<WidgetPaint>(WidgetStyleSheet.Falloff), OccludedOpacity = 0.30d });
+    public static readonly WidgetRole Tooltip = new(s_floatingStates with {
+        Fill = Some<WidgetPaint>(Setting(typeof(CursorTooltipSettings), nameof(CursorTooltipSettings.BackgroundColor))),
+        Ink = Some<WidgetPaint>(Setting(typeof(CursorTooltipSettings), nameof(CursorTooltipSettings.TextColor))),
+    });
+    public static readonly WidgetRole Panel = new(s_panelStates with {
+        Fill = Tint(Ground, 0.92d),
+        Stroke = Tint(Ink, 0.14d),
+        Width = Some<Scalar>(1d),
+        Corner = Some<Scalar>(10d),
+        Inset = new Vector2d(12d, 12d),
+        Gap = 6d,
+    });
+    public static readonly WidgetRole Title = new(s_panelStates with { FontSize = Some<Scalar>(13d), Weight = Font.FontWeight.Semibold });
+    public static readonly WidgetRole Caption = new(s_panelStates with { Ink = Tint(Ink, 0.72d) });
+    public static readonly WidgetRole Section = new(Caption.Style with { FontSize = Some<Scalar>(11d) });
+    public static readonly WidgetRole Field = new(s_panelStates with {
+        Fill = Some<WidgetPaint>(Ground.With(new ColorModifier.Mix(Ink, 0.06d))),
+        Stroke = Tint(Ink, 0.14d),
+        Width = Some<Scalar>(1d),
+        Corner = Some<Scalar>(4d),
+    });
+    public static readonly WidgetRole Track = new(s_panelStates with { Fill = Tint(Ink, 0.14d) });
+    public static readonly WidgetRole Indicator = new(s_panelStates.Combine(new WidgetStyle {
+        Fill = Tint(Ink, 0.26d),
+        States = HashMap((WidgetStyleState.Selected, new WidgetStyle { Fill = Tint(Ink, 0.38d) }), (WidgetStyleState.Pressed, new WidgetStyle { Fill = Tint(Ink, 0.38d) })),
     }));
-    public static readonly WidgetRole Marquee = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
-        Stroke = Some<WidgetPaint>(WidgetStyleSheet.Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowStrokeColor))),
-        Fill = Some<WidgetPaint>(WidgetStyleSheet.Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowFillColor))),
-        Width = Some<Scalar>(1d), OccludedOpacity = 1d,
+    public static readonly WidgetRole Span = new(Indicator.Style with { Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(2d) });
+    public static readonly WidgetRole Segment = new(s_panelStates.Combine(new WidgetStyle {
+        Fill = Tint(Ink, 0.21d), Corner = Some<Scalar>(3d), States = HashMap((WidgetStyleState.Selected, new WidgetStyle { Fill = Tint(Ink, 0.29d) })),
     }));
-    public static readonly WidgetRole Candidate = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
-        Stroke = Some<WidgetPaint>(WidgetStyleSheet.Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.EditCandidateColor))),
-    }));
-    public static readonly WidgetRole Falloff = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
-        Fill = Some<WidgetPaint>(WidgetStyleSheet.Falloff), OccludedOpacity = 0.30d,
-    }));
-    public static readonly WidgetRole Tooltip = new(static () => WidgetStyleSheet.s_floatingStates.Combine(new WidgetStyle {
-        Fill = Some<WidgetPaint>(WidgetStyleSheet.Setting(typeof(CursorTooltipSettings), nameof(CursorTooltipSettings.BackgroundColor))),
-        Ink = Some<WidgetPaint>(WidgetStyleSheet.Setting(typeof(CursorTooltipSettings), nameof(CursorTooltipSettings.TextColor))),
-    }));
-    public static readonly WidgetRole Panel = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle {
-        Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ground, 0.92d), Stroke = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.14d), Width = Some<Scalar>(1d), Corner = Some<Scalar>(10d), Inset = new Vector2d(12d, 12d), Gap = 6d,
-    }));
-    public static readonly WidgetRole Title = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle { FontSize = Some<Scalar>(13d), Weight = Font.FontWeight.Semibold }));
-    public static readonly WidgetRole Section = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle { FontSize = Some<Scalar>(11d), Ink = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.72d) }));
-    public static readonly WidgetRole Caption = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle { Ink = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.72d) }));
-    public static readonly WidgetRole Field = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle {
-        Fill = Some<WidgetPaint>(WidgetStyleSheet.Ground.With(new ColorModifier.Mix(WidgetStyleSheet.Ink, 0.06d))), Stroke = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.14d), Width = Some<Scalar>(1d), Corner = Some<Scalar>(4d),
-    }));
-    public static readonly WidgetRole Track = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.14d) }));
-    public static readonly WidgetRole Indicator = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle {
-        Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.26d),
-        States = HashMap(
-            (WidgetStyleState.Selected, new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.38d) }),
-            (WidgetStyleState.Pressed, new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.38d) })),
-    }));
-    public static readonly WidgetRole Span = new(static () => Indicator.Style().Combine(new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(2d) }));
-    public static readonly WidgetRole Segment = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle {
-        Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.21d), Corner = Some<Scalar>(3d), States = HashMap((WidgetStyleState.Selected, new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.29d) })),
-    }));
-    public static readonly WidgetRole Button = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.21d), Corner = Some<Scalar>(4d) }));
-    public static readonly WidgetRole Primary = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle {
-        Fill = Some<WidgetPaint>(WidgetStyleSheet.Ink), Ink = Some<WidgetPaint>(WidgetStyleSheet.Ground), Corner = Some<Scalar>(4d),
-        States = HashMap(
-            (WidgetStyleState.Hover, new WidgetStyle { Fill = WidgetStyleSheet.Toward(WidgetStyleSheet.Ground, 0.10d) }),
-            (WidgetStyleState.Pressed, new WidgetStyle { Fill = WidgetStyleSheet.Toward(WidgetStyleSheet.Ground, 0.18d) })),
+    public static readonly WidgetRole Button = new(s_panelStates with { Fill = Tint(Ink, 0.21d), Corner = Some<Scalar>(4d) });
+    public static readonly WidgetRole Primary = new(s_panelStates.Combine(new WidgetStyle {
+        Fill = Some<WidgetPaint>(Ink), Ink = Some<WidgetPaint>(Ground), Corner = Some<Scalar>(4d),
+        States = HashMap((WidgetStyleState.Hover, new WidgetStyle { Fill = Toward(Ground, 0.10d) }), (WidgetStyleState.Pressed, new WidgetStyle { Fill = Toward(Ground, 0.18d) })),
     }));
 
-    [UseDelegateFromConstructor]
-    internal partial WidgetStyle Style();
+    internal WidgetStyle Style { get; }
 }
 
 [SmartEnum]
@@ -334,8 +341,6 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
         FontSize = Some<Scalar>(12d),
     });
 
-    private static readonly Seq<WidgetRole> s_stroked = [WidgetRole.Handle, WidgetRole.Line, WidgetRole.Trace, WidgetRole.Guide, WidgetRole.Tick, WidgetRole.Preview];
-
     private static WidgetTransition Over(double milliseconds) => new(NodaTime.Duration.FromMilliseconds(milliseconds));
 
     internal static Option<WidgetPaint> Toward(ColorBinding target, double amount) => Some<WidgetPaint>(new WidgetPaint.Shifted(new ColorModifier.Mix(target, amount)));
@@ -346,17 +351,15 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     internal static WidgetStyleSheet Base => s_base((GumballSettings.TipLength, GumballSettings.TipWidth));
 
-    private static readonly Func<(double Length, double Width), WidgetStyleSheet> s_base = memoUnsafe<(double Length, double Width), WidgetStyleSheet>(static _ =>
+    private static readonly Func<(double Length, double Width), WidgetStyleSheet> s_base = memoUnsafe<(double Length, double Width), WidgetStyleSheet>(static tip =>
         new(toHashMap(
-            toSeq(WidgetRole.Items).Map(static role => Row(role, role.Style()))
-            + Seq(Row(WidgetRole.Marquee, 1u, new WidgetStyle {
-                Stroke = Some<WidgetPaint>(Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowCrossingStrokeColor))),
+            toSeq(WidgetRole.Items).Map(role => Row(role, role == WidgetRole.Axis ? role.Style with { Extent = Some<Scalar>(tip.Length), Inner = Some<Scalar>(tip.Width) } : role.Style))
+            + toSeq(Enum.GetValues<WidgetColor>()).Map(static (member, index) => Row(WidgetRole.Handle, Stroked(new ColorBinding.Inherit(new ThemeKey.Widget(member), [Legible(3d)])), (uint)index))
+            + Seq(nameof(GumballSettings.XAxisColor), nameof(GumballSettings.YAxisColor), nameof(GumballSettings.ZAxisColor))
+                .Map(static (member, index) => Row(WidgetRole.Axis, Stroked(Setting(typeof(GumballSettings), member, Legible(3d))), (uint)index))
+            + Seq(Row(WidgetRole.Marquee, Stroked(Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowCrossingStrokeColor))) with {
                 Fill = Some<WidgetPaint>(Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowCrossingFillColor))),
-            }))
-            + toSeq(Enum.GetValues<WidgetColor>()).Map(static (member, index) =>
-                Row(WidgetRole.Handle, (uint)index, new WidgetStyle { Stroke = Some<WidgetPaint>(new ColorBinding.Inherit(new ThemeKey.Widget(member), [Legible(3d)])) }))
-            + Seq(nameof(GumballSettings.XAxisColor), nameof(GumballSettings.YAxisColor), nameof(GumballSettings.ZAxisColor)).Map(static (member, index) =>
-                Row(WidgetRole.Axis, (uint)index, new WidgetStyle { Stroke = Some<WidgetPaint>(Setting(typeof(GumballSettings), member, Legible(3d))) })))));
+            }, 1u)))));
 
     internal WidgetStyle this[WidgetRole role, Option<uint> series] {
         get {
@@ -375,38 +378,31 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     public WidgetStyleSheet Tinted(ColorBinding paint)
         => Combine(new WidgetStyleSheet(toHashMap(
-            s_stroked.Map(role => Row(role, Option<uint>.None, new WidgetStyle { Stroke = Some<WidgetPaint>(paint.With(Legible(3d))) }))
-            + Seq(Row(WidgetRole.TickLabel, Option<uint>.None, new WidgetStyle { Ink = Some<WidgetPaint>(paint.With(Legible(4.5d))) })))));
+            Seq(WidgetRole.Handle, WidgetRole.Line, WidgetRole.Trace, WidgetRole.Guide, WidgetRole.Tick, WidgetRole.Preview).Map(role => Row(role, Stroked(paint.With(Legible(3d)))))
+            + Seq(Row(WidgetRole.TickLabel, new WidgetStyle { Ink = Some<WidgetPaint>(paint.With(Legible(4.5d))) })))));
 
-    private static ((WidgetRole Role, Option<uint> Series) Key, WidgetStyle Style) Row(WidgetRole role, Option<uint> series, WidgetStyle style) => ((role, series), style);
+    private static ((WidgetRole Role, Option<uint> Series) Key, WidgetStyle Style) Row(WidgetRole role, WidgetStyle style, Option<uint> series = default) => ((role, series), style);
 
-    private static ((WidgetRole Role, Option<uint> Series) Key, WidgetStyle Style) Row(WidgetRole role, WidgetStyle style) => Row(role, Option<uint>.None, style);
+    private static WidgetStyle Stroked(ColorBinding paint) => new() { Stroke = Some<WidgetPaint>(paint) };
 
     internal static Option<WidgetPaint> Tint(ColorBinding paint, double alpha) => Some<WidgetPaint>(paint.With(Alpha(alpha)));
 }
 
 internal sealed record StyleEnvironment(HashMap<ThemeKey, Unicolour> Palette, Unicolour View, Unicolour Panel, AccessibilityDisplay Accessibility, double PickboxRadius, string Face) {
-    private readonly Dictionary<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rasm_rhino_color>> _colors = [];
-
+    private Dictionary<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rasm_rhino_color>> Colors { get; init; } = [];
     private Dictionary<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rasm_rhino_color>> Earlier { get; init; } = [];
-
     public HashMap<(double Blur, double Alpha, double Corner), rasm_rhino_handle> Shadows { get; private init; }
 
     public bool Dark => ColorModifier.IsDark(View);
 
-    public StyleEnvironment Next(HashMap<(double Blur, double Alpha, double Corner), rasm_rhino_handle> shadows)
-        => new(Palette, View, Panel, Accessibility, PickboxRadius, Face) { Earlier = _colors, Shadows = shadows };
+    public StyleEnvironment Next(HashMap<(double Blur, double Alpha, double Corner), rasm_rhino_handle> shadows) => this with { Colors = [], Earlier = Colors, Shadows = shadows };
 
-    public Fin<rasm_rhino_color> Color(ColorBinding binding, Unicolour on, double floor, bool opaque) {
-        (ColorBinding Binding, Unicolour On, double Floor, bool Opaque) key = (binding, on, floor, opaque);
-        return _colors.TryGetValue(key, out Fin<rasm_rhino_color>? held) ? held
-            : _colors[key] = Earlier.TryGetValue(key, out Fin<rasm_rhino_color>? earlier) ? earlier : Resolved();
-
-        Fin<rasm_rhino_color> Resolved()
-            => RhinoTheme.Resolved(binding, Palette, on, floor)
-                .Map(color => opaque ? on.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color)
-                .Map(static color => new rasm_rhino_color { argb = unchecked((uint)RhinoTheme.ToColor(color).ToArgb()) });
-    }
+    public Fin<rasm_rhino_color> Color(ColorBinding binding, Unicolour on, double floor, bool opaque)
+        => Colors.TryGetValue((binding, on, floor, opaque), out Fin<rasm_rhino_color>? held) ? held
+        : Colors[(binding, on, floor, opaque)] = Earlier.TryGetValue((binding, on, floor, opaque), out Fin<rasm_rhino_color>? earlier) ? earlier
+        : from color in RhinoTheme.Resolved(binding, Palette, on, floor)
+          let shown = opaque ? on.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color
+          select new rasm_rhino_color { argb = unchecked((uint) RhinoTheme.ToColor(shown).ToArgb()) };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -432,7 +428,7 @@ internal static class Styles {
     private static IO<StyleEnvironment> Current
         => from palette in RhinoTheme.HostPalette
            from accessibility in IHostPlatform.Current.Accessibility
-           from environment in IO.lift(() => (Ground(palette, RhinoTheme.ViewportBackground), Ground(palette, WidgetStyleSheet.PanelBackground))
+           from environment in IO.lift(() => (Ground(palette, RhinoTheme.ViewportBackground), Ground(palette, PanelBackground))
                .Apply((view, panel) => new StyleEnvironment(palette, view, panel, accessibility, ModelAidSettings.MousePickboxRadius, AppearanceSettings.DefaultFontFaceName))
                .As())
            select environment;
@@ -511,12 +507,11 @@ internal static class Styles {
                 preview = list.Paint(style.Preview, idle: None, environment, on, Floor(environment, 4.5d), opaque: false),
                 shadow = style.Shadow.Bind(cast => environment.Shadows.Find((cast.Blur, cast.Alpha, CornerOf(style))).Map(image =>
                     new rasm_rhino_shadow { image = image, offset = cast.Offset, blur = cast.Blur })).IfNone(default(rasm_rhino_shadow)),
-                font = list.Fonts.Interned(new rasm_rhino_font {
-                    family = list.Lowered(style.Face.IfNone(environment.Face)),
-                    weight = style.Weight.IfNone(Font.FontWeight.Normal),
-                    style = style.Slant.IfNone(Font.FontStyle.Upright),
-                    stretch = style.Stretch.IfNone(Font.FontStretch.Medium),
-                }),
+                font = list.Lowered((
+                    style.Face.IfNone(environment.Face),
+                    style.Weight.IfNone(Font.FontWeight.Normal),
+                    style.Slant.IfNone(Font.FontStyle.Upright),
+                    style.Stretch.IfNone(Font.FontStretch.Medium))),
                 inset = style.Inset.IfNone(Vector2d.Zero),
                 fade = style.Fade.IfNone(default(Interval)),
                 gap = style.Gap.IfNone(0d),
@@ -553,7 +548,7 @@ internal static class Styles {
                 fill = list.Paint(state.Fill, idle.Fill, environment, on, Floor(environment, 4.5d), solid && state.Ink.IsSome),
                 stroke = list.Paint(state.Stroke, idle.Stroke, environment, on, Floor(environment, 4.5d), opaque: false),
                 ink = list.Paint(state.Ink, idle.Ink, environment, on, Floor(environment, 7d), opaque: false),
-                halo = list.Paint(marked ? state.Halo | Some<WidgetPaint>(WidgetStyleSheet.GroundHalo) : state.Halo, idle.Halo, environment, on, Floor(environment, 4.5d), opaque: false),
+                halo = list.Paint(marked ? state.Halo | Some<WidgetPaint>(GroundHalo) : state.Halo, idle.Halo, environment, on, Floor(environment, 4.5d), opaque: false),
                 width = list.Lowered((state.Width.IfNone(0d) * Math.Max(state.WidthFactor.IfNone(1d), marked ? 1.5d : 0d)) + Floor(environment, 0.5d)),
                 opacity = list.Lowered(state.Opacity.Map(stated => solid && stated is Scalar.Constant(> 0d and < 1d) ? 1d : stated).IfNone(1d)),
                 extent = list.Lowered(state.Extent.IfNone(0d)),

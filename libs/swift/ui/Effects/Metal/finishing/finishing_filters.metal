@@ -95,21 +95,15 @@ static inline auto low_resolution_color(const texture2d<float, access::sample> i
 [[kernel]] void finishing_dark_channel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     const constant float4& air [[buffer(0)]],
-    const constant float4& settings [[buffer(1)]],
+    const constant int2& stride_reduced [[buffer(1)]],
     const uint2 id [[thread_position_in_grid]]) {
-    constexpr sampler clamped(coord::pixel, address::clamp_to_edge);
-    const int2 axis = settings.y > 0.0F ? int2(0, 1) : int2(1, 0);
-    const uint radius = uint(settings.x);
-    const auto filter = [&](const auto& self, const float minimum, const int step) -> float {
-        const float4 color = input.read(clamped, int2(id), step * axis);
-        const auto channel = [&] {
-            const float3 relative = unpremultiply(color).rgb / max(air.rgb, FLT_MIN);
-            return color.a > 0.0F ? min3(relative.r, relative.g, relative.b) : 1.0F;
-        };
-        const float reduced = min(minimum, settings.y > 0.0F ? color.r : channel());
-        return step < int(radius) ? self(self, reduced, step + 1) : reduced;
+    const auto darkest = [&](const auto& self, const float minimum, const int cell) -> float {
+        const float4 color = clamped(input, int2(id) + stride_reduced.x * int2(cell % 3 - 1, cell / 3 - 1));
+        const float3 relative = unpremultiply(color).rgb / max(air.rgb, FLT_MIN);
+        const float reduced = min(minimum, stride_reduced.y != 0 ? color.r : color.a > 0.0F ? min3(relative.r, relative.g, relative.b) : 1.0F);
+        return cell < 8 ? self(self, reduced, cell + 1) : reduced;
     };
-    output.write(float4(filter(filter, 1.0F, -int(radius)), 0.0F, 0.0F, 1.0F), id);
+    output.write(float4(darkest(darkest, 1.0F, 0), 0.0F, 0.0F, 1.0F), id);
 }
 
 [[kernel]] void finishing_depth_haze(metal::texture2d<float, metal::access::write> output [[texture(0)]],

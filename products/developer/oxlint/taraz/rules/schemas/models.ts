@@ -18,7 +18,6 @@ const STEPS = { Schema: ['annotate', 'check', 'encodeKeys', 'mapFields'] };
 const CHAINED = new Set(STEPS.Schema);
 const STRUCTS = { Schema: ['Struct', 'StructWithRest', 'TaggedStruct'] };
 const DATA = { Schema: [...STRUCTS.Schema, 'Array', 'Literal', 'Literals', 'NonEmptyArray', 'Record', 'TaggedUnion', 'Tuple', 'TupleWithRest', 'Union'] };
-const OPAQUE = { Schema: ['Opaque'] };
 const RECURSIVE = { Schema: ['suspend'] };
 const BASES = { Data: ['Class', 'TaggedClass'] };
 
@@ -57,7 +56,9 @@ const models = Rule.family(import.meta.url, {
                 const id = Nodes.isClass(parent) ? parent.id : null;
                 const base = Nodes.isClass(parent) && id !== null && !id.name.endsWith('Error') ? Nodes.head(Scopes.origin(sourceCode, Nodes.head(parent.superClass))) : undefined;
                 const callee = base?.type === 'TSInstantiationExpression' ? base.expression : base;
-                return id !== null && Members.is(sourceCode, callee, ERRORS) ? [{ node: id, messageId: 'suffix', data: { name: id.name }, to: Exports.has(sourceCode, parent) ? undefined : (fixer: Fixer) => [fixer.insertTextAfter(id, 'Error'), ...sourceCode.getDeclaredVariables(parent).flatMap((variable) => Edits.rename(variable, `${id.name}Error`))] }] : [];
+                return id !== null && Members.is(sourceCode, callee, ERRORS)
+                    ? [{ node: id, messageId: 'suffix', data: { name: id.name }, to: Exports.has(sourceCode, parent) ? undefined : (fixer: Fixer) => [fixer.insertTextAfter(id, 'Error'), ...sourceCode.getDeclaredVariables(parent).flatMap((variable) => Edits.rename(variable, `${id.name}Error`))] }]
+                    : [];
             },
         },
     },
@@ -73,7 +74,15 @@ const models = Rule.family(import.meta.url, {
             const anyOf = options === undefined || mode === null || (known !== undefined && (known.value === undefined || known.value === 'anyOf')) || Scopes.isGlobal(sourceCode, options, 'undefined');
             const listed = anyOf && Members.isCore(sourceCode, member, UNIONS) ? alternatives(sourceCode, members) : [];
             const last = listed.findLastIndex((node) => !Members.isCore(sourceCode, Scopes.origin(sourceCode, node), UNREACHABLE));
-            return last > 0 ? listed.slice(0, last).flatMap((node, position) => (Members.isCore(sourceCode, Scopes.origin(sourceCode, node), CATCH_ALLS) ? [{ node, messageId: 'shadowed', data: { name: sourceCode.getText(node) }, to: (fixer: Fixer) => listed.slice(position, last + 1).map((held, index, moved) => fixer.replaceText(held, sourceCode.getText(moved[index + 1] ?? node))) }] : [])) : [];
+            return last > 0
+                ? listed
+                      .slice(0, last)
+                      .flatMap((node, position) =>
+                          Members.isCore(sourceCode, Scopes.origin(sourceCode, node), CATCH_ALLS)
+                              ? [{ node, messageId: 'shadowed', data: { name: sourceCode.getText(node) }, to: (fixer: Fixer) => listed.slice(position, last + 1).map((held, index, moved) => fixer.replaceText(held, sourceCode.getText(moved[index + 1] ?? node))) }]
+                              : [],
+                      )
+                : [];
         },
     },
     'no-redundant-schema-type': {
@@ -83,7 +92,7 @@ const models = Rule.family(import.meta.url, {
             paired: { fix: 'Use `typeof {{name}}` directly and remove the redundant alias' },
             forwarded: 'Declare the struct on `{{owner}}.{{name}}` directly and derive its input from `typeof {{owner}}.{{name}}.Type`',
         },
-        uses: OPAQUE,
+        uses: { Schema: ['Opaque'] },
         member: (use, { sourceCode }) => {
             const factory = Nodes.call(use);
             const schema = Nodes.call(factory);
@@ -115,8 +124,7 @@ const models = Rule.family(import.meta.url, {
                 owner?.type === 'ClassDeclaration' &&
                 owner.decorators.length === 0 &&
                 owner.body.body.every(
-                    (entry, index) =>
-                        (!('computed' in entry) || !entry.computed) && (!('decorators' in entry) || entry.decorators.length === 0) && (index >= position || (entry.type !== 'StaticBlock' && (entry.type !== 'PropertyDefinition' || !entry.static || entry.value === null || entry.value.type === 'Literal'))),
+                    (entry, index) => (!('computed' in entry) || !entry.computed) && (!('decorators' in entry) || entry.decorators.length === 0) && (index >= position || (entry.type !== 'StaticBlock' && (entry.type !== 'PropertyDefinition' || !entry.static || entry.value === null || entry.value.type === 'Literal'))),
                 );
             return moved &&
                 value !== undefined &&
@@ -155,7 +163,9 @@ const models = Rule.family(import.meta.url, {
                 const replaceable = site?.parent?.type === 'TSTypeReference' && root !== undefined && Scopes.lookup(sourceCode.getScope(site), root.name) === binding;
                 const local = privateType && !reads.some(({ parent }) => parent?.type === 'ExportSpecifier') && (site === undefined ? root?.name === node.id.name : replaceable && other === undefined);
                 const name = query === undefined ? '' : sourceCode.getText(query) + (indexed === undefined ? '' : '.Type');
-                return local && schema !== undefined && query !== undefined && (direct || fromFields || fromCases) ? [{ node: annotation, messageId: 'paired', data: { name }, to: site === undefined || sourceCode.getCommentsBefore(node).length > 0 ? undefined : (fixer: Fixer) => [Edits.remove(sourceCode, node), fixer.replaceText(site.parent ?? site, `typeof ${name}`)] }] : [];
+                return local && schema !== undefined && query !== undefined && (direct || fromFields || fromCases)
+                    ? [{ node: annotation, messageId: 'paired', data: { name }, to: site === undefined || sourceCode.getCommentsBefore(node).length > 0 ? undefined : (fixer: Fixer) => [Edits.remove(sourceCode, node), fixer.replaceText(site.parent ?? site, `typeof ${name}`)] }]
+                    : [];
             },
         },
     },

@@ -8,8 +8,7 @@
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void trail_agents_seed(
-    device float4* const agents [[buffer(0)]], constant float2& extent [[buffer(1)]], constant uint& seed [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
+[[kernel]] void trail_agents_seed(device float4* const agents [[buffer(0)]], constant float2& extent [[buffer(1)]], constant uint& seed [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
     const float3 draws = unit_draws(pcg(uint3(index, seed, 0U)));
     agents[index] = float4(draws.xy * extent, draws.z * math_tau, 0.0F);
 }

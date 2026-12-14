@@ -351,13 +351,7 @@ internal static class Lists {
     // --- [PLACEMENT]
 
     internal static IO<Control> Paired(Control content, Option<Control> pair)
-        => pair.Match(Some: buttons => Stacked(new StackLayoutItem(content, expand: true), new StackLayoutItem(buttons, HorizontalAlignment.Left)), None: () => IO.pure(content));
-
-    private static IO<Control> Stacked(params Seq<StackLayoutItem> items)
-        => Containers.Frame(() => new StackLayout([.. items]) {
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Spacing = RhinoLayout.StackedSpacing(Orientation.Vertical, RhinoLayout.SpacingType.Panel),
-        }).Map(static stack => (Control)stack);
+        => pair.Match(Some: buttons => Containers.Stacked(RhinoLayout.SpacingType.Panel, new StackLayoutItem(content, expand: true), new StackLayoutItem(buttons, HorizontalAlignment.Left)), None: () => IO.pure(content));
 
     internal static IO<(Control Control, Func<Option<ListSearch<TItem>>, IO<Unit>> Shown)> Searched<TItem>(Control content, Option<ListSearch<TItem>> search, Func<Func<TItem, bool>, IO<Unit>> keep) where TItem : notnull
         => search.Match(
@@ -365,7 +359,7 @@ internal static class Lists {
                 from field in use(() => new SearchBox { PlaceholderText = LocalText.Of(held.Placeholder).Local })
                 from typed in Subscriptions.On<EventArgs>(h => field.TextChanged += h, h => field.TextChanged -= h).Attach(_ =>
                     IO.lift(() => field.Text.Trim()).Bind(query => keep(item => LocalText.Culture.CompareInfo.IndexOf(held.Text(item), query, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0)))
-                from stack in Stacked(new StackLayoutItem(field), new StackLayoutItem(content, expand: true))
+                from stack in Containers.Stacked(RhinoLayout.SpacingType.Panel, new StackLayoutItem(field), new StackLayoutItem(content, expand: true))
                 select (stack, (Func<Option<ListSearch<TItem>>, IO<Unit>>)(current => IO.lift(() => { field.Visible = current.Exists(static shown => shown.Shown); }))),
             None: () => IO.pure((content, (Func<Option<ListSearch<TItem>>, IO<Unit>>)(static _ => IO.pure(unit)))));
 }

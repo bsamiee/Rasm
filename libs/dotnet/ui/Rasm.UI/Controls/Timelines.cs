@@ -74,19 +74,15 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
         }
     }
 
-    private View.Plot Ruler(Option<Part.Viewport> navigation) {
-        Seq<View> shade = Preview.Map(static span => (View)new View.Mark(new Figure.Region { First = span }) { Role = StyleRole.Selection }).ToSeq();
-        return new View.Plot(Plane, Playhead.Match(
-            Some: at => Scrubbed.Match(
-                Some: scrubbed => Seq(new Handles<float>(at, Points.Scalar(Plane, Lens.identity<float>()), scrubbed).Drawn(Plane, shade)),
-                None: () => shade.Add(Needle(at))),
-            None: () => shade)) {
+    private View.Plot Ruler(Option<Part.Viewport> navigation)
+        => new(Plane,
+            Preview.Map(static span => (View)new View.Mark(new Figure.Region { First = span }) { Role = StyleRole.Selection }).ToSeq()
+            + Playhead.Map(at => Scrubbed.Map(scrubbed => new Handles<float>(at, Points.Scalar(Plane, Lens.identity<float>()), scrubbed).Drawn(Plane, [])).IfNone(() => Needle(at))).ToSeq()) {
             Role = StyleRole.Lane,
             Width = Sizing.Grow.Unit,
             Guides = [new Guide(PhysicalAxis.Horizontal)],
             Part = navigation.Map(static viewport => (Part)viewport),
         };
-    }
 
     private Option<View> Previewing
         => from span in Preview
@@ -103,12 +99,12 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
         Seq<(HandlePoint Point, int Item, int Handle)> placed = Placed(lane.Items).Strict();
         Seq<View> under = Playhead.Map(Needle).ToSeq();
         return new View.Plot(Plane, lane.Locked
-            ? under + placed.Filter(static held => held.Handle is 0).Map(held => Draw(held.Point, held.Item, held.Handle))
+            ? under + placed.Filter(static held => held.Handle is 0).Map(held => Draw(held.Point.At, held.Item, held.Handle))
             : Seq(new Handles<Seq<TItem>>(lane.Items, new Points<Seq<TItem>>(items => Placed(items).Map(static held => held.Point), (items, targets, _) => Moved(items, targets)), edit => Edited(edit.Map(items => lane with { Items = items }).As())) {
                 Selection = new Selection.Many(toHashSet(placed.Filter(held => held.Handle is 0 && Selection.Holds(Keyed(lane.Items[held.Item]))).Map(static held => held.Point.Key))),
                 Selected = Some<Func<Edit<Selection>, IO<Unit>>>(edit => Selected(edit.Map(held => held.Renamed(toHashMap(placed.Map(point => (point.Point.Key, Some(Keyed(lane.Items[point.Item]))))))).As())),
                 Marquee = Marquee.Box,
-                Handle = (key, at) => Slot(key).Map(slot => Draw(new HandlePoint(key, at), slot.Item, slot.Handle)).IfNone(() => new View.Pin(at, new View.Box())),
+                Handle = (key, at) => placed.At(key).Map(slot => Draw(at, slot.Item, slot.Handle)).IfNone(() => new View.Pin(at, new View.Box())),
             }.Drawn(Plane, under))) {
             Key = lane.Key,
             Role = StyleRole.Lane,
@@ -117,12 +113,10 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
             Accessible = new Accessible { Role = AccessRole.Group, Label = lane.Label },
         };
 
-        View Draw(HandlePoint point, int item, int handle) => Faced(lane, lane.Items[item], point, handle is 0);
-
-        Option<(HandlePoint Point, int Item, int Handle)> Slot(Key key) => Optional(key as Key.Ordinal).Filter(ordinal => ordinal.Index < (uint)placed.Count).Bind(ordinal => placed.At((int)ordinal.Index));
+        View Draw(Vector2 at, int item, int handle) => handle is 0 ? Clipped(lane, lane.Items[item], at) : new View.Pin(at, new View.Box()) { Role = StyleRole.Grip, Align = UnitPoint.Center };
 
         (Seq<TItem> Value, HashMap<Key, Option<Key>> Renames) Moved(Seq<TItem> items, Seq<HandlePoint> targets) {
-            ILookup<int, (int Handle, float To)> moves = targets.Choose(target => Slot(target.Key).Map(slot => (slot.Item, Move: (slot.Handle, To: target.At.X)))).ToLookup(static held => held.Item, static held => held.Move);
+            ILookup<int, (int Handle, float To)> moves = targets.Choose(target => placed.At(target.Key).Map(slot => (slot.Item, Move: (slot.Handle, To: target.At.X)))).ToLookup(static held => held.Item, static held => held.Move);
             return (items.Map((item, index) => moves.Contains(index) ? Timed.Set(Timed.Get(item).Moved(toSeq(moves[index])), item) : item), []);
         }
     }
@@ -145,11 +139,9 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
             Kind = ToggleKind.Button,
         }.Drawn;
 
-    private View.Pin Faced(Lane<TItem> lane, TItem item, HandlePoint point, bool lead) => lead ? Clipped(lane, item, point) : new View.Pin(point.At, new View.Box()) { Role = StyleRole.Grip, Align = UnitPoint.Center };
-
-    private View.Pin Clipped(Lane<TItem> lane, TItem item, HandlePoint point) {
+    private View.Pin Clipped(Lane<TItem> lane, TItem item, Vector2 at) {
         Timing timing = Timed.Get(item);
-        return new View.Pin(point.At, Face.Map(face => face(item)).IfNone(static () => new View.Box())) {
+        return new View.Pin(at, Face.Map(face => face(item)).IfNone(static () => new View.Box())) {
             Role = timing.Role,
             Span = timing.Switch(clip: static clip => Some(new Vector2(clip.Span.Span, (float)Fraction.MaxValue)), point: static _ => None),
             Align = UnitPoint.Center,
@@ -162,7 +154,7 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
     private Seq<(HandlePoint Point, int Item, int Handle)> Placed(Seq<TItem> items)
         => items.Map((item, index) => Timed.Get(item).Switch<Seq<float>>(clip: static clip => [clip.Span.Mid, clip.Span.From, clip.Span.To], point: static point => [point.At])
                 .Map((along, handle) => (At: new Vector2(along, (float)Fraction.Half), Item: index, Handle: handle))).Flatten()
-            .Map(static (held, index) => (new HandlePoint(new Key.Ordinal((uint)index), held.At), held.Item, held.Handle));
+            .Map(static (held, index) => (new HandlePoint(Points.Keyed(index), held.At), held.Item, held.Handle));
 
     // --- [READS]
 

@@ -48,7 +48,7 @@ public abstract partial record ParametricCurve {
             => (new Spacing.Inflections().Found(tolerances, baseCurve).Bind(Smooth), new Spacing.CurvatureMaxima().Found(tolerances, baseCurve))
                 .Apply((_, maxima) => new Evolute(baseCurve, Joined(baseCurve.Domain, maxima + CurveEvaluation.Kinks(tolerances, baseCurve, Continuity.G2_continuous)))).As();
 
-        private static Point3d Center(Point3d point, Vector3d curvature) => curvature.SquareLength > 0d ? point + (curvature / curvature.SquareLength) : Point3d.Unset;
+        private static Point3d Center(Point3d point, Vector3d curvature) => point + (curvature / curvature.SquareLength);
     }
 
     private static Fin<Unit> Smooth(Seq<double> breaks) => Fault.Unless(breaks.IsEmpty, RhinoReason.Invalid, breaks.Count);

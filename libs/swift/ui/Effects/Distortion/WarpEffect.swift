@@ -15,7 +15,6 @@ public enum WarpEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
         fileprivate let crest: Float?
         let lifetime: Range<Double>?
 
-        /// Speed and spatial decay are measured in points per second and inverse points. Damping is per second.
         public init(
             origin: CGPoint = .zero, startTime: TimeInterval = 0, amplitude: CGFloat = 8, frequency: CGFloat = 0.08, speed: CGFloat = 240, decay: CGFloat = 0.015, damping: Double = 0.9,
             crest: CGFloat? = nil, minimumDisplacement: CGFloat = 1 / 256

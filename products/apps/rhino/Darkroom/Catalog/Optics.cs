@@ -94,7 +94,7 @@ internal sealed record Defocus(
         FocusField.Depth, ShortSideLength.Create(0.02f * ReferenceFrame.GreaterSide), FieldPlacement.Default, ShortSideLength.Create(0.15f), 1f, ShortSideLength.Create(0.25f),
         Iris.Create(6, double.Pi / 3d, 1d, 0d, 1d), 0f);
 
-    public static Seq<GuideRole> Guides(Defocus state) => state.Field.Guides;
+    public static StageNeeds Needs(Defocus state) => new() { Guides = state.Field.Guides };
 
     public static Fin<Option<PixelPass>> Pass(Defocus state, PixelPass input, PassContext context)
         => state.Field.Pass(state, input, context, (float)state.Radius.Pixels(context.Extent));

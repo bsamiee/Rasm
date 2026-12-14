@@ -32,7 +32,7 @@ public static class Points {
         int[][] near = [.. found];
         (PlaneFitResult Result, Vector3d Normal)[] fitted = [.. near.AsParallel().AsOrdered().WithCancellation(token)
             .Select(indices => (Result: Plane.FitPlaneToPoints(indices.Select(index => locations[index]), out Plane plane), Normal: plane.ZAxis))];
-        return Products.Each(toSeq(fitted), (fit, at) => Fault.Unless(fit.Result is PlaneFitResult.Success, RhinoReason.Declined, fit.Result, at).Map(_ => fit.Normal))
+        return Products.Each(toSeq(fitted), static (fit, at) => Fault.Unless(fit.Result is PlaneFitResult.Success, RhinoReason.Declined, fit.Result, at).Map(_ => fit.Normal))
             .Map(normals => Oriented([.. normals], near));
     }
 

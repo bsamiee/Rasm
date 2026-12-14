@@ -35,7 +35,7 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
             [.. entry.Outputs.Map(static output => new Output(
                 output.Name.Number.IfNone(SequenceNumber.MinValue), output.Target, output.Name.Scope, output.Version, output.Name.Parts))]))]);
 
-    internal static Entry Identity(QueuedEntry queued, string folder, NamePart stem, bool overwrite, Seq<QueueOutput<Unit>> outputs)
+    internal static Entry Identity<TPath>(QueuedEntry queued, string folder, NamePart stem, bool overwrite, Seq<QueueOutput<TPath>> outputs)
         => new(queued, folder, stem, overwrite, [.. outputs.Map(static output => new Output(SequenceNumber.MinValue, output.Target, output.Name.Scope, None, output.Name.Parts)).Distinct()]);
 
     // --- [INBOUND]
@@ -58,7 +58,7 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
                            held.Output.Version.Match<OutputVersioning>(Some: static pinned => new OutputVersioning.Pinned(pinned), None: static () => new OutputVersioning.Unversioned()),
                            held.Output.Parts, frames.Named(held.Output.Frame), held.Output.Target.FileFormat.Extension), unit)))
                .As()
-           select QueueEntry.Of(entry.Queued, settings, entry.Folder, entry.Stem, entry.Overwrite, frames, outputs);
+           select new QueueEntry<Unit>(entry.Queued, settings, entry.Folder, entry.Stem, entry.Overwrite, frames, outputs);
 
     internal static IO<QueueJob> Read(string path)
         => FilePublication.Read(path, s_stored, static stored => ArchivableDictionaries.Decoded(nameof(QueueJob), () => {

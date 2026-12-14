@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -240,12 +241,7 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
             => Refers(operation, input) ? infinity : Constant(operation);
 
         static double? Constant(IOperation operation)
-            => Stripped(operation).ConstantValue.Value switch {
-                double value => value,
-                float value => value,
-                int value => value,
-                _ => null,
-            };
+            => Stripped(operation).ConstantValue.Value is IConvertible value and not (string or bool or char) ? value.ToDouble(CultureInfo.InvariantCulture) : null;
 
         static bool Ordered(BinaryOperatorKind kind) => kind is BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual
             or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual;
@@ -331,8 +327,9 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
         bool Keyed(IOperation read, IOperation value, IParameterSymbol item, ITypeSymbol owner, StringComparison comparison)
             => Stripped(read).Type is { } type && ReadsKey(read, item, owner)
             && Stripped(value) is { } probe && SymbolEqualityComparer.Default.Equals(probe.Type, type)
-            && (probe is ILocalReferenceOperation or IParameterReferenceOperation || probe.ConstantValue.HasValue)
-            && !Same(Variable(probe), item)
+            && Chain(probe, static held => held is IMemberReferenceOperation { Instance: { } instance } ? Stripped(instance) : null).Last() is var root
+            && (root is ILocalReferenceOperation or IParameterReferenceOperation or IInstanceReferenceOperation or IMemberReferenceOperation || probe.ConstantValue.HasValue)
+            && !Same(Variable(root), item)
             && (type.SpecialType, Marked(owner, keyComparer)?.AttributeClass) switch {
                 (SpecialType.System_String, null) => comparison is StringComparison.OrdinalIgnoreCase,
                 (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when Same(comparer, ordinalAccessor) => comparison is StringComparison.Ordinal,

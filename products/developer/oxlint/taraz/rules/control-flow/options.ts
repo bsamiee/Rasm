@@ -42,7 +42,7 @@ const options = Rule.family(import.meta.url, {
             const folded = arms.map((arm, position) => {
                 const field = position === 0 ? variant?.field : variant?.value;
                 const reads = variable?.references.filter(({ identifier }) => Nodes.contains(arm, identifier)).map(({ identifier }) => identifier) ?? [];
-                const accesses = reads.flatMap(({ parent }) => (field !== undefined && parent?.type === 'MemberExpression' && Nodes.key(parent) === field ? [parent] : []));
+                const accesses = reads.flatMap(({ parent }) => (field !== undefined && parent.type === 'MemberExpression' && Nodes.key(parent) === field ? [parent] : []));
                 const isFree = field === undefined || (!Scopes.binds(sourceCode.getScope(arm), field) && !Scopes.references(sourceCode, arm).some(({ identifier }) => identifier.name === field));
                 return { arm, accesses, field, isFree, isWhole: accesses.length === reads.length };
             });

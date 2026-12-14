@@ -37,7 +37,7 @@ typedef enum [[clang::flag_enum, clang::enum_extensibility(open)]] sls_applicati
     sls_application_responsiveness_unresponsive = 1U << 1U,
 } sls_application_responsiveness;
 
-typedef enum __attribute__((enum_extensibility(open))) skylight_space_backend : uint8_t {
+typedef enum [[clang::enum_extensibility(closed)]] skylight_space_backend : uint8_t {
     skylight_space_backend_native,
     skylight_space_backend_fallback,
     skylight_space_backend_preferred,
@@ -90,9 +90,7 @@ SPI_WEAK_FUNCTION(CGError, SLPSPostEventRecordTo, const ProcessSerialNumber* psn
 SPI_WEAK_FUNCTION(bool, SLPSFindProcessByPID, pid_t pid, ProcessSerialNumber* psn);
 SPI_WEAK_FUNCTION(CGError, SLPSGetFrontProcess, ProcessSerialNumber* psn);
 SPI_WEAK_FUNCTION(CGError, SLPSGetKeyFocusProcess, ProcessSerialNumber* psn, uint8_t* flag);
-[[clang::weak_import, gnu::nothrow]] CF_REFINED_FOR_SWIFT CGError slps_set_front_process_with_options(const ProcessSerialNumber* psn, uint32_t window_id, uint32_t options) __asm__(
-    "__SLPSSetFrontProcessWithOptions");
-static __typeof__(&slps_set_front_process_with_options) _Nullable const spi_weak_slps_set_front_process_with_options = &slps_set_front_process_with_options;
+SPI_WEAK_SYMBOL(CGError, slps_set_front_process_with_options, _SLPSSetFrontProcessWithOptions, const ProcessSerialNumber* psn, uint32_t window_id, uint32_t options);
 SPI_WEAK_FUNCTION(CGError, SLPSAddToPermittedFrontPSNList, const ProcessSerialNumber* psn);
 SPI_WEAK_FUNCTION(CGError, SLPSRemoveFromPermittedFrontPSNList, const ProcessSerialNumber* psn);
 SPI_WEAK_FUNCTION(CGError, SLSGetConnectionIDForPSN, int32_t connection, const ProcessSerialNumber* psn, int32_t* owner);

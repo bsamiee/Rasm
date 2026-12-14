@@ -1,8 +1,8 @@
-use clippy_utils::macros::{FormatArgsStorage, find_format_arg_expr, first_node_in_macro, matching_root_macro_call, root_macro_call_first_node};
+use clippy_utils::macros::{FormatArgsStorage, first_node_in_macro, matching_root_macro_call, root_macro_call_first_node};
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::sugg::Sugg;
 use clippy_utils::{fn_def_id, get_parent_expr, sym};
-use rustc_ast::{FormatArgsPiece, FormatOptions, FormatTrait};
+use rustc_ast::FormatArgsPiece;
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_errors::Applicability;
 use rustc_hir::def_id::LocalDefIdMap;
@@ -12,7 +12,7 @@ use rustc_middle::ty::AdtDef;
 use rustc_span::Span;
 
 use super::has_temporary_drop;
-use crate::{Renderings, associated_trait, emit, expanded_externally, impl_owner, suggest};
+use crate::{Renderings, associated_trait, displayed, emit, expanded_externally, impl_owner, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -56,24 +56,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let display = || {
             let parent = first_node_in_macro(cx, expr)?;
             let call = matching_root_macro_call(cx, expr.span, sym::format_macro).filter(|call| parent != call.expn && !expanded_externally(cx, call.span))?;
-            let args = self.format_args.get(cx, expr, call.expn)?;
-            match (args.arguments.all_args(), &args.template) {
-                ([argument], [FormatArgsPiece::Placeholder(placeholder)]) if placeholder.format_trait == FormatTrait::Display && placeholder.format_options == FormatOptions::default() => {
-                    let value = find_format_arg_expr(expr, argument)?;
-                    let held = cx.typeck_results().expr_ty(value).peel_refs();
-                    (!held.is_str() && !held.is_lang_item(cx, LangItem::String)).then_some(())?;
-                    let borrowed = get_parent_expr(cx, value)?;
-                    (matches!(borrowed.kind, ExprKind::AddrOf(..)) && !has_temporary_drop(cx, borrowed)).then(|| {
-                        let mut applicability = Applicability::MachineApplicable;
-                        let shadowed = held.opt_def_id().is_some_and(|owner| {
-                            cx.tcx.inherent_impls(owner).iter().any(|implementation| cx.tcx.associated_items(*implementation).filter_by_name_unhygienic(sym::to_string).next().is_some())
-                        });
-                        let written = Sugg::hir_with_context(cx, value, call.span.ctxt(), "..", &mut applicability).maybe_paren();
-                        (call.span, (!shadowed && std_or_core(cx) == Some("std")).then(|| (format!("{written}.to_string()"), applicability)))
-                    })
-                }
-                _ => None,
-            }
+            let value = displayed(cx, &self.format_args, expr, &call)?;
+            let held = cx.typeck_results().expr_ty(value).peel_refs();
+            (!held.is_str() && !held.is_lang_item(cx, LangItem::String)).then_some(())?;
+            let borrowed = get_parent_expr(cx, value)?;
+            (matches!(borrowed.kind, ExprKind::AddrOf(..)) && !has_temporary_drop(cx, borrowed)).then(|| {
+                let mut applicability = Applicability::MachineApplicable;
+                let shadowed = held
+                    .opt_def_id()
+                    .is_some_and(|owner| cx.tcx.inherent_impls(owner).iter().any(|implementation| cx.tcx.associated_items(*implementation).filter_by_name_unhygienic(sym::to_string).next().is_some()));
+                let written = Sugg::hir_with_context(cx, value, call.span.ctxt(), "..", &mut applicability).maybe_paren();
+                (call.span, (!shadowed && std_or_core(cx) == Some("std")).then(|| (format!("{written}.to_string()"), applicability)))
+            })
         };
         display().into_iter().for_each(|(span, rewrite)| {
             let owner = cx.tcx.typeck_root_def_id_local(cx.tcx.hir_enclosing_body_owner(expr.hir_id));

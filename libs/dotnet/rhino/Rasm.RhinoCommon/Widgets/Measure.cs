@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using Rasm.RhinoCommon.UI.Numeric;
-using Rhino;
 using Rhino.DocObjects;
 using Wacton.Unicolour;
 
@@ -8,7 +7,7 @@ namespace Rasm.RhinoCommon.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public abstract partial record ValueFormat {
     public sealed record Length : ValueFormat {
         public int Dimension { get; init; } = 1;
@@ -33,16 +32,14 @@ public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
     public Interval Visible => Soft.IfNone(new Interval(Range.Low, Range.High));
 
     private (double Factor, Option<string> Suffix) Unit
-        => Format.Switch(
-            length: static _ => (1d, None),
+        => Format.SwitchPartially<(double Factor, Option<string> Suffix)>(
+            @default: static _ => (1d, None),
             angle: static held => held.Display switch {
                 DimensionStyle.AngleDisplayFormat.Radians => (1d, None),
-                DimensionStyle.AngleDisplayFormat.Grads => (RhinoMath.ToDegrees(1d) * 10d / 9d, "g"),
-                DimensionStyle.AngleDisplayFormat.DecimalDegrees or DimensionStyle.AngleDisplayFormat.DegMinSec => (RhinoMath.ToDegrees(1d), "°"),
+                DimensionStyle.AngleDisplayFormat.Grads => (double.RadiansToDegrees(1d) * 10d / 9d, "g"),
+                DimensionStyle.AngleDisplayFormat.DecimalDegrees or DimensionStyle.AngleDisplayFormat.DegMinSec => (double.RadiansToDegrees(1d), "°"),
             },
-            number: static held => (held.Factor, held.Suffix),
-            split: static _ => (1d, None),
-            item: static _ => (1d, None));
+            number: static held => (held.Factor, held.Suffix));
 
     public NumberRange Displayed
         => Range with {
@@ -57,15 +54,12 @@ public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
     public double Shown(double value) => double.Clamp(value * Unit.Factor, double.MinValue, double.MaxValue);
 
     public double Held(double shown) => shown / Unit.Factor;
+
+    internal Scalar Fraction(Scalar value, Interval across)
+        => Range.Scale == NumberScale.Logarithmic ? (value / across.T0).Logarithm(across.T1 / across.T0) : (value - across.T0) / across.Length;
 }
 
 public abstract record Measure(Seq<MeasureComponent> Components) {
-
-    // --- [RANGES]
-
-    private static readonly NumberRange s_everywhere = new(double.MinValue, double.MaxValue);
-    private static readonly NumberRange s_unit = new(0d, 1d);
-    private static readonly ValueFormat s_percent = new ValueFormat.Number { Factor = 100d, Suffix = "%" };
 
     // --- [NUMBERS]
 
@@ -89,35 +83,24 @@ public abstract record Measure(Seq<MeasureComponent> Components) {
 
     // --- [SPACES]
 
-    private static readonly MeasureComponent s_coordinate = new(s_everywhere, new ValueFormat.Length());
+    private static readonly MeasureComponent s_coordinate = new(new NumberRange(double.MinValue, double.MaxValue), new ValueFormat.Length());
 
     public static Measure<Interval> Interval(NumberRange range)
-        => new(Length(range).Components + Length(range).Components,
-            static values => new Interval(values[0], values[1]),
-            static (interval, values) => (values[0], values[1]) = (interval.T0, interval.T1));
+        => Length(range).Zip(Length(range)).Map(static pair => new Interval(pair.First, pair.Second), static interval => (interval.T0, interval.T1));
 
     public static Measure<Point3d> Point { get; } =
         new([s_coordinate, s_coordinate, s_coordinate],
             static values => new Point3d(values[0], values[1], values[2]),
             static (at, values) => (values[0], values[1], values[2]) = (at.X, at.Y, at.Z));
 
-    public static Measure<Vector3d> Vector { get; } =
-        new(Point.Components,
-            static values => new Vector3d(values[0], values[1], values[2]),
-            static (along, values) => (values[0], values[1], values[2]) = (along.X, along.Y, along.Z));
+    public static Measure<Vector3d> Vector { get; } = Point.Map(static at => new Vector3d(at), static along => new Point3d(along));
 
     public static Measure<Plane> Frame { get; } =
-        new(Point.Components + Vector.Components + Vector.Components,
-            static values => new Plane(Point.Read(values), Vector.Read(values[3..]), Vector.Read(values[6..])),
-            static (plane, values) => {
-                Point.Write(plane.Origin, values);
-                Vector.Write(plane.XAxis, values[3..]);
-                Vector.Write(plane.YAxis, values[6..]);
-            });
+        Point.Zip(Vector).Zip(Vector).Map(static held => new Plane(held.First.First, held.First.Second, held.Second), static plane => ((plane.Origin, plane.XAxis), plane.YAxis));
 
     // --- [COLORS]
 
-    private static readonly MeasureComponent s_fraction = new(s_unit, s_percent);
+    private static readonly MeasureComponent s_fraction = new(new NumberRange(0d, 1d), new ValueFormat.Number { Factor = 100d, Suffix = "%" });
 
     public static Measure<Unicolour> Color { get; } =
         new([new MeasureComponent(new NumberRange(0d, Math.Tau), new ValueFormat.Angle(DimensionStyle.AngleDisplayFormat.DecimalDegrees)), s_fraction, s_fraction, s_fraction],

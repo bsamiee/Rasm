@@ -1,5 +1,4 @@
 import type { ESTree, Fixer, SourceCode } from '@oxlint/plugins';
-import { Edits } from '#/ast/edits';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
@@ -8,6 +7,7 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const IDENTIFIER = /^[$\p{ID_Start}_][$\p{ID_Continue}]*$/u;
 const ENUMERATORS = new Set(['entries', 'getOwnPropertyDescriptors', 'getOwnPropertyNames', 'getOwnPropertySymbols', 'keys', 'values']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -37,8 +37,8 @@ const guard = (node: ESTree.Node, { sourceCode }: { readonly sourceCode: SourceC
     const subject = Nodes.tagSubject(node);
     const declaration = subject?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, subject))?.name : undefined;
     const held = declaration === undefined ? undefined : union(sourceCode, node, declaration.typeAnnotation?.typeAnnotation);
-    const tag = node.type === 'BinaryExpression' ? [node.left, node.right].map((side) => Scopes.value(sourceCode, side)?.value).find((value) => typeof value === 'string') : undefined;
-    const test = held === undefined || tag === undefined || subject === undefined ? undefined : `${held.owner}${held.isSchema ? `.guards[${JSON.stringify(tag)}]` : `.$is(${JSON.stringify(tag)})`}(${sourceCode.getText(subject)})`;
+    const tag = node.type === 'BinaryExpression' ? [node.left, node.right].find((side) => typeof Scopes.value(sourceCode, side)?.value === 'string') : undefined;
+    const test = held === undefined || tag === undefined || subject === undefined ? undefined : `${held.owner}${held.isSchema ? `.guards[${sourceCode.getText(tag)}]` : `.$is(${sourceCode.getText(tag)})`}(${sourceCode.getText(subject)})`;
     const negation = node.type === 'BinaryExpression' && node.operator.startsWith('!') ? '!' : '';
     return held === undefined ? [] : [{ node, messageId: 'guard' as const, data: { owner: held.owner }, to: test === undefined ? undefined : (fixer: Fixer) => fixer.replaceText(node, negation + test) }];
 };
@@ -53,39 +53,35 @@ const unions = Rule.family(import.meta.url, {
             copy: 'Data.taggedEnum has no own constructors to enumerate. Read the named cases directly',
             overwrite: 'Data.taggedEnum interprets reads of the added properties as case constructors. Keep the helpers separate',
         },
-        check: {
-            Program: (_, { sourceCode }) =>
-                Members.uses(sourceCode, { Data: ['taggedEnum'] })
-                    .flatMap((member) => {
-                        const call = Nodes.call(member);
-                        return call !== undefined && Members.isCore(sourceCode, member, { Data: ['taggedEnum'] }) ? Scopes.uses(sourceCode, call) : [];
-                    })
-                    .flatMap((node) => {
-                        const { parent } = node;
-                        const assignment = parent?.type === 'AssignmentExpression' && parent.right === node ? parent.left : undefined;
-                        const pattern = parent?.type === 'VariableDeclarator' ? parent.id : assignment;
-                        const rest = pattern?.type === 'ObjectPattern' && pattern.properties.some(Nodes.is('RestElement'));
-                        const spread = parent?.type === 'SpreadElement' && parent.parent.type === 'ObjectExpression';
-                        const call = parent?.type === 'CallExpression' ? parent : undefined;
-                        const receiver = call?.callee.type === 'MemberExpression' ? call.callee.object : undefined;
-                        const name = Nodes.key(call?.callee);
-                        const first = call?.arguments[0] === node;
-                        const object = receiver !== undefined && Scopes.isGlobal(sourceCode, receiver, 'Object');
-                        const reflect = receiver !== undefined && Scopes.isGlobal(sourceCode, receiver, 'Reflect');
-                        const assign = object && name === 'assign' && call !== undefined && call.arguments.length > 1;
-                        const enumerate = first && name !== undefined && (object ? ENUMERATORS.has(name) : reflect && name === 'ownKeys');
-                        const sources = assign && first ? call.arguments.slice(1) : [];
-                        const writes = sources.some((source) => {
-                            const origin = Scopes.origin(sourceCode, source, 'unescaped');
-                            const value = Scopes.value(sourceCode, origin);
-                            return origin?.type === 'ObjectExpression' ? origin.properties.length > 0 : value === undefined || (typeof value.value === 'string' && value.value.length > 0);
-                        });
-                        const property = parent?.type === 'MemberExpression' && parent.object === node ? parent : undefined;
-                        const memberWrite = property?.parent.type === 'AssignmentExpression' && property.parent.left === property;
-                        const define = first && (object || reflect) && name === 'defineProperty' && call.arguments.length === 3;
-                        const overwrite = writes || define || memberWrite;
-                        return overwrite || (assign && !first) || spread || rest || enumerate ? [{ node, messageId: overwrite ? 'overwrite' : 'copy' }] : [];
-                    }),
+        uses: { Data: ['taggedEnum'] },
+        member: (member, { sourceCode }) => {
+            const made = Members.isCore(sourceCode, member, { Data: ['taggedEnum'] }) ? Nodes.call(member) : undefined;
+            return (made === undefined ? [] : Scopes.uses(sourceCode, made)).flatMap((node) => {
+                const { parent } = node;
+                const assignment = parent?.type === 'AssignmentExpression' && parent.right === node ? parent.left : undefined;
+                const pattern = parent?.type === 'VariableDeclarator' ? parent.id : assignment;
+                const rest = pattern?.type === 'ObjectPattern' && pattern.properties.some(Nodes.is('RestElement'));
+                const spread = parent?.type === 'SpreadElement' && parent.parent.type === 'ObjectExpression';
+                const call = parent?.type === 'CallExpression' ? parent : undefined;
+                const receiver = call?.callee.type === 'MemberExpression' ? call.callee.object : undefined;
+                const name = Nodes.key(call?.callee);
+                const first = call?.arguments[0] === node;
+                const object = receiver !== undefined && Scopes.isGlobal(sourceCode, receiver, 'Object');
+                const reflect = receiver !== undefined && Scopes.isGlobal(sourceCode, receiver, 'Reflect');
+                const assign = object && name === 'assign' && call !== undefined && call.arguments.length > 1;
+                const enumerate = first && name !== undefined && (object ? ENUMERATORS.has(name) : reflect && name === 'ownKeys');
+                const sources = assign && first ? call.arguments.slice(1) : [];
+                const writes = sources.some((source) => {
+                    const origin = Scopes.origin(sourceCode, source, 'unescaped');
+                    const value = Scopes.value(sourceCode, origin);
+                    return origin?.type === 'ObjectExpression' ? origin.properties.length > 0 : value === undefined || (typeof value.value === 'string' && value.value.length > 0);
+                });
+                const property = parent?.type === 'MemberExpression' && parent.object === node ? parent : undefined;
+                const memberWrite = property?.parent.type === 'AssignmentExpression' && property.parent.left === property;
+                const define = first && (object || reflect) && name === 'defineProperty' && call.arguments.length === 3;
+                const overwrite = writes || define || memberWrite;
+                return overwrite || (assign && !first) || spread || rest || enumerate ? [{ node, messageId: overwrite ? 'overwrite' : 'copy' }] : [];
+            });
         },
     },
     'prefer-effect-match': {
@@ -136,10 +132,13 @@ const unions = Rule.family(import.meta.url, {
                     const outer = parent?.type === 'ArrayExpression' ? parent.parent : undefined;
                     return custom || (outer?.type === 'CallExpression' && Members.isCore(sourceCode, outer.callee, { Schema: ['Union'] })) || ['members', 'mapMembers', 'discriminants'].includes(Nodes.key(parent) ?? '');
                 });
-            const fields = input?.type === 'ArrayExpression' ? input.elements.flatMap((element) => (element?.type === 'CallExpression' ? element.arguments.slice(1) : [])) : [];
-            const cases = fields.map((field, position) => `${/^[$\p{ID_Start}_][$\p{ID_Continue}]*$/u.test(tags[position] ?? '') ? (tags[position] ?? '') : JSON.stringify(tags[position])}: ${sourceCode.getText(field)}`).join(', ');
-            const isPlain = input !== undefined && sourceCode.getCommentsInside(input).every((comment) => fields.some((field) => Nodes.contains(field, comment)));
-            return call !== undefined && input !== undefined && !nested && distinct(tags) ? [{ node: call, messageId: 'schema', captures: { $cases: { type: 'ObjectExpression', range: input.range, text: `{ ${cases} }` } }, to: isPlain ? 'Schema.TaggedUnion($cases)' : undefined }] : [];
+            const cases = (input?.type === 'ArrayExpression' ? input.elements : []).flatMap((element, position) => {
+                const [tag, field] = element?.type === 'CallExpression' ? element.arguments : [];
+                const name = tags[position];
+                return tag === undefined || field === undefined || name === undefined ? [] : [{ field, text: `${IDENTIFIER.test(name) ? name : sourceCode.getText(tag)}: ${sourceCode.getText(field)}` }];
+            });
+            const isPlain = input !== undefined && sourceCode.getCommentsInside(input).every((comment) => cases.some(({ field }) => Nodes.contains(field, comment)));
+            return call !== undefined && input !== undefined && !nested && distinct(tags) ? [{ node: call, messageId: 'schema', captures: { $cases: { type: 'ObjectExpression', range: input.range, text: `{ ${cases.map(({ text }) => text).join(', ')} }` } }, to: isPlain ? 'Schema.TaggedUnion($cases)' : undefined }] : [];
         },
         check: {
             TSUnionType: (node, { sourceCode }) => {

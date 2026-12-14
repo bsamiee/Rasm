@@ -6,9 +6,7 @@ namespace Taraz.Analyzers;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-/// <summary>Commutative operands of one operator family, constants folded into <paramref name="Factor"/>.</summary>
 internal sealed record Combination(BinaryOperatorKind Family, double Factor, ImmutableArray<(IOperation Term, bool Inverse)> Terms) {
-    /// <summary>Short-circuiting operands swap only where none has an effect.</summary>
     internal bool Commutes => Family is not (BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr) || Terms.All(static term => Template.Pure(term.Term));
 
     internal static Combination? Of(IOperation operation)

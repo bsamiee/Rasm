@@ -3,5 +3,6 @@ severity: error
 rule:
     kind: pair
     has: { field: key, pattern: $KEY }
-    follows: { kind: pair, stopBy: end, has: { field: key, pattern: $KEY } }
-message: 'Key $KEY repeats in its object and replaces the earlier value, keep one row'
+    precedes: { kind: pair, stopBy: end, has: { field: key, pattern: $KEY } }
+message: 'Key $KEY repeats later in its object, which replaces this value, keep the last row'
+fix: { template: '', expandEnd: { regex: '^,$' } }

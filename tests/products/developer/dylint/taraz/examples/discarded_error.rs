@@ -315,8 +315,8 @@ fn resolved_fallback(text: &str) -> u32 { Result::unwrap_or_default(text.parse()
 fn resolved_inspection(text: &str) -> bool { Result::is_ok(&text.parse::<u32>()) }
 
 fn singleton_outcomes(read: impl Fn() -> Result<u32, SingleError>) -> (bool, u32, Result<u32, SingleError>) {
-    drop(read()); //~ discarded_error
-    //
+    //~v discarded_error
+    drop(read());
     //~vvv discarded_error `is_ok` tests
     //~vv discarded_error `unwrap_or_default` replaces
     //~v discarded_error `or` turns

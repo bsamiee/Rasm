@@ -1,58 +1,29 @@
 language: swiftlang
 severity: error
 utils:
-    static-modifier:
-        has: { kind: modifiers, has: { kind: property_modifier, regex: '^(static|class)$' } }
-    static-member:
-        kind: property_declaration, function_declaration, subscript_declaration
-        matches: static-modifier
-    instance-member:
-        any:
-            - all:
-                  - kind: property_declaration, function_declaration, subscript_declaration
-                  - not: { matches: static-modifier }
-            - all:
-                  - kind: init_declaration
-                  - not: { has: { kind: modifiers, has: { kind: attribute, regex: '^@available\s*\(\s*\*\s*,\s*unavailable(?:\s*,|\s*\))' } } }
-            - kind: deinit_declaration
-    plain-attribute:
-        has: { kind: user_type, regex: '^(available|frozen|usableFromInline|MainActor|preconcurrency)$' }
-    static-access:
-        inside:
-            kind: navigation_expression
-            field: target
-            has: { field: suffix, has: { field: suffix, kind: simple_identifier, not: { regex: '^(init|self)$' } } }
-    instance-self:
-        regex: '^Self$'
-        any:
-            - kind: type_identifier
-            - kind: simple_identifier
-              not: { matches: static-access }
-    named-instance-use:
-        any:
-            - kind: type_identifier
-              pattern: $TYPE
-              inside: { kind: user_type }
-            - kind: simple_identifier
-              pattern: $TYPE
-              not: { matches: static-access }
+    static: { any: [{ has: { kind: modifiers, has: { kind: property_modifier, regex: '^(static|class)$' } } }, { has: { regex: '^class$' } }] }
+    unavailable: { kind: init_declaration, has: { kind: modifiers, has: { kind: attribute, regex: '^@available\s*\(\s*\*\s*,\s*unavailable(?:\s*,|\s*\))' } } }
+    static-access: { inside: { kind: navigation_expression, field: target, has: { field: suffix, has: { field: suffix, kind: simple_identifier, not: { regex: '^(init|self)$' } } } } }
 rule:
     kind: class_declaration
+    pattern: $DECLARATION
     has: { field: declaration_kind, regex: '^(struct|class)$' }
     not:
         any:
             - has: { kind: inheritance_specifier }
-            - has: { stopBy: { kind: class_body }, kind: 'attribute, ERROR', not: { matches: plain-attribute } }
+            - has: { stopBy: { kind: class_body }, kind: 'attribute, ERROR', not: { has: { kind: user_type, regex: '^(available|frozen|usableFromInline|MainActor|preconcurrency)$' } } }
+            - has: { field: body, kind: class_body, has: { kind: 'property_declaration, function_declaration, subscript_declaration, init_declaration, deinit_declaration', not: { any: [{ matches: static }, { matches: unavailable }] } } }
     all:
         - has: { field: name, kind: type_identifier, pattern: $TYPE }
-        - has: { field: body, kind: class_body, has: { matches: static-member } }
-        - not: { has: { field: body, kind: class_body, has: { matches: instance-member } } }
-        - not:
-              has:
-                  field: body
-                  kind: class_body
-                  has:
-                      matches: static-member
-                      has: { stopBy: { kind: 'class_declaration, protocol_declaration' }, matches: instance-self }
-        - not: { inside: { stopBy: end, kind: source_file, has: { stopBy: end, matches: named-instance-use } } }
+        - has: { field: body, kind: class_body, has: { kind: 'property_declaration, function_declaration, subscript_declaration', matches: static } }
+        - not: { has: { field: body, kind: class_body, has: { matches: static, has: { stopBy: { kind: 'class_declaration, protocol_declaration' }, regex: '^Self$', any: [{ kind: type_identifier }, { kind: simple_identifier, not: { matches: static-access } }] } } } }
+        - not: { inside: { stopBy: end, kind: source_file, has: { stopBy: end, pattern: $TYPE, any: [{ kind: type_identifier, inside: { kind: user_type } }, { kind: simple_identifier, not: { matches: static-access } }] } } }
+rewriters:
+    - { id: keyword, rule: { regex: '^(struct|class)$', inside: { kind: class_declaration, field: declaration_kind, has: { field: name, pattern: $TYPE } } }, fix: enum }
+    - { id: uncallable, rule: { matches: unavailable, inside: { kind: class_body, inside: { kind: class_declaration, has: { field: name, pattern: $TYPE } } } }, fix: '' }
+    - { id: overridable, rule: { regex: '^class$', inside: { stopBy: { not: { kind: modifiers } }, kind: 'property_declaration, function_declaration, subscript_declaration', inside: { kind: class_body, inside: { kind: class_declaration, has: { field: name, pattern: $TYPE } } } } }, fix: static }
+transform:
+    CASELESS: { rewrite: { source: $DECLARATION, rewriters: [keyword, uncallable, overridable] } }
+    OPEN: { replace: { source: $CASELESS, replace: '^((?:[^{]*?[\t-\r ])?)final[\t-\r ]+', by: '$1' } }
 message: 'Type hosting only static members: declare a caseless `enum` instead of a `struct` or `class` so it cannot be instantiated'
+fix: $OPEN

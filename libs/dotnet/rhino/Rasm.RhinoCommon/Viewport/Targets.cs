@@ -124,7 +124,7 @@ public static class Viewports {
 
     internal static IO<NamedWrite> Restored(RhinoDoc doc, ViewportSet set, IO<NamedWrite> hold, Func<RhinoViewport, IO<Unit>> edit)
         => from held in hold
-           from restored in Edit(doc, set, edit, new RedrawPolicy.Silent()).Catch(error => NamedWrite.Undone([held]) >> IO.fail<Seq<Guid>>(error)).As()
+           from restored in held.OrUndo(Edit(doc, set, edit, new RedrawPolicy.Silent()))
            select held;
 
     // --- [SIGNALS]

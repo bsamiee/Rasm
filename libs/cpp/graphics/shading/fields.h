@@ -320,21 +320,23 @@ static inline auto optical_coverage(const float optical_depth) -> float {
 
 // --- [JUMP_FLOOD]
 
-static inline auto seed_distances_squared(const int2 point, const float4 seeds) -> int2 {
+template <typename Label>
+static inline auto seed_distances_squared(const int2 point, const metal::vec<Label, 4> seeds) -> int2 {
     const int4 delta = point.xyxy - int4(seeds);
-    return metal::select(int2(INT_MAX), delta.xz * delta.xz + delta.yw * delta.yw, seeds.xz >= 0.0F);
+    return metal::select(int2(INT_MAX), delta.xz * delta.xz + delta.yw * delta.yw, seeds.xz >= Label(0));
 }
 
-static inline auto jump_flood_step(const metal::texture2d<float, metal::access::read> labels, const uint2 point, const int stride) -> float4 {
+template <typename Label>
+static inline auto jump_flood_step(const metal::texture2d<Label, metal::access::read> labels, const uint2 point, const int stride) -> metal::vec<Label, 4> {
     const uint2 extent = texture_extent(labels);
     const int2 own = int2(point);
-    const float4 center = labels.read(point);
-    const auto flooded = [&](const auto& self, const int tap, const float4 best, const int2 distances) -> float4 {
+    const metal::vec<Label, 4> center = labels.read(point);
+    const auto flooded = [&](const auto& self, const int tap, const metal::vec<Label, 4> best, const int2 distances) -> metal::vec<Label, 4> {
         const int cell = tap + tap / 4;
         const uint2 at = uint2(own + stride * int2(cell % 3 - 1, cell / 3 - 1));
-        const float4 candidate = metal::all(at < extent) ? labels.read(at) : best;
+        const metal::vec<Label, 4> candidate = metal::all(at < extent) ? labels.read(at) : best;
         const int2 separations = seed_distances_squared(own, candidate);
-        const float4 nearest = metal::select(best, candidate, (separations < distances).xxyy);
+        const metal::vec<Label, 4> nearest = metal::select(best, candidate, (separations < distances).xxyy);
         return tap < 7 ? self(self, tap + 1, nearest, metal::min(separations, distances)) : nearest;
     };
     return flooded(flooded, 0, center, seed_distances_squared(own, center));

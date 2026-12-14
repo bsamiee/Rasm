@@ -24,16 +24,14 @@ public sealed partial class ImageRegion {
         SKRect moved = anchor == new Vector2(0.5f)
             ? SKRect.Create(float.Clamp(at.X - (Bounds.Width / 2f), 0f, 1f - Bounds.Width), float.Clamp(at.Y - (Bounds.Height / 2f), 0f, 1f - Bounds.Height), Bounds.Width, Bounds.Height)
             : new SKRect(anchor.X is 0f ? at.X : Bounds.Left, anchor.Y is 0f ? at.Y : Bounds.Top, anchor.X is 1f ? at.X : Bounds.Right, anchor.Y is 1f ? at.Y : Bounds.Bottom);
-        return aspect.Match(
-                Some: wide => (float.IsFinite(wide) && wide > 0f, anchor) switch {
-                    (false, _) => Option<SKRect>.None,
-                    (true, { X: not 0.5f, Y: 0f }) => Some(moved with { Top = moved.Bottom - (MathF.Abs(moved.Width) / wide) }),
-                    (true, { X: not 0.5f }) => Some(moved with { Bottom = moved.Top + (MathF.Abs(moved.Width) / wide) }),
-                    (true, { Y: not 0.5f }) => Some(moved with { Right = moved.Left + (MathF.Abs(moved.Height) * wide) }),
-                    _ => Some(moved),
-                },
-                None: () => Some(moved))
-            .Bind(static held => Validated(held.Standardized).ToOption());
+        return from locked in aspect.Traverse(static wide => Factor.Validated(wide)).As().ToOption()
+               from held in Validated(locked.Map(static wide => (float)wide).Map(wide => anchor switch {
+                   { X: not 0.5f, Y: 0f } => moved with { Top = moved.Bottom - (MathF.Abs(moved.Width) / wide) },
+                   { X: not 0.5f } => moved with { Bottom = moved.Top + (MathF.Abs(moved.Width) / wide) },
+                   { Y: not 0.5f } => moved with { Right = moved.Left + (MathF.Abs(moved.Height) * wide) },
+                   _ => moved,
+               }).IfNone(moved).Standardized).ToOption()
+               select held;
     }
 
     public static Fin<ImageRegion> Validated(SKRect edges)
@@ -190,8 +188,7 @@ public sealed record Gallery<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Fu
     public View.Scroll Drawn(CultureInfo culture) {
         Seq<(Key Key, (TItem Item, int Number) Entry)> entries = Items.Map((item, index) => (Key: Keyed(item), Entry: (Item: item, Number: index + 1))).Strict();
         Lazy<HashMap<Key, (TItem Item, int Number)>> keyed = new(() => toHashMap(entries));
-        Tracks tracks = new([new Sizing.Fixed(TileSide)]) { AutoFill = true };
-        return new View.Scroll(PhysicalAxis.Vertical, (Choice(entries.Map(static entry => entry.Key).Strict()).Drawn(entries.Map(static entry => (entry.Key, entry)), Faced, PhysicalAxis.Vertical, tracks, Realized) with {
+        return new View.Scroll(PhysicalAxis.Vertical, (Choice(entries.Map(static entry => entry.Key).Strict()).Drawn(entries, Faced, PhysicalAxis.Vertical, new Tracks([new Sizing.Fixed(TileSide)]) { AutoFill = true }, Realized) with {
             Extent = TileSide / (float)Aspect,
             Lift = File.Map(file => Lift.Of(keys => new Transfer.Files(keys.Choose(key => keyed.Value.Find(key)).Choose(entry => file(entry.Item))))),
             Drop = Dropped.Map(static dropped => Drop.Of<Transfer.Files>((files, target, placement) => dropped(files.Paths, target, placement))),
@@ -200,13 +197,12 @@ public sealed record Gallery<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Fu
             Height = Sizing.Grow.Unit,
         };
 
-        View Faced((Key Key, (TItem Item, int Number) Entry) held) {
-            (Key key, (TItem item, int number)) = held;
-            string label = Label(item);
-            return new View.Overlay(new ImageTile(Tiles.Shown(key)).Drawn,
-                (Numbered ? Seq<View>(new View.Text([number.ToString(culture)]) { Role = StyleRole.OverlayCaption }) : [])
-                + Overlay(item).Add(new View.Text([label]) { Role = StyleRole.OverlayCaption, MaxLines = 1, Width = Sizing.Grow.Unit, Align = UnitPoint.Bottom })) {
-                Accessible = new Accessible { Label = label, Shortcut = Numbered && number <= 9 ? Some(new Shortcut(ConsoleKey.D0 + number, KeyModifiers.Unmodified)) : None },
+        View Faced((TItem Item, int Number) entry) {
+            string label = Label(entry.Item);
+            return new View.Overlay(new ImageTile(Tiles.Shown(Keyed(entry.Item))).Drawn,
+                (Numbered ? Seq<View>(new View.Text([entry.Number.ToString(culture)]) { Role = StyleRole.OverlayCaption }) : [])
+                + Overlay(entry.Item).Add(new View.Text([label]) { Role = StyleRole.OverlayCaption, MaxLines = 1, Width = Sizing.Grow.Unit, Align = UnitPoint.Bottom })) {
+                Accessible = new Accessible { Label = label, Shortcut = Numbered && entry.Number <= 9 ? Some(new Shortcut(ConsoleKey.D0 + entry.Number, KeyModifiers.Unmodified)) : None },
             };
         }
     }

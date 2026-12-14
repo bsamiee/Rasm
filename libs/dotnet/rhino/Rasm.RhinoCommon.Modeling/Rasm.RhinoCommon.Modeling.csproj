@@ -27,7 +27,6 @@
     <ItemGroup Label="Mathematics">
         <PackageReference Include="HyperJet" />
         <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="Silk.NET.Maths" />
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">

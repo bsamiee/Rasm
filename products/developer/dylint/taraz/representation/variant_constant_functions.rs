@@ -16,13 +16,10 @@ use crate::{associated_trait, emit, expanded_externally, exported, fn_item_value
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Default)]
-pub(crate) struct Pass {
+lint!(|_, _| Pass {
     functions: FxIndexMap<DefId, Vec<LocalDefId>>,
     readers: LocalDefIdMap<Option<FxIndexSet<(HirId, HirId)>>>,
-}
-
-lint!(default Pass; VARIANT_CONSTANT_FUNCTIONS: "functions that match a fieldless local enum to constants whenever their callers read the results together from the same enum value");
+}; VARIANT_CONSTANT_FUNCTIONS: "functions that match a fieldless local enum to constants whenever their callers read the results together from the same enum value");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

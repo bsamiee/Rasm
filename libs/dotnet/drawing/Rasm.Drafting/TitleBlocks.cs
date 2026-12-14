@@ -36,10 +36,8 @@ public sealed partial class RevisionIndex {
 
     public Fin<RevisionIndex> Next() => Validated(Alphabet, Ordinal + 1);
 
-    public override string ToString() => Letters(Ordinal);
-
-    private string Letters(int rest)
-        => rest is 0 ? "" : $"{Letters((rest - 1) / Alphabet.Symbols.Length)}{Alphabet.Symbols[(rest - 1) % Alphabet.Symbols.Length]}";
+    public override string ToString()
+        => string.Concat(LanguageExt.List.unfold(Ordinal, rest => rest is 0 ? None : Some((Alphabet.Symbols[(rest - 1) % Alphabet.Symbols.Length], (rest - 1) / Alphabet.Symbols.Length))).Reverse());
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -117,13 +115,10 @@ public sealed record TitleBlock {
     public HashMap<TitleField, TitleValue> Values { get; }
 
     public static Fin<TitleBlock> Validated(Seq<TitleField> fields, RevisionAlphabet alphabet, HashMap<TitleField, string> entries)
-        => fields.ToHashSet() switch {
-            var known => (
-                Fault.Unless(known.Count == fields.Count, DraftingReason.Repeated, fields, static repeated => repeated.Map(static field => field.Name)),
-                fields.Traverse(field => entries.Find(field).Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
-                    Some: text => field.Format.Parse(alphabet, text).Map(value => Some((Field: field, Value: value))).MapFail(error => Fault.Of(DraftingReason.TitleInvalid, field.Name, inner: error)),
-                    None: () => Fault.Unless(!field.Mandatory, DraftingReason.TitleMissing, field.Name).Map(static _ => Option<(TitleField Field, TitleValue Value)>.None))).As(),
-                Fault.Unless(entries.Keys.ForAll(known.Contains), DraftingReason.TitleUnknown, (Known: known, entries.Keys), static held => toSeq(held.Keys.Except(held.Known)).Map(static field => field.Name)))
-                .Apply(static (_, values, _) => new TitleBlock(toHashMap(values.Somes()))).As(),
-        };
+        => (Fault.Unless(fields.ToHashSet().Count == fields.Count, DraftingReason.Repeated, fields.Map(static field => field.Name)),
+         fields.Traverse(field => entries.Find(field).Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
+                 Some: text => field.Format.Parse(alphabet, text).Map(value => Some((Field: field, Value: value))).MapFail(error => Fault.Of(DraftingReason.TitleInvalid, field.Name, inner: error)),
+                 None: () => Fault.Unless(!field.Mandatory, DraftingReason.TitleMissing, field.Name).Map(static _ => Option<(TitleField Field, TitleValue Value)>.None))).As(),
+         toSeq(entries.Keys.Except(fields)).Map(static field => field.Name) switch { var unknown => Fault.Unless(unknown.IsEmpty, DraftingReason.TitleUnknown, unknown) })
+            .Apply(static (_, values, _) => new TitleBlock(toHashMap(values.Somes()))).As();
 }

@@ -3,29 +3,13 @@ severity: error
 files: ['**/*Tests.swift', '**/Tests/**/*.swift', '**/tests/**/*.swift']
 ignores: ['**/[Ss]upport/**', '**/*Support*/**', '**/[Bb]enchmarks/**', '**/[Ff]ixtures/**', '**/[Ee]2[Ee]/**']
 rule:
-    all:
-        - any:
-              - kind: import_declaration
-                has: { kind: identifier, regex: '^XCTest(\.|$)' }
-              - kind: user_type
-                regex: '^(XCTest(\.|::))?XCTestCase$'
-              - kind: navigation_expression
-                has: { field: target, regex: '^(XCTest(\.|::))?XCTestCase$' }
-        - not:
-              inside:
-                  kind: source_file
-                  stopBy: end
-                  has:
-                      kind: call_expression
-                      stopBy: end
-                      all:
-                          - any:
-                                - has: { nthChild: 1, kind: simple_identifier, regex: '^measure$' }
-                                - has:
-                                      nthChild: 1
-                                      kind: navigation_expression
-                                      all:
-                                          - has: { field: target, kind: self_expression }
-                                          - has: { field: suffix, has: { field: suffix, regex: '^measure$' } }
-                          - has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, has: { field: name, regex: '^metrics$' } } } }
+    any:
+        - { kind: import_declaration, has: { kind: identifier, regex: '^XCTest(\.|$)' } }
+        - { kind: user_type, regex: '^(XCTest(\.|::))?XCTestCase$' }
+        - { kind: navigation_expression, has: { field: target, regex: '^(XCTest(\.|::))?XCTestCase$' } }
+    not:
+        inside:
+            kind: source_file
+            stopBy: end
+            has: { stopBy: end, kind: call_expression, all: [{ has: { nthChild: 1, regex: '^(self[\t-\r ]*\.)?measure$' } }, { matches: { swift-labelled-call: { label: { regex: '^metrics$' }, value: { regex: '' } } } }] }
 message: 'Unit tests use Swift Testing (`import Testing`, `@Suite`, `@Test`, `#expect`, `#require`) rather than `XCTest` or `XCTestCase` outside `measure(metrics:)` benchmarks'

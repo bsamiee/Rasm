@@ -128,7 +128,7 @@ public static class Values {
         => new(static () => new Eto.Forms.SegmentedButton { SelectionMode = Eto.Forms.SegmentedSelectionMode.Multiple },
             (strip, _) => IO.pure(new Eto.Forms.BindableBinding<Eto.Forms.SegmentedButton, Option<Seq<T>>>(strip,
                 held => Some(toSeq(held.Items).Zip(items).Filter(static pair => pair.First.Selected).Map(static pair => pair.Second.Value).Strict()),
-                (held, wanted) => toSeq(held.Items).Zip(items).Iter(pair => pair.First.Selected = wanted.Exists(chosen => chosen.Exists(value => EqualityComparer<T>.Default.Equals(value, pair.Second.Value)))),
+                (held, wanted) => toSeq(held.Items).Zip(items).Iter(pair => pair.First.Selected = wanted.Exists(chosen => chosen.Contains(pair.Second.Value))),
                 static (held, handler) => held.SelectedItemsChanged += handler,
                 static (held, handler) => held.SelectedItemsChanged -= handler)),
             IO.pure(value), edited) {

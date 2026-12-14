@@ -23,7 +23,7 @@ setup  = "derang-dotnet"                                        # One build befo
 
 [[profile.default.overrides]]
 filter       = "package(taraz-tests)"
-slow-timeout = { period = "120s", terminate-after = 4 } # UI cases compile fixture crates cold under dylint (b0a4ea4ed5)
+slow-timeout = { period = "120s", terminate-after = 4 }
 
 # --- [MUTANTS]
 

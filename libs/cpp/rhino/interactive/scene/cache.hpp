@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -122,7 +123,7 @@ struct Marks {
     std::vector<Run> runs{};
     std::vector<Mark> labels{};
     std::vector<double> values{};
-    ON_SHA1_Hash digest{};
+    std::uint64_t digest{};
 };
 
 struct Render_form {
@@ -140,12 +141,33 @@ struct Solid {
     std::optional<Render_form> rendered{};
 };
 
+struct Scale {
+    ON_Interval range;
+    bool logarithmic{};
+    ON_Interval reach = logarithmic ? ON_Interval{std::log(range[0]), std::log(range[1])} : range;
+
+    auto fraction_of(double value) const -> double { return reach.NormalizedParameterAt(logarithmic ? std::log(value) : value); }
+
+    auto value_at(double fraction) const -> std::optional<double> {
+        const double at = reach.ParameterAt(fraction);
+        return std::isnormal(reach.Length()) ? std::optional{logarithmic ? std::exp(at) : at} : std::nullopt;
+    }
+};
+
+struct Track {
+    std::shared_ptr<const ON_Curve> curve;
+    Scale scale;
+    bool by_length;
+    bool closed;
+};
+
 struct Primitive_cache {
     std::vector<Stroke> strokes{};
     std::vector<Run> runs{};
     std::unique_ptr<ON_Hatch, std::default_delete<ON_Object>> fill{};
     std::unique_ptr<Solid> solid{};
     CRhinoCacheHandle filled{};
+    std::optional<Track> track{};
     Marks marks{};
     ON_BoundingBox bounds{};
     std::optional<std::uint64_t> digest{};
@@ -153,13 +175,17 @@ struct Primitive_cache {
 
 // --- [EVALUATIONS]
 
-struct Placement {
+struct Part_frame {
     ON_Xform xform;
     ON_Xform sized;
     ON_Xform inverse;
     ON_3dPoint origin{};
     ON_3dVector offset{};
     double rotation{};
+    bool ahead{};
+};
+
+struct Placement : Part_frame {
     double shown{};
     double opacity{};
     std::uint32_t copies{};
@@ -342,10 +368,11 @@ auto nearest_of(std::ranges::input_range auto&& elements, auto sample) {
     return std::ranges::fold_left(candidates, std::ranges::range_value_t<decltype(candidates)>{}, nearer);
 }
 
+inline constexpr auto claim_of = [](const Candidate& held) static noexcept { return std::tuple{held.claim, held.part, held.primitive}; };
+
 inline auto accepted_labels(const Reader& reader [[clang::lifetimebound]], std::uint32_t primitive) {
-    return reader.evaluation().candidates | std::views::filter([part = reader.part(), primitive](const Candidate& held) {
-        return held.claim == Claim::label && held.part == part && held.primitive == primitive && held.verdict == Verdict::accepted;
-    });
+    return std::ranges::equal_range(reader.evaluation().candidates, std::tuple{Claim::label, reader.part(), primitive}, {}, claim_of)
+           | std::views::filter([](const Candidate& held) static { return held.verdict == Verdict::accepted; });
 }
 
 inline auto with_opacity(ON_Color color, double opacity) -> ON_Color {
@@ -377,6 +404,8 @@ auto is_flat(const rasm_rhino_part& part) noexcept -> bool;
 
 auto is_animating(const List_snapshot& list, const Evaluation& evaluation, Clock::time_point now) -> bool;
 
+auto is_disabled(const List_snapshot& list, std::uint32_t part) -> bool;
+
 auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& interaction, std::span<const double> values = {}) -> rasm_rhino_style_state;
 
 auto record(List& list, std::uint32_t part, rasm_rhino_style_state from, rasm_rhino_style_state to, Clock::time_point now) -> void;
@@ -391,7 +420,7 @@ auto device_of(const ON_Viewport& projection, const ON_Xform& prefix) -> std::op
 
 auto cell_device_of(const Reader& reader, const CRhinoViewport& viewport, std::optional<ON_4iRect> cell) -> std::optional<ON_Xform>;
 
-auto part_frame_of(const Reader& reader, const View& view) -> ON_Xform;
+auto part_frame_of(const Reader& reader, const View& view) -> Part_frame;
 
 auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform;
 

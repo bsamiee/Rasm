@@ -1,6 +1,5 @@
 #import <Metal/MTLDevice.h>
 #import <Metal/MTLPixelFormat.h>
-#include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_bitwise.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -81,15 +80,13 @@ auto attachments_of(CRhinoDisplayPipeline& pipeline) -> std::optional<Attachment
                : color_formats.decode(engine->DynamicRangeQuality())
                      .transform([&](MTLPixelFormat color) {
                          const bool resolved = channel->post_processed_resolve && engine->LinearWorkflow().PostProcessFrameBufferOn();
-                         const std::array<NSUInteger, 3> counts{static_cast<NSUInteger>(RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount), 4U, 2U};
-                         const auto supported =
-                             resolved ? counts.end() : std::ranges::find_if(counts, [device](NSUInteger count) { return static_cast<bool>([device supportsTextureSampleCount:count]); });
+                         const std::array<NSUInteger, 4> counts{resolved ? 1U : static_cast<NSUInteger>(RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount), 4U, 2U, 1U};
                          return std::optional{Attachments{
                              .render_encoder = encoder,
                              .color = color,
                              .technical_color = channel->technical_color && attributes->m_nTechMask != 0U ? MTLPixelFormatR8Unorm : MTLPixelFormatInvalid,
                              .depth_stencil = MTLPixelFormatDepth32Float_Stencil8,
-                             .samples = supported == counts.end() ? NSUInteger{1} : *supported,
+                             .samples = *std::ranges::find_if(counts, [device](NSUInteger count) { return static_cast<bool>([device supportsTextureSampleCount:count]); }),
                          }};
                      })
                      .value_or(std::nullopt);
@@ -165,53 +162,49 @@ auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expecte
 
 auto push(CRhinoDisplayPipeline& pipeline, const Frame_change& change) -> std::expected<Pushed, Refusal> {
     const bool saves_depth = change.depth == Depth_buffer::clear_and_restore;
-    const bool saves_back_buffer = change.back_buffer == Back_buffer::save_and_restore;
     return present(pipeline.Engine(), Refusal::declined).and_then([&](CRhinoDisplayEngine& engine) {
         Pushed pushed{};
-        auto rollback = boost::scope::make_scope_exit([&pipeline, &pushed] noexcept { const auto _ = restore(pipeline, pushed); });
-        return require(!saves_depth || pipeline.CanSaveDepthBuffer(), Refusal::unsupported)
-            .and_then([&] {
-                pushed.back_buffer = saves_back_buffer && pipeline.SaveBackBuffer();
-                return require(pushed.back_buffer == saves_back_buffer, Refusal::unsupported);
-            })
-            .and_then([&] {
-                pushed.depth = saves_depth && pipeline.SaveDepthBuffer();
-                return require(pushed.depth == saves_depth, Refusal::unsupported);
-            })
-            .transform([&] {
-                std::ranges::for_each(change.projection, [&](const ON_Viewport& viewport) {
-                    pipeline.PushProjection(viewport);
-                    pushed.projection = true;
+        return unpooled_catch(outcome_of, [&] {
+            return require(!saves_depth || pipeline.CanSaveDepthBuffer(), Refusal::unsupported)
+                .and_then([&] {
+                    pushed.back_buffer = change.saves_back_buffer && pipeline.SaveBackBuffer();
+                    return require(pushed.back_buffer == change.saves_back_buffer, Refusal::unsupported);
+                })
+                .and_then([&] {
+                    pushed.depth = saves_depth && pipeline.SaveDepthBuffer();
+                    return require(pushed.depth == saves_depth, Refusal::unsupported);
+                })
+                .transform([&] {
+                    std::ranges::for_each(change.projection, [&](const ON_Viewport& viewport) {
+                        pipeline.PushProjection(viewport);
+                        pushed.projection = true;
+                    });
+                    std::ranges::for_each(change.lights, [&](auto lights) {
+                        pushed.lights = lights_of(engine);
+                        replace_lights(engine, lights);
+                    });
+                    std::ranges::for_each(change.writes_color, [&](bool writes) {
+                        engine.PushColorWriting(writes);
+                        pushed.color_write = true;
+                    });
+                    std::ranges::for_each(change.depth == Depth_buffer::unchanged ? std::nullopt : borrowed(&engine), &CRhinoDisplayEngine::ClearDepthBuffer);
                 });
-                std::ranges::for_each(change.lights, [&](auto lights) {
-                    pushed.lights = lights_of(engine);
-                    replace_lights(engine, lights);
-                });
-                std::ranges::for_each(change.color_writing == Color_writing::unchanged ? std::nullopt : borrowed(&engine), [&](CRhinoDisplayEngine& target) {
-                    target.PushColorWriting(change.color_writing == Color_writing::enabled);
-                    pushed.color_write = true;
-                });
-                std::ranges::for_each(change.depth == Depth_buffer::unchanged ? std::nullopt : borrowed(&engine), &CRhinoDisplayEngine::ClearDepthBuffer);
-                rollback.set_active(false);
-                return std::move(pushed);
-            });
+        }).or_else([&](Refusal reason) {
+              return restore(pipeline, pushed).and_then([reason] -> std::expected<void, Refusal> { return std::unexpected{reason}; });
+          }).transform([&pushed] { return std::move(pushed); });
     });
 }
 
 auto restore(CRhinoDisplayPipeline& pipeline, const Pushed& pushed) noexcept -> std::expected<void, Refusal> {
-    const std::array results{
-        restore_when(pushed.color_write, [&] { return present(pipeline.Engine(), Refusal::declined).transform([](CRhinoDisplayEngine& held) { const auto _ = held.PopColorWriting(); }); }),
-        restore_when(pushed.lights.has_value(), [&] { return present(pipeline.Engine(), Refusal::declined).transform([&](CRhinoDisplayEngine& held) { replace_lights(held, *pushed.lights); }); }),
-        restore_when(pushed.projection,
-            [&] {
-                pipeline.PopProjection();
-                return std::expected<void, Refusal>{};
-            }),
-        restore_when(pushed.depth, [&] { return require(pipeline.RestoreDepthBuffer(), Refusal::declined); }),
-        restore_when(pushed.back_buffer, [&] { return require(pipeline.RestoreBackBuffer(), Refusal::declined); }),
-    };
-    const auto failed = std::ranges::find_if(results, std::not_fn(&std::expected<void, Refusal>::has_value));
-    return failed == results.end() ? std::expected<void, Refusal>{} : *failed;
+    return try_for_each(
+        std::array{
+            restore_when(pushed.color_write, [&] { return present(pipeline.Engine(), Refusal::declined).transform([](CRhinoDisplayEngine& held) static { held.PopColorWriting(); }); }),
+            restore_when(pushed.lights.has_value(), [&] { return present(pipeline.Engine(), Refusal::declined).transform([&](CRhinoDisplayEngine& held) { replace_lights(held, *pushed.lights); }); }),
+            restore_when(pushed.projection, [&] { return std::expected<void, Refusal>{}.transform([&] { pipeline.PopProjection(); }); }),
+            restore_when(pushed.depth, [&] { return require(pipeline.RestoreDepthBuffer(), Refusal::declined); }),
+            restore_when(pushed.back_buffer, [&] { return require(pipeline.RestoreBackBuffer(), Refusal::declined); }),
+        },
+        std::identity{});
 }
 
 namespace {
@@ -235,8 +228,8 @@ auto push_frame(CRhinoDisplayPipeline& target, std::optional<const ON_Viewport&>
                         .depth = clears     ? Depth_buffer::clear_and_restore
                                  : discards ? Depth_buffer::clear_in_place
                                             : Depth_buffer::unchanged,
-                        .back_buffer = set(rasm_rhino_frame_push_flags_saves_back_buffer) ? Back_buffer::save_and_restore : Back_buffer::unchanged,
-                        .color_writing = set(rasm_rhino_frame_push_flags_disables_color_write) ? Color_writing::disabled : Color_writing::unchanged,
+                        .saves_back_buffer = set(rasm_rhino_frame_push_flags_saves_back_buffer),
+                        .writes_color = set(rasm_rhino_frame_push_flags_disables_color_write) ? std::optional{false} : std::nullopt,
                     })
                     .transform([&owned](Pushed pushed) noexcept {
                         owned->pushed = std::move(pushed);

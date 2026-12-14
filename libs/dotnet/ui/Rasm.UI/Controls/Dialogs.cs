@@ -80,13 +80,12 @@ public sealed record Palette<TItem>(Seq<TItem> Items, Func<TItem, CommandPresent
         View results = found.IsEmpty
             ? new View.Box()
             : new View.Scroll(PhysicalAxis.Vertical, new Part.Choice(found.Map(static entry => entry.Shown.Key), active, Edited).Drawn(
-                found.Map(entry => entry.Shown.Item([], None, query.Marked(entry.Shown.Caption, culture))),
-                rows => new View.Flex(PhysicalAxis.Vertical,
-                    groups.Zip(groups.Scan(0, static (at, group) => at + group.Items.Count)).Map(group => (View)new View.Flex(PhysicalAxis.Vertical,
-                        group.First.Heading.Map(static title => (View)new View.Text([title]) { Role = StyleRole.Caption, MaxLines = 1 }).ToSeq()
-                        + rows.Skip(group.Second).Take(group.First.Items.Count)) {
+                member => new View.Flex(PhysicalAxis.Vertical,
+                    groups.Map(group => (View)new View.Flex(PhysicalAxis.Vertical,
+                        group.Heading.Map(static title => (View)new View.Text([title]) { Role = StyleRole.Caption, MaxLines = 1 }).ToSeq()
+                        + group.Items.Map(entry => member(entry.Shown.Item([], None, query.Marked(entry.Shown.Caption, culture)), entry.Shown.Key))) {
                         Width = Sizing.Grow.Unit,
-                        Accessible = new Accessible { Role = AccessRole.Group, Label = group.First.Heading },
+                        Accessible = new Accessible { Role = AccessRole.Group, Label = group.Heading },
                     }).Intersperse(View.Divider(PhysicalAxis.Vertical))) {
                     Width = Sizing.Grow.Unit,
                     Accessible = new Accessible { Role = AccessRole.Menu },

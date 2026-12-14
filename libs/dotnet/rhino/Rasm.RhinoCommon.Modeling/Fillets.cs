@@ -171,7 +171,7 @@ public static class Fillets {
             first.AddRange(results?.OutBreps0 ?? []);
             second.AddRange(results?.OutBreps1 ?? []);
             return (accepted, unit);
-        }, static _ => Fin.Succ(Option<FilletFit>.None), member, line)
+        }, static _ => Option<FilletFit>.None, member, line)
             .Bind(result => options.Split is FilletSurfaceSplitType.Nothing
                 ? IO.lift(() => (result.Trimmed0 + result.Trimmed1).Iter(static brep => brep.Dispose())).Map(_ => result with { Trimmed0 = [], Trimmed1 = [] })
                 : IO.pure(result));
@@ -182,7 +182,7 @@ public static class Fillets {
             from initialized in Products.Accepted(engine.IsInitialized, member, line)
             from result in Filled(
                 (fillets, first, second) => (section.Emit(engine, options, fillets) && (options.Split is FilletSurfaceSplitType.Nothing || engine.TrimBreps(options.Extend, first, second)), unit),
-                static _ => Fin.Succ(Option<FilletFit>.None), member, line)
+                static _ => Option<FilletFit>.None, member, line)
             select result).Bracket();
 
     private static IO<FilletResult> Fitted(int faceAngles, Func<List<Brep>, List<Brep>, List<Brep>, (bool Accepted, double[]? Fit)> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)

@@ -49,9 +49,7 @@ public:
     template <typename Event>
         requires Answering<Callbacks, Event>
     auto notify(const Event& event) const -> void {
-        const Protected_region region;
-        const std::shared_ptr<Guard> pin = guard_;
-        pin->callbacks.on(pin->callbacks.context, &event);
+        static_cast<void>(ask(event));
     }
 
 private:

@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Rhino;
@@ -151,7 +152,7 @@ public sealed class ActiveDocumentRule() : RuleSource(Descriptors.s_activeDocume
                 && Ancestor<IOperation>(reference, static held => held is INameOfOperation or IAnonymousFunctionOperation or ILocalFunctionOperation) is null
                 && Fulfills(owner, Hosted) && owner.Parameters.FirstOrDefault(parameter => Same(parameter.Type, document)) is { } given
                 && !Compared(reference, given)
-                    ? [Diagnostic.Create(Descriptors.s_activeDocument, reference.Syntax.GetLocation(), given.Name)]
+                    ? [Edit.Report(Descriptors.s_activeDocument, reference.Syntax.GetLocation(), reference.Syntax.GetLocation(), $"{given.Name}", given.Name)]
                     : [])]
             : [];
     }
@@ -193,7 +194,10 @@ public sealed class ScriptRunnerRule() : RuleSource(Descriptors.s_scriptRunner, 
                             is not { ConstructorArguments: [{ Value: int styles }] } || (styles & runner) is 0
                         from call in Executed(implementation.Method)
                         where !watched.Contains(call.Syntax)
-                        select Diagnostic.Create(Descriptors.s_scriptRunner, call.Syntax.GetLocation(), implementation.Type.Name));
+                        select Edit.Report(Descriptors.s_scriptRunner, call.Syntax.GetLocation(),
+                            Marked(implementation.Type, host.CommandStyle)?.ApplicationSyntaxReference?.GetSyntax(analysis.CancellationToken) is AttributeSyntax { ArgumentList.Arguments: [{ Expression: var stated }] }
+                                ? [(stated.GetLocation(), (FormattableString)$"{stated} | {host.Style}.ScriptRunner")]
+                                : [], implementation.Type.Name));
                 })]
             : [];
     }
@@ -245,18 +249,22 @@ public sealed class MacGuardRule() : RuleSource(Descriptors.s_macGuard) {
             && (marks.Any(mark => Same(mark.AttributeClass, unsupported) && mark.ConstructorArguments is [{ Value: string platform }]
                     && (string.Equals(platform, "macos", StringComparison.OrdinalIgnoreCase) || string.Equals(platform, "osx", StringComparison.OrdinalIgnoreCase)))
                 || (marks.Where(mark => Same(mark.AttributeClass, supported)).ToImmutableArray() is { IsEmpty: false } allowed && !allowed.Any(Mac)));
-        return host.RhinoView is null ? [] : [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.MethodReference, OperationKind.SimpleAssignment], (operation, analysis) =>
-            (operation is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var written }, Value: var value }
-                && flow.Origins(ControlFlow.At(value), analysis.CancellationToken) is { IsEmpty: false } origins
-                && origins.All(static origin => origin.Operation.ConstantValue is { HasValue: true, Value: false }) ? written : Target(operation)) is { } member
-            && broken.TryGetValue(member, out (string Fact, string Remedy) row)
-            && (!Among(member, opens) || (Consumer(operation) is ICoalesceOperation { Value: var opened, WhenNull: var absent }
-                && Stripped(opened) == operation && Stripped(absent) is IThrowOperation))
+        bool Breaks(IOperation operation, CancellationToken token)
+            => operation is not IPropertyReferenceOperation
+            || (operation.Parent is ISimpleAssignmentOperation { Target: var target, Value: var value } && target == operation
+                && flow.Origins(ControlFlow.At(value), token) is { IsEmpty: false } origins && origins.All(static origin => origin.Operation.ConstantValue is { HasValue: true, Value: false }));
+        bool Failed(IOperation operation)
+            => Consumer(operation) is ICoalesceOperation { Value: var opened, WhenNull: var absent } && Stripped(opened) == operation && Stripped(absent) is IThrowOperation;
+        return host.RhinoView is null ? [] : [new Rule.Members<IOperation>([.. broken.Keys], (operation, analysis) =>
+            Target(operation) is { } member && broken.TryGetValue(member.OriginalDefinition, out (string Fact, string Remedy) row)
+            && (operation is IPropertyReferenceOperation { Parent: { } assignment } ? assignment : operation) is var site
+            && (!Among(member, opens) || Failed(operation))
             && !Containers(analysis.ContainingSymbol).Any(Excluding)
-            && !flow.Guarded(operation, (condition, holds) => HostConditions.Implies(flow, condition, holds,
+            && Breaks(operation, analysis.CancellationToken)
+            && !flow.Guarded(site, (condition, holds) => HostConditions.Implies(flow, condition, holds,
                 (test, held) => (held && Among(test, others)) || (!held && Among(test, mac)),
                 analysis.CancellationToken), analysis.CancellationToken)
-                ? [Diagnostic.Create(Descriptors.s_macGuard, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]
+                ? [Diagnostic.Create(Descriptors.s_macGuard, site.Syntax.GetLocation(), site.Syntax, row.Fact, row.Remedy)]
                 : [])];
     }
 }
@@ -287,7 +295,9 @@ public sealed class EmptyStringDeleteRule() : RuleSource(Descriptors.s_emptyStri
                     IFieldReferenceOperation { Field: var field } => Among(field, empty),
                     _ => false,
                 })
-                    ? [Diagnostic.Create(Descriptors.s_emptyStringDelete, call.Syntax.GetLocation(), table.Syntax, value.Syntax)]
+                    ? [Edit.Report(Descriptors.s_emptyStringDelete, call.Syntax.GetLocation(), Consumer(call) is IExpressionStatementOperation
+                        ? [(call.Syntax.GetLocation(), Edit.Call(table, "Delete", [.. Enumerable.Range(0, call.TargetMethod.Parameters.Length - 1).Select(at => Argument(call, at)!)]))]
+                        : [], table.Syntax, value.Syntax)]
                     : [])]
             : [];
     }
@@ -304,7 +314,14 @@ public sealed class LoadProtectionBesideOutRule() : RuleSource(Descriptors.s_loa
         static bool Presence(IOperation call)
             => Ancestor<IConditionalAccessOperation>(call, static _ => true) is { } access && Consumer(access) switch {
                 IBinaryOperation { LeftOperand: var left, RightOperand: var right } => Stripped(left).ConstantValue is { HasValue: true, Value: null } || Stripped(right).ConstantValue is { HasValue: true, Value: null },
-                IIsPatternOperation => true,
+                IIsPatternOperation { Pattern: var pattern } => Absent(pattern),
+                _ => false,
+            };
+        static bool Absent(IPatternOperation pattern)
+            => pattern switch {
+                INegatedPatternOperation { Pattern: var negated } => Absent(negated),
+                IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } } => true,
+                IRecursivePatternOperation { PropertySubpatterns.IsEmpty: true, DeconstructionSubpatterns.IsEmpty: true } => true,
                 _ => false,
             };
         HostTypes host = HostTypes.For(compilation);
@@ -474,7 +491,8 @@ public sealed class SingleFailureCodeRule() : RuleSource(Descriptors.s_singleFai
             && flow.Origins(ControlFlow.At(tested), analysis.CancellationToken) is [{ Operation: IInvocationOperation call }, ..] origins
             && origins.All(origin => origin.Operation is IInvocationOperation candidate && Among(candidate.TargetMethod, coded))
             && !CoversBoth(operation, code, equality, origins, analysis.CancellationToken)
-                ? [Diagnostic.Create(Descriptors.s_singleFailureCode, operation.Syntax.GetLocation(), call.TargetMethod.Name, code.Syntax)]
+                ? [Edit.Report(Descriptors.s_singleFailureCode, operation.Syntax.GetLocation(), operation.Syntax.GetLocation(),
+                    $"{tested} {(equality ? "<" : ">=")} 0", call.TargetMethod.Name, code.Syntax)]
                 : [])];
     }
 }

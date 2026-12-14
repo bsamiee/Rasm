@@ -18,8 +18,6 @@ static inline auto weighed(const half4 color, const float weight) -> metal::floa
 
 static inline auto averaged(const metal::float2x4 sum) -> half4 { return half4(sum[0] / sum[1]); }
 
-static inline auto covered(const half4 light) -> half4 { return half4(light.rgb, metal::saturate(light.a)); }
-
 static inline auto blur_layer_linear(const float4 color, const uint encoding) -> float4 {
     return encoding >= 2U ? premultiply(float4(display_decoded(unpremultiply(color).rgb, encoding), color.a)) : encoding == 1U ? float4(display_p3_to_srgb * color.rgb, color.a) : color;
 }
@@ -171,7 +169,8 @@ struct Blur_layer {
             const float4 weights = aperture(outline(point), 1.0F) * float4(float3(1.0F + uniforms.params0.z * luma * luma * luma), 1.0F);
             return metal::float2x4(color * weights, weights);
         });
-        return covered(half4(safe_div(sum[0], sum[1], float4(center))));
+        const float4 light = safe_div(sum[0], sum[1], float4(center));
+        return half4(float4(light.rgb, metal::saturate(light.a)));
     };
     return confusion >= 0.25F ? blurred() : center;
 }

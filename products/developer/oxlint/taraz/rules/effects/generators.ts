@@ -32,20 +32,14 @@ const generators = Rule.family(import.meta.url, {
             const variable = input?.type === 'Identifier' ? Scopes.resolve(sourceCode, input) : undefined;
             const definition = Scopes.definition(variable);
             const defined = definition?.node;
-            const declaration = defined?.type === 'VariableDeclarator' && defined.id.type === 'Identifier' && (defined.id.typeAnnotation ?? null) === null && defined.parent.type === 'VariableDeclaration' && defined.parent.kind === 'const' ? defined.parent : undefined;
+            const declared = Nodes.constant(defined);
+            const declaration = declared?.id.type === 'Identifier' && (declared.id.typeAnnotation ?? null) === null ? declared.parent : undefined;
             const origin = defined?.type === 'VariableDeclarator' ? defined.init : undefined;
             const constructed = origin?.type === 'CallExpression' ? Members.is(sourceCode, origin.callee, CONSTRUCTORS) : Members.is(sourceCode, origin, { Effect: ['void'] });
             const sameBlock = call === undefined || declaration === undefined ? undefined : Nodes.closest(call, (ancestor): ancestor is typeof ancestor => ancestor.parent === declaration.parent || Nodes.isCallable(ancestor) || Nodes.isClass(ancestor));
             const initialized = constructed && declaration !== undefined && sameBlock?.parent === declaration.parent && !Nodes.isCallable(sameBlock) && !Nodes.isClass(sameBlock) && declaration.range[1] <= sameBlock.range[0];
             const annotation = definition?.type === 'Parameter' ? definition.name.typeAnnotation?.typeAnnotation : undefined;
-            const parameter =
-                annotation?.type === 'TSTypeReference' &&
-                Members.is(sourceCode, annotation.typeName, { Effect: ['Effect'] }) &&
-                Nodes.isCallable(defined) &&
-                defined.body !== null &&
-                call !== undefined &&
-                Nodes.contains(defined.body, call) &&
-                variable?.references.every((reference) => !reference.isWrite()) === true;
+            const parameter = annotation?.type === 'TSTypeReference' && Members.is(sourceCode, annotation.typeName, { Effect: ['Effect'] }) && Nodes.isCallable(defined) && defined.body !== null && call !== undefined && Nodes.contains(defined.body, call) && Scopes.isFixed(variable);
             const readsGenerator = (node: ESTree.Node) => Nodes.isSuspended(sourceCode, node) || Nodes.has(sourceCode, node, { matches: (held) => held.type === 'MetaProperty' || (held.type === 'Identifier' && ['arguments', 'eval'].includes(held.name)) });
             const isIdentity = result?.type === 'Identifier' && Scopes.definition(Scopes.resolve(sourceCode, result))?.node === binding;
             return call !== undefined && input !== null && (initialized || parameter) && result !== null && binding !== undefined && !readsGenerator(binding.id) && !readsGenerator(result)
@@ -116,7 +110,11 @@ const generators = Rule.family(import.meta.url, {
                               ? Edits.to(sourceCode, owner, `Effect.fn($name${options === undefined ? '' : ', $options'})(${['$generator', ...middle.map((_, position) => `$step${position}`)].join(', ')})`, {
                                     $name: name,
                                     ...(options !== undefined && { $options: options }),
-                                    $generator: { type: 'FunctionExpression', range: [owner.range[0], body.range[1]], text: `function* ${owner.typeParameters === null || owner.typeParameters === undefined ? '' : sourceCode.getText(owner.typeParameters)}(${owner.params.map((param) => sourceCode.getText(param)).join(', ')}) ${body.body === null ? '{}' : sourceCode.getText(body.body)}` },
+                                    $generator: {
+                                        type: 'FunctionExpression',
+                                        range: [owner.range[0], body.range[1]],
+                                        text: `function* ${owner.typeParameters === null || owner.typeParameters === undefined ? '' : sourceCode.getText(owner.typeParameters)}(${owner.params.map((param) => sourceCode.getText(param)).join(', ')}) ${body.body === null ? '{}' : sourceCode.getText(body.body)}`,
+                                    },
                                     ...Object.fromEntries(middle.map((stage, position) => [`$step${position}`, { type: stage.type, range: stage.range, text: sourceCode.getText(stage) }])),
                                 })
                               : undefined,

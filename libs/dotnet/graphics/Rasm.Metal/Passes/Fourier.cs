@@ -157,14 +157,14 @@ internal static class Fourier {
         int across = (spread.Width + layout.Extent.Width - 1) / layout.Extent.Width;
         return from blocks in Slices(destination)
                from held in IO.lift(Fault.Unless(blocks.Count == layout.Channels / 4, MetalReason.Mismatch, (blocks.Count, layout.Channels / 4)))
-               from drawn in blocks.Map(static (block, index) => (Block: block, Index: index)).TraverseM(placed => scope.Dispatch(
-                   dispatch(new Spread_block {
-                       width = spread.Width, height = spread.Height, left = placed.Index % across * layout.Extent.Width, top = placed.Index / across * layout.Extent.Height,
-                   }), placed.Block, inputs)).As()
+               from drawn in blocks.Map(static (block, index) => (Block: block, Index: index)).TraverseM(placed => int.DivRem(placed.Index, across) switch {
+                   var (row, column) => scope.Dispatch(
+                       dispatch(new Spread_block { width = spread.Width, height = spread.Height, left = column * layout.Extent.Width, top = row * layout.Extent.Height }), placed.Block, inputs),
+               }).As()
                select unit;
     }
 
-    private static IO<Seq<MPSImage>> Slices(MPSImage image)
+    internal static IO<Seq<MPSImage>> Slices(MPSImage image)
         => image.FeatureChannels is 4
             ? IO.pure(Seq(image))
             : toSeq(Range(0, (int)image.FeatureChannels / 4)).TraverseM(slice =>

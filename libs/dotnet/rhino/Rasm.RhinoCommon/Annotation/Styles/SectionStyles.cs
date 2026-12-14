@@ -30,6 +30,12 @@ public static class SectionStyles {
 
     public static TableKind<SectionStyle> References { get; } = Kind with { Add = static (doc, row) => doc.SectionStyles.AddReferenceSectionStyle(row) };
 
+    internal static Func<RhinoDoc, Func<T, bool>> Uses<T>(Func<RhinoDoc, T, bool> held, Func<SectionStyle, int> reference) where T : ModelComponent
+        => doc => {
+            HashSet<int> referenced = toHashSet(Kind.Live(doc).Map(reference));
+            return row => held(doc, row) || referenced.Contains(row.Index);
+        };
+
     internal static TableKind<SectionStyle> Pruning(StylePlan plan) {
         static HashSet<int> Removed<T>(Seq<RowPlan<T, RowSpec<T>>> steps) where T : ModelComponent
             => toHashSet(steps.Choose(static step => step is RowPlan<T, RowSpec<T>>.Remove remove ? Some(remove.Row.Index) : None));

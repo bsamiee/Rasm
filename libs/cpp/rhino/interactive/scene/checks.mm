@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <flat_set>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -226,9 +227,7 @@ auto check(const Rows& rows, const Primitive& primitive) -> std::expected<void, 
                     return require(!cast<ON_Viewport>(rows.geometries[geometry.geometry]).has_value(), Refusal::unsupported);
                 });
             },
-            [](const rasm_rhino_place&) -> std::expected<void, Refusal> { return {}; },
-            [](const rasm_rhino_image&) -> std::expected<void, Refusal> { return {}; },
-            [](const rasm_rhino_uuid&) -> std::expected<void, Refusal> { return {}; },
+            [](const One_of<rasm_rhino_place, rasm_rhino_image, rasm_rhino_uuid> auto&) -> std::expected<void, Refusal> { return {}; },
             [](const rasm_rhino_sector& sector) {
                 return all(plane_of(sector.plane), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(sector.start_arrow), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(sector.end_arrow));
             },
@@ -282,26 +281,16 @@ auto check(const Rows& rows) -> std::expected<void, Refusal> {
         positive(rows.scale));
 }
 
-auto check_rows(Rows rows) -> std::expected<Rows, Refusal> {
-    const auto valid = [&rows](const auto& row) { return check(rows, row); };
-    return all(check(rows),
-        try_for_each(rows.components, valid),
-        try_for_each(rows.pieces, valid),
-        try_for_each(rows.formats, valid),
-        try_for_each(rows.graduations, valid),
-        try_for_each(rows.stops, valid),
-        try_for_each(rows.gradients, valid),
-        try_for_each(rows.styles, valid),
-        try_for_each(rows.readout_runs, valid),
-        try_for_each(rows.rails, valid),
-        try_for_each(rows.motions, valid),
-        try_for_each(rows.joins, valid),
-        try_for_each(rows.drags, valid),
-        try_for_each(rows.primitives, valid),
-        try_for_each(rows.parts, valid),
-        try_for_each(rows.cells, valid),
-        try_for_each(rows.panels, valid))
-        .transform([&rows] { return std::move(rows); });
+auto check_rows(std::same_as<Rows> auto rows) -> std::expected<Rows, Refusal> {
+    const auto valid = [&rows](const auto& row) -> decltype(check(rows, row)) { return check(rows, row); };
+    const Overloaded each{
+        [](const auto&) -> std::expected<void, Refusal> { return {}; },
+        [&valid]<typename Row>(const std::vector<Row>& pool)
+            requires std::invocable<decltype(valid), const Row&>
+        { return try_for_each(pool, valid); },
+        };
+    const auto& [... pools] = rows;
+    return all(check(rows), each(pools)...).transform([&rows] { return std::move(rows); });
 }
 
 auto check_image(const decltype(viewport::State::images)& images, const rasm_rhino_style& style) -> std::expected<void, Refusal> {
@@ -447,16 +436,14 @@ auto widen(std::span<const std::uint16_t> utf16) -> std::expected<ON_wString, Re
 
 auto ranges_of(const Rows& rows, std::span<const rasm_rhino_font> fonts) -> std::vector<rasm_rhino_range> {
     std::vector<rasm_rhino_range> ranges{rasm_rhino_range{}, rows.singular, rows.plural};
-    ranges.append_range(rows.texts);
-    ranges.append_range(rows.pieces | std::views::transform(&rasm_rhino_piece::separator));
-    ranges.append_range(rows.formats | std::views::transform(&rasm_rhino_format::suffix));
-    ranges.append_range(rows.formats | std::views::transform(&rasm_rhino_format::unset));
-    ranges.append_range(fonts | std::views::transform(&rasm_rhino_font::family));
-    ranges.append_range(rows.readout_runs | std::views::transform(&rasm_rhino_readout_run::text));
-    ranges.append_range(rows.parts | std::views::transform(&rasm_rhino_part::tooltip));
-    ranges.append_range(rows.cells | std::views::transform(&rasm_rhino_cell::text));
-    ranges.append_range(rows.cells | std::views::transform(&rasm_rhino_cell::caption));
-    ranges.append_range(rows.cells | std::views::transform(&rasm_rhino_cell::placeholder));
+    const auto append = [&ranges](const auto& pool, auto... fields) { (ranges.append_range(pool | std::views::transform(fields)), ...); };
+    append(rows.texts, std::identity{});
+    append(rows.pieces, &rasm_rhino_piece::separator);
+    append(rows.formats, &rasm_rhino_format::suffix, &rasm_rhino_format::unset);
+    append(fonts, &rasm_rhino_font::family);
+    append(rows.readout_runs, &rasm_rhino_readout_run::text);
+    append(rows.parts, &rasm_rhino_part::tooltip);
+    append(rows.cells, &rasm_rhino_cell::text, &rasm_rhino_cell::caption, &rasm_rhino_cell::placeholder);
     std::ranges::for_each(rows.primitives, [&](const Primitive& primitive) {
         primitive.shape.visit(Overloaded{
             [&ranges](const rasm_rhino_geometry_primitive& geometry) { ranges.push_back(geometry.texture); },
@@ -478,7 +465,14 @@ auto strings_of(std::span<const std::uint16_t> characters, std::span<const rasm_
         .transform([&strings] { return std::move(strings); });
 }
 
-auto font_of(const Rows& rows, const rasm_rhino_font& font) -> std::expected<std::reference_wrapper<const ON_Font>, Refusal> {
+auto tabular_advance_of(const ON_Font& font) -> std::optional<int> {
+    const auto advances = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::transform([&font](ON__UINT32 point) {
+        return borrowed(font.CodePointGlyph(point)).transform([](const ON_FontGlyph& glyph) { return glyph.GlyphBox().m_advance.i; });
+    }) | std::views::join | std::ranges::to<std::flat_set<int>>();
+    return advances.size() > 1U ? std::optional{*advances.rbegin()} : std::nullopt;
+}
+
+auto font_of(const Rows& rows, const rasm_rhino_font& font) -> std::expected<Font, Refusal> {
     return build_from(
         [&rows, &font](ON_Font::Weight weight, ON_Font::Style style, ON_Font::Stretch stretch) {
             return present(ON_Font::GetManagedFont(static_cast<const wchar_t*>(text_of(rows, font.family)),
@@ -493,7 +487,8 @@ auto font_of(const Rows& rows, const rasm_rhino_font& font) -> std::expected<std
         },
         from_unsigned<&ON_Font::FontWeightFromUnsigned>(font.weight),
         from_unsigned<&ON_Font::FontStyleFromUnsigned>(font.style),
-        from_unsigned<&ON_Font::FontStretchFromUnsigned>(font.stretch));
+        from_unsigned<&ON_Font::FontStretchFromUnsigned>(font.stretch))
+        .transform([](const ON_Font& face) { return Font{.face = face, .tabular = tabular_advance_of(face)}; });
 }
 
 auto decode_text(Rows rows, const rasm_rhino_display_list& list) -> std::expected<Rows, Refusal> {
@@ -506,7 +501,7 @@ auto decode_text(Rows rows, const rasm_rhino_display_list& list) -> std::expecte
                     return decode_each(fonts, std::bind_front(font_of, std::cref(rows)));
                 });
         })
-        .transform([&rows](std::vector<std::reference_wrapper<const ON_Font>> resolved) {
+        .transform([&rows](std::vector<Font> resolved) {
             rows.fonts = std::move(resolved);
             return std::move(rows);
         });
@@ -518,7 +513,7 @@ auto validate_list_rows(const decltype(viewport::State::images)& images, const r
     return copy_pools(list)
         .and_then([&list, prior](Rows rows) { return adopt_geometries(std::move(rows), list, prior); })
         .and_then([&list](Rows rows) { return decode_text(std::move(rows), list); })
-        .and_then(check_rows)
+        .and_then(check_rows<Rows>)
         .and_then([&images](Rows rows) { return check_images(images, std::move(rows)); });
 }
 
