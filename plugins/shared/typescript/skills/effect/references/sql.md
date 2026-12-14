@@ -123,12 +123,10 @@ Driver layers provide both their driver service and generic `SqlClient` with `Re
 |  [03]   | `@effect/sql-libsql`      | Node, Workers   | `LibsqlClient`, `LibsqlMigrator`               | Turso and libSQL client         |
 |  [04]   | `@effect/sql-d1`          | Workers         | `D1Client`                                     | Cloudflare D1 binding           |
 |  [05]   | `@effect/sql-clickhouse`  | Node            | `ClickhouseClient`, `ClickhouseMigrator`       | HTTP client, `param`, `QueryId` |
-|  [06]   | `@effect/sql-mssql`       | Node            | `MssqlClient`, `MssqlMigrator`                 | Microsoft SQL Server            |
-|  [07]   | `@effect/sql-mysql2`      | Node            | `MysqlClient`, `MysqlMigrator`                 | MySQL and MariaDB               |
-|  [08]   | `@effect/sql-sqlite-node` | Node            | `SqliteClient`, `SqliteMigrator`               | Native `node:sqlite`, `backup`  |
-|  [09]   | `@effect/sql-sqlite-bun`  | Bun             | `SqliteClient`, `SqliteMigrator`               | Built on `bun:sqlite`           |
-|  [10]   | `@effect/sql-sqlite-do`   | Workers         | `SqliteClient`, `SqliteMigrator`               | Durable Objects SQLite storage  |
-|  [11]   | `@effect/sql-sqlite-wasm` | Browser, Worker | `SqliteClient`, `SqliteMigrator`, `OpfsWorker` | WASM SQLite with OPFS worker    |
+|  [06]   | `@effect/sql-sqlite-node` | Node            | `SqliteClient`, `SqliteMigrator`               | Native `node:sqlite`, `backup`  |
+|  [07]   | `@effect/sql-sqlite-bun`  | Bun             | `SqliteClient`, `SqliteMigrator`               | Built on `bun:sqlite`           |
+|  [08]   | `@effect/sql-sqlite-do`   | Workers         | `SqliteClient`, `SqliteMigrator`               | Durable Objects SQLite storage  |
+|  [09]   | `@effect/sql-sqlite-wasm` | Browser, Worker | `SqliteClient`, `SqliteMigrator`, `OpfsWorker` | WASM SQLite with OPFS worker    |
 
 Driver specifics:
 - `sql.driver` names the driver (`pg`, `pglite`, `sqlite-node`), and `sql.onDialect` sends D1 to `sqlite`

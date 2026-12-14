@@ -36,6 +36,9 @@ internal static partial class Catalog {
     [GeneratedRegex("^(?![0-9]+$)g?[0-9a-f]{7,40}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex Commit { get; }
 
+    [GeneratedRegex("""(?<=^|[\r\n])(?<row>[ \t]*<(?:PackageVersion|GlobalPackageReference)\s[^\r\n]*?>)[ \t]*(?=<!--)""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex Commented { get; }
+
     public static IO<int> Upgrade(string root, string solution, bool dry)
         => from pins in IO.lift(() => Pinned(solution))
            from released in Released(root, pins.Bind(static pin => pin.Ids).Distinct())
@@ -159,18 +162,18 @@ internal static partial class Catalog {
     }
 
     private static int Written(Seq<(Pin Pin, string Spelled)> moves, bool dry) {
-        (string Path, Encoding Encoding, Seq<ReadOnlyMemory<char>> Parts)[] edits =
+        (string Path, Encoding Encoding, string Text)[] edits =
             [.. from file in moves.AsEnumerable().GroupBy(static move => move.Pin.Element.ContainingProject.FullPath, StringComparer.Ordinal)
                 let encoding = file.First().Pin.Element.ContainingProject.Encoding
                 let pins = file.ToFrozenDictionary(static move => (move.Pin.Element.Location.Line, move.Pin.Element.Location.Column), static move => (move.Pin.Range, move.Spelled))
-                select (file.Key, encoding, Edited(file.Key, File.ReadAllText(file.Key, encoding), pins))];
+                select (file.Key, encoding, Aligned(string.Concat(Edited(file.Key, File.ReadAllText(file.Key, encoding), pins))))];
         toSeq(edits).Filter(_ => !dry).Iter(static file => {
             string staging = Path.Combine(Path.GetDirectoryName(file.Path.AsSpan()).ToString(), Path.GetRandomFileName());
             FileStream stream = new(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             try {
                 using (stream) {
                     using StreamWriter output = new(stream, file.Encoding, leaveOpen: true);
-                    file.Parts.Iter(part => output.Write(part.Span));
+                    output.Write(file.Text);
                 }
 
                 if (!OperatingSystem.IsWindows())
@@ -182,6 +185,11 @@ internal static partial class Catalog {
         });
         moves.Iter(static move => Console.Out.WriteLine($"{string.Join(", ", move.Pin.Ids)}: {move.Pin.Written} -> {move.Spelled}"));
         return 0;
+    }
+
+    private static string Aligned(string text) {
+        int column = Commented.Matches(text).Select(static match => match.Groups["row"].Length).DefaultIfEmpty().Max() + 1;
+        return Commented.Replace(text, match => match.Groups["row"].Value.PadRight(column));
     }
 
     private static Seq<ReadOnlyMemory<char>> Edited(string path, string text, FrozenDictionary<(int Line, int Column), (VersionRange Range, string Spelled)> spelled) {

@@ -196,10 +196,12 @@ Rhino SDK packages build on every OS with no Rhino installed, and the installed 
 </PropertyGroup>
 ```
 
-`Directory.Packages.props` versions the SDK family in one row, and the template names packages without versions:
+`Directory.Packages.props` versions each SDK package by one property, and the template names packages without versions:
 
 ```xml
-<PackageVersion Include="Grasshopper;Grasshopper2;RhinoCommon" Version="$(RhinoSdkLine)" />
+<PackageVersion Include="Grasshopper"  Version="$(RhinoSdkLine)" />
+<PackageVersion Include="Grasshopper2" Version="$(RhinoSdkLine)" />
+<PackageVersion Include="RhinoCommon"  Version="$(RhinoSdkLine)" />
 ```
 
 Test project folders hold a `Directory.Build.props` that imports its parent, then sets the default, as the SDK reads `Configuration` before the body:

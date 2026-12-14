@@ -71,7 +71,7 @@ Files with no place in the project set:
 ```
 
 - `GlobalPackageReference` restores in every project with `PrivateAssets=all` and no compile asset, its `Version` sits on the element
-- Packages released in lockstep share one element, `Include="Contoso.Common;Contoso.Core;Contoso.Workspaces"`, so one edit moves the family
+- Each package takes its own element with its own comment, packages released in lockstep included
 - `Version` reads a `Directory.Build.props` property (`$(HostSdkLine)` holding `[9.2.0, 9.3)`), as the catalog imports after it
 
 | [INDEX] | [PROPERTY]                               | [DEFAULT] | [MEANING]                                                              |
@@ -348,4 +348,4 @@ dotnet test --solution Product.slnx --no-build --report-trx
 |  [09]   | Native libraries under `contentFiles`                       | `runtimes/<rid>/native/`, the one layout with RID selection              |
 |  [10]   | `SuppressDependenciesWhenPacking` with a `lib/<tfm>/` entry | Dependency group stays                                                   |
 |  [11]   | `-warnaserror` or `--locked-mode` on a pipeline step        | `TreatWarningsAsErrors` and `RestoreLockedMode` properties               |
-|  [12]   | Lockstep family split across `PackageVersion` rows          | One row, every id in `Include`                                           |
+|  [12]   | `PackageVersion` with more than one id in `Include`         | One element per package                                                  |

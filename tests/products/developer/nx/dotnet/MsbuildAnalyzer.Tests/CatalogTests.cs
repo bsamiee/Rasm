@@ -49,7 +49,7 @@ public sealed class CatalogTests : IDisposable {
     [InlineData("\r\n", 65001, "<![CDATA[ 1.0.0 ]]><!-- défaut -->", "<![CDATA[ 2.0.0 ]]><!-- défaut -->")]
     [InlineData("\r", 1200, "<!-- défaut -->1.0.0", "<!-- défaut -->2.0.0")]
     [InlineData("\n", 0, "1.<!-- défaut -->0.0", "2.0.0<!-- défaut -->")]
-    public async Task UpgradeRewritesOnlySelectedValues(string newline, int codePage, string property, string upgradedProperty) {
+    public async Task UpgradeRewritesSelectedValuesAndAlignsRowComments(string newline, int codePage, string property, string upgradedProperty) {
         string catalog = Catalog.Replace("<FakeCVersion>1.0.0", $"<FakeCVersion>{property}", StringComparison.Ordinal).ReplaceLineEndings(newline);
         Encoding encoding = codePage is 0 ? new UTF8Encoding(encoderShouldEmitUTF8Identifier: false) : Encoding.GetEncoding(codePage);
         Feed(catalog, encoding, """<ItemGroup><PackageReference Include="Fake.A" /><PackageReference Include="Fake.B" /><PackageReference Include="Fake.C" /><PackageReference Include="Fake.D" /></ItemGroup>""");
@@ -66,6 +66,7 @@ public sealed class CatalogTests : IDisposable {
         string expected = catalog
             .Replace("Version = '1.0.0'", "Version = '2.0.0'", StringComparison.Ordinal)
             .Replace("""Version="[1.0.0, 2.0.0)" />""", """Version="[1.10.0, 2.0.0)" />""", StringComparison.Ordinal)
+            .Replace("/>    <!-- property row -->", "/> <!-- property row -->", StringComparison.Ordinal)
             .Replace($"<FakeCVersion>{property}</FakeCVersion>", $"<FakeCVersion>{upgradedProperty}</FakeCVersion>", StringComparison.Ordinal);
         byte[] rewritten = await File.ReadAllBytesAsync(file, cancellation);
         Assert.Equal([.. encoding.GetPreamble(), .. encoding.GetBytes(expected)], rewritten);

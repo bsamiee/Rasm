@@ -108,8 +108,7 @@ analytics     = [
     "cubed",                                                # Bounded-memory distributed arrays
     "dask",                                                 # Out-of-core arrays and dataframes
     "dataframely",                                          # Declarative Polars column rules that partition failures
-    "datafusion",                                           # Federation and streaming engine with Substrait plan interchange
-    "duckdb",                                               # Analytical SQL engine
+    "duckdb",                                               # In-process SQL over Parquet, Arrow, Iceberg, PostgreSQL, and SQLite
     "fastexcel",                                            # Rust Arrow Excel reader over calamine
     "ibis-framework",                                       # Backend-agnostic SQL-expression IR
     "narwhals",                                             # Dataframe-agnostic API
@@ -119,7 +118,6 @@ analytics     = [
     "pointblank",                                           # Graded data-quality reports above pass/fail checks
     "polars",                                               # Dataframe engine
     "sqlglot",                                              # SQL parser, transpiler, optimizer, and lineage engine
-    "substrait[extensions]",                                # Typed Substrait plan IR with extension registry and validator
 ]
 arrays        = [
     "awkward",                                              # Ragged arrays
@@ -150,7 +148,7 @@ data-exchange = [
     "obspec-utils",                                         # Multi-store ObjectStoreRegistry companion to obstore
     "obstore",                                              # Object-store backend
     "paho-mqtt",                                            # MQTT client for telemetry and edge-device transport
-    "protobuf",                                             # google-protobuf runtime under Substrait and ONNX IR
+    "protobuf",                                             # google-protobuf runtime under ONNX IR and generated Google clients
     "protobuf-py",                                          # Buf runtime for generated `_pb.py` codecs and descriptors
     "protovalidate",                                        # Descriptor rules checked at transport and document producers
     "py7zr",                                                # 7z archive read and write
@@ -164,7 +162,7 @@ data-exchange = [
     "zstandard",                                            # Zstandard compression
 ]
 data-storage  = [
-    "adbc-driver-flightsql",                                # Arrow Flight SQL remote driver
+    "adbc-driver-flightsql",                                # Arrow Flight SQL driver, the protocol ClickHouse also answers
     "adbc-driver-manager",                                  # ADBC driver manager for Arrow Flight SQL and DuckDB
     "adbc-driver-postgresql",                               # PostgreSQL driver for COPY ingest and partitioned Arrow reads
     "adbc-driver-sqlite",                                   # SQLite driver for local-file federation and Arrow ingest
@@ -172,12 +170,11 @@ data-storage  = [
     "arro3-core",                                           # Arrow core bridge
     "arro3-io",                                             # Arrow IPC, Parquet, CSV, JSON, and NDJSON IO without pyarrow
     "clickhouse-connect",                                   # ClickHouse HTTP client with compressed native-format inserts and streamed queries
-    "deltalake",                                            # Lakehouse tables
     "nanoarrow",                                            # Arrow C Data Interface interop
     "pgvector",                                             # pgvector, halfvec, and sparsevec adapters for psycopg and NumPy arrays
     "psycopg[binary,pool]",                                 # PostgreSQL driver with sync and async APIs, pipeline mode, COPY, and connection pools
     "pyarrow",                                              # Arrow C++ bridge
-    "pyiceberg",                                            # Apache Iceberg tables
+    "pyiceberg",                                            # Apache Iceberg tables, the one lakehouse table format here
     "redis[hiredis]",                                       # Valkey client with commands, pub/sub, streams, and cluster over the hiredis reply parser
     "sqlite-vec",                                           # Loadable SQLite extension for `vec0` vector tables in standard `sqlite3`
 ]
@@ -681,7 +678,6 @@ ban-lazy     = ["abc", "os", "sys"] # Interpreter startup loads them before any 
 require-lazy = [
     "adbc_driver_flightsql",
     "dataframely",
-    "datafusion",
     "fastexcel",
     "geoarrow.rust.compute",
     "h3ronpy",

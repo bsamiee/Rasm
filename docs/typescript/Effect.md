@@ -201,7 +201,7 @@ Packages under `@effect/`:
 |  [06]   | Unstable     | `platform-node`, `platform-node-shared`, `platform-bun`, `platform-deno`              | Host services                     |
 |  [07]   | Unstable     | `platform-browser`                                                                    | IndexedDB, clipboard, workers     |
 |  [08]   | Experimental | `platform-cloudflare`                                                                 | Entities, workflows, queues       |
-|  [09]   | Unstable     | `sql-pg`, `sql-pglite`, `sql-mysql2`, `sql-mssql`, `sql-clickhouse`                   | `SqlClient` drivers               |
+|  [09]   | Unstable     | `sql-pg`, `sql-pglite`, `sql-clickhouse`                                              | `SqlClient` drivers               |
 |  [10]   | Unstable     | `sql-libsql`, `sql-d1`, `sql-sqlite-node`, `sql-sqlite-bun`, `sql-sqlite-do`          | SQLite on servers and Workers     |
 |  [11]   | Unstable     | `sql-sqlite-wasm`, `sql-sqlite-react-native`                                          | SQLite in browsers and on phones  |
 |  [12]   | Unstable     | `opentelemetry`                                                                       | OpenTelemetry SDK layers          |
@@ -226,16 +226,15 @@ Modules named apart from their package:
 |  [05]   | `platform-cloudflare`  | `CloudflareCluster`, `CloudflareDurableObjects`, `CloudflareDurableObjectPrograms` | Entities               |
 |  [06]   | `platform-cloudflare`  | `CloudflareWorkflowEngine`, `CloudflarePersistedQueue`, `CloudflareTracer`         | Workflows, jobs, spans |
 |  [07]   | `sql-pg`               | `PgPool`, `PgConnection`, `PgProtocol`, `PgTypes`, `PgAuth`                        | PostgreSQL sessions    |
-|  [08]   | `sql-mssql`            | `Procedure`, `Parameter`                                                           | Stored procedures      |
-|  [09]   | `sql-sqlite-wasm`      | `OpfsWorker`                                                                       | Databases in OPFS      |
-|  [10]   | `opentelemetry`        | `OtelTracer`, `OtelMetrics`, `OtelLogger`, `Resource`                              | SDK bridges            |
-|  [11]   | `ui-opentui`           | `OpenTui`, `OpenTui{Host,Command,Keyboard,Subscription}`                           | Terminal elements      |
-|  [12]   | `ui-opentui/testing`   | `OpenTuiPlay`, `OpenTuiTest`, `TestOpenTuiEvents`                                  | Terminal tests         |
-|  [13]   | `ui-devtools`          | `DevTools`, `Inspector`                                                            | Page overlay           |
-|  [14]   | `ui-devtools/node`     | `DevToolsServer`, `DevToolsVite`                                                   | MCP server, Vite       |
-|  [15]   | `ui-native`            | `Native`, `NativeApp`, `NativeHost`, `NativeRouter`, `NativeHttpClient`            | Native elements        |
-|  [16]   | `ui-native/node`       | `NativeMetro`, `NativeVitest`                                                      | Metro, Vitest setup    |
-|  [17]   | `ui-native/testing`    | `TestDevice`                                                                       | Fake device            |
+|  [08]   | `sql-sqlite-wasm`      | `OpfsWorker`                                                                       | Databases in OPFS      |
+|  [09]   | `opentelemetry`        | `OtelTracer`, `OtelMetrics`, `OtelLogger`, `Resource`                              | SDK bridges            |
+|  [10]   | `ui-opentui`           | `OpenTui`, `OpenTui{Host,Command,Keyboard,Subscription}`                           | Terminal elements      |
+|  [11]   | `ui-opentui/testing`   | `OpenTuiPlay`, `OpenTuiTest`, `TestOpenTuiEvents`                                  | Terminal tests         |
+|  [12]   | `ui-devtools`          | `DevTools`, `Inspector`                                                            | Page overlay           |
+|  [13]   | `ui-devtools/node`     | `DevToolsServer`, `DevToolsVite`                                                   | MCP server, Vite       |
+|  [14]   | `ui-native`            | `Native`, `NativeApp`, `NativeHost`, `NativeRouter`, `NativeHttpClient`            | Native elements        |
+|  [15]   | `ui-native/node`       | `NativeMetro`, `NativeVitest`                                                      | Metro, Vitest setup    |
+|  [16]   | `ui-native/testing`    | `TestDevice`                                                                       | Fake device            |
 
 Modules absent from package entries:
 - `@effect/opentelemetry/NodeSdk` and `@effect/opentelemetry/WebSdk` hold SDK layers, as their trace SDK peers are optional

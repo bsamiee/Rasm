@@ -223,7 +223,7 @@ Build and test `refurb-taraz` in a separate uv workspace before consumers pin th
 ## [08]-[MACHINES]
 
 Pulumi programs in `infra/` declare repository settings, cloud resources, and local containers with untracked generated SDKs, and Forge declares the NixOS hosts:
-- `docker:serve` checks the Docker engine `DOCKER_HOST` names, Forge's Linux builder VM on macOS and Docker Engine on Linux
+- `docker:serve` checks the engine Docker clients reach by default, Forge's Linux builder VM on macOS and Docker Engine on Linux
 - Projects needing a Docker daemon carry tag `docker`, adding `test` and `install` dependencies on `docker:serve`
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures
 - Use `docs/Automation.md` for Rasad and Atelier architecture, and `docs/Icons.md` for iconography standards

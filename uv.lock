@@ -211,15 +211,6 @@ wheels = [
 ]
 
 [[package]]
-name = "antlr4-python3-runtime"
-version = "4.13.2"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/33/5f/2cdf6f7aca3b20d3f316e9f505292e1f256a32089bd702034c29ebde6242/antlr4_python3_runtime-4.13.2.tar.gz", hash = "sha256:909b647e1d2fc2b70180ac586df3933e38919c85f98ccc656a96cd3f25ef3916", size = 117467, upload-time = "2024-08-03T19:00:12.757Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/89/03/a851e84fcbb85214dc637b6378121ef9a0dd61b4c65264675d8a5c9b1ae7/antlr4_python3_runtime-4.13.2-py3-none-any.whl", hash = "sha256:fe3835eb8d33daece0e799090eda89719dbccee7aa39ef94eed3818cafa5a7e8", size = 144462, upload-time = "2024-08-03T19:00:11.134Z" },
-]
-
-[[package]]
 name = "anyio"
 version = "4.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1568,21 +1559,6 @@ wheels = [
 ]
 
 [[package]]
-name = "datafusion"
-version = "55.0.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "cloudpickle" },
-    { name = "pyarrow" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/54/00/ffa23f15be4c8fba69ec361d69c2db80967660336dbdb080e665b4a70fdd/datafusion-55.0.0.tar.gz", hash = "sha256:12ac1a7666cd61533f610d38173347aa42189b7a1a78c78bb166052b680ffb6d", size = 318430, upload-time = "2026-10-12T16:20:44.776Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/af/e0/859fd68a5db3a21e3f163060c347ec14f88b813b9f5dda5599f56ef2a91d/datafusion-55.0.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:8e2621e55aaa84928b0c37b8e9c18ca73d792f3de98e3955026f6de80ef43f2e", size = 39065766, upload-time = "2026-10-12T16:20:13.736Z" },
-    { url = "https://files.pythonhosted.org/packages/60/26/c1758148a1ff148fc4ce211bcf6a302a25aefbf44499c58c9f6d45f520f2/datafusion-55.0.0-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:4901c5ab4f77e6f808550e8effaa643f0a6b6b28f5dcacc883485f4825eff39d", size = 43013470, upload-time = "2026-10-12T16:20:21.076Z" },
-    { url = "https://files.pythonhosted.org/packages/4a/77/647677c9c9f9fcdd351e3a7e5c856f22e6e91dc56a0dcc76246c82017e7b/datafusion-55.0.0-cp310-abi3-win_amd64.whl", hash = "sha256:725e7bc53f4c5afb97dbe46456d8323e215fb8defe4e3586d25ee33b98f29ec9", size = 45744014, upload-time = "2026-10-12T16:20:24.864Z" },
-]
-
-[[package]]
 name = "debugpy"
 version = "1.8.22"
 source = { registry = "https://pypi.org/simple" }
@@ -1637,22 +1613,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/89/bd/5c97cd4e8f1251242f828b9e3d7f8534c5bc5992b51806d23da236cb94ec/dehinter-4.0.0.tar.gz", hash = "sha256:4510ff196caf179052ba578fe43e557024f6d6ce52952920e13e7e6eef74d768", size = 15952, upload-time = "2021-11-08T14:07:26.74Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/97/9d/02de461b5c20f478566d3599a0b72e28ae95d236efa68b5fd438d226e450/dehinter-4.0.0-py3-none-any.whl", hash = "sha256:51e05cefbf5339f219fa4e0e23c8b95d049a541f83e60b36d4d502ce3d7674ac", size = 15418, upload-time = "2021-11-08T14:07:25.475Z" },
-]
-
-[[package]]
-name = "deltalake"
-version = "1.7.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "arro3-core" },
-    { name = "deprecated" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a6/b9/7570895c46280c5b1f37398189a0668626111c37277816441c03e0efb611/deltalake-1.7.0.tar.gz", hash = "sha256:d599ed3b835ccd79a56a30eac7bdef6a2308724ed7ef3457ccafe328512fb29a", size = 5932876, upload-time = "2026-11-22T23:26:44.542Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/86/dd/469412004ce19a0d04545b86880f82d198179f8a50846cfd28efa126ed5c/deltalake-1.7.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:369bfd2eb0e0d55ea744964cb3c14a61c68eb8bad5455c570794e00d49512247", size = 48767904, upload-time = "2026-11-23T02:20:41.875Z" },
-    { url = "https://files.pythonhosted.org/packages/7d/a3/81ad65adfd9a33cdd486fc986366907b6aa2688fdc3bfd493e727be45247/deltalake-1.7.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ff5ec14c420286ec46e3c55081fb3f2acb0fb37e77edf1c1cc00abe4795223e7", size = 54429708, upload-time = "2026-11-23T00:06:19.991Z" },
-    { url = "https://files.pythonhosted.org/packages/1e/4e/a4a2515fa3126d9e682a9e55f2b35969a42d0e31067aa92528e342fea676/deltalake-1.7.0-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:40837f085f51fe328d64ea547c5691883d5d97bc5088bcbfb5b50587f3b053cb", size = 54432474, upload-time = "2026-11-22T23:59:20.789Z" },
-    { url = "https://files.pythonhosted.org/packages/11/3a/2111fa6481642c7ad4b354746f0cb39dd6f5d6de8153e91934cf3cf77857/deltalake-1.7.0-cp311-abi3-win_amd64.whl", hash = "sha256:cdef29e7e9936745f0ed14322864223f797b1e3f9184c4188239d93250c5f671", size = 57781385, upload-time = "2026-11-23T00:29:30.048Z" },
 ]
 
 [[package]]
@@ -7178,7 +7138,6 @@ analytics = [
     { name = "cubed" },
     { name = "dask" },
     { name = "dataframely" },
-    { name = "datafusion" },
     { name = "duckdb" },
     { name = "fastexcel" },
     { name = "ibis-framework" },
@@ -7189,7 +7148,6 @@ analytics = [
     { name = "pointblank" },
     { name = "polars" },
     { name = "sqlglot" },
-    { name = "substrait", extra = ["extensions"] },
 ]
 arrays = [
     { name = "awkward" },
@@ -7251,7 +7209,6 @@ data-storage = [
     { name = "arro3-core" },
     { name = "arro3-io" },
     { name = "clickhouse-connect" },
-    { name = "deltalake" },
     { name = "nanoarrow" },
     { name = "pgvector" },
     { name = "psycopg", extra = ["binary", "pool"] },
@@ -8482,59 +8439,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/5e/89/b4a0bcfdf4f71a3dea31379f095929613d7e4528a0996bca6aa964cd0dca/structlog-26.1.0.tar.gz", hash = "sha256:f63a716cbd1b1291cf7661de7794b455acfa4c43c5bcf1630e6ad5ddc1adb3b7", size = 1459881, upload-time = "2026-06-06T07:33:39.348Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a9/18/489c97b834dfff9cf2fc2507cede4bcd4b11e67f84bc462acd1992496f86/structlog-26.1.0-py3-none-any.whl", hash = "sha256:e081a26d6c373e6d201eca24eede26d8ffab07f88f477822e679183428d3d91e", size = 73764, upload-time = "2026-06-06T07:33:38.046Z" },
-]
-
-[[package]]
-name = "substrait"
-version = "0.37.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "protobuf" },
-    { name = "substrait-extensions" },
-    { name = "substrait-protobuf" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a2/61/59e0f9d6acd39f2c0f8dd599ece7f69cfc77b0e6fbab3546ec78257b9d75/substrait-0.37.1.tar.gz", hash = "sha256:bdb90dc48a505d3fb59b8f80b4eaae94ab965b124bffffcdc81b720daf253171", size = 327923, upload-time = "2026-11-03T17:45:36.58Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/3f/05/0a54e4b91856a1f1eda3ffa1f13696925a983522511567bccef0f48b15f2/substrait-0.37.1-py3-none-any.whl", hash = "sha256:575b3f5f1c46fa1b272e568e3c6936d78bd784c565f88137136b6849d7e84063", size = 123197, upload-time = "2026-11-03T17:45:35.029Z" },
-]
-
-[package.optional-dependencies]
-extensions = [
-    { name = "pyyaml" },
-    { name = "substrait-antlr" },
-]
-
-[[package]]
-name = "substrait-antlr"
-version = "0.106.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "antlr4-python3-runtime" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b0/48/f3c42861d6dece4de85b76c6032572792bf211e278609663241343111b35/substrait_antlr-0.106.0.tar.gz", hash = "sha256:5b82be08a4839a71354d195d0d46c196ad50091ec85962bcee6d03744dd8578c", size = 70989, upload-time = "2026-10-11T08:12:07.501Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/02/c2/cee6353b7d028dd51cb6132ece67e234de763b285d3e47ba3fa9b7e409e1/substrait_antlr-0.106.0-py3-none-any.whl", hash = "sha256:823cf4895948552c9fc4c9daaf0c9dff2fca7ec89c766ab5fb85d876d5d9d180", size = 80071, upload-time = "2026-10-11T08:12:06.48Z" },
-]
-
-[[package]]
-name = "substrait-extensions"
-version = "0.106.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/cb/3e/7d24d01ae49ac8c12c90c92263f27f969f2d5c09b89b00fa47a03d4ad5bc/substrait_extensions-0.106.0.tar.gz", hash = "sha256:f0ed3bc888ec457ccd9dabfe4282acf14719f73664a8cdf6b6349075f21f1715", size = 63676, upload-time = "2026-10-11T08:12:00.003Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/97/48/52064a7f18d798bb9a2f83eb940510c908385a3dd3dae8bba5cedff5e4b7/substrait_extensions-0.106.0-py3-none-any.whl", hash = "sha256:d0af6cc9f762a3cac455ff884d99398afb5da43575ab9c7d2c094f56975d6492", size = 128764, upload-time = "2026-10-11T08:11:58.788Z" },
-]
-
-[[package]]
-name = "substrait-protobuf"
-version = "0.106.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "protobuf" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/91/f5/3a9beb7175b4d79db0440a2c6400b24011ccd007829ca78af313d53248cd/substrait_protobuf-0.106.0.tar.gz", hash = "sha256:0f857ab9c5cc2d86f30de642bd8a80ff7b02964275db26bf08e6aa68ac3e84b4", size = 66831, upload-time = "2026-10-11T08:12:08.587Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/59/fe/1c43d04da8ec47b84180af3c6882c5a6faf1fc8ac354bf085e2749947d65/substrait_protobuf-0.106.0-py3-none-any.whl", hash = "sha256:d658fc16dc3795c0f2f5cd97a5812dedd89e96cd62d9ae4b256de1b5398ed47e", size = 72709, upload-time = "2026-10-11T08:12:07.647Z" },
 ]
 
 [[package]]
