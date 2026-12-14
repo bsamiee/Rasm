@@ -1,4 +1,4 @@
-import { dirname, posix, resolve } from 'node:path';
+import { dirname, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, normalizePath, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { isCI } from '@nx/devkit/internal';
@@ -180,6 +180,7 @@ const plugin = Plugin({
                             const root = posix.dirname(file);
                             const solution = posix.basename(file);
                             const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => NxWorkspace.fileset(at));
+                            const move = ['dotnet', normalizePath(relative(resolve(workspaceRoot, root), analyzer)), 'upgrade', solution] as const;
                             return {
                                 projects: {
                                     [root]: {
@@ -201,12 +202,12 @@ const plugin = Plugin({
                                                 options: {
                                                     cwd: root,
                                                     commands: [
-                                                        { apply: ['dotnet', 'package', 'update', '--project', solution], preview: ['dotnet', 'package', 'list', '--project', solution, '--outdated', '--include-prerelease'], env: ENVIRONMENT },
+                                                        { apply: move, preview: [...move, '--dry-run'], env: ENVIRONMENT },
                                                         { apply: ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] },
                                                     ],
                                                 },
                                                 inputs: Array.dedupe([...declared, ...upgrade.map((at) => NxWorkspace.fileset(at))]),
-                                                description: `Updates package versions of ${solution} via dotnet package update, then refreshes lock files`,
+                                                description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then updates lock files`,
                                             }),
                                         ],
                                     },

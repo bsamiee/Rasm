@@ -150,7 +150,7 @@ internal sealed class Reads : ILogger {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class Workspace {
-    private static readonly ImmutableDictionary<string, string> s_defaults = Seq("EnableDefaultEmbeddedResourceItems", "EnableDefaultNoneItems", "EnableDefaultContentItems")
+    public static readonly ImmutableDictionary<string, string> Defaults = Seq("EnableDefaultEmbeddedResourceItems", "EnableDefaultNoneItems", "EnableDefaultContentItems")
         .Fold(ImmutableDictionary.Create<string, string>(StringComparer.OrdinalIgnoreCase), static (held, name) => held.SetItem(name, "false"));
 
     private static readonly FrozenSet<string> s_projects = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, ".csproj", ".fsproj", ".vbproj");
@@ -222,12 +222,12 @@ internal static partial class Workspace {
         return toSeq(frontier.AsParallel().AsOrdered().Select(file => (file, Try.lift(() => Evaluate(root, file, located, probing, context, collection, definition)).Run()))).Strict();
     }
 
-    private static Seq<string> SolutionProjects(SolutionFile solution)
+    public static Seq<string> SolutionProjects(SolutionFile solution)
         => toSeq(solution.ProjectsInOrder).Filter(static project => project.ProjectType is SolutionProjectType.KnownToBeMSBuildFormat).Map(static project => project.AbsolutePath);
 
     private static Fin<Solution> ReadSolution(string root, string file, Func<string, Fin<Location>> locate, Probing probing, EvaluationContext context, ProjectCollection collection) {
         string path = Path.GetFullPath(Path.Combine(root, file));
-        ImmutableDictionary<string, string> properties = s_defaults.Add("RestoreLockedMode", "true");
+        ImmutableDictionary<string, string> properties = Defaults.Add("RestoreLockedMode", "true");
         ProjectInstance Resolve(string project, Dictionary<string, string> properties, ProjectCollection projects) => probing.FileExists(project)
             ? Load(project, properties, context, projects)
             : new ProjectInstance(ProjectRootElement.Create(project, projects), properties, toolsVersion: null, projects);
@@ -306,18 +306,18 @@ internal static partial class Workspace {
         Func<string, ProjectInstance> definition) {
         string path = Path.GetFullPath(Path.Combine(root, file));
         string folder = Path.GetDirectoryName(path.AsSpan()).ToString();
-        ProjectInstance outer = Load(path, s_defaults, context, collection);
+        ProjectInstance outer = Load(path, Defaults, context, collection);
         string defaultConfiguration = outer.GetPropertyValue("Configuration");
         Seq<string> frameworks = Listed(outer, "TargetFrameworks");
         Seq<ProjectInstance> Inner(ProjectInstance parent, ImmutableDictionary<string, string> properties)
             => Listed(parent, "TargetFrameworks") is { IsEmpty: false } listed && parent.GetPropertyValue("TargetFramework").Length is 0
                 ? listed.Map(framework => Load(path, properties.SetItem("TargetFramework", framework), context, collection))
                 : Seq(parent);
-        Seq<ProjectInstance> evaluated = Inner(outer, s_defaults);
+        Seq<ProjectInstance> evaluated = Inner(outer, Defaults);
         Seq<(string Configuration, Seq<ProjectInstance> Instances)> declared = Listed(outer, "Configurations")
             .Filter(mode => !mode.Equals(defaultConfiguration, StringComparison.OrdinalIgnoreCase))
             .Map(mode => {
-                ImmutableDictionary<string, string> properties = s_defaults.SetItem("Configuration", mode);
+                ImmutableDictionary<string, string> properties = Defaults.SetItem("Configuration", mode);
                 return (mode, Inner(Load(path, properties, context, collection), properties));
             });
         Seq<ProjectInstance> instances = (Seq(outer) + evaluated + declared.Bind(static mode => mode.Instances)).Distinct();

@@ -23,11 +23,17 @@ internal static class Program {
 
     public static int Main(string[] args)
         => (args switch {
+            ["upgrade", var solution, .. ([] or ["--dry-run"]) and var options] =>
+                from path in IO.lift(() => Path.GetFullPath(solution))
+                from root in IO.lift(Optional(Path.GetDirectoryName(path)).ToFin(Error.New($"{solution} names no folder")))
+                from _ in Registered(root)
+                from code in Catalog.Upgrade(root, path, dry: options is not [])
+                select code,
             ["results", var root, var log] => Registered(Path.GetFullPath(root)) >> IO.lift(() => Write(Results(Path.GetFullPath(log)))),
             [var root] => IO.lift(static () => Environment.SetEnvironmentVariable(PropertyTracking, string.Create(CultureInfo.InvariantCulture, $"{EnvironmentVariableRead}")))
                 >> Registered(Path.GetFullPath(root))
                 >> IO.lift(() => Write(Workspace.Analyze(Path.GetFullPath(root), toSeq(Console.In.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))))),
-            _ => IO.fail<int>(Error.New("Usage: MsbuildAnalyzer <workspace-root>, with workspace-relative files on stdin, one per line, or MsbuildAnalyzer results <workspace-root> <binlog>")),
+            _ => IO.fail<int>(Error.New("Usage: MsbuildAnalyzer <workspace-root>, with workspace-relative files on stdin, one per line, or MsbuildAnalyzer upgrade <solution> [--dry-run], or MsbuildAnalyzer results <workspace-root> <binlog>")),
         }).Catch(static error => IO.lift(() => Console.Error.WriteLine(error.Message)).Map(static _ => 1)).Run();
 
     private static IO<Unit> Registered(string root)
