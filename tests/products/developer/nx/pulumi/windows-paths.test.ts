@@ -16,7 +16,7 @@ vi.mock(import('node:path'), async (actual) => {
 const NESTED = {
     'package.json': '{"name":"root","workspaces":["stacks/*/*","sites/*"]}',
     'stacks/cloud/infra/Pulumi.json': '{"name":"infra","runtime":"nodejs"}',
-    'stacks/cloud/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './bin/stacks.mjs', nx: { metadata: { pulumi: { hosts: 'hosting.config.ts' } } } }),
+    'stacks/cloud/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './bin/stacks.mjs', nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } }),
     'stacks/cloud/infra/bin/stacks.mjs': "import { writeFileSync } from 'node:fs';\nwriteFileSync(new URL('ran.txt', import.meta.url), process.argv.slice(2).join(' '));\n",
     'sites/web/package.json': '{"name":"web"}',
     'sites/web/hosting.config.ts': 'export default {};\n',
@@ -32,6 +32,6 @@ describe('Windows path separators', () => {
 
         expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(success).toBe(true);
-        expect(readFileSync(`${workspace.root}/stacks/cloud/infra/bin/ran.txt`, 'utf-8')).toBe('deploy --config=hosting.config.ts');
+        expect(readFileSync(`${workspace.root}/stacks/cloud/infra/bin/ran.txt`, 'utf-8')).toBe('deploy --app-config=hosting.config.ts');
     });
 });

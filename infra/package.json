@@ -1,7 +1,7 @@
 {
     "name": "@rasm/infra",
     "private": true,
-    "description": "Pulumi programs for the repository, machines, and app hosting",
+    "description": "Pulumi programs for cloud resources, local containers, and app hosting",
     "bin": "./stacks.ts",
     "type": "module",
     "imports": {
@@ -37,7 +37,7 @@
     "nx": {
         "metadata": {
             "pulumi": {
-                "hosts": "hosting.config.ts"
+                "appConfig": "hosting.config.ts"
             },
             "docker": {
                 "images": {
@@ -48,7 +48,7 @@
             }
         },
         "namedInputs": {
-            "deployed": [
+            "programInputs": [
                 {
                     "json": "{workspaceRoot}/package.json",
                     "fields": [
@@ -66,13 +66,13 @@
             "deploy": {
                 "inputs": [
                     "...",
-                    "deployed"
+                    "programInputs"
                 ]
             },
             "dry-run": {
                 "inputs": [
                     "...",
-                    "deployed"
+                    "programInputs"
                 ]
             }
         }

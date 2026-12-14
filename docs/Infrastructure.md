@@ -4,12 +4,12 @@ Cloud resources, local containers, and fleet operations. Hosts and stacks run no
 
 ## [01]-[CLOUD]
 
-[Repository program](../infra/repository.ts) manages GitHub, Doppler, Cloudflare, 1Password, Tailscale, and Google Cloud resources of every repository row in Forge's `lib.infrastructure`, read from the input `flake.lock` pins. Pulumi Cloud holds stack `bsamiee/rasm-infra/rasm`.
+[Cloud program](../infra/cloud.ts) manages GitHub, Doppler, Cloudflare, 1Password, Tailscale, and Google Cloud resources of every repository row in Forge's `lib.infrastructure`, read from the input `flake.lock` pins. Pulumi Cloud holds stack `bsamiee/rasm-infra/rasm`.
 
 - `nx dry-run @rasm/infra` previews the stack with Doppler config `deploy` and Google credentials from `gcloud auth login --update-adc`
 - Apps with `hosting.config.ts` deploy their own Cloudflare stack, `nx deploy <project>` as a preview and `-c release` to production
 - Doppler config `deploy` supplies provider settings, and `DOPPLER_IAC_TOKEN` authenticates Doppler provider calls
-- `App.Binding.Webhook` states the receiver path. The repository stack registers the Tailscale webhook at that path in the app's production stack
+- `App.Binding.Webhook` states the receiver path. The cloud stack registers the Tailscale webhook at that path in the app's production stack
 - Stack writes workflow values to Doppler configs `ci` and `release`, which sync to repository Actions secrets and environment `release` secrets
 - GitHub environments accept the one branch or tag pattern their Forge row states
 - Sparkle's R2 token reaches its updates bucket alone, environment `release` holds bucket and endpoint, and Doppler config `release` holds keys
@@ -21,7 +21,7 @@ Cloud resources, local containers, and fleet operations. Hosts and stacks run no
 On macOS, Forge relays Docker’s socket over SSH to the Linux builder. Testcontainers connects to published ports at the VM address Forge supplies through `TESTCONTAINERS_HOST_OVERRIDE`. If the socket works but macOS reports `localNetworkDenied`, enable Local Network for the app launching the tests in System Settings → Privacy & Security.
 
 - Traefik routes local apps over HTTPS. Authelia authenticates sign-in requests and sets `Remote-User` and `Remote-Email`
-- Gotenberg answers at `https://office.rasm.localhost`
+- Gotenberg answers at `https://gotenberg.rasm.localhost`
 - `nx install <project>` previews apps with `hosting.config.ts` on the local stack network and uses Cloudflare R2 buckets
 - `nx codegen @rasm/infra` generates the Doppler and 1Password providers
 - `nx upgrade @rasm/infra` updates provider and image pins. Image pulls and base images resolve to digests
@@ -42,7 +42,7 @@ Forge owns installation, activation, services, ports, Traefik routes, Tailscale 
 - Nx Cache on Derby stores task results in R2 bucket `nx-cache`
 - Rasm CI restores pnpm store, NuGet downloads, and vcpkg binary archives from GitHub Actions caches in parallel with Nix setup
 - Forge rows with `ciCache` share R2 bucket `ci-cache` through RunsOn. Actions holds bucket variables and Doppler config `ci` holds keys
-- R2 lifecycles in the repository program expire cache objects and incomplete uploads
+- R2 lifecycles in the cloud program expire cache objects and incomplete uploads
 
 ## [05]-[GOOGLE_CLOUD]
 

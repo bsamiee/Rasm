@@ -33,7 +33,7 @@ describe('Pulumi programs and the packages running them', () => {
         const graph = await workspace
             .write({
                 ...WORKSPACES,
-                'packages/infra/package.json': Formatter.formatJson({ ...PROGRAM, nx: { metadata: { pulumi: { hosts: 'hosting.config.ts' } } } }),
+                'packages/infra/package.json': Formatter.formatJson({ ...PROGRAM, nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } }),
                 'packages/infra/stacks.mjs': 'export {};\n',
                 'packages/infra/Pulumi.json': PROJECT,
                 'packages/site/package.json': '{"name":"site"}',
@@ -71,7 +71,7 @@ describe('Pulumi programs and the packages running them', () => {
                 'packages/infra/package.json': Formatter.formatJson({
                     ...PROGRAM,
                     nx: {
-                        metadata: { pulumi: { hosts: 'hosting.config.ts' } },
+                        metadata: { pulumi: { appConfig: 'hosting.config.ts' } },
                         targets: { codegen: { inputs: [] } },
                     },
                 }),
@@ -120,7 +120,7 @@ describe('Pulumi programs and the packages running them', () => {
         const graph = await workspace
             .write({
                 ...WORKSPACES,
-                'packages/[infra]/package.json': Formatter.formatJson({ ...PROGRAM, nx: { name: 'stacks', metadata: { pulumi: { hosts: 'hosting.config.ts' } } } }),
+                'packages/[infra]/package.json': Formatter.formatJson({ ...PROGRAM, nx: { name: 'stacks', metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } }),
                 'packages/i/package.json': Formatter.formatJson({ ...PROGRAM, name: 'other' }),
                 'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true' } } } }),
                 'packages/site/hosting.config.ts': 'export default {};',
@@ -176,7 +176,7 @@ describe('Pulumi programs and the packages running them', () => {
         const graph = await workspace
             .write({
                 'tools/cloud/project.json': '{"name":"cloud-infra"}',
-                'tools/cloud/package.json': Formatter.formatJson({ ...PROGRAM, name: '@scope/infra', nx: { metadata: { pulumi: { hosts: 'hosting.config.ts' } } } }),
+                'tools/cloud/package.json': Formatter.formatJson({ ...PROGRAM, name: '@scope/infra', nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } }),
                 'tools/cloud/stacks.mjs': 'export {};\n',
                 'tools/cloud/Pulumi.json': PROJECT,
             })
@@ -191,7 +191,7 @@ describe('Pulumi programs and the packages running them', () => {
         const graph = await workspace
             .write({
                 ...WORKSPACES,
-                'packages/infra/package.json': Formatter.formatJson({ ...PROGRAM, nx: { metadata: { pulumi: { hosts: 'hosting.config.ts' } } } }),
+                'packages/infra/package.json': Formatter.formatJson({ ...PROGRAM, nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } }),
                 'packages/infra/stacks.mjs': 'export {};\n',
                 'packages/infra/Pulumi.json': PROJECT,
                 'packages/site/package.json': Formatter.formatJson({

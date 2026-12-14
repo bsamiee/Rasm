@@ -28,8 +28,8 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { App } from '#/app';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
-import { R2BucketRules } from '#/deploy/r2-bucket-rules.node';
-import { R2Credentials } from '#/deploy/r2-credentials.node';
+import { createR2BucketRules } from '#/deploy/r2-bucket-rules.node';
+import { createR2Credentials } from '#/deploy/r2-credentials.node';
 import { stageAssetTree } from '#/deploy/stage-assets.node';
 import { HostingError } from '#/errors';
 
@@ -247,7 +247,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
     const signing = Array.match(Record.values(r2), {
         onEmpty: () => ({}),
         onNonEmpty: (stores) => {
-            const { endpoint, accessKeyId, secretAccessKey } = R2Credentials(resourceName, { buckets: stores, access: ['Write'] }, opts);
+            const { endpoint, accessKeyId, secretAccessKey } = createR2Credentials(resourceName, { buckets: stores, access: ['Write'] }, opts);
             return {
                 AWS_ENDPOINT_URL_S3: { type: 'plain_text', text: endpoint.origin },
                 AWS_REGION: { type: 'plain_text', text: 'auto' },
@@ -572,7 +572,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
             }),
         ),
     );
-    yield* Effect.forEach(declared, ({ variable, binding, bucket }) => Effect.sync(() => R2BucketRules(app.resourceName(environment, variable), bucket, { ...binding, expire: binding.expire?.[environment] }, opts)), { discard: true });
+    yield* Effect.forEach(declared, ({ variable, binding, bucket }) => Effect.sync(() => createR2BucketRules(app.resourceName(environment, variable), bucket, { ...binding, expire: binding.expire?.[environment] }, opts)), { discard: true });
     return workers;
 });
 

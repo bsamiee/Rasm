@@ -93,13 +93,13 @@ const plugin = Plugin({
             return yield* Option.match(entryOf, {
                 onNone: () => Effect.succeed({ sources: [file, manifestFile].map(escapeGlob) }),
                 onSome: Effect.fnUntraced(function* ({ stated: { nx, ...pkg }, entry }) {
-                    const { hosts, assets } = nx.metadata.pulumi;
+                    const { appConfig, assets } = nx.metadata.pulumi;
                     const projectName = readProjectName(root);
                     const compiler = Array.findFirst(['@typescript/native', 'typescript'] as const, (name) => Option.map(Option.fromUndefinedOr(NxWorkspace.findManifest(name, join(workspaceRoot, manifestFile))), (installed) => ({ name, installed })));
                     const sdkPaths = new Set(Record.keys(packages).map((name) => posix.join(PulumiProject.sdks, name, PulumiProject.language)));
                     const generated = Array.dedupe(Struct.keys(NxWorkspace.Dependencies.fields).flatMap((section) => Record.keys(Record.filter(pkg[section], (range) => Option.exists(decodeLink(range), ([, path]) => sdkPaths.has(NxWorkspace.normalizeRoot(path)))))));
                     const inspected = inspect(root, entry, { seeds: ['@pulumi/pulumi'], sdksRoot: join(workspaceRoot, root, PulumiProject.sdks), generated });
-                    const hosted = (hosts === undefined ? Array.empty<string>() : (yield* glob([`**/${escapeGlob(hosts)}`])).flat().toSorted(Order.String))
+                    const hosted = (appConfig === undefined ? Array.empty<string>() : (yield* glob([`**/${escapeGlob(appConfig)}`])).flat().toSorted(Order.String))
                         .map((configFile) => ({ configFile, root: NxWorkspace.normalizeRoot(posix.dirname(configFile)) }))
                         .filter(({ root: hostRoot }) => hostRoot !== root && isProject(hostRoot))
                         .map((host) => ({ ...host, file: posix.join(host.root, 'package.json'), ...inspect(host.root, host.configFile) }));
@@ -158,7 +158,7 @@ const plugin = Plugin({
                                 root: host.root,
                                 entry,
                                 stacks: `the ${readProjectName(host.root)} hosting stack of ${projectName}`,
-                                flags: [`--config=${hosts}`],
+                                flags: [`--app-config=${appConfig}`],
                                 inputs: NxWorkspace.joinInputs([
                                     ...[host.file, host.configFile, ...host.loaded].map((at) => NxWorkspace.fileset(at)),
                                     ...host.config.inputs,
@@ -175,7 +175,7 @@ const plugin = Plugin({
                     return {
                         projects: { [root]: programProject, ...hostedProjects },
                         sources: Array.dedupe([file, manifestFile, posix.join(root, 'project.json'), entry, ...inspected.loaded, ...inspected.config.tsconfigs, ...hosted.flatMap((host) => [host.file, host.configFile, ...host.loaded, ...host.config.tsconfigs])].map(escapeGlob)),
-                        listings: hosts === undefined ? [] : [`**/${escapeGlob(hosts)}`],
+                        listings: appConfig === undefined ? [] : [`**/${escapeGlob(appConfig)}`],
                         installed: Array.dedupe([...inspected.installed, ...compiler.pipe(Option.map(Struct.get('installed')), Option.toArray), ...hosted.flatMap(Struct.get('installed'))]),
                     };
                 }),

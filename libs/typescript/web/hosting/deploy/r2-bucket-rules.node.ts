@@ -9,7 +9,7 @@ const afterAge = (age: Duration.Duration) => ({ condition: { type: 'Age', maxAge
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const R2BucketRules = (
+const createR2BucketRules = (
     name: string,
     { accountId, name: bucketName, jurisdiction }: R2Bucket,
     { abortMultipartUpload, expire = {}, infrequentAccess = {}, cors = [] }: Omit<(typeof App.Bucket)['Type'], 'expire'> & { readonly expire?: Record.ReadonlyRecord<string, Duration.Duration> | undefined },
@@ -51,4 +51,4 @@ const R2BucketRules = (
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { R2BucketRules };
+export { createR2BucketRules };

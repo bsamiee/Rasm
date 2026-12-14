@@ -11,7 +11,7 @@ const PERMISSION_GROUPS = { Read: 'Workers R2 Storage Bucket Item Read', Write: 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const R2Credentials = (name: string, { buckets, access, title = name }: { readonly buckets: Array.NonEmptyReadonlyArray<R2Bucket>; readonly access: Array.NonEmptyReadonlyArray<keyof typeof PERMISSION_GROUPS>; readonly title?: string }, options: CustomResourceOptions = {}) => {
+const createR2Credentials = (name: string, { buckets, access, title = name }: { readonly buckets: Array.NonEmptyReadonlyArray<R2Bucket>; readonly access: Array.NonEmptyReadonlyArray<keyof typeof PERMISSION_GROUPS>; readonly title?: string }, options: CustomResourceOptions = {}) => {
     const { accountId } = Array.headNonEmpty(buckets);
     const located = all(buckets.map((bucket) => all([bucket.accountId, bucket.jurisdiction, bucket.name])));
     const wanted: ReadonlySet<string> = new Set(access.map((operation) => PERMISSION_GROUPS[operation]));
@@ -55,4 +55,4 @@ const R2Credentials = (name: string, { buckets, access, title = name }: { readon
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { R2Credentials };
+export { createR2Credentials };

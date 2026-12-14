@@ -30,7 +30,7 @@ const PulumiProject = {
         nx: Schema.Struct({
             metadata: Schema.Struct({
                 pulumi: Schema.Struct({
-                    hosts: Schema.optionalKey(Schema.NonEmptyString),
+                    appConfig: Schema.optionalKey(Schema.NonEmptyString),
                     assets: Schema.Record(Schema.String, ReleaseAsset).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
                 }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
             }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),

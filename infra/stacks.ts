@@ -24,17 +24,17 @@ const operations = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Workspace = Schema.fromJsonString(
+const PackageManifest = Schema.fromJsonString(
     Schema.Struct({
         name: Schema.NonEmptyString,
         description: Schema.NonEmptyString,
         repository: Schema.Struct({ url: Schema.TemplateLiteralParser(['git+https://github.com/', Schema.NonEmptyString, '/', Schema.NonEmptyString, '.git']) }),
     }),
 );
-const decodeWorkspace = Schema.decodeEffect(Workspace);
-const decodeRows = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
-const decodeAutomation = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(['DOPPLER_IAC_TOKEN', 'PULUMI_ACCESS_TOKEN'], Schema.NonEmptyString)));
-const readHead = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['# branch.oid ', Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u))]));
+const decodePackageManifest = Schema.decodeEffect(PackageManifest);
+const decodeSecrets = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
+const decodeDeployTokens = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(['DOPPLER_IAC_TOKEN', 'PULUMI_ACCESS_TOKEN'], Schema.NonEmptyString)));
+const decodeHead = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['# branch.oid ', Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u))]));
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -45,22 +45,22 @@ class StackError extends ReasonError.tagged<StackError>()('StackError', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readWorkspace = FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, 'package.json'))).pipe(Effect.flatMap(decodeWorkspace));
+const readPackageManifest = FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, 'package.json'))).pipe(Effect.flatMap(decodePackageManifest));
 const readCheckout = Effect.map(run(['git', '--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--no-ahead-behind', '-z'], { cwd: workspaceRoot }), ({ stdout }) => {
     const entries = stdout.split('\0').filter(String.isNonEmpty);
     return {
         head: Option.map(
-            Array.findFirst(entries, (entry) => readHead(entry)),
+            Array.findFirst(entries, (entry) => decodeHead(entry)),
             ([, head]) => head,
         ),
         clean: entries.every(String.startsWith('# ')),
     };
 });
-const readPublished = Effect.sync(() => getBaseRef(readNxJson(workspaceRoot))).pipe(
+const isHeadMerged = Effect.sync(() => getBaseRef(readNxJson(workspaceRoot))).pipe(
     Effect.flatMap((base) => run(['git', 'rev-list', '--max-count=1', 'HEAD', `^${base}`], { cwd: workspaceRoot })),
     Effect.map(({ stdout }) => String.isEmpty(stdout.trim())),
 );
-const converged = Effect.fnUntraced(function* (stack: automation.Stack) {
+const isHeadDeployed = Effect.fnUntraced(function* (stack: automation.Stack) {
     const [{ head, clean }, latest] = yield* Effect.all([readCheckout, Effect.tryPromise({ try: () => stack.info(), catch: StackError.from({ _tag: 'Failed', operation: 'history', step: 'run' }, stack.name) })], { concurrency: 'unbounded' });
     return clean && latest?.kind === 'update' && latest.result === 'succeeded' && latest.environment['git.dirty'] === 'false' && Option.exists(head, (oid) => oid === latest.environment['git.head']);
 });
@@ -79,52 +79,52 @@ const stacks = Command.make(
     {
         action: Argument.Literals('action', ['install', 'deploy']),
         operation: Flag.Literals('operation', Struct.keys(operations)).pipe(Flag.withDefault('up')),
-        config: Flag.Path('config', { pathType: 'file', mustExist: true }).pipe(Flag.optional),
+        appConfig: Flag.Path('app-config', { pathType: 'file', mustExist: true }).pipe(Flag.optional),
     },
-    Effect.fnUntraced(function* ({ action, operation, config }) {
-        const deploy = action === 'deploy';
-        yield* deploy && operation === 'up' ? readCheckout.pipe(Effect.filterOrFail(Struct.get('clean'), () => StackError.of({ _tag: 'DirtyCheckout' }, workspaceRoot))) : Effect.void;
-        const [{ name, description, repository }, rows] = yield* Effect.all([readWorkspace, Effect.flatMap(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', deploy ? 'deploy' : 'dev']), ({ stdout }) => decodeRows(stdout))], { concurrency: 'unbounded' });
-        const zone = `${name}.localhost`;
-        const cloud = `${name}-release`;
-        const { stackName, program } = yield* Option.match(config, {
+    Effect.fnUntraced(function* ({ action, operation, appConfig }) {
+        const isDeploy = action === 'deploy';
+        yield* isDeploy && operation === 'up' ? readCheckout.pipe(Effect.filterOrFail(Struct.get('clean'), () => StackError.of({ _tag: 'DirtyCheckout' }, workspaceRoot))) : Effect.void;
+        const [{ name, description, repository }, secrets] = yield* Effect.all([readPackageManifest, Effect.flatMap(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', isDeploy ? 'deploy' : 'dev']), ({ stdout }) => decodeSecrets(stdout))], { concurrency: 'unbounded' });
+        const localDomain = `${name}.localhost`;
+        const googleProject = `${name}-release`;
+        const { stackName, program } = yield* Option.match(appConfig, {
             onNone: () =>
-                deploy
+                isDeploy
                     ? Effect.map(
-                          Effect.promise(() => import('#/repository')),
-                          ({ Repository }) => ({ stackName: name, program: Repository({ description, account: repository.url[1], name: repository.url[3], cloud }) }),
+                          Effect.promise(() => import('#/cloud')),
+                          ({ createCloudResources }) => ({ stackName: name, program: createCloudResources({ description, owner: repository.url[1], name: repository.url[3], googleProject }) }),
                       )
                     : Effect.map(
-                          Effect.promise(() => import('#/machine')),
-                          ({ Machine }) => Machine.install(zone),
+                          Effect.promise(() => import('#/docker-host')),
+                          ({ DockerHost }) => DockerHost.stack(localDomain),
                       ),
             onSome: Effect.fnUntraced(function* (file) {
                 const { Hosting } = yield* Effect.promise(() => import('#/hosting'));
                 const hosting = yield* Hosting.load(resolve(file));
-                return yield* deploy ? Effect.map(readPublished, (released) => hosting.cloud(released ? 'production' : 'preview')) : hosting.local(zone);
+                return yield* isDeploy ? Effect.map(isHeadMerged, (isMerged) => hosting.cloudflareStack(isMerged ? 'production' : 'preview')) : hosting.containerStack(localDomain);
             }),
         });
-        const envVars = yield* deploy ? Effect.map(decodeAutomation(rows), ({ DOPPLER_IAC_TOKEN }) => ({ ...rows, DOPPLER_TOKEN: DOPPLER_IAC_TOKEN, GOOGLE_PROJECT: cloud })) : localBackend;
-        const services = yield* Effect.context<Effect.Services<typeof program>>().pipe(Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(rows), { asPrimary: true })));
-        const unopened = StackError.from({ _tag: 'Failed', operation, step: 'open' }, stackName);
+        const envVars = yield* isDeploy ? Effect.map(decodeDeployTokens(secrets), ({ DOPPLER_IAC_TOKEN }) => ({ ...secrets, DOPPLER_TOKEN: DOPPLER_IAC_TOKEN, GOOGLE_PROJECT: googleProject })) : localBackend;
+        const services = yield* Effect.context<Effect.Services<typeof program>>().pipe(Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(secrets), { asPrimary: true })));
+        const openFailed = StackError.from({ _tag: 'Failed', operation, step: 'open' }, stackName);
         const workspace = yield* Effect.tryPromise({
             try: () => automation.LocalWorkspace.create({ workDir: import.meta.dirname, envVars, program: () => Effect.runPromiseWith(services)<Readonly<Record<string, unknown>>, Effect.Error<typeof program>>(program) }),
-            catch: unopened,
+            catch: openFailed,
         });
-        const stack = yield* Effect.tryPromise({ try: () => (operation === 'up' && (!deploy || Option.isSome(config)) ? automation.Stack.createOrSelect : automation.Stack.select)(stackName, workspace), catch: unopened });
-        const expectNoChanges = operation === 'preview' ? yield* converged(stack) : false;
-        const corrupt = MutableRef.make(false);
+        const stack = yield* Effect.tryPromise({ try: () => (operation === 'up' && (!isDeploy || Option.isSome(appConfig)) ? automation.Stack.createOrSelect : automation.Stack.select)(stackName, workspace), catch: openFailed });
+        const expectNoChanges = operation === 'preview' ? yield* isHeadDeployed(stack) : false;
+        const maybeCorrupt = MutableRef.make(false);
         yield* Effect.tryPromise({
             try: (signal) =>
                 operations[operation](stack, {
                     color: 'never',
                     ...Struct.Record(['onOutput', 'onError'], (line: string) => process.stderr.write(line.replaceAll(/^(?=.)/gmu, `${stackName} | `))),
                     onEvent: ({ summaryEvent }) => {
-                        MutableRef.update(corrupt, (held) => held || summaryEvent?.maybeCorrupt === true);
+                        MutableRef.update(maybeCorrupt, (seen) => seen || summaryEvent?.maybeCorrupt === true);
                     },
                     expectNoChanges,
                     signal,
-                }).then(() => MutableRef.get(corrupt)),
+                }).then(() => MutableRef.get(maybeCorrupt)),
             catch: StackError.from({ _tag: 'Failed', operation, step: 'run' }, stackName),
         }).pipe(Effect.filterOrFail(Boolean.not, () => StackError.of({ _tag: 'Failed', operation, step: 'run' }, stackName, 'Pulumi reported an invalid resource state')));
     }),
