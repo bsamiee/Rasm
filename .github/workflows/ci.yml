@@ -252,6 +252,7 @@ jobs:
               if: ${{ env.NX_PLAN != 'null' }}
               # `nx affected` writes the project graph it computed, which selects the lane's runs
               run: |-
+                  curl --fail --silent --max-time 10 --output /dev/null "${NX_SELF_HOSTED_REMOTE_CACHE_SERVER}/health" || export NX_DISABLE_REMOTE_CACHE=true
                   jq -bnr -L .github 'include "ci"; affected($ENV.NX_PLAN | fromjson)' | xargs nx
                   platform=$(node -p process.platform)
                   jq -br -L .github --arg platform "${platform}" --slurpfile affected "${RUNNER_TEMP}/affected.json" '

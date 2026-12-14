@@ -78,4 +78,4 @@ Remote cache clients and machine-sharing inputs:
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings
 - Xcode targets add `xcodebuild -version`, `XCODE_XCCONFIG_FILE`, and only linked SwiftPM package targets
 - Root project `rasm` holds no Docker targets, allowing macOS and Linux to share root cache entries
-- Nx ignores HTTP 403 and 409 cache writes and fails a task after 6 failed attempts of any other write error
+- Each CI runner checks the cache service once before running affected tasks. An unreachable cache leaves that runner on local caching for the step
