@@ -65,7 +65,7 @@ constexpr std::array feature_rows{
     Feature_row{.feature = Gpu_feature::simd_reduction, .family = MTLGPUFamilyApple7, .operations = "SIMD-scoped reduction operations"},
     Feature_row{.feature = Gpu_feature::simd_matrix, .family = MTLGPUFamilyApple7, .operations = "SIMD-scoped matrix multiply operations"},
 };
-static_assert(std::ranges::equal(feature_rows, std::views::iota(0U, std::to_underlying(Gpu_feature::simd_matrix) + 1U), {}, [](const Feature_row& row) { return std::to_underlying(row.feature); }));
+static_assert(std::ranges::equal(feature_rows, std::views::indices(std::to_underlying(Gpu_feature::simd_matrix) + 1U), {}, [](const Feature_row& row) { return std::to_underlying(row.feature); }));
 
 constexpr std::array ranked_families{
     MTLGPUFamilyApple1,

@@ -137,7 +137,7 @@ const runBench = executor(
                     yield* Array.match(names, {
                         onEmpty: () => Effect.void,
                         onNonEmpty: Effect.fnUntraced(function* (suspects) {
-                            const selected = [`--benchmark_filter=^(${suspects.map((name) => name.replace(POSIX_OPERATORS, '\\$&')).join('|')})$`];
+                            const selected = [`--benchmark_filter=^(${suspects.map((name) => name.replaceAll(POSIX_OPERATORS, (operator) => `\\${operator}`)).join('|')})$`];
                             const times = Number.max(1, policy.required(Comparison.only(screened.head, suspects), mode));
                             const pairs = yield* Effect.forEach(
                                 Array.makeBy(times, (index) => index),

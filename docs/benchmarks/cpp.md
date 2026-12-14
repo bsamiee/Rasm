@@ -14,7 +14,7 @@ Google Benchmark runs every case, and each other row supplies a count or a name:
 |  [04]   | `xxhash`                           | `digest` of results and call site keys                  | All               |
 |  [05]   | `magic_enum`                       | Size of `Reading`, names of host states                 | All               |
 |  [06]   | `thread_selfcounts`                | Instructions, cycles, and energy of the case's thread   | Bare-metal Darwin |
-|  [07]   | `proc_pid_rusage` `RUSAGE_INFO_V6` | Physical footprint peak of one interval                 | Darwin            |
+|  [07]   | `proc_pid_rusage` `RUSAGE_INFO_V6` | Physical footprint growth of one interval               | Darwin            |
 |  [08]   | `perf_event_open`                  | Instructions, cycles, branch and cache misses           | Linux with a PMU  |
 |  [09]   | Interposer library                 | Allocations, lock contention, Objective-C messages      | Darwin, Linux     |
 |  [10]   | Templates of `xctrace`             | Trace of one case a comparison reported                 | Xcode             |
@@ -159,7 +159,7 @@ Counting processes run the same executable under the environment JSON `context.c
 - `thread_selfcounts` and `perf_event_open` read the case's thread alone
 - `objc_msg_send` counts messages sent through the runtime entry points the interposer replaces
 - `instructions` are absent on virtual machines, where hardware counters read 0
-- Allocation call sites hold four frames from the function that asked, with functions inlined into them resolved by debug information
+- Allocation call sites hold up to four frames from the function that asked, with functions inlined into them resolved by debug information
 - Linux and Windows call sites need frame unwinding data of each module on the stack
 
 Repetitions on an efficiency core, across a thermal change, or through a counter loss hold `invalid` 1. Decoding drops their time and prints why, and keeps their counts.

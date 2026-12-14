@@ -3,8 +3,6 @@
 #include "graphics/imaging/color/transfers.h"
 #include "graphics/shading/color.h"
 
-using namespace metal;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void pq_probe(const device float4* input [[buffer(0)]], device float2* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
@@ -75,7 +73,7 @@ template <bool Inverted>
     constexpr float power = 1.2F;
     const Gamut_compression_parameters parameters{
         .threshold = packed_float3(threshold),
-        .scale = packed_float3((1.0F - threshold) / powr(1.0F - powr((1.0F - threshold) / (float3(1.147F, 1.264F, 1.312F) - threshold), power), 1.0F / power)),
+        .scale = packed_float3((1.0F - threshold) / metal::powr(1.0F - metal::powr((1.0F - threshold) / (float3(1.147F, 1.264F, 1.312F) - threshold), power), 1.0F / power)),
         .power = power,
         .inverted = uint(Inverted),
     };

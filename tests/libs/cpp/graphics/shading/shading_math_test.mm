@@ -252,9 +252,9 @@ constexpr auto axes = [](auto axis_value) static { return std::array{axis_value(
 
 constexpr auto pcg3d = [](std::array<std::uint32_t, 3> seed) static {
     const auto turned = [](std::array<std::uint32_t, 3> words) static {
-        const std::uint32_t x = words[0] + (words[1] * words[2]);
-        const std::uint32_t y = words[1] + (words[2] * x);
-        return std::array{x, y, words[2] + (x * y)};
+        const std::uint32_t first = words[0] + (words[1] * words[2]);
+        const std::uint32_t second = words[1] + (words[2] * first);
+        return std::array{first, second, words[2] + (first * second)};
     };
     const auto mixed = turned({(seed[0] * 1664525U) + 1013904223U, (seed[1] * 1664525U) + 1013904223U, (seed[2] * 1664525U) + 1013904223U});
     return turned({mixed[0] ^ (mixed[0] >> 16U), mixed[1] ^ (mixed[1] >> 16U), mixed[2] ^ (mixed[2] >> 16U)});
@@ -283,14 +283,14 @@ auto moved(std::array<int, 4> cell, std::array<int, 4> offset) -> std::array<int
 
 auto perlin_gradient(std::size_t rank, std::uint32_t word, std::array<double, 4> offset) -> double {
     const auto signed_by = [word](unsigned bit, double value) { return ((word >> bit) & 1U) != 0U ? -value : value; };
-    const auto [x, y, z, w] = offset;
+    const auto [along_x, along_y, along_z, along_w] = offset;
     const std::uint32_t low = word & 15U;
     const std::uint32_t wide = word & 31U;
     return std::array{
-        signed_by(3U, double(1U + (word & 7U)) * x),
-        signed_by(0U, (word & 7U) < 4U ? x : y) + signed_by(1U, 2.0 * ((word & 7U) < 4U ? y : x)),
-        signed_by(0U, low < 8U ? x : y) + signed_by(1U, low < 4U ? y : (low == 12U || low == 14U ? x : z)),
-        signed_by(0U, wide < 24U ? x : y) + signed_by(1U, wide < 16U ? y : z) + signed_by(2U, wide < 8U ? z : w),
+        signed_by(3U, double(1U + (word & 7U)) * along_x),
+        signed_by(0U, (word & 7U) < 4U ? along_x : along_y) + signed_by(1U, 2.0 * ((word & 7U) < 4U ? along_y : along_x)),
+        signed_by(0U, low < 8U ? along_x : along_y) + signed_by(1U, low < 4U ? along_y : (low == 12U || low == 14U ? along_x : along_z)),
+        signed_by(0U, wide < 24U ? along_x : along_y) + signed_by(1U, wide < 16U ? along_y : along_z) + signed_by(2U, wide < 8U ? along_z : along_w),
     }[rank - 1U];
 }
 
@@ -306,8 +306,8 @@ auto perlin(std::size_t rank, std::array<float, 4> point, std::uint32_t field) -
     const auto local = axes([&](std::size_t axis) { return placed[axis] - double(cell[axis]); });
     return scales[rank - 1U] * std::ranges::fold_left(neighborhood(rank, 0, 2), 0.0, [&](double sum, std::array<int, 4> corner) {
         const auto weights = axes([&](std::size_t axis) {
-            const double t = local[axis];
-            const double fade = t * t * t * ((t * ((6.0 * t) - 15.0)) + 10.0);
+            const double along = local[axis];
+            const double fade = along * along * along * ((along * ((6.0 * along) - 15.0)) + 10.0);
             return corner[axis] == 1 ? fade : 1.0 - fade;
         });
         const auto offset = axes([&](std::size_t axis) { return local[axis] - double(corner[axis]); });
@@ -392,9 +392,16 @@ auto voronoi_reference(const shading_noise_input& item) -> double {
         std::ranges::partial_sort(measured, measured.begin() + 2);
         return measured;
     }();
-    return item.source.voronoi.feature == rasm_metal_voronoi_feature_code_distance_to_edge ? std::ranges::min(toward | std::views::transform(border)) / reach
-           : item.source.voronoi.feature == rasm_metal_voronoi_feature_code_f2             ? distances[1] / (2.0 * reach)
-                                                                                           : distances[0] / reach;
+    switch (item.source.voronoi.feature) {
+    case rasm_metal_voronoi_feature_code_f1:
+        return distances[0] / reach;
+    case rasm_metal_voronoi_feature_code_f2:
+        return distances[1] / (2.0 * reach);
+    case rasm_metal_voronoi_feature_code_distance_to_edge:
+        return std::ranges::min(toward | std::views::transform(border)) / reach;
+    case rasm_metal_voronoi_feature_code_n_sphere_radius:
+        return std::numeric_limits<double>::quiet_NaN();
+    }
 }
 
 auto gabor_reference(const shading_noise_input& item) -> double {
@@ -416,9 +423,18 @@ auto gabor_reference(const shading_noise_input& item) -> double {
 }
 
 auto noise_reference(const shading_noise_input& item) -> double {
-    return item.source.basis == rasm_metal_noise_basis_code_perlin    ? fractal_reference(item)
-           : item.source.basis == rasm_metal_noise_basis_code_voronoi ? voronoi_reference(item)
-                                                                      : gabor_reference(item);
+    switch (item.source.basis) {
+    case rasm_metal_noise_basis_code_perlin:
+        return fractal_reference(item);
+    case rasm_metal_noise_basis_code_voronoi:
+        return voronoi_reference(item);
+    case rasm_metal_noise_basis_code_gabor:
+        return gabor_reference(item);
+    case rasm_metal_noise_basis_code_magic:
+    case rasm_metal_noise_basis_code_wave:
+    case rasm_metal_noise_basis_code_white:
+        return std::numeric_limits<double>::quiet_NaN();
+    }
 }
 
 // --- [COLOR]

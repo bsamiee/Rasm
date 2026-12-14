@@ -50,12 +50,10 @@ static_assert(__builtin_offsetof(shading_sample_input, wrap) == 12);
 static_assert(__builtin_offsetof(shading_sample_input, reach) == 16);
 
 #ifdef __METAL_VERSION__
-using namespace metal;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void bezier_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const float3x2 curve = float3x2(float2(curves[4U * index]), float2(curves[4U * index + 1U]), float2(curves[4U * index + 2U]));
+    const metal::float3x2 curve = metal::float3x2(float2(curves[4U * index]), float2(curves[4U * index + 1U]), float2(curves[4U * index + 2U]));
     const float2 p = float2(curves[4U * index + 3U]);
     output[index] = packed_float2(float(sq_bezier_winding(curve, p)), sq_bezier_distance_sq(curve, p));
 }
@@ -151,7 +149,7 @@ using namespace metal;
 
 [[kernel]] void sample_probe(device packed_float4* output [[buffer(0)]],
     const device shading_sample_input* descriptors [[buffer(1)]],
-    texture2d<float, access::read> image [[texture(0)]],
+    metal::texture2d<float, metal::access::read> image [[texture(0)]],
     uint index [[thread_position_in_grid]]) {
     const auto item = descriptors[index];
     output[2U * index] = packed_float4(sampled(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap));

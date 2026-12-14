@@ -23,7 +23,11 @@ auto call_sites(double iterations) -> std::vector<Call_site> {
             }) | std::ranges::to<std::vector>(),
         };
         return Call_site{
-            .stack = trace.resolve().frames | std::views::transform(&cpptrace::stacktrace_frame::symbol) | std::views::transform(cpptrace::prune_symbol) | std::ranges::to<std::vector<std::string>>(),
+            .stack = trace.resolve().frames
+                     | std::views::transform(&cpptrace::stacktrace_frame::symbol)
+                     | std::views::drop_while([](const std::string& symbol) static { return symbol.starts_with("operator new"); })
+                     | std::views::transform(cpptrace::prune_symbol)
+                     | std::ranges::to<std::vector<std::string>>(),
             .allocations = static_cast<double>(site.count) / iterations,
             .bytes = static_cast<double>(site.bytes) / iterations,
         };

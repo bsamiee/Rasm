@@ -343,7 +343,8 @@ auto Background::apply(Config requested) -> bool {
                 return named != Nil ? named : original(type);
             }),
         hook<NSApplication*, void, NSWindow*, NSWindow*>(NSApplication.class, @selector(_orderFrontModalWindow:relativeToWindow:), [](NSApplication*, auto, NSWindow* window, NSWindow*) {
-            Background::license_progress ? void() : contain([window] { refuse_window(@"modal session", window); });
+            const auto answer = Background::license_progress ? +[](NSWindow*) {} : +[](NSWindow* refused) { refuse_window(@"modal session", refused); };
+            contain([answer, window] { answer(window); });
         }));
     return std::apply([](const auto&... held) { return ((held.method != nullptr) && ...); }, hooks) && [&] {
         auto cfg = std::make_unique<Config>(std::move(requested));

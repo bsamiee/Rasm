@@ -182,7 +182,7 @@ template <typename Value = std::array<float, 4>>
 auto read_pixels(id<MTLBuffer> buffer, std::size_t count) -> std::vector<Value> {
     std::vector<Value> output(count);
     const auto destination = std::as_writable_bytes(std::span{output});
-    std::ranges::copy(buffer_span<const std::byte>(buffer).first(destination.size()), destination.begin());
+    std::ranges::copy(buffer_span<const std::byte>(static_cast<id<MTLBuffer> _Nonnull>(buffer)).first(destination.size()), destination.begin());
     return output;
 }
 
@@ -381,11 +381,9 @@ TEST_CASE("Each supplied image and guide must span the full RGBA extent", "[abi]
         [[clang::objc_precise_lifetime]] const id<MTLBuffer> normals = fixture.buffer(std::vector<std::array<float, 4>>(count, std::array<float, 4>{0.0F, 0.0F, 1.0F, 1.0F}));
         const auto bytes = count * sizeof(std::array<float, 4>);
         const auto candidate_bytes = delta < 0 ? bytes - 1U : bytes + static_cast<std::size_t>(delta);
-        const id<MTLBuffer> candidate = [fixture.device newBufferWithLength:candidate_bytes options:MTLResourceStorageModeShared];
-        REQUIRE(candidate != nil);
+        const auto candidate = fixture.buffer(std::vector(candidate_bytes, std::byte{0xA5}));
         const auto initialized = channel == &rasm_metal_denoise_request::normal_buffer ? std::vector<std::array<float, 4>>(count, std::array<float, 4>{0.0F, 0.0F, 1.0F, 1.0F}) : input;
         const auto actual_bytes = buffer_span<std::byte>(candidate).first(candidate_bytes);
-        std::ranges::fill(actual_bytes, std::byte{0xA5});
         std::ranges::copy(std::as_bytes(std::span{initialized}).first(std::min(bytes, candidate_bytes)), actual_bytes.begin());
         const auto original = std::ranges::to<std::vector>(actual_bytes);
         auto request = Fixture::request(image);

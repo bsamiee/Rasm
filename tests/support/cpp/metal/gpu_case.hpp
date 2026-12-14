@@ -108,7 +108,7 @@ private:
           residency_{std::move(residency)},
           pipeline_{pipeline},
           sample_reading_{sample_reading},
-          options_{options} {}
+          options_{std::move(options)} {}
 
     auto schedule(std::size_t repeats) -> void;
     auto step() -> std::expected<double, std::string>;
@@ -133,4 +133,5 @@ private:
 };
 
 auto record_gpu_context() -> void;
+
 }

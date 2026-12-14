@@ -130,7 +130,8 @@ TEST_CASE("the handle model replays each checked-in command sequence", "[replay]
     const std::unique_ptr<std::FILE, decltype(&std::fclose)> file{std::fopen(path.c_str(), "rb"), &std::fclose};
     REQUIRE(file != nullptr);
     std::vector<std::uint8_t> bytes(std::filesystem::file_size(path));
-    REQUIRE(std::fread(bytes.data(), 1U, bytes.size(), file.get()) == bytes.size());
+    std::ranges::generate(bytes, [&file] { return static_cast<std::uint8_t>(std::fgetc(file.get())); });
+    REQUIRE(std::feof(file.get()) == 0);
     REQUIRE_FALSE(bytes.empty());
     CHECK(LLVMFuzzerTestOneInput(bytes.data(), bytes.size()) == 0);
 }

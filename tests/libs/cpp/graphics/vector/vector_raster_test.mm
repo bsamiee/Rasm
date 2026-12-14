@@ -93,7 +93,7 @@ inline constexpr auto compact = [](const Compute_harness& harness,
         Buffer_binding{.index = 2, .buffer = bindings[3].buffer},
         Buffer_binding{.index = 3, .buffer = bindings[4].buffer},
     };
-    REQUIRE_THAT(harness.dispatch("vector_tile_bins", MTLSizeMake(32U * grid.x, grid.y, 1), binning, MTLSizeMake(32U, 1U, 1U)), expected_value());
+    REQUIRE_THAT(harness.dispatch("vector_tile_bins", MTLSizeMake(NSUInteger{32U} * grid.x, grid.y, 1), binning, MTLSizeMake(32U, 1U, 1U)), expected_value());
     return bindings;
 };
 

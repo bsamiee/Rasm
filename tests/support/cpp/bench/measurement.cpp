@@ -172,7 +172,7 @@ auto Measurement::pause() -> void {
     const auto ended = meter_.stop().with(Quantity::iterations, static_cast<double>(state_.iterations()));
     counts_total_ = std::views::zip_transform([](std::uint64_t total, std::uint64_t began, const Count& count) static { return total + (count.read() - began); }, counts_total_, counts_began_, counts_)
                     | std::ranges::to<std::vector>();
-    total_ = total_.after(began_, ended, overhead_);
+    total_ = total_.after(began_, ended.with(Quantity::footprint_bytes, ended[Quantity::footprint_bytes] - began_[Quantity::footprint_bytes]), overhead_);
 }
 
 auto Measurement::publish() -> void {
