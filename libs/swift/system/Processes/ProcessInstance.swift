@@ -87,7 +87,7 @@ extension ProcessInstance {
             case (self, _): .living
             default: .replaced
             }
-        } catch  where error == .noSuchProcess { return .gone }
+        } catch where error == .noSuchProcess { return .gone }
     }
 
     public var hasExited: Bool { exitPresence != nil }
@@ -257,7 +257,7 @@ extension ProcessInstance {
             do throws(Errno) {
                 let row: kinfo_proc = try unsafe entry(of: pid)
                 return unsafe member(row) ? Self(row) : nil
-            } catch  where error == .noSuchProcess { return nil }
+            } catch where error == .noSuchProcess { return nil }
         }.compactMap(\.self)
     }
 
@@ -271,7 +271,7 @@ extension ProcessInstance {
             do throws(Errno) {
                 let instance = try Self(of: pid)
                 return matching(try instance.executable()) ? instance : nil
-            } catch  where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil }
+            } catch where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil }
         }.compactMap(\.self)
     }
 

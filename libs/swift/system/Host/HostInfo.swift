@@ -37,7 +37,7 @@ extension HostInfo.PerformanceLevel {
         let prefix = "hw.perflevel\(level)."
         func count(_ field: String) throws(HostError) -> Int { try Int(Sysctl.value(prefix + field, as: Int32.self)) }
         func cache(_ field: String) throws(HostError) -> Int? {
-            do throws(HostError) { return try count(field) } catch  where error.reason[case: \.system].map({ failure in [Errno.invalidArgument, .noSuchFileOrDirectory].contains(failure.1) }) == true {
+            do throws(HostError) { return try count(field) } catch where error.reason[case: \.system].map({ failure in [Errno.invalidArgument, .noSuchFileOrDirectory].contains(failure.1) }) == true {
                 return nil
             }
         }

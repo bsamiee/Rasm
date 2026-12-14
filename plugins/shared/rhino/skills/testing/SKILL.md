@@ -163,6 +163,7 @@ Boot on Windows:
 - Rhino.Inside resolves from `System`, `System\netcore`, and `Plug-ins\Grasshopper`, and the host from other .NET folders under `Plug-ins`
 - Main thread pushes one `DispatcherFrame` on the WPF dispatcher Eto installs, and the run's completion clears its `Continue` from any thread
 - `ComponentDispatcher.ThreadIdle` calls `RhinoCore.DoIdle()`, and `Dispatcher.Yield` at `ApplicationIdle` repeats it while idle work remains
+- Exceptions from `DoIdle` join the faults `OnExceptionReport` collects, failing the running test
 - `DoEvents` dispatches only while a Rhino window is active, and Eto `RunIteration` returns with a wake message still posted
 - Loops around `DoEvents` and `RunIteration` therefore never wait, skip `DoIdle`, and leave operations below `Background` unrun
 

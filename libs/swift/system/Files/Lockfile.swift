@@ -170,7 +170,7 @@ private struct Lock: Sendable {
 
     static func acquire(_ lockfile: Lockfile, now: Date) throws(FileError) -> Self {
         let url = lockfile.url
-        do throws(FileError) { return try create(url) } catch  where error.reason.is(\.alreadyLocked) {
+        do throws(FileError) { return try create(url) } catch where error.reason.is(\.alreadyLocked) {
             try reclaim(url, olderThan: .seconds(now.timeIntervalSince1970) - lockfile.policy.stale)
             return try create(url)
         }
@@ -192,7 +192,7 @@ private struct Lock: Sendable {
 
     private static func reclaim(_ url: URL, olderThan expiration: Duration) throws(FileError) {
         let opened: OwnedFileDescriptor?
-        do throws(FileError) { opened = try open(at: url, options: [.exclusiveLock, .nonBlocking]) } catch  where error.reason[case: \.system]?.0 == .wouldBlock { throw .init(.alreadyLocked(url)) }
+        do throws(FileError) { opened = try open(at: url, options: [.exclusiveLock, .nonBlocking]) } catch where error.reason[case: \.system]?.0 == .wouldBlock { throw .init(.alreadyLocked(url)) }
         switch consume opened {
         case nil: ()
         case let owner?:

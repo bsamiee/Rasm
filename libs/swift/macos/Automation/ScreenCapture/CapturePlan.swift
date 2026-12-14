@@ -60,7 +60,7 @@ struct CapturePlan: Sendable {
                 do throws(WindowServerError) {
                     let captured = try await backingStore.captureWindow(number, region: frame, longestSide: side, ownerPID: ownerPID)
                     return (captured.image, captured.bounds, true)
-                } catch  where error.reason == .noBackingStore && !Task.isCancelled {
+                } catch where error.reason == .noBackingStore && !Task.isCancelled {
                     let captured = try await WindowServerError.catching(as: { fallback in .attempts([error, fallback]) }) { () async throws(WindowServerError) in
                         try await native.captureWindow(number, region: frame, longestSide: side, ownerPID: ownerPID)
                     }

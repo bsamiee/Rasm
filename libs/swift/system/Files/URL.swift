@@ -112,7 +112,7 @@ extension URL {
 
 extension FileDescriptor {
     fileprivate func flushContent() throws(Errno) {
-        do throws(Errno) { _ = try fileCall(retryingInterrupts: true) { fcntl(rawValue, F_FULLFSYNC) } } catch  where error == .notSupported || error == .invalidArgument {
+        do throws(Errno) { _ = try fileCall(retryingInterrupts: true) { fcntl(rawValue, F_FULLFSYNC) } } catch where error == .notSupported || error == .invalidArgument {
             _ = try fileCall(retryingInterrupts: true) { fsync(rawValue) }
         }
     }

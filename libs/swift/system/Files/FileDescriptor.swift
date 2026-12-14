@@ -305,7 +305,7 @@ extension FileDescriptor {
         do throws(Errno) {
             _ = try fileCall(retryingInterrupts: true) { flock(rawValue, operation | LOCK_NB) }
             return .acquired
-        } catch  where error == .wouldBlock { return .contended }
+        } catch where error == .wouldBlock { return .contended }
     }
 
     // --- [SYNCHRONIZATION]
@@ -329,7 +329,7 @@ extension FileDescriptor {
     // --- [EXTENDED_ATTRIBUTES]
 
     public func extendedAttribute(_ name: String, options: ExtendedAttributeOptions = []) throws(Errno) -> Data? {
-        do throws(Errno) { return try unsafe Self.sized { buffer in unsafe fgetxattr(rawValue, name, buffer.baseAddress, buffer.count, 0, options.rawValue) } } catch  where error == .attributeNotFound
+        do throws(Errno) { return try unsafe Self.sized { buffer in unsafe fgetxattr(rawValue, name, buffer.baseAddress, buffer.count, 0, options.rawValue) } } catch where error == .attributeNotFound
         { return nil }
     }
 
@@ -362,7 +362,7 @@ extension FileDescriptor {
                 let filled = try unsafe bytes.withUnsafeMutableBytes { buffer throws(Errno) in try fileCall { unsafe read(buffer) } }
                 bytes.count = filled
                 return bytes
-            } catch  where error == .outOfRange { return try unsafe sized(read) }
+            } catch where error == .outOfRange { return try unsafe sized(read) }
         }
     }
 }

@@ -76,6 +76,6 @@ extension Environment {
                 case (let status, _): throw .init(.system(Errno(rawValue: status)))
                 }
             }
-        } catch  where error.reason[case: \.system] == .outOfRange && capacity <= Int.max / 2 { return try account(of: uid, capacity: capacity * 2) }
+        } catch where error.reason[case: \.system] == .outOfRange && capacity <= Int.max / 2 { return try account(of: uid, capacity: capacity * 2) }
     }
 }

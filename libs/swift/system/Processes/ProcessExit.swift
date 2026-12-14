@@ -76,7 +76,7 @@ extension ProcessExit {
                     source.activate()
                 }
             }
-        } catch  where error == .noSuchProcess { finish(Result(catching: { () throws(Errno) in .unobserved(try status(of: process)) }), to: exit) } catch { finish(.failure(error), to: exit) }
+        } catch where error == .noSuchProcess { finish(Result(catching: { () throws(Errno) in .unobserved(try status(of: process)) }), to: exit) } catch { finish(.failure(error), to: exit) }
         return exits
     }
 
@@ -112,7 +112,7 @@ extension ProcessExit {
             let owner = OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
             try owner.descriptor.preventInheritance()
             let notes: UInt32 = NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL)
-            do throws(Errno) { try register(pid, notes: notes | UInt32(NOTE_EXITSTATUS), on: descriptor) } catch  where error == .permissionDenied { try register(pid, notes: notes, on: descriptor) }
+            do throws(Errno) { try register(pid, notes: notes | UInt32(NOTE_EXITSTATUS), on: descriptor) } catch where error == .permissionDenied { try register(pid, notes: notes, on: descriptor) }
             return owner
         }
     }

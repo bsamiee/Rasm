@@ -45,8 +45,12 @@ public static partial class RhinoProcess {
     }
 
     private static async Task IdleAsync(RhinoCore core) {
-        while (core.DoIdle())
-            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        try {
+            while (core.DoIdle())
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        } catch (Exception exception) {
+            RhinoFaults.Report($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", exception);
+        }
     }
 
     // --- [DOCUMENTS]

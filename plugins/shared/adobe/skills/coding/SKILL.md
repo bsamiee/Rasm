@@ -183,14 +183,14 @@ One manifest serves one host (`host.app` set to `ID`, `PS`, `premierepro`, `ame`
 
 ## [05]-[TYPINGS_AND_OBJECT_MODELS]
 
-Typings declare host modules by require name, under `adobe:`, or as a type without a module:
+Typings declare host modules by require name, under `adobe:` from an entry in tsconfig `types`, or as a type without a module, `protocol` naming export `@rasm/<host>/protocol`:
 
-| [INDEX] | [MODULES]                            | [PACKAGE]              | [DECLARES]                                                        |
-| :-----: | :----------------------------------- | :--------------------- | :---------------------------------------------------------------- |
-|  [01]   | `uxp`, `fs`, `os`, `path`, `process` | `@adobe-uxp-types/uxp` | `uxp` by name, each module under `adobe:` from `with-protocol`    |
-|  [02]   | `photoshop`                          | `@types/photoshop`     | `photoshop` and `photoshop/dom/*` (`adobe:photoshop` via `paths`) |
-|  [03]   | `indesign`                           | `indesign-uxp-types`   | `indesign` by name, `adobe:indesign` from `flat` through `paths`  |
-|  [04]   | `premierepro`                        | `@adobe/premierepro`   | Type `premierepro` of module object, no module                    |
+| [INDEX] | [MODULES]                            | [PACKAGE]              | [DECLARES]                                                           |
+| :-----: | :----------------------------------- | :--------------------- | :------------------------------------------------------------------- |
+|  [01]   | `uxp`, `fs`, `os`, `path`, `process` | `@adobe-uxp-types/uxp` | `uxp` by name, each module under `adobe:` from `with-protocol`       |
+|  [02]   | `photoshop`                          | `@types/photoshop`     | `photoshop` and `photoshop/dom/*`, `adobe:photoshop` from `protocol` |
+|  [03]   | `indesign`                           | `indesign-uxp-types`   | `indesign` by name, `adobe:indesign` from `flat` through `protocol`  |
+|  [04]   | `premierepro`                        | `@adobe/premierepro`   | Type `premierepro` of module object, no module                       |
 
 Typing gaps close at read boundaries:
 - Plain records the typings misstate decode through `Schema.Struct`

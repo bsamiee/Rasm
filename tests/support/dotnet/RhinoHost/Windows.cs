@@ -46,7 +46,7 @@ internal static partial class RhinoPlatform {
         DispatcherFrame frame = new();
         work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => frame.Continue = false);
         _ = use(() => {
-            EventHandler idle = (_, _) => _ = when(core.DoIdle(), Idled(core)).As().RunAsync(CancellationToken.None).AsTask();
+            EventHandler idle = (_, _) => _ = Idled(core).RunAsync(CancellationToken.None).AsTask();
             ComponentDispatcher.ThreadIdle += idle;
             return idle;
         }, static idle => IO.lift(() => ComponentDispatcher.ThreadIdle -= idle))
@@ -57,10 +57,14 @@ internal static partial class RhinoPlatform {
     }
 
     private static IO<Unit> Idled(RhinoCore core)
-        => Monad.recur(unit, _ => IO.liftVAsync(async () => {
-            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            return core.DoIdle() ? Next.Loop<Unit, Unit>(unit) : Next.Done<Unit, Unit>(unit);
-        })).As();
+        => Monad.recur(unit, _ => IO.lift(core.DoIdle).Bind(static more => more switch {
+            true => IO.liftVAsync(static async () => {
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                return Next.Loop<Unit, Unit>(unit);
+            }),
+            false => IO.pure(Next.Done<Unit, Unit>(unit)),
+        })).As()
+            .Catch(static error => IO.lift(() => RhinoFaults.Current.Reported($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", error.ToException()))).As();
 
     // --- [DOCUMENTS]
 

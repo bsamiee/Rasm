@@ -7,13 +7,13 @@ import { Mod } from '@rasm/claude-harness/plugin/mod';
 import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
 import { chromeExtension } from '@rasm/web-extension/vite.node';
 import { Array, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema } from 'effect';
+import { Yaml } from 'effect/encoding';
 import type { KnipConfiguration } from 'knip';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
 const PRUNED_DIRS = new Set(['node_modules', '.git', '.cache', '.artifacts', '.nx', '.venv', 'assets', 'dist', 'target', '.build', '.tmp', 'DerivedData', 'TestResults']);
-const PNPMFILE_PATTERN = /^pnpmfile:\s*['"]?(?<file>[^\s'"#]+)['"]?/mu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -54,7 +54,10 @@ const PackageManifest = Schema.fromJsonString(
     }),
 );
 
+const PnpmWorkspace = Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) });
+
 const decodeNxConfig = Schema.decodeEffect(NxConfig);
+const decodePnpmWorkspace = Schema.decodeUnknownEffect(PnpmWorkspace);
 const decodePackageManifest = Schema.decodeEffect(PackageManifest);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -71,8 +74,16 @@ const knip = () =>
             vitestConfigs: 'vitest.config.ts',
             corpora: 'fixtures/README.md',
         } as const;
-        const [nxConfig, workspaceYaml] = yield* Effect.all([fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)), fs.readFileString(join(top, 'pnpm-workspace.yaml'))], { concurrency: 'unbounded' });
-        const pnpmfile = PNPMFILE_PATTERN.exec(workspaceYaml)?.groups?.['file'] ?? '.pnpmfile.cjs';
+        const [nxConfig, { pnpmfile }] = yield* Effect.all(
+            [
+                fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)),
+                fs.readFileString(join(top, 'pnpm-workspace.yaml')).pipe(
+                    Effect.flatMap((text) => Effect.fromResult(Yaml.parse(text))),
+                    Effect.flatMap(decodePnpmWorkspace),
+                ),
+            ],
+            { concurrency: 'unbounded' },
+        );
         const tracked = globSync(
             Record.values(suffixes).map((file) => `**/${file}`),
             { cwd: top, exclude: (path) => PRUNED_DIRS.has(path.slice(path.lastIndexOf('/') + 1)) },
@@ -142,7 +153,7 @@ const knip = () =>
             cycles: { dynamicImports: true },
             rules: { cycles: 'error' },
             oxlint: { config: optionOf('oxlintConfig') },
-            pnpm: { entry: [pnpmfile] },
+            ...(pnpmfile !== undefined && { pnpm: { entry: [pnpmfile] } }),
             stylelint: { config: optionOf('stylelintConfig') },
             compilers: {
                 css: (text: string) =>
