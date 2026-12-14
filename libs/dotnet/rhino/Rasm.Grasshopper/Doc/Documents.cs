@@ -22,8 +22,8 @@ public static class Solutions {
         => (from source in use(static env => CancellationTokenSource.CreateLinkedTokenSource(env.Token))
             from token in cancelToken
             from fault in atomIO(Option<Error>.None)
-            from watched in Subscriptions.Inline<SolutionExceptionEventArgs>(h => document.Solution.SolutionFaulted += h, h => document.Solution.SolutionFaulted -= h).Attach(
-                args => when(args.Solution.Token == source.Token, fault.SwapIO(_ => Some(Error.New(args.Exception))).Map(static _ => unit)).As())
+            from watched in Subscriptions.Observe<SolutionExceptionEventArgs>(h => document.Solution.SolutionFaulted += h, h => document.Solution.SolutionFaulted -= h, args =>
+                fault.Swap(held => args.Solution.Token == source.Token ? Some(Error.New(args.Exception)) : held))
             from solution in document.State is DocumentState.Inert
                 ? IO.lift(() => document.Solution.StartWait(source, mode))
                 : IO.liftAsync(() => document.Solution.Start(source, mode))

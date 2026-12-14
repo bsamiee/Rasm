@@ -123,8 +123,8 @@ public sealed class MotionHandle {
            from started in moved.Prior.Phase.Switch(
                (Motion: _motion, Scope: scope, moved.Next.Viewports),
                running: static (state, _) => IO.lift(state.Scope.Dispose),
-               paused: static (state, _) => (state.Viewports.TraverseM(static leg => use(() => new RhinoViewDynamicChange(leg.Row.View))).As().OnUiThread()
-                       >> state.Motion.Frames(state.Motion.Ticks.Sink)).Scoped(state.Scope)
+               paused: static (state, _) => (state.Viewports.TraverseM(static leg => use(() => new RhinoViewDynamicChange(leg.Row.View))).As().Map(unit).OnUiThread()
+                       >> state.Motion.Frames(state.Motion.Ticks.Sink)).As().Scoped(state.Scope)
                    .Catch(error => state.Motion.Halt() >> IO.fail<Unit>(error)).As(),
                stopped: static (state, _) => IO.lift(state.Scope.Dispose) >> IO.fail<Unit>(Errors.Cancelled))
            select unit;

@@ -309,15 +309,7 @@ public sealed class RenderState {
             }
         });
 
-    private static RenderState Pushed(Action<DisplayPipeline> push, Action<DisplayPipeline> pop)
-        => Scoped((pipeline, draw) => {
-            push(pipeline);
-            try {
-                draw(pipeline);
-            } finally {
-                pop(pipeline);
-            }
-        });
+    private static RenderState Pushed(Action<DisplayPipeline> push, Action<DisplayPipeline> pop) => Pushed(fun(push), (pipeline, _) => pop(pipeline));
 
     private static RenderState Replaced<T>(Func<DisplayPipeline, T> read, Action<DisplayPipeline, T> write, T value)
         => Pushed(pipeline => {

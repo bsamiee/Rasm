@@ -52,7 +52,7 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void OutputConventionComposeAndVersionOfRoundTripAcrossVersions() {
+    public void OutputConventionComposeAndLatestRoundTripAcrossVersions() {
         OutputConvention convention = OutputConvention.Default;
         NamePart stem = NamePart.Validated("scene").ThrowIfFail();
         OutputName first = new(
@@ -60,12 +60,12 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
             [NamePart.Validated("beauty").ThrowIfFail()], Some(SequenceNumber.MinValue), FileExtension.Validated(".exr").ThrowIfFail());
 
         Assert.Equal("scene_cam1_v001_beauty.0000.exr", convention.Compose(stem, first, Some(OutputVersion.MinValue)));
-        Assert.Equal(None, convention.VersionOf(stem, first.Scope, "unrelated_v001.exr"));
+        Assert.Equal(None, convention.Latest(stem, first.Scope, ["unrelated_v001.exr"]));
         Gen.Int[1, 9999].Select(Gen.Int[0, 9999]).Sample((versionNumber, frameNumber) => {
             OutputVersion version = OutputVersion.Validated(versionNumber).ThrowIfFail();
             SequenceNumber sequence = SequenceNumber.Validated(frameNumber).ThrowIfFail();
             OutputName name = first with { Version = new OutputVersioning.Pinned(version), Number = Some(sequence) };
-            Assert.Equal(Some(version), convention.VersionOf(stem, name.Scope, convention.Compose(stem, name, Some(version))));
+            Assert.Equal(Some(version), convention.Latest(stem, name.Scope, [convention.Compose(stem, name, Some(version))]));
         });
     }
 

@@ -96,9 +96,9 @@ public static class Products {
     // --- [TRAVERSALS]
 
     public static Fin<Seq<T>> Each<TItem, T>(Seq<TItem> items, Func<TItem, int, Fin<T>> element)
-        => items.Map(element).Strict().Partition() switch {
-            { Fails.IsEmpty: true, Succs: var held } => held,
-            { Fails: var fails } => Error.Many(fails),
+        => items.AsEnumerable().Select(element).ToArray() switch {
+            var all when System.Array.Exists(all, static held => held.IsFail) => Error.Many(toSeq(all.OfType<Fin<T>.Fail>().Select(static held => held.Error))),
+            var all => toSeq(System.Array.ConvertAll(all, static held => (T)held)),
         };
 
     public static IO<Seq<T>> Each<T>(Seq<IO<T>> effects)

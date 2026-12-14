@@ -89,14 +89,14 @@ public static class Chrome {
                 host.Items.Insert(host.Items.IndexOf(host.Help), submenu);
                 return submenu;
             }, attached => host.Items.Remove(attached))
-            let closed = IO.lift(() => Updated(commands, static (command, _) => command.Enabled = true))
-            from opening in Subscriptions.Inline<EventArgs>(h => menu.Opening += h, h => menu.Opening -= h).Attach(_ => IO.lift(() => Updated(commands, static (_, relay) => relay.UpdateCanExecute())))
-            from closing in Subscriptions.Inline<EventArgs>(h => menu.Closing += h, h => menu.Closing -= h).Attach(_ => closed)
-            from settled in closed
+            let closed = fun(() => Updated(commands, static (command, _) => command.Enabled = true))
+            from opening in Subscriptions.Observe<EventArgs>(h => menu.Opening += h, h => menu.Opening -= h, _ => Updated(commands, static (_, relay) => relay.UpdateCanExecute()))
+            from closing in Subscriptions.Observe<EventArgs>(h => menu.Closing += h, h => menu.Closing -= h, _ => closed())
+            from settled in IO.lift(closed)
             select unit)).As();
 
     public static IO<Unit> Context(Canvas canvas, Pick kind, Func<SelectionResult, Seq<Command>> rows)
-        => Subscriptions.Inline<PopulateContextMenuEventArgs>(h => canvas.PopulateContextMenu += h, h => canvas.PopulateContextMenu -= h).Attach(args => IO.lift(() => (
+        => Subscriptions.Observe<PopulateContextMenuEventArgs>(h => canvas.PopulateContextMenu += h, h => canvas.PopulateContextMenu -= h, args => (
             from document in Optional(canvas.Document)
             let pick = canvas.ResolvePick(canvas.Map(args.MouseEvent.Location, CoordinateSystem.Control, CoordinateSystem.Content), includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true)
             where pick.Kind == kind && (!canvas.AllowedActions.AllowObjectMenu || document.Objects.Find(pick.ObjectUnderPick) is null)
@@ -109,7 +109,7 @@ public static class Chrome {
                     args.Menu.Items.Add(command);
                 });
                 Updated(commands, static (_, relay) => relay.UpdateCanExecute());
-            })));
+            }));
 
     public static IO<Unit> Floating(FlexControl control, FloatingPosition position, Seq<Command> commands)
         => commands.TraverseM(command => use(() => {
@@ -126,9 +126,9 @@ public static class Chrome {
         }, name => control.FloatingButtons.Close(name))).As().Map(unit);
 
     public static IO<Unit> Shortcuts(Canvas canvas, Seq<Command> commands)
-        => Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Attach(args => when(args is { Handled: false, KeyData: not Keys.None }, IO.lift(() =>
-            commands.Find(command => command.Shortcut == args.KeyData && (command.DelegatedCommand ?? command).CanExecute(canvas)).Iter(command => {
+        => Subscriptions.Observe<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h, args =>
+            commands.Find(command => args is { Handled: false, KeyData: not Keys.None } && command.Shortcut == args.KeyData && (command.DelegatedCommand ?? command).CanExecute(canvas)).Iter(command => {
                 Execute(command, canvas);
                 args.Handled = true;
-            }))).As());
+            }));
 }

@@ -323,6 +323,10 @@ public static class Subscriptions {
         where THandler : Delegate
         => new(label, deliver => Attached(add, remove, adapt((_, args) => Session.Run(IO.pure(args).Bind(deliver), label))));
 
+    public static IO<Unit> Observe<TArgs>(
+        Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Action<TArgs> read, [CallerArgumentExpression(nameof(add))] string label = "")
+        => Attached(add, remove, (_, args) => Session.Run(() => fun(read)(args), unit, label));
+
     public static HostEvent<TArgs> Watched<TArgs>(Action<EventWatcher, EventHandler<TArgs>> add, [CallerArgumentExpression(nameof(add))] string label = "")
         => new(label, deliver =>
             from watcher in use(static () => new EventWatcher(includeHeadlessDocuments: true))

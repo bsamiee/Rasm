@@ -9,8 +9,8 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Runtime;
 using Rhino.UI;
-using Wacton.Unicolour;
 using SuperLinq;
+using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Display;
 
@@ -26,7 +26,7 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
            let table = Enumerable.Range(0, byte.MaxValue + 1).Select(texel => Sampled(ordered, texel / (double)byte.MaxValue)).ToArray()
            select fun((double value) => {
                double fraction = Range.NormalizedParameterAt(value);
-               return double.IsNaN(fraction) ? Color.Transparent : table[(int)Math.Round(double.Clamp(fraction, 0d, 1d) * byte.MaxValue, MidpointRounding.ToEven)];
+               return RhinoMath.IsValidDouble(fraction) ? table[(int)Math.Round(double.Clamp(fraction, 0d, 1d) * byte.MaxValue, MidpointRounding.ToEven)] : Color.Transparent;
            });
 
     // --- [LEGEND]
@@ -136,7 +136,7 @@ public static class AnalysisModes {
     public static unsafe Fin<Unit> Preview(DisplayPipeline pipeline, GeometryBase geometry, Color color, ZebraAnalysisSettingsState settings)
         => DrawPreview(pipeline, geometry, color, new rasm_rhino_zebra_preview {
             thickness = settings.StripeThickness,
-            stripe = Argb(settings.StripeColor),
+            stripe = settings.StripeColor,
             vertical = settings.VerticalStripes,
             isocurves = settings.ShowIsoCurves,
         }, &NativeMethods.rasm_rhino_zebra_preview_draw);
@@ -164,13 +164,11 @@ public static class AnalysisModes {
     private static unsafe Fin<Unit> DrawPreview<T>(DisplayPipeline pipeline, GeometryBase geometry, Color color, T settings,
                                                    delegate* managed<void*, void*, T, rasm_rhino_color, rasm_rhino_status> draw) where T : unmanaged
         => Native.Invoke<Unit>((geometry.GetType(), typeof(T)), (_, _) => {
-            rasm_rhino_status status = draw((void*)Interop.NativeNonConstPointer(pipeline), (void*)Interop.NativeGeometryConstPointer(geometry), settings, Argb(color));
+            rasm_rhino_status status = draw((void*)Interop.NativeNonConstPointer(pipeline), (void*)Interop.NativeGeometryConstPointer(geometry), settings, color);
             GC.KeepAlive(geometry);
             GC.KeepAlive(pipeline);
             return status;
         });
-
-    private static rasm_rhino_color Argb(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
 
     // --- [REGISTRATION]
 
@@ -203,7 +201,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
     private readonly Action<CurveObject, DisplayPipeline> _drawCurve;
     private readonly Action<RhinoObject, DisplayPipeline> _drawObject;
     private readonly Action<RhinoObject, GeometryBase, DisplayPipeline> _drawGeometry;
-    private readonly Atom<Option<(FalseColorScale Scale, Func<double, Color> Color)>> _table = Atom(Option<(FalseColorScale, Func<double, Color>)>.None);
+    private readonly Atom<(FalseColorScale? Scale, Option<Func<double, Color>> Color)> _table = Atom(((FalseColorScale?)null, Option<Func<double, Color>>.None));
 
     protected DefinedAnalysisMode() {
         _definition = TSelf.Definition;
@@ -234,22 +232,13 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
             wireframe: static (_, _) => { });
 
     protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes)
-        => Optional(_definition as AnalysisDefinition.FalseColor).Bind(Colored).Iter(painted => Painted(painted.Color, painted.Measure, obj, meshes));
-
-    private Option<(Action<RhinoObject, int, Mesh, Span<double>> Measure, Func<double, Color> Color)> Colored(AnalysisDefinition.FalseColor falseColor) {
-        FalseColorScale scale = falseColor.Scale();
-        return _table.Value.Filter(held => held.Scale == scale).Match(
-                Some: static held => Some(held.Color),
-                None: () => scale.Tabulate().Do(color => _table.Swap(_ => Some((scale, color)))))
-            .Map(color => (falseColor.Measure, color));
-    }
-
-    private static void Painted(Func<double, Color> color, Action<RhinoObject, int, Mesh, Span<double>> measure, RhinoObject obj, Mesh[] meshes)
-        => meshes.ForEach((held, index) => Optional(held).Iter(mesh => {
+        => Optional(_definition as AnalysisDefinition.FalseColor).Iter(mode => Tabulated(mode.Scale()).Iter(color => meshes.ForEach((held, index) => Optional(held).Iter(mesh => {
             double[] values = new double[mesh.Vertices.Count];
-            measure(obj, index, mesh, values);
+            mode.Measure(obj, index, mesh, values);
             _ = mesh.VertexColors.SetColors(System.Array.ConvertAll(values, color.Invoke));
-        }));
+        }))));
+
+    private Option<Func<double, Color>> Tabulated(FalseColorScale scale) => _table.Swap(held => held.Scale == scale ? held : (scale, scale.Tabulate())).Color;
 
     // --- [DRAWING]
 

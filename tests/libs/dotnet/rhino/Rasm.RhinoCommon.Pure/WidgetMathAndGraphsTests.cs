@@ -64,6 +64,10 @@ public sealed class WidgetMathAndGraphsTests {
         NumberRange continuous = new(0d, 100d);
         Assert.Equal(13d, continuous.Stepped(10d, 3d), precision: 12);
         Assert.Equal(42d, continuous.Snapped(42.4d), precision: 12);
+
+        NumberRange unbounded = new(double.MinValue, double.MaxValue);
+        Assert.Equal(-2.4d, unbounded.Snapped(-2.4d));
+        Assert.Equal(-1.4d, unbounded.Stepped(-2.4d, 1d), precision: 12);
     }
 
     // --- [GRADUATION]
@@ -180,11 +184,11 @@ public sealed class WidgetMathAndGraphsTests {
             new RowPlan<string, string>.Create("add"),
         ];
 
-        Assert.Equal(retained, Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, Prune.Keep).ThrowIfFail());
+        Assert.Equal(retained, Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, None).ThrowIfFail());
         Assert.Equal(retained.Add(new RowPlan<string, string>.Remove("drop", None)),
             Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, Prune.Delete).ThrowIfFail());
 
-        _ = Expect.FailedReason(Rows.Plan(existing, ["dup", "DUP"], identity, identity, StringComparer.OrdinalIgnoreCase, Prune.Keep), RhinoReason.Repeated);
+        _ = Expect.FailedReason(Rows.Plan(existing, ["dup", "DUP"], identity, identity, StringComparer.OrdinalIgnoreCase, None), RhinoReason.Repeated);
         _ = Expect.FailedReason(Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, Prune.Purge), RhinoReason.Unsupported);
     }
 }

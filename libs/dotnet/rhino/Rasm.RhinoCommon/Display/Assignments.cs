@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.Document.Files;
@@ -24,19 +22,15 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
 
     [SupportedOSPlatform("macos")]
     internal static IO<HashMap<Guid, HashMap<Guid, Guid>>> DisplayMaterialRefs(RhinoDoc doc, Seq<Guid> ids)
-        => IO.lift(() => DocumentRows.Read<HashMap<Guid, HashMap<Guid, Guid>>>(ids, context => ReadOverrides(doc, ids, context))).OnUiThread();
+        => IO.lift(() => DocumentRows.Read<rasm_rhino_override, rasm_rhino_override>(ids, identity, context => ReadOverrides(doc, ids, context)))
+            .Map(static rows => rows.Fold(HashMap<Guid, HashMap<Guid, Guid>>(), static (held, row) =>
+                held.AddOrUpdate(row.object_id, held.Find(row.object_id).IfNone(HashMap<Guid, Guid>()).AddOrUpdate(row.viewport, row.material)))).OnUiThread();
 
     [SupportedOSPlatform("macos")]
     private static unsafe rasm_rhino_status ReadOverrides(RhinoDoc doc, Seq<Guid> ids, nint context) {
         fixed (Guid* held = ids.AsSpan())
-            return NativeMethods.rasm_rhino_document_overrides_read(doc.RuntimeSerialNumber, held, (nuint)ids.Count, (void*)context, &ReceiveOverrides);
+            return NativeMethods.rasm_rhino_document_overrides_read(doc.RuntimeSerialNumber, held, (nuint)ids.Count, (void*)context, &DocumentRows.Delivered);
     }
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveOverrides(void* context, rasm_rhino_override* rows, nuint count)
-        => DocumentRows.Receive(context, () => toSeq(new ReadOnlySpan<rasm_rhino_override>(rows, checked((int)count)).ToArray())
-            .Fold(HashMap<Guid, HashMap<Guid, Guid>>(), static (held, row) =>
-                held.AddOrUpdate(row.object_id, held.Find(row.object_id).IfNone(HashMap<Guid, Guid>()).AddOrUpdate(row.viewport, row.material))));
 
     internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode)
         => DisplayModes.With(mode, description =>
@@ -53,15 +47,8 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
 
     private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_mark = ArchivableDictionaries.Json<HashMap<Guid, Guid>>(nameof(DisplayModeRule), 1);
 
-    private static readonly Lazy<Type> s_dictionary = new(static () => {
-        using ObjectAttributes fresh = new();
-        return fresh.UserDictionary.ParentUserData.GetType();
-    });
-
     private static IO<HashMap<Guid, Guid>> Marked(ObjectAttributes attributes)
-        => IO.lift(() => attributes.HasUserData && attributes.UserData.Find(s_dictionary.Value) is not null).Bind(held => held
-            ? ArchivableDictionaries.Read(DictionaryOwner.Of(IO.pure(attributes)), s_mark).Map(static mark => mark.IfNone(HashMap<Guid, Guid>()))
-            : IO.pure(HashMap<Guid, Guid>()));
+        => ArchivableDictionaries.Read(DictionaryOwner.Of(IO.pure(attributes)), s_mark).Map(static mark => mark.IfNone(HashMap<Guid, Guid>()));
 
     // --- [RECONCILIATION]
 

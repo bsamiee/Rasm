@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 using Rasm.RhinoCommon.Document;
@@ -315,16 +314,12 @@ public static class DisplayModes {
 
     [SupportedOSPlatform("macos")]
     private static unsafe IO<ModeTable> NativeKeys(DisplayModeDescription mode, bool factory = false)
-        => IO.lift(() => DocumentRows.Read<ModeTable>(mode.Id, context => {
-            rasm_rhino_status status = NativeMethods.rasm_rhino_document_display_mode_rows_read((void*)ConstPointer(mode), factory ? (byte)1 : (byte)0, (void*)context, &ReceiveRows);
-            GC.KeepAlive(mode);
-            return status;
-        })).OnUiThread();
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveRows(void* context, rasm_rhino_mode_row* rows, nuint count)
-        => DocumentRows.Receive(context, () => new ModeTable(toHashMap(toSeq(new ReadOnlySpan<rasm_rhino_mode_row>(rows, checked((int)count)).ToArray())
-            .Map(static row => (new ModeKey(Conversions.Present(DocumentRows.Text(row.section)), DocumentRows.Text(row.key)), DocumentRows.Text(row.value))))));
+        => IO.lift(() => DocumentRows.Read<rasm_rhino_mode_row, (ModeKey Key, string Value)>(
+            mode.Id, static row => (new ModeKey(Conversions.Present(DocumentRows.Text(row.section)), DocumentRows.Text(row.key)), DocumentRows.Text(row.value)), context => {
+                rasm_rhino_status status = NativeMethods.rasm_rhino_document_display_mode_rows_read((void*)ConstPointer(mode), factory ? (byte)1 : (byte)0, (void*)context, &DocumentRows.Delivered);
+                GC.KeepAlive(mode);
+                return status;
+            }).Map(static rows => new ModeTable(toHashMap(rows)))).OnUiThread();
 
     [SupportedOSPlatform("macos")]
     private static IO<ModeTable> StagedRows(

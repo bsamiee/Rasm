@@ -22,27 +22,27 @@ public sealed class MotionTests(Fixtures fixtures) {
     [Fact]
     public void InterpolatingAPoseWithItselfHoldsItAtEveryProgress()
         => s_pose.Select(ModelGrid.Fraction).Sample(static (pose, t) =>
-            Assert.True(pose.Toward(pose, t).ThrowIfFail().Matches(pose, s_close)));
+            Assert.True(pose.Toward(pose)(t).ThrowIfFail().Matches(pose, s_close)));
 
     [Fact]
     public void PosesTurnedApartByLessThanRoundingInterpolateBetweenThem()
         => s_pose.Select(Gen.Int[1, 1000], ModelGrid.Fraction).Sample(static (pose, nudge, t) => {
             Plane turned = pose.Frame;
             turned.Rotate(nudge * 1e-12, pose.Frame.YAxis);
-            Assert.True(pose.Toward(pose with { Frame = turned }, t).ThrowIfFail().Matches(pose, s_close));
+            Assert.True(pose.Toward(pose with { Frame = turned })(t).ThrowIfFail().Matches(pose, s_close));
         });
 
     [Fact]
     public void InterpolationStartsAtTheFirstPoseAndEndsAtTheSecond()
         => s_pose.Select(s_pose).Sample(static (start, end) => {
-            Assert.True(start.Toward(end, 0d).ThrowIfFail().Matches(start, s_close));
-            Assert.True(start.Toward(end, 1d).ThrowIfFail().Matches(end, s_close));
+            Assert.True(start.Toward(end)(0d).ThrowIfFail().Matches(start, s_close));
+            Assert.True(start.Toward(end)(1d).ThrowIfFail().Matches(end, s_close));
         });
 
     [Fact]
     public void InterpolatedTargetIsTheLinearBlendOfBothTargets()
         => s_pose.Select(s_pose, ModelGrid.Fraction).Sample(static (start, end, t) =>
-            Assert.InRange(start.Toward(end, t).ThrowIfFail().Target.DistanceTo(start.Target + (t * (end.Target - start.Target))), 0d, s_close.Absolute));
+            Assert.InRange(start.Toward(end)(t).ThrowIfFail().Target.DistanceTo(start.Target + (t * (end.Target - start.Target))), 0d, s_close.Absolute));
 
     [Fact]
     public async Task TwoPointProjectionKeepsTheRequestedLocationAfterRhinoAdjustsTheCamera() {
@@ -149,7 +149,7 @@ public sealed class MotionTests(Fixtures fixtures) {
             Assert.Equal(lenses.Far, LensAt(start, end, lenses.Near, lenses.Far, step / 1000d)));
 
     private static CameraLens LensAt(CameraPose start, CameraPose end, CameraLens near, CameraLens far, double t)
-        => (start with { Lens = near }).Toward(end with { Lens = far }, t).ThrowIfFail().Lens;
+        => (start with { Lens = near }).Toward(end with { Lens = far })(t).ThrowIfFail().Lens;
 
     private static double Apart(CameraLens near, CameraLens far)
         => near.Switch(

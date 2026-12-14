@@ -71,7 +71,7 @@ public static class ViewCaptures {
                         Scope(row.Viewport.WorldAxesVisible, value => IO.lift(() => { row.Viewport.WorldAxesVisible = value; }))))
                     + toSeq(rows.Choose(static row => Optional(row.View as RhinoPageView)).DistinctBy(static page => page.RuntimeSerialNumber))
                         .Map(static page => Scope(Conversions.Present(page.ActiveDetailId), detail => Viewports.Activate(page, detail)))
-                    + Seq((Clear: IO.lift(() => ignore(doc.Objects.UnselectAll())), Restore: ObjectTarget.Reselected(selected)))).Strict())
+                    + Seq((Clear: IO.lift(() => ignore(doc.Objects.UnselectAll())), Restore: ObjectTarget.Reselected(doc, selected)))).Strict())
             from value in Products.Each(scopes.Map(static scope => scope.Clear)).Bind(_ => body)
                 .Finally(Products.Each(scopes.Map(static scope => scope.Restore)).Map(unit))
             select value).Bracket();

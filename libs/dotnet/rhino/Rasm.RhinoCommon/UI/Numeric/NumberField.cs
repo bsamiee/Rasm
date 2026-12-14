@@ -44,19 +44,21 @@ public sealed record NumberRange(double Low, double High) {
         init => field = Fault.Unless(value != NumberScale.Logarithmic || Low > 0d, RhinoReason.Invalid, (Low, High)).Map(_ => value).ThrowIfFail();
     } = NumberScale.Linear;
 
+    internal double Anchor => Origin.IfNone(Bounded ? Low : 0d);
+    internal Option<double> Increment => Step | (Bounded ? Some(Stepped(Low, 1d) - Low) : None);
+    private bool Bounded => double.IsFinite(High - Low);
+
     public double Clamped(double value) => double.Clamp(value, Low, High);
 
     public double Stepped(double value, double steps)
         => Clamped(Step.Match(
             Some: step => value + (steps * step),
-            None: () => Scale.Value(this, Scale.Fraction(this, value) + (steps / Divisions))));
+            None: () => Bounded ? Scale.Value(this, Scale.Fraction(this, value) + (steps / Divisions)) : value + steps));
 
     public double Snapped(double value)
         => Clamped(Step.Match(
-            Some: step => Origin.IfNone(double.IsFinite(High - Low) ? Low : 0d) switch {
-                var origin => origin + (Math.Round((value - origin) / step, MidpointRounding.ToEven) * step),
-            },
-            None: () => Scale.Value(this, Math.Round(Scale.Fraction(this, value) * Divisions, MidpointRounding.ToEven) / Divisions)));
+            Some: step => Anchor + (Math.Round((value - Anchor) / step, MidpointRounding.ToEven) * step),
+            None: () => Bounded ? Scale.Value(this, Math.Round(Scale.Fraction(this, value) * Divisions, MidpointRounding.ToEven) / Divisions) : value));
 
     internal void Applied(NumericUpDownWithUnitParsing field) {
         (field.MinValue, field.MaxValue, field.Suffix) = (Low, High, Conversions.Unset(Suffix.Map(static suffix => $" {suffix}")));

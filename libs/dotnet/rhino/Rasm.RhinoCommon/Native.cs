@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
@@ -17,6 +18,10 @@ internal delegate rasm_rhino_status Entry<T>(rasm_rhino_session* session, T* val
 internal delegate rasm_rhino_status Registration(rasm_rhino_session* session, void* context, rasm_rhino_handle* handle);
 
 internal delegate rasm_rhino_status GeometryEntry(void* source, void** made);
+
+internal partial struct rasm_rhino_color {
+    public static implicit operator rasm_rhino_color(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
