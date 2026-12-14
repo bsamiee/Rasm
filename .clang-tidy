@@ -512,7 +512,6 @@ CustomChecks:
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::Hot"), hasAttr("attr::NoInline"), hasAttr("attr::AlwaysInline"), hasAttr("attr::Flatten"), hasAttr("attr::OptimizeNone"))).bind("optimizer")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::Pure"), hasAttr("attr::Const"))).bind("pure")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::NonNull"), hasAttr("attr::ReturnsNonNull"))).bind("nonnull")
-          match decl(unless(isImplicit()), anyOf(hasAttr("attr::Visibility"), hasAttr("attr::TypeVisibility"))).bind("visibility")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::NoThreadSafetyAnalysis"), hasAttr("attr::NoSanitize"), hasAttr("attr::DisableSanitizerInstrumentation"), hasAttr("attr::Suppress"), hasAttr("attr::UnsafeBufferUsage"))).bind("suppression")
           match decl(unless(isImplicit()), hasAttr("attr::Uninitialized")).bind("uninitialized")
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::AcquiredBefore"), hasAttr("attr::AcquiredAfter"))).bind("order")
@@ -538,8 +537,6 @@ CustomChecks:
             Message: '`gnu::pure` or `gnu::const`, delete it and define the function in the unit its callers compile'
           - BindName: nonnull
             Message: '`gnu::nonnull` or `gnu::returns_nonnull`, take a reference, `std::optional<T&>`, or a `_Nonnull` pointer'
-          - BindName: visibility
-            Message: '`visibility` or `type_visibility`, delete it, as the link step states exports'
           - BindName: suppression
             Message: 'Suppression attribute, fix the cause it hides'
           - BindName: uninitialized

@@ -181,7 +181,8 @@ auto contain(const std::invoke_result_t<Operation> fallback, Operation&& operati
 
 template <typename Number>
 auto boxed(const std::span<const Number> items) -> NSArray<NSNumber*>* {
-    const auto numbers = items | std::views::transform([](const Number value) { return @(value); }) | std::ranges::to<std::vector<NSNumber*>>();
+    std::vector<NSNumber*> numbers(items.size());
+    std::ranges::transform(items, numbers.begin(), [](const Number value) { return @(value); });
     return [NSArray arrayWithObjects:numbers.data() count:numbers.size()];
 }
 
