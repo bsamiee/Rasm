@@ -17,7 +17,7 @@ from typing import Literal, override, TypeForm
 lazy import argparse
 lazy from collections import Counter
 lazy from collections.abc import Awaitable, Callable, Sequence
-lazy from contextlib import nullcontext
+lazy from contextlib import AsyncExitStack, nullcontext
 lazy import ctypes
 lazy from datetime import datetime, timedelta, UTC
 lazy from functools import reduce
@@ -787,7 +787,7 @@ async def _cmd_monitor(ns: argparse.Namespace, /) -> _Out[object]:
         gw = _rx(r"(?m)^\s*gateway:\s*(\S+)", _ok(await _run_cmd(("route", "-n", "get", "default"))))
         chosen = tuple(ns.targets) or tuple(t for t in (gw, _WAN_V4, _WAN_V6) if t is not None)
         count, started_iso, started_mono = None if ns.duration == 0 else max(1, (ns.duration * 1000 + ns.interval_ms - 1) // ns.interval_ms), _now_iso(), time.monotonic()
-        lock, wifi_samples, lat_rows = anyio.Lock(), list[_Obj](), tuple[_Obj, ...]()
+        lock = anyio.Lock()
 
         async def emit_ndjson(obj: object, /) -> None:
             match sink:
@@ -796,30 +796,30 @@ async def _cmd_monitor(ns: argparse.Namespace, /) -> _Out[object]:
                         await sink.write(msgspec.json.encode(obj) + b"\n")
                         await sink.flush()
 
-        async def watch_wifi() -> None:
-            try:
-                proc = await anyio.open_process((*_WIFI_CMD, "--watch", "2000"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            except OSError:
-                return
-            try:
-                async for raw in _Lines(proc.stdout):
-                    dec, wd, ts, el = _decode(raw, dict[str, object]), _parse_wdutil(await _run_cmd(("sudo", "-n", "wdutil", "info"))), _now_iso(), round(time.monotonic() - started_mono, 3)
-                    wifi_samples.append(item := frozendict(_wifi_metrics(None if isinstance(dec, _Failure) else dec, wd), timestamp=ts, elapsed_s=el))
-                    await emit_ndjson(frozendict(kind="wifi", timestamp=ts, elapsed_s=el, wifi=item))
-            finally:
-                with anyio.CancelScope(shield=True):
-                    if proc.returncode is None:
-                        proc.terminate()
-                        await proc.wait()
-                    await proc.aclose()
+        async def sample(raw: bytes, /) -> _Obj:
+            dec = _decode(raw, dict[str, object])
+            wd = _parse_wdutil(await _run_cmd(("sudo", "-n", "wdutil", "info")))
+            ts, elapsed = _now_iso(), round(time.monotonic() - started_mono, 3)
+            item = frozendict(_wifi_metrics(None if isinstance(dec, _Failure) else dec, wd), timestamp=ts, elapsed_s=elapsed)
+            await emit_ndjson(frozendict(kind="wifi", timestamp=ts, elapsed_s=elapsed, wifi=item))
+            return item
 
-        async with anyio.create_task_group() as tasks:
-            if ns.wifi:
-                tasks.start_soon(watch_wifi)
+        async def watch_wifi(stream: ByteReceiveStream | None, /) -> list[_Obj]:
+            return [await sample(raw) async for raw in _Lines(stream)]
+
+        try:
+            radio = await anyio.open_process((*_WIFI_CMD, "--watch", "2000"), stderr=subprocess.DEVNULL) if ns.wifi else None
+        except OSError:
+            radio = None
+        samples, lat_rows = None, tuple[_Obj, ...]()
+        async with radio or nullcontext(), anyio.create_task_group() as tasks, AsyncExitStack() as stop:
+            match radio:
+                case anyio.abc.Process():
+                    stop.callback(catch(radio.terminate, exception=ProcessLookupError))
+                    samples = tasks.start_soon(watch_wifi, radio.stdout)
             lat_rows = await _run_fping(chosen, count=count, interval_ms=ns.interval_ms, emit=emit_ndjson if sink is not None else None, catch_signals=True)
-            tasks.cancel_scope.cancel()
         dur_s, findings = round(time.monotonic() - started_mono, 2), _dedupe(_classify_latency(lat_rows, gw))
-        report = frozendict(started_at=started_iso, duration_s=dur_s, interval_ms=ns.interval_ms, targets=lat_rows, wifi_samples=tuple(wifi_samples), findings=findings)
+        report = frozendict(started_at=started_iso, duration_s=dur_s, interval_ms=ns.interval_ms, targets=lat_rows, wifi_samples=tuple(await samples) if samples is not None else (), findings=findings)
         await emit_ndjson(report)
         return report
 
