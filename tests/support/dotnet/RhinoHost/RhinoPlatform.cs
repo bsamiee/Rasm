@@ -186,7 +186,7 @@ internal static partial class RhinoProcess {
                 Fail: static error => error.ToException() switch {
                     var fault when s_booted.Failed(fault) => true,
                     var fault when s_shutdownRequested.Task.IsCompleted => s_stopped.TrySetException(fault),
-                    var fault => throw new InvalidOperationException($"The Rhino {HostKind} host faulted after its run completed.", fault),
+                    var fault => throw new InvalidOperationException($"The Rhino {HostKind} host faulted before its run requested shutdown.", fault),
                 });
         return status => {
             Console.Out.Flush();
