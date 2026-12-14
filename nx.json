@@ -117,7 +117,7 @@
         "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
         "version": [{ "json": "{projectRoot}/package.json", "fields": ["version"] }],
         "platform": [{ "runtime": "node -p process.platform+process.arch" }],
-        "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --show-sdk-build-version" }, { "runtime": "sw_vers -buildVersion" }]
+        "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --sdk macosx --show-sdk-build-version" }, { "runtime": "sw_vers -buildVersion" }]
     },
     "targetDefaults": {
         "@rasm/nx-typescript:pack": {

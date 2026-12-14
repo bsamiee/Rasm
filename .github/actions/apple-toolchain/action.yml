@@ -26,6 +26,6 @@ runs:
               METAL: ${{ inputs.metal }}
           run: |-
               xcode="$(xcodebuild -version | awk '/^Build version / { print $3 }')"
-              sdk="$(xcrun --show-sdk-build-version)"
+              sdk="$(xcrun --sdk macosx --show-sdk-build-version)"
               printf 'XCODE_SDK_BUILD=%s-%s\n' "${xcode}" "${sdk}" >> "${GITHUB_ENV}"
               [[ "${METAL}" == false ]] || xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }

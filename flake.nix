@@ -341,7 +341,17 @@
                 packages = [
                   pkgs.coreutils
                   pkgs.local.icu4x-datagen
-                  pkgs.emscripten
+                  (pkgs.emscripten.override {
+                    binaryen = pkgs.binaryen.overrideAttrs (
+                      final: previous: {
+                        version = "132";
+                        src = previous.src.override {
+                          rev = "version_${final.version}";
+                          hash = "sha256-di/M4QidDwa1doomy79yfN7chCng9VcDB2KgmaEunDc=";
+                        };
+                      }
+                    );
+                  })
                 ];
               };
               browser = {
