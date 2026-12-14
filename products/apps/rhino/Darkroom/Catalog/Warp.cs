@@ -22,7 +22,7 @@ internal sealed record Twirl(Angle Angle, ShortSideLength Radius, float Falloff,
     public static Twirl Default { get; } = new(Angle.Zero, ShortSideLength.Create(0.5f), 1f, 0, Angle.Zero, new Vector2(0.5f), Resampling.Default with { Wrap = WrapMode.Periodic });
 
     public static Fin<Option<PixelPass>> Pass(Twirl state, PixelPass input, PassContext context)
-        => state.Angle == Angle.Zero ? None
+        => QuantityValue.IsZero(state.Angle.Value) ? None
             : Some(state.Resampling.Displaced(input, new Displacement.Twirl((float)state.Angle.Radians, state.Radius, state.Falloff, state.Arms, (float)state.ArmOffset.Radians), state.Center));
 }
 
@@ -47,8 +47,8 @@ internal sealed record Bulge(float Amount, BulgeMode Mode, ShortSideLength Radiu
 internal sealed partial class WaveFront {
     public static readonly WaveFront Linear = new("linear", None);
     public static readonly WaveFront Radial = new("radial", Some(Angle.Zero));
-    public static readonly WaveFront Zigzag = new("zigzag", Some(Angle.FromDegrees(90d)));
-    public static readonly WaveFront Pond = new("pond", Some(Angle.FromDegrees(45d)));
+    public static readonly WaveFront Zigzag = new("zigzag", Some(Angle.FromDegrees(90)));
+    public static readonly WaveFront Pond = new("pond", Some(Angle.FromDegrees(45)));
 
     public Option<Angle> Ring { get; }
 }
@@ -108,7 +108,7 @@ internal sealed record MapDisplacement(ShortSideLength Softness, Vector2 Amount,
 internal sealed record Glass(
     GlassSurface Texture, ShortSideLength Scale, float Strength, ShortSideLength Smoothness, int Seed, Timing Timing, Hold Hold, Resampling Resampling) : IPixelStage<Glass> {
     public static Glass Default { get; } = new(
-        new GlassSurface.Raindrops(0.5f, 0.5f, 0.5f, 0.05f, 2f, 0.3f, Angle.FromDegrees(-90d), 0f), ShortSideLength.Create(ReferenceFrame.GreaterSide / 2f / 3.8f), 0f,
+        new GlassSurface.Raindrops(0.5f, 0.5f, 0.5f, 0.05f, 2f, 0.3f, Angle.FromDegrees(-90), 0f), ShortSideLength.Create(ReferenceFrame.GreaterSide / 2f / 3.8f), 0f,
         ShortSideLength.Create(3f / ReferenceFrame.Height), 0, Timing.Default, Hold.MinValue, Resampling.Default) {
         Blur = Some(ShortSideLength.Create(14.6f / ReferenceFrame.Height)),
     };
@@ -152,25 +152,25 @@ internal abstract partial record PanoramaProjection {
     public sealed record Equirectangular : PanoramaProjection;
 
     public sealed record Cylindrical(Angle Sweep, float Height) : PanoramaProjection {
-        public static Cylindrical Default { get; } = new(Angle.FromDegrees(180d), 0f);
+        public static Cylindrical Default { get; } = new(Angle.FromDegrees(180), 0f);
     }
 
     public sealed record Equidistant(Angle Sweep) : PanoramaProjection {
-        public static Equidistant Default { get; } = new(Angle.FromDegrees(180d));
+        public static Equidistant Default { get; } = new(Angle.FromDegrees(180));
     }
 
     public sealed record Equisolid(Angle Sweep, float FullTurn) : PanoramaProjection {
-        public static Equisolid Default { get; } = new(Angle.FromDegrees(180d), 2f * 10.5f / 12f);
+        public static Equisolid Default { get; } = new(Angle.FromDegrees(180), 2f * 10.5f / 12f);
     }
 
     public sealed record MirrorBall : PanoramaProjection;
 
     public sealed record Stereographic(Angle Sweep) : PanoramaProjection {
-        public static Stereographic Default { get; } = new(Angle.FromDegrees(180d));
+        public static Stereographic Default { get; } = new(Angle.FromDegrees(180));
     }
 
     public sealed record Panini(Angle Field, float Distance, float Compression) : PanoramaProjection {
-        public static Panini Default { get; } = new(Angle.FromDegrees(60d), 1f, 0f);
+        public static Panini Default { get; } = new(Angle.FromDegrees(60), 1f, 0f);
     }
 }
 
@@ -202,7 +202,7 @@ internal sealed record PolarCoordinates(PolarConversion Conversion, Vector2 Cent
 }
 
 internal sealed record Kaleidoscope(int Mirrors, Angle Rotation, Vector2 Center, float Zoom, Resampling Resampling) : IPixelStage<Kaleidoscope> {
-    public static Kaleidoscope Default { get; } = new(3, Angle.FromDegrees(90d), new Vector2(0.5f), 1f, Resampling.Default with { Wrap = WrapMode.Mirror });
+    public static Kaleidoscope Default { get; } = new(3, Angle.FromDegrees(90), new Vector2(0.5f), 1f, Resampling.Default with { Wrap = WrapMode.Mirror });
 
     public static Fin<Option<PixelPass>> Pass(Kaleidoscope state, PixelPass input, PassContext context)
         => Displacement.Kaleidoscope.Validated(state.Mirrors, (float)state.Rotation.Radians, state.Zoom).Map(mirrors => Some(state.Resampling.Displaced(input, mirrors, state.Center)));

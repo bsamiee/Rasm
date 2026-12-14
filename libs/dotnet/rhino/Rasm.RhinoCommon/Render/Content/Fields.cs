@@ -9,15 +9,6 @@ namespace Rasm.RhinoCommon.Render.Content;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class FieldInput {
-    public static readonly FieldInput Value = new(linear: None);
-    public static readonly FieldInput Texture = new(linear: false);
-    public static readonly FieldInput LinearTexture = new(linear: true);
-
-    internal Option<bool> Linear { get; }
-}
-
 public sealed record ContentField<TState> where TState : notnull {
     internal ContentField(string key, Func<FieldDictionary, string, TState, Field> add, Func<Field, TState, TState> read, Func<TState, object> value, bool file)
         => (Key, Add, Read, Value, File) = (key, add, read, value, file);
@@ -39,8 +30,8 @@ public static class ContentField {
 
     // --- [FIELDS]
 
-    public static Fin<ContentField<TState>> Of<TState, T>(string key, Lens<TState, T> value, FieldInput input) where TState : notnull where T : notnull
-        => input.Linear.Match(
+    public static Fin<ContentField<TState>> Of<TState, T>(string key, Lens<TState, T> value, Option<bool> linearTexture = default) where TState : notnull where T : notnull
+        => linearTexture.Match(
                 Some: static linear => Adding<Func<FieldDictionary, string, T, string, bool, Field>>(nameof(FieldDictionary.AddTextured))
                     .Map<Func<FieldDictionary, string, T, string, Field>>(make => (fields, name, initial, prompt) => make(fields, name, initial, prompt, linear)),
                 None: static () => Adding<Func<FieldDictionary, string, T, string, Field>>(nameof(FieldDictionary.Add)))

@@ -29,7 +29,7 @@ internal sealed record ParticleField(
 
     public static ParticleField Rain { get; } = Default with {
         Cells = new(ShortSideLength.Create(0.01f * ReferenceFrame.GreaterSide), 0.5f, 2f * 0.2f, 0.5f, 1f, 0.5f),
-        Heading = Angle.FromDegrees(-90d),
+        Heading = Angle.FromDegrees(-90),
         Speed = 2.5f * ReferenceFrame.GreaterSide,
         Turbulence = None,
         Aperture = Iris.Create(6, double.Pi / 3d, 1d, 0d, 1d),
@@ -48,7 +48,7 @@ internal sealed record ParticleField(
 
     public static ParticleField Sparks { get; } = Default with {
         Cells = Default.Cells with { Density = 0.3f, Size = 2f * 0.1f, Variation = 0.8f, Spread = 2.3f, Softness = 0.3f },
-        Heading = Angle.FromDegrees(90d),
+        Heading = Angle.FromDegrees(90),
         Speed = 0.4f * ReferenceFrame.GreaterSide,
         Turbulence = ShortSideLength.Create(0.03f / 2f * ReferenceFrame.GreaterSide),
         Emission = Blackbody.Default with { Cool = 1000d },
@@ -59,7 +59,7 @@ internal sealed record ParticleField(
         Covering = true,
         Radiance = None,
         Cells = Default.Cells with { Variation = 0f, Spread = 0f, Softness = 0f },
-        Heading = Angle.FromDegrees(-90d),
+        Heading = Angle.FromDegrees(-90),
         Defocus = None,
         Aperture = Iris.Create(4, double.Pi / 4d, 0d, 0d, 1d),
     };

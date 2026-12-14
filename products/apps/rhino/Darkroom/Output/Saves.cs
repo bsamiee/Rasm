@@ -53,7 +53,7 @@ internal sealed partial class SavedChannel {
 
     public string PartName { get; }
 
-    public Option<Func<RhinoDoc, Seq<(uint Hash, Func<(string? Name, Color Color)> Shown)>>> Sources { get; }
+    public Option<Func<RhinoDoc, Seq<(uint Hash, Func<(string Name, Color Color)> Shown)>>> Sources { get; }
 
     private readonly bool _associated;
 
@@ -63,7 +63,7 @@ internal sealed partial class SavedChannel {
     private static SavedChannel Wireframe(RenderWindow.StandardChannels channel) => Plain(channel, channel.ToString(), ExrChannels.Rgba);
 
     private static SavedChannel Plain(
-        RenderWindow.StandardChannels channel, string part, ExrChannels layout, Func<RhinoDoc, Seq<(uint Hash, Func<(string? Name, Color Color)> Shown)>>? sources = null)
+        RenderWindow.StandardChannels channel, string part, ExrChannels layout, Func<RhinoDoc, Seq<(uint Hash, Func<(string Name, Color Color)> Shown)>>? sources = null)
         => new(channel, part, Optional(sources), associated: layout == ExrChannels.Rgba, (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, layout)));
 
     // --- [PLANES]

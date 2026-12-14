@@ -7,6 +7,7 @@ using Rhino.DocObjects;
 using Rhino.Input.Custom;
 using Rhino.Runtime;
 using UnitsNet;
+using UnitsNet.Units;
 
 namespace Rasm.RhinoCommon.Commands;
 
@@ -62,8 +63,6 @@ public sealed record PointGuide {
     public bool DrawsShadedMeshes { get; init; }
     public DragPermits Permits { get; init; } = new();
 
-    private Option<T> Constrained<T>() where T : DragConstraint => Constraint.Bind(static held => Optional(held as T));
-
     internal rasm_rhino_drag_flags Flags
         => (Permits.ObjectSnap ? rasm_rhino_drag_flags.object_snap : default) |
         (Permits.Ortho ? rasm_rhino_drag_flags.ortho : default) |
@@ -74,8 +73,8 @@ public sealed record PointGuide {
         (Permits.OffObject ? rasm_rhino_drag_flags.off_object : default) |
         (DrawBounds.IsSome ? rasm_rhino_drag_flags.draw_bounds : default) |
         (DrawsShadedMeshes ? rasm_rhino_drag_flags.shaded_meshes : default) |
-        (Constrained<DragConstraint.OnConstructionPlane>().Exists(static plane => plane.ThroughBase) ? rasm_rhino_drag_flags.through_base : default) |
-        (Constrained<DragConstraint.OnConstructionPlane>().Exists(static plane => plane.ProjectsSnaps) ? rasm_rhino_drag_flags.projects_snaps : default);
+        Constraint.Bind(static held => Optional(held as DragConstraint.OnConstructionPlane)).Fold(default(rasm_rhino_drag_flags), static (_, plane) =>
+            (plane.ThroughBase ? rasm_rhino_drag_flags.through_base : default) | (plane.ProjectsSnaps ? rasm_rhino_drag_flags.projects_snaps : default));
 
     internal rasm_rhino_point_reference BaseReference
         => BaseObject.Map(static held => new rasm_rhino_point_reference {
@@ -113,7 +112,7 @@ public sealed record PointGuide {
     [SupportedOSPlatform("macos27.0")]
     internal unsafe IO<Unit> Configure(GetPoint getter, Option<Point3d> start, Option<double> distance)
         => Native.Call<Unit>(this, (_, _) => {
-            Option<GeometryBase> geometry = Constrained<DragConstraint.OnGeometry>().Map(static held => held.Geometry);
+            Option<GeometryBase> geometry = Constraint.Bind(static held => Optional(held as DragConstraint.OnGeometry)).Map(static held => held.Geometry);
             rasm_rhino_point_guide guide = new() {
                 geometry = (void*)geometry.Map(Interop.NativeGeometryConstPointer).IfNone(0),
                 constraint = LowerConstraint(static _ => 0u),
@@ -203,15 +202,6 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
 
 // --- [NUMBER_OPTIONS]
 
-[SmartEnum]
-public sealed partial class AngleEntry {
-    public static readonly AngleEntry Degrees = new(UnitsNet.Units.AngleUnit.Degree, rasm_rhino_number_format.degrees);
-    public static readonly AngleEntry Radians = new(UnitsNet.Units.AngleUnit.Radian, rasm_rhino_number_format.radians);
-
-    internal UnitsNet.Units.AngleUnit Unit { get; }
-    internal rasm_rhino_number_format Format { get; }
-}
-
 public sealed class PointOption {
     private readonly Func<GetPoint, IO<Unit>> _attach;
 
@@ -228,10 +218,11 @@ public sealed class PointOption {
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<TResult> Angle<TResult>(
-        string caption, Angle initial, AngleEntry entry, Option<Angle> minimum, Option<Angle> maximum, Func<PointOption, IO<Angle>, IO<TResult>> body) {
-        double Measured(Angle value) => value.As(entry.Unit).ToDouble();
-        return With(caption, Measured(initial), minimum.Map(Measured), maximum.Map(Measured), entry.Format,
-            (option, read) => body(option, read.Map(value => UnitsNet.Angle.From(Quantities.Exact(value), entry.Unit))));
+        string caption, Angle initial, AngleUnit unit, Option<Angle> minimum, Option<Angle> maximum, Func<PointOption, IO<Angle>, IO<TResult>> body) {
+        double Measured(Angle value) => value.As(unit).ToDouble();
+        return With(caption, Measured(initial), minimum.Map(Measured), maximum.Map(Measured),
+            unit switch { AngleUnit.Degree => rasm_rhino_number_format.degrees, AngleUnit.Radian => rasm_rhino_number_format.radians, _ => rasm_rhino_number_format.general },
+            (option, read) => body(option, read.Map(value => UnitsNet.Angle.From(Quantities.Exact(value), unit))));
     }
 
     [SupportedOSPlatform("macos27.0")]

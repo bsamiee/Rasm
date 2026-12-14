@@ -154,16 +154,11 @@ public abstract class DefinedTexture<TSelf, TState> : RenderTexture
     protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
 
     public sealed override TextureEvaluator CreateEvaluator(TextureEvaluatorFlags evaluatorFlags)
-        => evaluatorFlags.HasFlag(TextureEvaluatorFlags.DisableLocalMapping) || LocalMappingTransform is not { IsIdentity: false } mapping
-            ? new Evaluator(evaluatorFlags, this, _body.State())
-            : new MappedEvaluator(evaluatorFlags, this, _body.State(), mapping);
+        => new Evaluator(evaluatorFlags, this, _body.State(), evaluatorFlags.HasFlag(TextureEvaluatorFlags.DisableLocalMapping) || LocalMappingTransform is not { IsIdentity: false } local ? null : local);
 
-    private sealed class Evaluator(TextureEvaluatorFlags flags, DefinedTexture<TSelf, TState> texture, TState state) : TextureEvaluator(flags) {
-        public override Color4f GetColor(Point3d uvw, Vector3d duvwdx, Vector3d duvwdy) => texture.Sample(state, uvw, duvwdx, duvwdy);
-    }
-
-    private sealed class MappedEvaluator(TextureEvaluatorFlags flags, DefinedTexture<TSelf, TState> texture, TState state, Transform mapping) : TextureEvaluator(flags) {
-        public override Color4f GetColor(Point3d uvw, Vector3d duvwdx, Vector3d duvwdy) => texture.Sample(state, mapping * uvw, mapping * duvwdx, mapping * duvwdy);
+    private sealed class Evaluator(TextureEvaluatorFlags flags, DefinedTexture<TSelf, TState> texture, TState state, Transform? mapping) : TextureEvaluator(flags) {
+        public override Color4f GetColor(Point3d uvw, Vector3d duvwdx, Vector3d duvwdy)
+            => mapping is { } local ? texture.Sample(state, local * uvw, local * duvwdx, local * duvwdy) : texture.Sample(state, uvw, duvwdx, duvwdy);
     }
 }
 

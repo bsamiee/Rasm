@@ -95,29 +95,22 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
             from source in use(IO.lift(() => Channels.Texture(read)))
             from target in use(IO.lift(() => Channels.Texture(write)))
             from writable in IO.lift(() => Fault.Unless(target.Usage.HasFlag(MTLTextureUsage.ShaderWrite), RhinoReason.Unsupported, (write.Id, target.Usage)))
-            from guides in TSelf.Definition.Channels(state).Map(static channel => channel.Id).Filter(static channel => channel != Channels.Rgba).Distinct().TraverseM(channel => OpenGuide(pipeline, channel)).As()
-            from opaque in toSeq(TSelf.Definition.CustomChannels(state).DistinctBy(static channel => channel.Id)).TraverseM(channel => ReadGuide(pipeline, channel, rect)).As()
+            from guides in Guides(pipeline, TSelf.Definition.Channels(state).Filter(static channel => channel.Id != Channels.Rgba), static (opened, _) => use(IO.lift(() => Channels.Texture(opened))))
+            from opaque in Guides(pipeline, TSelf.Definition.CustomChannels(state), (opened, channel) => IO.lift(() => Channels.Read(opened, channel, rect)))
             from progress in use(() => new PipelineProgress(pipeline))
             from buffer in use(TSelf.Definition.Encode(state, new EffectFrame(
-                rect, new Rectangle(default, pipeline.Dimensions()), pipeline.IsRendering, source, target,
-                toHashMap(guides.Somes()),
-                toHashMap(opaque.Somes()),
-                progress)))
+                rect, new Rectangle(default, pipeline.Dimensions()), pipeline.IsRendering, source, target, guides, opaque, progress)))
             from completed in IO.lift(() => Complete(buffer))
             from committed in IO.lift(write.Commit)
             select unit).Bracket();
 
     [SupportedOSPlatform("macos")]
-    private static IO<Option<(Guid Channel, IMTLTexture Texture)>> OpenGuide(PostEffectPipeline pipeline, Guid channel)
-        => from guide in Products.Acquired(Products.Maybe(() => pipeline.GetChannelForRead(channel)))
-           from texture in guide.Traverse(static opened => use(IO.lift(() => Channels.Texture(opened)))).As()
-           select texture.Map(bound => (channel, bound));
-
-    [SupportedOSPlatform("macos")]
-    private static IO<Option<(Guid Channel, Memory2D<byte> Pixels)>> ReadGuide(PostEffectPipeline pipeline, RenderChannel.Custom channel, Rectangle rect)
-        => from opened in Products.Acquired(Products.Maybe(() => pipeline.GetChannelForRead(channel.Id)))
-           from pixels in IO.lift(() => opened.Traverse(held => Channels.Read(held, channel, rect)).As())
-           select pixels.Map(data => (channel.Id, data));
+    private static IO<HashMap<Guid, T>> Guides<TChannel, T>(PostEffectPipeline pipeline, Seq<TChannel> channels, Func<PostEffectChannel, TChannel, IO<T>> read) where TChannel : RenderChannel
+        => toSeq(channels.DistinctBy(static channel => channel.Id)).TraverseM(channel =>
+                from opened in Products.Acquired(Products.Maybe(() => pipeline.GetChannelForRead(channel.Id)))
+                from held in opened.Traverse(guide => read(guide, channel)).As()
+                select held.Map(value => (channel.Id, value))).As()
+            .Map(static rows => toHashMap(rows.Somes()));
 
     [SupportedOSPlatform("macos")]
     private static Fin<Unit> Complete(IMTLCommandBuffer buffer) {

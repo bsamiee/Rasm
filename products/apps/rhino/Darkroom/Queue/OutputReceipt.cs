@@ -58,7 +58,7 @@ internal sealed record FramePublication(SequenceNumber Frame, Guid Stage, Seq<st
                 from free in IO.lift(() => Fault.Unless(overwrite || !Path.Exists(row.First), RhinoReason.Taken, (string)row.First))
                 from owned in row.Second.Owns(Staged(row.First))
                 from held in IO.lift(Fault.Unless(owned, DarkroomReason.Missing, (string)Staged(row.First)))
-                select Some((Staged(row.First), row.First))).As()).As()
+                select Some((Staged: Staged(row.First), Destination: row.First))).As()).As()
             from placed in prepared.Somes().TraverseM(row => FilePublication.Publish(row.Staged, row.Destination, overwrite)).As()
             from cleared in Clear()
             select rendered.Elapsed).Uninterruptible();

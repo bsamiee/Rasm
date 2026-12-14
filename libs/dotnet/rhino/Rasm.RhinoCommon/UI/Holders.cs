@@ -162,7 +162,7 @@ internal sealed class SectionHolder : EtoCollapsibleSectionHolder2 {
 
     internal static IO<SectionHolder> Hold(HolderRow holder, RowScope scope)
         => from stack in use(() => new SectionHolder(holder.Fill.Map(_ => holder.Above.Count)), Detached)
-           from sections in holder.Sections.TraverseM(row => IO.lift(() => stack.Add(new DefinedSection(row, row.Identity.GUID, expanded: true, _ => ViewBody.Realize(row, row.Actions, scope))))).As()
+           from sections in IO.lift(() => holder.Sections.Iter(row => stack.Add(new DefinedSection(row, row.Identity.GUID, expanded: true, _ => ViewBody.Realize(row, row.Actions, scope)))))
            from fitted in IO.lift(stack.Fit)
            select stack;
 

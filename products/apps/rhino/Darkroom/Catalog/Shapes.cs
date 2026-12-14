@@ -24,7 +24,7 @@ internal sealed partial class ShapeKind {
     public static readonly ShapeKind Ellipse = new("ellipse", static (shape, half) => DistanceField.Ellipse.Validated(half, shape.Exponent).Map(static DistanceField (field) => field));
     public static readonly ShapeKind Box = new("box", static Fin<DistanceField> (shape, half) => new DistanceField.Box(half, shape.Roundness));
     public static readonly ShapeKind Polygon = new("polygon", static (shape, half) => DistanceField.Polygon.Validated(half, shape.Sides, shape.Inset, shape.Roundness).Map(static DistanceField (field) => field));
-    public static readonly ShapeKind Ring = new("ring", static (shape, half) => DistanceField.Ring.Validated(half, shape.Exponent, shape.Inset).Map(static DistanceField (field) => field));
+    public static readonly ShapeKind Ring = new("ring", static (shape, half) => DistanceField.Ellipse.Validated(half, shape.Exponent).Map(DistanceField (outline) => new DistanceField.Ring(outline, shape.Inset)));
     public static readonly ShapeKind Cross = new("cross", static Fin<DistanceField> (shape, half) => new DistanceField.Cross(half, shape.Inset, shape.Roundness));
     public static readonly ShapeKind Heart = new("heart", static (_, half) => DistanceField.Heart.Validated(half).Map(static DistanceField (field) => field));
     public static readonly ShapeKind Triangle = new("triangle", static (shape, half) => DistanceField.Triangle.Validated(half, shape.Apex, shape.Roundness).Map(static DistanceField (field) => field));
@@ -92,7 +92,7 @@ internal sealed record Lightning(
     ShapeStyle Style, GeneratedLayer Layer, int Seed, Timing Timing, Hold Hold) : IPixelStage<Lightning> {
     public static Lightning Default { get; } = new(
         FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(0.01f / (5f - (4.5f * 0.5f)) * ReferenceFrame.GreaterSide), ProceduralField.Bolt.Levels, 0.5f, 3, 0.4f,
-        Angle.FromRadians(0.5d), 0.5f, 1f / 0.05f, ShapeStyle.Default, GeneratedLayer.Added with { Exposure = 3f }, 0, Timing.Default, Hold.Create(NodaTime.Duration.FromMilliseconds(50)));
+        Angle.FromRadians(0.5m), 0.5f, 1f / 0.05f, ShapeStyle.Default, GeneratedLayer.Added with { Exposure = 3f }, 0, Timing.Default, Hold.Create(NodaTime.Duration.FromMilliseconds(50)));
 
     public static Fin<Option<PixelPass>> Pass(Lightning state, PixelPass input, PassContext context)
         => (Frame: state.Placement.Frame(context.Extent), Seed: NoiseStream.Lightning.Seed(state.Seed)) switch {
@@ -125,7 +125,7 @@ internal sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int See
 
     private DistanceField Window(Vector2 frame)
         => ((Aspect.Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect))).IfNone(frame) / 2f) - new Vector2(Inset.Share)) switch {
-            { X: <= 0f } or { Y: <= 0f } => new DistanceField.Empty(),
-            var half => new DistanceField.Box(half, float.Min(Radius.Share / float.Min(half.X, half.Y), 1f)),
+            var half when Vector2.GreaterThanAll(half, Vector2.Zero) => new DistanceField.Box(half, float.Min(Radius.Share / float.Min(half.X, half.Y), 1f)),
+            _ => new DistanceField.Empty(),
         };
 }

@@ -171,14 +171,13 @@ internal static partial class Dispatch {
 
     // --- [PACKAGES]
 
-    private static readonly Seq<PackageFile> s_files = toSeq(PackageFile.Items);
-
     private static IO<HashMap<PackageFile, OutputPath>> Packed(RhinoDoc doc, QueuePlan plan, Option<QueueProgress> resumed, OutputFolder folder, Stem stem, LocalDateTime stamp)
         => from batch in plan.Resolved(doc, resumed)
            from date in IO.lift(NamePart.Validated(LocalDateTimePattern.ExtendedIso.Format(stamp.With(TimeAdjusters.TruncateToSecond))))
-           from placed in Destinations.Resolve(doc, folder, stem, overwrite: false, OutputConvention.Default, s_files.Map(file => file.Name(date)))
-           let paths = toHashMap(s_files.Zip(placed, static (file, row) => (file, row.Path)))
-           from written in s_files.TraverseM(file => file.Write(doc, batch, paths[file], paths[PackageFile.Copy])).As()
+           let files = toSeq(PackageFile.Items)
+           from placed in Destinations.Resolve(doc, folder, stem, overwrite: false, OutputConvention.Default, files.Map(file => file.Name(date)))
+           let paths = toHashMap(files.Zip(placed, static (file, row) => (file, row.Path)))
+           from written in files.TraverseM(file => file.Write(doc, batch, paths[file], paths[PackageFile.Copy])).As()
            select paths;
 
     // --- [HANDOFF]
@@ -194,8 +193,7 @@ internal static partial class Dispatch {
                     Document = record.Document.Map(source => source with { Path = Some(Path.GetFullPath(paths[PackageFile.Copy])) }),
                     Ended = record.Ended || Some(RunEnd.Stopped),
                 })).As()
-            from start in Launch(paths[PackageFile.Job])
-            from relayed in use(Products.Of(() => Process.Start(start)))
+            from opened in Opened(paths[PackageFile.Job])
             from quit in Quit.OnUiThread()
             select unit).Bracket();
 
@@ -205,22 +203,23 @@ internal static partial class Dispatch {
            from resumed in QueueProgress.Resumed(prior, None, document, resume)
            select resumed;
 
-    private static IO<ProcessStartInfo> Launch(string job)
-        => from variables in IO.lift(() => new Dictionary<string, string?>(StringComparer.Ordinal) {
+    private static IO<Unit> Opened(string job)
+        => (from variables in IO.lift(() => new Dictionary<string, string?>(StringComparer.Ordinal) {
             [JobVariable] = job,
             [ParentVariable] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture),
         })
-           from traced in IO.lift(() => ProcessEnvironment.Inject(variables, Some(Session.Activities.Name)))
-           from installed in IO.lift(RhinoApp.GetInstallDirectory)
-           select new ProcessStartInfo("open", [
-               "-n", "-g", "-a", installed.FullName,
-               .. variables.SelectMany(static variable => Seq("--env", $"{variable.Key}={variable.Value}")), "--args", "-nosplash", $"-runscript=_{s_renderJob.EnglishName}",
-           ]) { UseShellExecute = false };
+            from traced in IO.lift(() => ProcessEnvironment.Inject(variables, Some(Session.Activities.Name)))
+            from installed in IO.lift(RhinoApp.GetInstallDirectory)
+            from relay in use(Products.Of(() => Process.Start("open", [
+                "-n", "-g", "-a", installed.FullName,
+                .. variables.SelectMany(static variable => Seq("--env", $"{variable.Key}={variable.Value}")), "--args", "-nosplash", $"-runscript=_{s_renderJob.EnglishName}",
+            ])))
+            from exited in IO.liftAsync(environment => relay.WaitForExitAsync(environment.Token).ToUnit())
+            from opened in IO.lift(() => guard<Error>(relay.ExitCode is 0, () => Fault.Of(DarkroomReason.SystemCall, (installed.FullName, relay.ExitCode))).ToFin())
+            select opened).Bracket();
 
     private static IO<Unit> Quit
-        => from flushed in IO.lift(PlugIn.FlushSettingsSavedQueue)
-           from exited in IO.lift(static () => RhinoApp.Exit(allowCancel: false))
-           select unit;
+        => IO.lift(PlugIn.FlushSettingsSavedQueue).Bind(static _ => IO.lift(static () => RhinoApp.Exit(allowCancel: false)));
 
     // --- [JOBS]
 
@@ -233,19 +232,16 @@ internal static partial class Dispatch {
            from loaded in Loaded(path)
            from parent in IO.lift(Conversions.Present(Environment.GetEnvironmentVariable(ParentVariable))
                .Traverse(static text => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? Fin.Succ(id) : Fault.Of(DarkroomReason.ProcessId, text)).As())
-           from started in IO.lift(Unit () => ignore(Session.StartOperationAsync($"{nameof(Dispatch)}.{nameof(Job)}", Launched(
+           from started in IO.lift(Unit () => ignore(Session.StartOperationAsync($"{nameof(Dispatch)}.{nameof(Job)}", (Products.Released(Quit.OnUiThread()) >> (
                from exited in parent.Traverse(static id =>
                    use(Products.Of(() => Process.GetProcessById(id)))
                        .Bind(static process => IO.liftAsync(environment => process.WaitForExitAsync(environment.Token).ToUnit())).Bracket()
                        | @catch(static error => error.HasException<ArgumentException>(), IO.pure(unit))).As()
                from context in QueueContext.Open
                from finished in QueueRuns.Run(context, IO.pure(loaded))
-               select finished), kind: ActivityKind.Consumer, parent: ProcessEnvironment.Extract(Some(Session.Activities.Name)))))
+               select finished).Catch(static error => IO.lift(() => Session.Failed(error, s_renderJob.EnglishName)) >> IO.fail<Unit>(error))).Bracket(),
+               kind: ActivityKind.Consumer, parent: ProcessEnvironment.Extract(Some(Session.Activities.Name)))))
            select unit;
-
-    private static IO<Unit> Launched(IO<Unit> run)
-        => (Products.Released(Quit.OnUiThread()) >> run.Catch(static error =>
-            IO.lift(() => Session.Failed(error, s_renderJob.EnglishName)) >> IO.fail<Unit>(error))).Bracket();
 
     internal static IO<Unit> Relaunched(QueueContext context, Relaunch relaunch)
         => from delayed in IO.yieldFor(relaunch.Checkpoint.Delay.ToTimeSpan())

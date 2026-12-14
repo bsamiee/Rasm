@@ -36,9 +36,7 @@ public abstract partial record Thumbnail {
         solid: static _ => { }));
 
     internal static RectangleF Fitted(SizeF content, RectangleF bounds)
-        => Centered(content * Some(float.Min(bounds.Width / content.Width, bounds.Height / content.Height)).Filter(float.IsFinite).IfNone(1f), bounds.Center);
-
-    private static RectangleF Centered(SizeF size, PointF center) => new(center - (size / 2f), size);
+        => RectangleF.FromCenter(bounds.Center, content * Some(float.Min(bounds.Width / content.Width, bounds.Height / content.Height)).Filter(float.IsFinite).IfNone(1f));
 
     private static void Plotted(Graphics graphics, RectangleF bounds, Color color, SizeF extent, Seq<Seq<Vector2>> closed, Seq<Seq<Vector2>> open) {
         RectangleF frame = Fitted(extent, bounds);

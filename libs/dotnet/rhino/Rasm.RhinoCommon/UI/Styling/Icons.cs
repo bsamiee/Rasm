@@ -57,6 +57,9 @@ public static class Icons {
     public static IO<Eto.Drawing.Icon> Frames(IconResource icon, IconSlot slot)
         => slot.Extent.Bind(extent => Found(icon, static assembly => assembly.EtoAssets().Icons, new Eto.Drawing.Size(extent, extent)));
 
+    internal static IO<HashMap<IconResource, Eto.Drawing.Icon>> Frames(Seq<IconResource> icons, IconSlot slot)
+        => toSeq(toHashSet(icons)).TraverseM(icon => Frames(icon, slot).Map(frames => (icon, frames))).As().Map(static framed => toHashMap(framed));
+
     public static IO<Unit> Themed(IconResource icon, IconSlot slot, Option<Control> owner, Action<Eto.Drawing.Icon> write)
         => HostTheme.Applied(owner, Frames(icon, slot).Bind(frames => IO.lift(() => write(frames))));
 

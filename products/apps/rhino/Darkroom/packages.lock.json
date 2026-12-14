@@ -125,6 +125,12 @@
           "Microsoft.Win32.SystemEvents": "10.0.15"
         }
       },
+      "System.IO.Hashing": {
+        "type": "Direct",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv+FDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
+      },
       "Thinktecture.Runtime.Extensions": {
         "type": "Direct",
         "requested": "[11.0.0-beta02, )",
@@ -272,7 +278,6 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, 11.0.0)",
           "Microsoft.Extensions.Options": "[10.0.15, 11.0.0)",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.15, 11.0.0)",
-          "Microsoft.Extensions.Primitives": "[10.0.15, 11.0.0)",
           "NLog": "[6.2.2, )",
           "NLog.Extensions.Logging": "[6.3.0, )",
           "NLog.Targets.AtomicFile": "[6.2.2, )",
@@ -609,12 +614,6 @@
         "requested": "[6.5.0, )",
         "resolved": "6.5.0",
         "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA+hOE+zJkFHA=="
-      },
-      "System.IO.Hashing": {
-        "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv+FDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
       },
       "System.Numerics.Tensors": {
         "type": "CentralTransitive",

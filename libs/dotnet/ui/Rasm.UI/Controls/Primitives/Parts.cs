@@ -266,7 +266,7 @@ public abstract record Part {
                 (Viewport: this, Frame: frame, Style: aim.Owner.Layout.Styled(StyleRole.Handle)),
                 @default: static (held, _) => held.Viewport.Panning(held.Frame, held.Style),
                 press: static (held, press) =>
-                    press.Clicks >= 2 ? held.Viewport.Tracking(held.Frame, (start, next) => next is Gesture.Press ? held.Viewport.Cycled(held.Frame, start) : None)
+                    press.Clicks >= 2 ? held.Viewport.Tracking(held.Frame, (start, next) => from pressed in Optional(next as Gesture.Press) from plane in held.Viewport.Cycled(held.Frame, start) select plane)
                     : held.Viewport.Boxed ? held.Viewport.Boxing(held.Frame)
                     : held.Viewport.Panning(held.Frame, held.Style)).Began(gesture));
 

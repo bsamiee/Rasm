@@ -62,12 +62,11 @@ public sealed record ControlRows(Func<RowScope, IO<Seq<Row>>> Read) {
     public static ControlRows Stored<TState>(string owner, Func<RowScope, Preference<TState>> store, TState @default, Func<TState, Func<TState, IO<Unit>>, Seq<Row>> rows)
         where TState : notnull
         => fun((RowScope scope) => ValueBinding.Of(owner, @default, store(scope))) switch {
-            var binding => new ControlRows(scope => new BindingGroup(Seq(binding(scope))) switch {
-                var bound =>
-                    from shown in scope.Shown(bound)
-                    from value in IO.lift(shown.Recalled(owner, @default))
-                    select rows(value, next => scope.Commit(bound, ValueSet.Fields(owner, next)).Map(static _ => unit)),
-            }) {
+            var binding => new ControlRows(scope =>
+                from bound in IO.lift(() => new BindingGroup(Seq(binding(scope))))
+                from shown in scope.Shown(bound)
+                from value in IO.lift(shown.Recalled(owner, @default))
+                select rows(value, next => scope.Commit(bound, ValueSet.Fields(owner, next)).Map(static _ => unit))) {
                 Signals = scope => IO.pure(Seq(store(scope).Signal)),
                 Bound = Some(binding),
             },

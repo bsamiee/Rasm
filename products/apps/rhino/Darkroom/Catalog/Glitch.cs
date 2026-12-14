@@ -65,9 +65,7 @@ internal sealed record Glitch(
     public Option<ShortSideLength> BlockLift { get; init; }
     public Option<ShortSideLength> Tear { get; init; }
 
-    private bool Blocks => BlockDensity is not 0f && (BlockShift.IsSome || BlockLift.IsSome);
-
-    private bool Moves => Blocks || Tear.IsSome;
+    private bool Moves => (BlockDensity is not 0f && (BlockShift.IsSome || BlockLift.IsSome)) || Tear.IsSome;
 
     private bool Corrupts => BlockDensity is not 0f && (LumaCorruption is not 0f || ChromaCorruption is not 0f);
 
@@ -95,7 +93,7 @@ internal sealed record Glitch(
             (float)Tear.Pixels(context.Extent), (float)TearPeriod.Pixels(context.Extent), Field(context)));
 
     private Func<double, Vector4, WarpSample> Sampled(PixelPass.Generated plane)
-        => (Reach: Vector2.TransformNormal(new Vector2(-Split * plane.Extent.ShortSide, 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians.ToDouble())), Moved: Moves ? Some(Moved(plane)) : None) switch {
+        => (Reach: Vector2.TransformNormal(new Vector2(-Split * plane.Extent.ShortSide, 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians)), Moved: Moves ? Some(Moved(plane)) : None) switch {
             var (reach, moved) => (share, gains) => new CoordinateMap.Offsets(
                 plane, new Matrix4x4(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, (float)(share * reach.X), (float)(share * reach.Y), 0f, 0f, 0f, 0f, 0f, 1f), Sampling.Linear, (Wrap, Wrap)) switch {
                     var split => new WarpSample(moved.Map(CoordinateMap (first) => new CoordinateMap.Composed(first, split)).IfNone(split), gains),

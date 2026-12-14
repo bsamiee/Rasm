@@ -30,8 +30,7 @@ public sealed record BrowserRow<TItem, TKey>(Func<TItem, TKey> Key, Func<TItem, 
         from loads in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
         from asked in atomIO(HashSet<(TKey Key, TItem Item, Size Size)>())
         from grid in Containers.Frame(static () => new ControlGridLayout { Wrap = true, GridWrapMode = GridWrapMode.Horizontal, ItemPadding = RhinoLayout.Padding(RhinoLayout.PaddingType.ButtonRow) })
-        from scroll in Containers.Frame(static () => new Scrollable { Border = BorderType.None, ExpandContentWidth = true, ExpandContentHeight = false })
-        from placed in IO.lift(() => { scroll.Content = grid; })
+        from scroll in Containers.Frame(() => new Scrollable { Border = BorderType.None, ExpandContentWidth = true, ExpandContentHeight = false, Content = grid })
         from commands in Lists.Commanded(None, first.Commands(from current in latest from kept in keep.ValueIO select current.Items.Filter(kept)), scope)
         from post in Mailboxes.Idle<TKey, (TKey Key, TItem Item, Size Size)>(arrived => run(IO.lift(() => toSeq(arrived.Values).Iter(request =>
             (from button in buttons.Value.Find(request.Key) from tile in tiles.Value.Find(request) select (Button: button.Value, Image: tile.Value)).Iter(static pair => pair.Button.Image = pair.Image)))))

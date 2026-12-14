@@ -86,19 +86,14 @@ public abstract class SelectionHost(CommandDefinition<CommandInput.Selection> de
 }
 
 public abstract class SubobjectsHost(CommandDefinition<CommandInput.Subobjects> definition) : SelCommandHost<CommandInput.Subobjects>(definition) {
-    private SelectionAnswer _answer = new SelectionAnswer.Skipped();
+    private (uint Of, SelectionAnswer Answer) _last = (0u, new SelectionAnswer.Skipped());
 
-    protected sealed override bool SelFilter(RhinoObject rhObj) => (_answer = Body.Definition.Input.Filter(rhObj)) is SelectionAnswer.Whole;
+    protected sealed override bool SelFilter(RhinoObject rhObj) => (_last = (rhObj.RuntimeSerialNumber, Body.Definition.Input.Filter(rhObj))).Answer is SelectionAnswer.Whole;
 
-    protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect)
-        => _answer.Switch(
-            indicesToSelect,
-            whole: static (_, _) => false,
-            subobjects: static (indices, parts) => {
-                indices.AddRange(parts.Indices);
-                return true;
-            },
-            skipped: static (_, _) => false);
+    protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect) {
+        Optional((_last.Of == rhObj.RuntimeSerialNumber ? _last.Answer : Body.Definition.Input.Filter(rhObj)) as SelectionAnswer.Subobjects).Iter(parts => indicesToSelect.AddRange(parts.Indices));
+        return indicesToSelect.Count > 0;
+    }
 }
 
 public abstract class TransformationHost(CommandDefinition<CommandInput.Transformation> definition) : TransformCommand {

@@ -157,12 +157,11 @@ public sealed record TileCache<TItem> where TItem : notnull {
     public Content<SKImage> Shown(Key key) => Tiles.Find(key).Map(static tile => tile.Content).IfNone(static () => new Content<SKImage>.Pending());
 
     public (TileCache<TItem> Cache, Seq<Tile<TItem>> Wanted, Seq<SKImage> Released) Requested(Seq<(Key Key, TItem Item)> shown, SKSizeI pixels) {
-        HashSet<Key> keys = toHashSet(shown.Map(static entry => entry.Key));
         Seq<Tile<TItem>> wanted = shown.Filter(entry => !Tiles.Find(entry.Key).Exists(tile => tile.Pixels == pixels && tile.Revision == Revision && tile.Item.Equals(entry.Item)))
             .Map(entry => new Tile<TItem>(entry.Key, entry.Item, pixels) { Content = Shown(entry.Key).Requested(None), Revision = Revision }).Strict();
-        Seq<Tile<TItem>> hidden = toSeq(Tiles.Values).Filter(tile => !keys.Contains(tile.Key)).Strict();
-        TileCache<TItem> next = this with { Tiles = wanted.Fold(Tiles.RemoveRange(hidden.Map(static tile => tile.Key)), static (held, tile) => held.AddOrUpdate(tile.Key, tile)) };
-        return (next, wanted, next.Released(hidden));
+        HashMap<Key, Tile<TItem>> hidden = Tiles.RemoveRange(shown.Map(static entry => entry.Key));
+        TileCache<TItem> next = this with { Tiles = Tiles.RemoveRange(hidden.Keys).AddOrUpdateRange(wanted.Map(static tile => (tile.Key, tile))) };
+        return (next, wanted, next.Released(toSeq(hidden.Values)));
     }
 
     public (TileCache<TItem> Cache, Seq<SKImage> Released) Arrived(Tile<TItem> asked, Fin<SKImage> arrival) {

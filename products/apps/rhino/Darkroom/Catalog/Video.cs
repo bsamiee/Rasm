@@ -173,7 +173,7 @@ internal sealed record AnalogVideo(
 
     private Fin<PixelPass> Chroma(PixelPass signal, PixelExtent extent)
         => from coarse in ChromaPitch.Map(pitch => pitch.Pixels(extent)).Filter(static pitch => pitch > 1d).Match(
-            Some: pitch => new CellGrid(long.Max(1L, (long)double.Round(extent.Width / pitch, MidpointRounding.ToEven)), extent.Height).Means(signal)
+            Some: pitch => new CellGrid(long.Max(1L, long.CreateSaturating(double.Round(extent.Width / pitch, MidpointRounding.ToEven))), extent.Height).Means(signal)
                 .Map(PixelPass (cells) => new PixelPass.Filtered(cells, new ImageFilter.Scale(extent, Sampling.Linear))),
             None: () => signal)
            from across in ChromaBandwidth.Match(Some: band => Rows(coarse, Gaussian.Kernel(band.Pixels(extent))), None: () => coarse)

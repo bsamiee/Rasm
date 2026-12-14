@@ -76,9 +76,8 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
             pan: static (_, _) => Option<View>.None,
             measure: static (held, measure) => Some(new Handles<Seq<Vector2>>(measure.Points, Points.Indexed(Lens.identity<Seq<Vector2>>()), measure.Edited)
                 .Drawn(held.Viewer.View, Seq<View>(new View.Mark(new Figure.Path(measure.Points) { Closed = measure.Closed }) { Role = StyleRole.Crosshair })
-                    + (from axis in held.Ruled.ToSeq()
-                       from pair in toSeq((measure.Closed ? measure.Points + measure.Points.Head.ToSeq() : measure.Points).AsIterable().Window(2, static ends => (From: ends[0], To: ends[1])))
-                       select (View)new View.Mark(new Figure.Label(new Figure.Path([pair.From, pair.To]), [axis.Spoken(held.Viewer.Distance(pair.From, pair.To), held.Culture)])) { Role = StyleRole.Label }))),
+                    + held.Ruled.ToSeq().Bind(axis => toSeq((measure.Closed ? measure.Points + measure.Points.Head.ToSeq() : measure.Points).AsIterable().Window(2, ends =>
+                        (View)new View.Mark(new Figure.Label(new Figure.Path([ends[0], ends[1]]), [axis.Spoken(held.Viewer.Distance(ends[0], ends[1]), held.Culture)])) { Role = StyleRole.Label }))))),
             region: static (held, region) => Some(region.Brush.Drawn(held.Viewer.View)),
             image: static (held, image) => Some(image.Operation.Drawn(held.Viewer.View, held.Viewer.Navigation.Rest.Dimensions.Fold(Vector2.One, static (extent, dimension) => dimension.Along.With(extent, MathF.Abs(dimension.Axis.Domain.Span)))))).ToSeq()) {
             Role = Role,

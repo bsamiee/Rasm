@@ -334,25 +334,23 @@ public static class Snapshots {
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<SnapshotThumbnail> Thumbnail(RhinoDoc doc, SnapshotName name, int width, int height)
-        => Titled(name, title => DocumentRows.Read<SnapshotThumbnail>(name, context => NativeMethods.rasm_rhino_document_snapshot_thumbnail_read(
-            doc.RuntimeSerialNumber, (void*)title, width, height, (void*)context, &ReceiveThumbnail))).OnUiThread();
+        => Titled(name, title => DocumentRows.Read<rasm_rhino_snapshot_thumbnail, SnapshotThumbnail>(
+            name,
+            static image => new SnapshotThumbnail(image.width, image.height, new ReadOnlySpan<uint>(image.pixels, checked(image.width * image.height)).ToArray()),
+            context => NativeMethods.rasm_rhino_document_snapshot_thumbnail_read(doc.RuntimeSerialNumber, (void*)title, width, height, (void*)context, &ReceiveThumbnail))
+            .Map(static images => images[0])).OnUiThread();
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveThumbnail(void* context, rasm_rhino_snapshot_thumbnail* image)
-        => DocumentRows.Receive(context, () => new SnapshotThumbnail(image->width, image->height,
-            new ReadOnlySpan<uint>(image->pixels, checked(image->width * image->height)).ToArray()));
+    private static unsafe void ReceiveThumbnail(void* context, rasm_rhino_snapshot_thumbnail* image) => DocumentRows.Deliver(context, image, 1);
 
     // --- [CLIENTS_AND_TEXT]
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<SnapshotClient>> Clients(RhinoDoc doc, SnapshotName name)
-        => Titled(name, title => DocumentRows.Read<Seq<SnapshotClient>>(name, context => NativeMethods.rasm_rhino_document_snapshot_clients_read(
-            doc.RuntimeSerialNumber, (void*)title, (void*)context, &ReceiveClients))).OnUiThread();
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveClients(void* context, rasm_rhino_snapshot_client* rows, nuint count)
-        => DocumentRows.Receive(context, () => toSeq(new ReadOnlySpan<rasm_rhino_snapshot_client>(rows, checked((int)count)).ToArray())
-            .Map(static row => new SnapshotClient(row.id, DocumentRows.Text(row.name), DocumentRows.Text(row.category), row.enabled is not 0, row.partial is not 0)).Strict());
+        => Titled(name, title => DocumentRows.Read<rasm_rhino_snapshot_client, SnapshotClient>(
+            name,
+            static row => new SnapshotClient(row.id, DocumentRows.Text(row.name), DocumentRows.Text(row.category), row.enabled is not 0, row.partial is not 0),
+            context => NativeMethods.rasm_rhino_document_snapshot_clients_read(doc.RuntimeSerialNumber, (void*)title, (void*)context, &DocumentRows.Delivered))).OnUiThread();
 
     [SupportedOSPlatform("macos")]
     public static IO<Unit> EnableClient(RhinoDoc doc, SnapshotName name, Guid client, bool enabled, bool partialRestore = false)
@@ -369,11 +367,8 @@ public static class Snapshots {
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<HashMap<string, string>> UserText(RhinoDoc doc, SnapshotName name)
-        => Titled(name, title => DocumentRows.Read<HashMap<string, string>>(name, context => NativeMethods.rasm_rhino_document_snapshot_text_read(
-            doc.RuntimeSerialNumber, (void*)title, (void*)context, &ReceiveText))).OnUiThread();
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveText(void* context, rasm_rhino_snapshot_text* rows, nuint count)
-        => DocumentRows.Receive(context, () => toHashMap(toSeq(new ReadOnlySpan<rasm_rhino_snapshot_text>(rows, checked((int)count)).ToArray())
-            .Map(static row => (DocumentRows.Text(row.key), DocumentRows.Text(row.value)))));
+        => Titled(name, title => DocumentRows.Read<rasm_rhino_snapshot_text, (string Key, string Value)>(
+            name,
+            static row => (DocumentRows.Text(row.key), DocumentRows.Text(row.value)),
+            context => NativeMethods.rasm_rhino_document_snapshot_text_read(doc.RuntimeSerialNumber, (void*)title, (void*)context, &DocumentRows.Delivered)).Map(static rows => toHashMap(rows))).OnUiThread();
 }

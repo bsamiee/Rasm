@@ -365,21 +365,21 @@ public static partial class Getters {
     // --- [OBJECTS]
 
     public static IO<T> Objects<T>(RhinoDoc doc, ObjectRequest<T> request, Func<Seq<ObjRef>, IO<T>> selected)
+        => Picked(doc, request, getter => Products.Acquired(Products.Many(() => getter.Objects())).Bind(selected));
+
+    private static IO<T> Picked<T>(RhinoDoc doc, ObjectRequest<T> request, Func<GetObject, IO<T>> picked)
         => Run(
             static () => new GetObject(),
             request,
             doc,
-            (getter, _) => Selected(getter, request),
-            getter => Seq(new Route<T>(GetResult.Object, Products.Acquired(Products.Many(() => getter.Objects())).Bind(selected))));
-
-    private static IO<GetResult> Selected<T>(GetObject getter, ObjectRequest<T> request)
-        => IO.lift(() => {
-            request.Attributes.Iter(attributes => getter.GeometryAttributeFilter = attributes);
-            getter.AcceptEnterWhenDone(request.End.Map(onEnter: true, atMinimum: false, atCount: false));
-            return getter.GetMultiple(
-                request.Minimum.IfNone(0),
-                request.End.Switch(onEnter: static _ => 0, atMinimum: static _ => -1, atCount: static count => count.Maximum));
-        });
+            (getter, _) => IO.lift(() => {
+                request.Attributes.Iter(attributes => getter.GeometryAttributeFilter = attributes);
+                getter.AcceptEnterWhenDone(request.End.Map(onEnter: true, atMinimum: false, atCount: false));
+                return getter.GetMultiple(
+                    request.Minimum.IfNone(0),
+                    request.End.Switch(onEnter: static _ => 0, atMinimum: static _ => -1, atCount: static count => count.Maximum));
+            }),
+            getter => Seq(new Route<T>(GetResult.Object, picked(getter))));
 
     // --- [ENTRIES]
 
@@ -420,12 +420,7 @@ public static partial class Getters {
         => Listed(list => IO.lift(() => references.Iter(list.Add)), feedback, body);
 
     public static IO<T> DragList<T>(RhinoDoc doc, ObjectRequest<T> request, bool allowGrips, bool feedback, Func<TransformObjectList, IO<T>> body)
-        => Run(
-            static () => new GetObject(),
-            request,
-            doc,
-            (getter, _) => Selected(getter, request),
-            getter => Seq(new Route<T>(GetResult.Object, Listed(list => Products.Accepted(() => list.AddObjects(getter, allowGrips) > 0), feedback, body))));
+        => Picked(doc, request, getter => Listed(list => Products.Accepted(() => list.AddObjects(getter, allowGrips) > 0), feedback, body));
 
     private static IO<T> Listed<T>(Func<TransformObjectList, IO<Unit>> fill, bool feedback, Func<TransformObjectList, IO<T>> body)
         => (from list in use(() => new TransformObjectList { DisplayFeedbackEnabled = feedback })
