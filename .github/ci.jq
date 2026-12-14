@@ -2,7 +2,7 @@ import "ci-matrix" as $matrix {search: "./"};
 import "nx" as $nx {search: "./.."};
 import "path-filters" as $filters {search: "./"};
 
-# --- [TABLES] ---------------------------------------------------------------------------
+# --- [SECTIONS] -------------------------------------------------------------------------
 
 # Arrays hold identifiers, strings hold text, and column names come from the first row's keys
 def cell:
@@ -14,16 +14,28 @@ def cell:
         "None")
     | gsub("\\|"; "\\|");
 
-def table(rows; none):
-    [rows]
-    | (select(. == []) | none),
-      (select(. != [])
-        | (.[0] | keys_unsorted) as $columns
-        | ["[INDEX]", ($columns[] | "[\(ascii_upcase)]")],
-          [":-----:", ($columns[] | ":---")],
-          (to_entries[] | ["[\(.key + 1 | tostring | "0" * (2 - length) + .)]", (.value[$columns[]] | cell)])
-        | "| \(join(" | ")) |"),
-      "";
+# GitHub draws a line under a level 2 heading, and sub with sup shrinks its text
+def section($title; facts; rows; $none):
+    "## <sub><sup>\([($title | ascii_upcase), facts] | join(" · "))</sup></sub>", "",
+    ([rows]
+        | (select(. == []) | $none),
+          (select(. != [])
+            | (.[0] | keys_unsorted) as $columns
+            | ["[INDEX]", ($columns[] | "[\(ascii_upcase)]")],
+              [":-----:", ($columns[] | ":---")],
+              (to_entries[] | ["[\(.key + 1 | tostring | "0" * (2 - length) + .)]", (.value[$columns[]] | cell)])
+            | "| \(join(" | ")) |")),
+    "";
+
+def count($noun): "\(.) \($noun)\({"1": ""}[tostring] // "s")";
+
+def duration:
+    round
+    | [[. / 3600, "h"], [. % 3600 / 60, "m"], [. % 60, "s"] | .[0] |= floor | select(.[0] > 0) | "\(.[0])\(.[1])"][:2]
+    | join(" ")
+    | select(. != "") // "0s";
+
+def seconds: (.[:19] + "Z" | fromdate) + ("0" + .[19:23] | tonumber);
 
 def repository_url: "\($ENV.GITHUB_SERVER_URL)/\($ENV.GITHUB_REPOSITORY)";
 
@@ -66,8 +78,12 @@ def plan_outputs:
 
 def plan_summary:
     INDEX(.[] | arrays[]; .id) as $selected
-    | "Changed files: \(.changed) in \(comparison)\((select(.full) | ", and every job starts") // "")", "",
-      table($matrix::matrix[0][][] | $selected[.id] as $job | {
+    | section("Jobs";
+        "\($selected | length) of \([$matrix::matrix[0][][]] | length) start",
+        (.changed | count("changed file")),
+        ($ENV.NX_BASE | select(. != "") | comparison),
+        (select(.full) | "shared files or a manual run select every job");
+      $matrix::matrix[0][][] | $selected[.id] as $job | {
         job: .name,
         starts: ($job != null),
         files: $job.files,
@@ -75,7 +91,8 @@ def plan_summary:
         runner: ([$job.runner] | flatten),
         shell: [.env],
         targets: [selection(.id) | .configuration as $configuration | .targets[] | [., $configuration | values] | join(":")]
-      }; "No job is declared");
+      };
+      "No job is declared");
 
 # --- [TASKS] ----------------------------------------------------------------------------
 
@@ -109,19 +126,38 @@ def batches:
     | map({project: .[0].name, configuration: .[0].configuration, targets: map(.target) | unique})
     | group_by(.targets, .configuration)[]
     | .[0] as {$targets, $configuration}
-    | ["--targets=\($targets | join(","))", "--projects=\(map(.project) | join(","))", ($configuration | strings | "--configuration=\(.)")];
+    | {
+        title: "\($targets | join(", "))\(($configuration | strings | " (\(.))") // "") · \(length | count("project"))",
+        argv: ["--targets=\($targets | join(","))", "--projects=\(map(.project) | join(","))", ($configuration | strings | "--configuration=\(.)")]
+    };
 
+# Each line opens with the title its log section prints
 def runs($selection; $affected):
     [[tasks($selection; $affected)] | batches]
-    | to_entries[] as {key: $n, value: $argv}
-    | [($ENV.NX_TRACE | select(length > 0) | "NX_PROFILE=\(.)-\($n).json"), "NX_FORCE_REUSE_CACHED_GRAPH=true", "nx", "run-many", $argv[]]
+    | to_entries[] as {key: $n, value: {$title, $argv}}
+    | [$title, ($ENV.NX_TRACE | select(length > 0) | "NX_PROFILE=\(.)-\($n).json"), "NX_FORCE_REUSE_CACHED_GRAPH=true", "nx", "run-many", $argv[]]
     | @sh;
 
-def task_summary($selection; $affected):
-    table([tasks($selection; $affected)] | group_by(.target)[] | {
-        target: [.[0] | [.target, .configuration | values] | join(":")],
-        projects: map(.name)
-    }; "No affected project has a task for this job");
+# Reads Nx run records, where a task two runs share counts once
+def task_summary:
+    (map((.run.endTime | seconds) - (.run.startTime | seconds)) | add // 0) as $elapsed
+    | [.[].tasks[]] | unique_by(.taskId)
+    | map(. + {failed: (.status != 0), cached: (.cacheStatus != "cache-miss"), elapsed: ((.endTime | seconds) - (.startTime | seconds))})
+    | map(select(.failed)) as $failed
+    | section("Tasks";
+        "\(length) run",
+        ($failed | length | select(. > 0) | "\(.) failed"),
+        (map(select(.cached)) | length | select(. > 0) | "\(.) from cache"),
+        ($elapsed | select(. > 0) | duration);
+        group_by(.target)[] | max_by(.elapsed) as $longest | {
+            target: [.[0].target],
+            tasks: length,
+            failed: (map(select(.failed)) | length),
+            cached: (map(select(.cached)) | length),
+            longest: "`\($longest.projectName)` \($longest.elapsed | duration)"
+        };
+        "No task ran in this job"),
+      ($failed | select(. != []) | "> [!CAUTION]", "> Failed: \(map([.taskId] | cell) | join(", "))", "");
 
 def engines($affected):
     [.nodes[$affected[]].data.metadata.engines[]?] | unique | select(. != []) | "engines=\(tojson)";
@@ -132,31 +168,29 @@ def cache_summary:
     ($ENV.STEPS | fromjson | map_values(.outputs | select(."cache-primary-key")
         | {state: ({"true": "Restored"}[."cache-hit"] // (."cache-matched-key" | values | select(. != "") | "Restored from an older key") // "Missed")})) as $restored
     | ([inputs / "\t" | {key: (.[1] | ltrimstr(".cache/")), value: {size: .[0]}}] | from_entries) as $sizes
-    | table(
-        ($restored * $sizes | to_entries[] | {cache: [.key], state: .value.state, size: .value.size}),
-        {
-            cache: ["nx remote"],
-            state: (($ENV | select(.NX_DISABLE_REMOTE_CACHE == "true" or .NX_SKIP_NX_CACHE == "true" or .NX_SELF_HOSTED_REMOTE_CACHE_SERVER == "") | "Off")
-                // {"true": "Read-only", "false": "Read and write"}[$ENV.NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY]),
-            size: null
-        }; empty);
+    | section("Caches";
+        "Nx remote cache \(($ENV | select(.NX_DISABLE_REMOTE_CACHE == "true" or .NX_SKIP_NX_CACHE == "true" or .NX_SELF_HOSTED_REMOTE_CACHE_SERVER == "") | "off")
+            // {"true": "read-only"}[$ENV.NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY] // "read and write")";
+        $restored * $sizes | to_entries[] | {cache: [.key], state: .value.state, size: .value.size};
+        "No cache is in use");
 
 # --- [DEPLOYS] --------------------------------------------------------------------------
 
 def stacks($infra): "projects=\(join(","))", "infra=\(any(. == $infra))", "apps=\(. - [$infra] | join(","))";
 
 def deploy_summary($infra):
-    ($ENV.NX_BASE | values | "Stacks affected by \(comparison)", ""),
-    table(sort_by(. != $infra)[] | {stack: [.]}; "No stack changed");
+    section("Stacks"; "\(length) selected", ($ENV.NX_BASE | values | select(. != "") | comparison); sort_by(. != $infra)[] | {stack: [.]}; "No stack changed");
 
 # --- [RELEASES] -------------------------------------------------------------------------
 
 def version_summary($commit):
-    ($commit | select(. != "") | "Release commit [`\(.[:7])`](\(repository_url)/commit/\(.))", ""),
-    table(.[] | map_values((strings | [.]) // .); {"": "Nx selected no version change"}[$commit] // "Every release is already published");
+    section("Versions";
+        (length | count("project")), ($commit | select(. != "") | "release commit [`\(.[:7])`](\(repository_url)/commit/\(.))");
+        .[] | map_values((strings | [.]) // .);
+        {"": "Nx selected no version change"}[$commit] // "Every release is already published");
 
 def release_summary:
-    table(.[] | {release: "[`\(.tagName)`](\(repository_url)/releases/tag/\(.tagName | @uri))", assets: (.assets | length)}; "No release was published");
+    section("Releases"; "\(length) published"; .[] | {release: "[`\(.tagName)`](\(repository_url)/releases/tag/\(.tagName | @uri))", assets: (.assets | length)}; "No release was published");
 
 def checksums: .[].assets[] | select(.digest | strings | startswith("sha256:")) | "\(.digest | ltrimstr("sha256:"))  \(.name)";
 

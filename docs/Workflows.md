@@ -61,8 +61,8 @@ Release versions and delivers projects tagged `release`.
 
 ## [07]-[REPORTS]
 
-- Every run writes its tables to `$GITHUB_STEP_SUMMARY` through def `table` in `.github/ci.jq`
-- CI lists jobs with the changed files that start them, then each job's tasks, projects, and cache states and sizes
+- Every run writes its summary to `$GITHUB_STEP_SUMMARY` through def `section` in `.github/ci.jq`, a title line with totals over one table
+- CI lists jobs with the changed files that start them, then each job's task results by target, failed tasks, and cache states and sizes
 - Deploy lists its stacks, and Release lists next versions on a dry run, released tags, and published assets
 - Failed or profiled CI jobs upload reports with available test results, crash diagnostics, project graph, and Nx task database
 - Use DuckDB `ATTACH '<file>' (TYPE sqlite)` to inspect the Nx task database

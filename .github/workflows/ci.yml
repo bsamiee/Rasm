@@ -204,14 +204,19 @@ jobs:
                   jq -br -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" '
                       include "ci"; runs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted)
                   ' .nx/workspace-data/project-graph.json > "${RUNNER_TEMP}/runs.sh"
-                  jq -r -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" '
-                      include "ci"; task_summary($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted)
-                  ' .nx/workspace-data/project-graph.json >> "${GITHUB_STEP_SUMMARY}"
                   [[ ! -s "${RUNNER_TEMP}/runs.sh" ]] || printf 'has_tasks=true\n' >> "${GITHUB_OUTPUT}"
             - &run-tasks
               name: Run affected tasks
               if: ${{ steps.affected.outputs.has_tasks == 'true' }}
-              run: xargs -L 1 env < "${RUNNER_TEMP}/runs.sh"
+              # Nx overwrites its run record on every run, and the job summary reports all of them in place of Nx's own report
+              run: &run-nx |-
+                  xargs -L 1 sh -c '
+                      printf "\n\033[1;36m━━━ %s ━━━\033[0m\n\n" "$1"; shift
+                      rm -f .nx/cache/run.json
+                      env -u GITHUB_STEP_SUMMARY "$@"; code=$?
+                      [ ! -f .nx/cache/run.json ] || cat .nx/cache/run.json >> "${RUNNER_TEMP}/nx-runs.json"
+                      exit "${code}"
+                  ' run < "${RUNNER_TEMP}/runs.sh"
             - name: Save Nx plugin graph state
               if: ${{ !cancelled() && contains(matrix.save_caches, 'plugins') && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.plugins.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@v5.0.7
@@ -219,13 +224,15 @@ jobs:
               with:
                   path: *plugin-state
                   key: *check-plugin-key
-            - &caches
-              name: Summarize caches
+            - &summary
+              name: Summarize tasks and caches
               if: ${{ !cancelled() }}
               env:
                   STEPS: ${{ toJSON(steps) }}
               run: |-
                   mkdir -p .cache
+                  touch "${RUNNER_TEMP}/nx-runs.json"
+                  jq -rs -L .github 'include "ci"; task_summary' "${RUNNER_TEMP}/nx-runs.json" >> "${GITHUB_STEP_SUMMARY}"
                   find .cache -mindepth 1 -maxdepth 1 -exec du -sh {} + | jq -nRr -L .github 'include "ci"; cache_summary' >> "${GITHUB_STEP_SUMMARY}"
             - &reports
               name: Upload job reports
@@ -382,7 +389,7 @@ jobs:
               if: ${{ steps.affected.outputs.has_tasks == 'true' && (matrix.toolchains.rhino != true || steps.rhino.outputs.ready == 'true') }}
               env:
                   RHINO_TOKEN: ${{ secrets.RHINO_TOKEN }}
-              run: xargs -L 1 env < "${RUNNER_TEMP}/runs.sh"
+              run: *run-nx
             - name: Save Nx plugin graph state
               if: ${{ !cancelled() && contains(matrix.save_caches, 'plugins') && vars.RUNS_ON_S3_BUCKET_CACHE != '' && steps.plugins.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@v5.0.7
@@ -404,7 +411,7 @@ jobs:
               with:
                   path: *roslyn-state
                   key: ${{ steps.roslyn.outputs.cache-primary-key }}
-            - *caches
+            - *summary
             - name: Analyze .NET crash dumps
               if: ${{ failure() && matrix.toolchains.dotnet == true && hashFiles('.artifacts/dotnet/**/*.dmp') != '' }}
               run: find .artifacts/dotnet -type f -name '*.dmp' -exec sh -c 'dotnet-dump analyze "$1" -c clrthreads -c "clrstack -all" -c exit > "$1.txt" 2>&1' _ {} \;
@@ -440,7 +447,7 @@ jobs:
                   jq -br -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" 'include "ci"; engines($affected[0])' .nx/workspace-data/project-graph.json >> "${GITHUB_OUTPUT}"
 
     unreal:
-        name: Unreal Engine ${{ matrix.engine }}
+        name: Unreal Engine
         needs: [plan, engines]
         if: ${{ needs.engines.outputs.engines != '' }}
         strategy:
@@ -486,6 +493,7 @@ jobs:
             - *remote-cache
             - *affected
             - *run-tasks
+            - *summary
             - name: Upload Unreal reports
               if: ${{ !cancelled() && (failure() || inputs.profile) }}
               uses: actions/upload-artifact@v7.0.2
