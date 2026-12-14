@@ -1,0 +1,15 @@
+language: cpp
+severity: error
+files: ['**/*.{metal,h}']
+rule:
+    pattern: $FUNCTION
+    kind: 'identifier, qualified_identifier'
+    inside: { kind: call_expression, field: function, not: { has: { field: arguments, regex: '\bhalf[234]?\b' } } }
+    any:
+        - regex: '^(?:metal::)?(?:atan2|tanh)$'
+        - regex: '^(?:metal::)?fast::tanh$'
+          inside: { kind: call_expression, not: { has: { field: arguments, has: { nthChild: 1, any: [{ kind: number_literal }, { kind: call_expression, has: { field: function, regex: '(?:^|::)(?:clamp|cos|fract|min|saturate|sin|smoothstep)$' } }] } } } }
+transform:
+    PRECISE: { replace: { source: $FUNCTION, replace: '^(metal::)?(?:fast::)?', by: '${1}precise::' } }
+message: '`$FUNCTION` returns NaN past its range where fast functions compile, `tanh` from 44 and `atan2` at `(0, 0)`, and a name without `fast::` or `precise::` follows the build, write `$PRECISE`'
+fix: $PRECISE

@@ -1,0 +1,9 @@
+id: enum-chain-metal
+valid:
+    - 'float f(Kind kind, float x) { switch (kind) { case Kind::disk: return x; case Kind::box: return -x; } }'
+    - 'float f(Kind kind, float x) { return kind == Kind::disk ? x : -x; }'
+    - 'float f(float x, float low, float high) { return x == low ? 0.0F : x == high ? 1.0F : x; }'
+    - 'float f(float at) { const float first = 1.0F; return at == first ? 0.0F : at == first + 1.0F ? 1.0F : at; }'
+invalid:
+    - 'float f(Kind kind, float x) { return kind == Kind::disk ? x : kind == Kind::box ? -x : 0.0F; }'
+    - 'float f(shape_kind kind, float x) { return kind == shape_kind_disk ? x : kind == shape_kind_box ? -x : 0.0F; }'

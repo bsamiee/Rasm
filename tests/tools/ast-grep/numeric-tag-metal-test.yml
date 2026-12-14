@@ -1,0 +1,11 @@
+id: numeric-tag-metal
+valid:
+    - 'float f(constant Wipe& wipe, float x) { return wipe.progress == 0.0F ? 0.0F : wipe.progress == 1.0F ? 1.0F : x; }'
+    - 'float f(constant Wave& wave, float x) { return wave.count == 0U ? 0.0F : wave.count == 1U ? x : 2.0F * x; }'
+    - 'float f(int rank, float x) { return rank == 1 ? x : rank == 2 ? 2.0F * x : 3.0F * x; }'
+    - 'float4 f(float seed) { return Draw(pcg(seed)); }'
+    - 'float4 f(uint seed) { return Draw(uint(seed)); }'
+invalid:
+    - 'float f(constant Fill& fill, float x) { return fill.mode == 1U ? x : fill.mode == 2U ? -x : 0.0F; }'
+    - 'float f(Mark mark, float x) { return mark.shape == 0U ? x : mark.shape == 1U ? -x : 0.0F; }'
+    - 'half4 f(float2 at, float kind) { return finished(Finish_kind(uint(kind)), at); }'

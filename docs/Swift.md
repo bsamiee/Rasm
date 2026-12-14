@@ -213,7 +213,7 @@ Commands:
 - `nx build Rasm-Package` / `nx test Rasm-Package` -> builds or tests every root module, `-c asan` or `-c tsan` adding sanitizers
 - `nx test Rasm-Package -- '-only-testing:<Target>/<Suite>/<test>()'` -> runs one test
 - `nx test-host <Target>Tests` -> runs one suite on a shader target through the default test plan, uncached
-- `nx analyze Rasm-Package` -> runs the Metal static analyzer over each shader group
+- `nx analyze Rasm-Package` -> runs the Metal compiler, static analyzer, and recursion search over each shader group
 - `NX_METAL_BASE=<ref> nx analyze Rasm-Package` -> analyzes shaders changed since `<ref>` and the users of changed headers
 - `nx check Rasm-Package` -> runs `build` and `analyze` (Metal static analysis), avoiding a duplicate `xcodebuild analyze` pass
 - `nx build <App>` / `nx build <App> -c release` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`

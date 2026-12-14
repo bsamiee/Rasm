@@ -1,0 +1,16 @@
+language: swiftlang
+severity: error
+rule:
+    kind: call_expression
+    regex: '^(?:Swift\.)?(?:Float|Float16)\b'
+    all:
+        - has:
+              kind: call_suffix
+              has:
+                  kind: value_arguments
+                  not: { has: { kind: value_argument, nthChild: 2 } }
+                  has: { kind: value_argument, has: { field: value, kind: navigation_expression, regex: '\.rawValue$', pattern: $TAG } }
+        - inside:
+              kind: value_argument
+              inside: { kind: value_arguments, inside: { kind: 'call_suffix, constructor_suffix', inside: { kind: 'call_expression, constructor_expression', regex: '^(?:(?:Swift\.)?SIMD(?:[234]|8|16)\b|simd_(?:float|half)[234]\b|(?:Shader\.Argument)?\.float[234]?\()' } } }
+message: '`$TAG` crosses in a float lane, which drops its type, so either side can renumber it and draw wrong, choose the case by function constant or `host_name` template instance, or send it in a field typed by the enumeration of a shared C header'

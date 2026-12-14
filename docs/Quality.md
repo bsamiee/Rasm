@@ -87,6 +87,7 @@ Rules failing a condition, each found by asking what an author does to silence i
 `ast-grep` matches syntax trees with no scope, symbol, or type resolution, and owns what no rule API reaches:
 - Statement control flow in Swift, Bash, and C++ (Objective-C++ and Metal included), and type aliases in Swift and C++
 - SDK traps grouped by framework (Swift frameworks, Blender `bpy`)
+- Metal shaders and headers they include, as clang-tidy parses no MSL (number tags, positional uniforms, fast function ranges)
 - Python syntax rules, as PEP 723 scripts outside each uv member reach no typed program
 - Bash quoting, and Bash embedded in YAML `run:` steps and JSON command strings, which `languageInjections` hand to Bash rules
 - Duplicate JSON keys, and rule files of `ast-grep` itself
@@ -98,7 +99,7 @@ C++ statements stay where no expression replaces them, and every other branch, l
 - Loop of one generic algorithm over a step its callers pass, worklists and retried system calls included
 - Objective-C `.m` files, as C has no `std::optional`, ranges, or visitor
 
-Allocator and lock callbacks select with `?:` and `||`, which allocate nothing, and `for_each` over `c ? std::optional{x} : std::nullopt` is a refused `if`.
+Allocator and lock callbacks select with `?:` and `||`, which allocate nothing. Conditions spelled as a range, a filter, or a discarded value are a refused `if`, and effects a condition decides are commands a function returns.
 
 Checks reading types, symbols, or resolved names go to a rule API, as a syntax pattern misreads aliased imports, re-exports, and shadowed names:
 - Languages with an extended rule API (TypeScript, CSS, C#, Rust, Python) take new rules there, and `ast-grep` keeps what that API misses
@@ -234,8 +235,11 @@ Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy 
 C, C++, Objective-C++, and Metal checkers:
 - `.config/cmake/package.cmake` compiles members with `-Weverything`, each `-Wno-*` row a decision, and root `CMakeLists.txt` makes warnings errors
 - `.clang-tidy` turns check groups on by glob and drops alias checks, which register the check they redirect to again and run its matchers twice
-- `CustomChecks` matchers run under `--experimental-custom-checks` as `custom-*` checks, naming included
-- Metal shaders take the Metal shader analyzer, which Nx `analyze` and `hk` step `metal` share
+- `CustomChecks` matchers run under `--experimental-custom-checks` as `custom-*` checks, naming included, and hold each shape whose test reads a type
+- `clang-analyzer-alpha.*` stays off but for checkers `.clang-tidy` names, which register under `--allow-enabling-analyzer-alpha-checkers` alone
+- `nx check` runs clang-tidy over each lint preset's compile commands, CI runs it over affected projects, and `hk` checks its config file alone
+- `ast-grep` keeps what a matcher cannot see (comments, macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
+- Metal shaders take the compiler, its analyzer, and a search of AIR for recursion, which Nx `analyze` and `hk` step `metal` share
 - `gersemi` formats CMake files, `cmake --list-presets` checks preset files, and `vcpkg format-manifest` formats `vcpkg.json`
 
 ### [04.8]-[CROSS_LANGUAGE]

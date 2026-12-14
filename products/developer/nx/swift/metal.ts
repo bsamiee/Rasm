@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, se
 import process from 'node:process';
 import { text } from 'node:stream/consumers';
 import { debuglog, parseArgs } from 'node:util';
-import { Array, Cause, Config, ConfigProvider, Effect, Number, Option, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Effect, Graph, Number, Option, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { SwiftPackage } from '#/swift-package';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,6 +29,10 @@ const INCLUDE_ENVIRONMENT = ['CPATH', 'CPLUS_INCLUDE_PATH'] as const;
 const COMPILER_OPTIONS = ['TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'] as const;
 const SHARED_HOST_VARIABLES = ['CLAUDECODE', 'CODEX_CI', 'ANTIGRAVITY_AGENT'] as const;
 const ENVIRONMENT = [...INCLUDE_ENVIRONMENT, 'DEVELOPER_DIR', ...COMPILER_OPTIONS] as const;
+const DEFINITION = /^define [^@]*@(?<name>"[^"]+"|[\w$.]+)\([^\n]* !dbg (?<scope>!\d+) [^]*?^\}/gmu;
+const CALL = /\bcall\b[^@\n]*@(?<name>"[^"]+"|[\w$.]+)\(/gu;
+const SUBPROGRAM = /^(?<scope>!\d+) = distinct !DISubprogram\([^\n]*? file: (?<file>!\d+), line: (?<line>\d+)/gmu;
+const SOURCE = /^(?<file>!\d+) = !DIFile\(filename: "(?<path>[^"]+)"/gmu;
 const debug = debuglog('metal');
 const decodeSlots = Schema.decodeUnknownOption(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)));
 
@@ -300,14 +304,30 @@ if (import.meta.main) {
                 .map((chunk) => ({ compiler, chunk, group, track: cache !== undefined }))
                 .toArray(),
         );
-        const tasks = jobs.flatMap((job) => (['-fsyntax-only', '--analyze'] as const).map((mode) => ({ ...job, mode })));
+        using compiled = mkdtempDisposableSync(join(tmpdir(), 'metal-'));
+        const tasks = jobs.flatMap((job, index) => [{ ...job, code: undefined }, ...job.chunk.map((unit, at) => ({ ...job, chunk: [unit], code: join(compiled.path, `${index}-${at}.ll`) }))]);
         const reports = yield* Effect.forEach(
             tasks,
-            ({ compiler: [tool, ...args], chunk, group, track, mode }) =>
+            ({ compiler: [tool, ...args], chunk, group, track, code }) =>
                 Effect.promise(() => {
-                    const deps = track && mode === '-fsyntax-only';
-                    const child = spawn(tool, [...args, mode, ...(deps ? ['-MMD', '-MP', '-MT', 'shader', '-MF', '-'] : []), ...chunk], { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
-                    return Promise.all([once(child, 'close'), text(child.stdout), text(child.stderr)]).then(([, output, diagnostics]) => ({ group, diagnostics, passed: child.exitCode === 0, edges: deps && child.exitCode === 0 ? rules(chunk, output) : [] }));
+                    const deps = track && code !== undefined;
+                    const child = spawn(tool, [...args, ...(code === undefined ? ['--analyze'] : ['-S', '-emit-llvm', '-gline-tables-only', '-o', code]), ...(deps ? ['-MMD', '-MP', '-MT', 'shader', '-MF', '-'] : []), ...chunk], { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+                    return Promise.all([once(child, 'close'), text(child.stdout), text(child.stderr)]).then(([, output, diagnostics]) => {
+                        const air = code !== undefined && child.exitCode === 0 ? readFileSync(code, 'utf-8') : '';
+                        const captured = (pattern: RegExp) => [...air.matchAll(pattern)].map(({ groups = {} }) => groups);
+                        const sources = new Map(captured(SOURCE).map(({ file, path = '' }) => [file, relative('.', path)]));
+                        const places = new Map(captured(SUBPROGRAM).map(({ scope, file, line }) => [scope, `${sources.get(file)}:${line}`]));
+                        const functions = [...air.matchAll(DEFINITION)].map(([body, name, scope]) => ({ name, place: places.get(scope), calls: new Set([...body.matchAll(CALL)].map(([, callee]) => callee)) }));
+                        const indices = new Map(functions.map(({ name }, index) => [name, index]));
+                        const calls = functions.flatMap((caller, source) => [...caller.calls].flatMap((callee) => Array.fromNullishOr(indices.get(callee)).map((target) => ({ source, target }))));
+                        const graph = Graph.fromSnapshot({ type: 'directed', nodes: functions.map((data, index) => ({ index, data })), edges: calls.map((edge, index) => ({ ...edge, data: undefined, index })) });
+                        const recursive = Graph.stronglyConnectedComponents(graph)
+                            .filter(([first, ...rest]) => first !== undefined && (rest.length > 0 || Graph.hasEdge(graph, first, first)))
+                            .map(
+                                ([first = 0]) => `${functions[first]?.place}:1: error: recursion survives compilation and takes GPU stack at each level, past 'maxCallStackDepth' a call returns a wrong value, return a scalar or vector from the fold or pass it a continuation, so that its last call compiles to a loop\n`,
+                            );
+                        return { group, diagnostics: [diagnostics, ...recursive].join(''), passed: child.exitCode === 0 && recursive.length === 0, edges: deps && child.exitCode === 0 ? rules(chunk, output) : [] };
+                    });
                 }),
             { concurrency },
         );

@@ -144,7 +144,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [13]   | `NxCheckTarget`                                       | MSBuild target `check` runs (`AnalyzeMetal`)                             |
 |  [14]   | `TestHost`, `BenchHost`                               | Host name, turning `test` into `test-host` and tagging `bench:host`      |
 |  [15]   | `NxBenchArguments`, `NxBenchSuite`                    | BenchmarkDotNet arguments and suite suffix of one configuration          |
-|  [16]   | `MetalValidation`                                     | Metal API and shader validation variables on a test application          |
+|  [16]   | `MetalValidation`                                     | Metal validation variables on a host other than `metal`, which sets them |
 
 Catalog rules (`Directory.Packages.props`):
 - Rows sit under `ItemGroup` labels named by field, each with one comment stating what the package supplies

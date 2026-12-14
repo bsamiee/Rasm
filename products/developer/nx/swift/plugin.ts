@@ -563,7 +563,7 @@ const plugin = Plugin({
                               ].filter(({ files }) => files.length > 0);
                               const lint = (...extra: readonly string[]) => ({
                                   sdk: 'macosx',
-                                  runs: invocations.map(({ files, filter, flags }) => ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', ...filter, ...extra, ...files, '--', ...flags, ...macosFlag]),
+                                  runs: invocations.map(({ files, filter, flags }) => ['clang-tidy', '--experimental-custom-checks', '--allow-enabling-analyzer-alpha-checkers', '--checks=custom-*', '--quiet', ...filter, ...extra, ...files, '--', ...flags, ...macosFlag]),
                               });
                               return invocations.length === 0
                                   ? []

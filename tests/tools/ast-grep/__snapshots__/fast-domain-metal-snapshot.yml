@@ -1,0 +1,39 @@
+id: fast-domain-metal
+snapshots:
+    'float f(float depth, float wave) { return metal::fast::tanh(wave * depth); }':
+        fixed: float f(float depth, float wave) { return metal::precise::tanh(wave * depth); }
+        labels:
+            - source: metal::fast::tanh
+              style: primary
+              start: 42
+              end: 59
+            - source: metal::fast::tanh(wave * depth)
+              style: secondary
+              start: 42
+              end: 73
+            - source: metal::fast::tanh(wave * depth)
+              style: secondary
+              start: 42
+              end: 73
+    'float f(float depth, float wave) { return metal::tanh(wave * depth); }':
+        fixed: float f(float depth, float wave) { return metal::precise::tanh(wave * depth); }
+        labels:
+            - source: metal::tanh
+              style: primary
+              start: 42
+              end: 53
+            - source: metal::tanh(wave * depth)
+              style: secondary
+              start: 42
+              end: 67
+    'float f(float2 v) { return atan2(v.y, v.x); }':
+        fixed: float f(float2 v) { return precise::atan2(v.y, v.x); }
+        labels:
+            - source: atan2
+              style: primary
+              start: 27
+              end: 32
+            - source: atan2(v.y, v.x)
+              style: secondary
+              start: 27
+              end: 42

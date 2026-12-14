@@ -108,6 +108,8 @@ Package-benchmark metrics map to `docs/benchmarks/gate.md` names, each in one mo
 |  [05]   | `memoryLeakedBytes`                                 | `live_bytes`                                            | Sampled | `counted`      |
 |  [06]   | `retainCount`, `releaseCount`, `retainReleaseDelta` | `retain_count`, `release_count`, `retain_release_delta` | Sampled | `counted`      |
 
+Metal projects add one suite per built `.metallib`, `pipeline_binary_bytes` of each entry point `metal-tt` translates, compared as a count.
+
 Histogram export preserves units with `.count` and expands samples from buckets with 3 significant digits. Large integer counts remain quantized.
 
 Instrumentation effects include the following.

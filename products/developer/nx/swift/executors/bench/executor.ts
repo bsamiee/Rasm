@@ -9,6 +9,7 @@ import { run } from '@rasm/process/child/run';
 import { spawn } from '@rasm/process/child/spawn';
 import { Array, Cause, Config, Console, Effect, FileSystem, Function, Iterable, Match, Number, Option, Record, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
+import { shaderCode } from '#/executors/bench/shader-code';
 import { Metal } from '#/metal';
 import { runSanitized } from '#/run-sanitized';
 import { SwiftPackage } from '#/swift-package';
@@ -287,8 +288,9 @@ const bench = Object.assign(
                                         ? yield* Effect.forEach(Array.makeBy(Array.max([1, ...previews.map((suite) => opened.required(suite, 'stored'))], Number.Order), Function.identity).slice(1), counts)
                                         : [Array.getSomes(yield* Effect.forEach(Array.makeBy(rounds, Number.increment), (round) => record('timed', join(folder, `timed-${round}`))))];
                                     const runs = [...first, ...rest.flat()];
+                                    const shaders = dryRun || gpu === undefined ? [] : yield* shaderCode(SwiftPackage.products(scratch, 'Release'));
                                     yield* Array.isReadonlyArrayNonEmpty(runs)
-                                        ? decodeRuns(runs).pipe(Effect.flatMap((suites) => Effect.forEach(suites, (suite) => Effect.flatMap(suite.suite === project.name ? Effect.succeed(opened) : gate(suite.suite, host), (comparison) => comparison.check(suite)), { discard: true })))
+                                        ? decodeRuns(runs).pipe(Effect.flatMap((suites) => Effect.forEach([...suites, ...shaders], (suite) => Effect.flatMap(suite.suite === project.name ? Effect.succeed(opened) : gate(suite.suite, host), (comparison) => comparison.check(suite)), { discard: true })))
                                         : Effect.void;
                                 }),
                             ),

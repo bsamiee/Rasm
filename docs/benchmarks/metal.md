@@ -192,6 +192,9 @@ Derived throughput, recorded as run context, compares a kernel with the device:
 Occupancy and register pressure come from the compiled pipeline and the GPU tools, outside the gate:
 - `maxTotalThreadsPerThreadgroup` of a compute pipeline drops when its registers exceed the budget, beside `staticThreadgroupMemoryLength`
 - Cases write both values into run context (`AddCustomContext`, tags, a BenchmarkDotNet column), where a change explains a `gpu_ns` regression
+- `pipeline_binary_bytes` gates native code size per unspecialized kernel and visible function of a built Swift library, with no GPU run
+- Code size shows a merged algorithm or a precise math routine, never iteration counts, reads per pixel, formats, or work per thread
+- Faster kernels can grow (sorts over SIMD-groups, tiled reads), so a size finding asks for a timing before its baseline update
 - `graphics-compiler-spill-events` rows name kernels the compiler spilled, and `xcrun metal-tt` with `metal-objdump` shows the lowered code
 
 Hardware counters exist in Instruments and Xcode alone, outside the Metal API on Apple GPUs:

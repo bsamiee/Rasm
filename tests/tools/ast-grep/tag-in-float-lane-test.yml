@@ -1,0 +1,9 @@
+id: tag-in-float-lane
+valid:
+    - 'let weight = CGFloat(step.rawValue)'
+    - 'let lane = SIMD4(size, Float(count), 0, 0)'
+    - 'let ratio = Float(level.rawValue) / Float(levels)'
+invalid:
+    - 'let lane = SIMD4(width, Float(cap.rawValue), 0, 0)'
+    - 'let lane = SIMD2<Float>(Float(bitPattern: shape.rawValue), 0)'
+    - 'let arguments: [Shader.Argument] = [.float(Float(kind.rawValue))]'

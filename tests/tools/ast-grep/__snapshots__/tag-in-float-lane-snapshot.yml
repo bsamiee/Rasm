@@ -1,0 +1,116 @@
+id: tag-in-float-lane
+snapshots:
+    'let arguments: [Shader.Argument] = [.float(Float(kind.rawValue))]':
+        labels:
+            - source: Float(kind.rawValue)
+              style: primary
+              start: 43
+              end: 63
+            - source: kind.rawValue
+              style: secondary
+              start: 49
+              end: 62
+            - source: kind.rawValue
+              style: secondary
+              start: 49
+              end: 62
+            - source: (kind.rawValue)
+              style: secondary
+              start: 48
+              end: 63
+            - source: (kind.rawValue)
+              style: secondary
+              start: 48
+              end: 63
+            - source: .float(Float(kind.rawValue))
+              style: secondary
+              start: 36
+              end: 64
+            - source: (Float(kind.rawValue))
+              style: secondary
+              start: 42
+              end: 64
+            - source: (Float(kind.rawValue))
+              style: secondary
+              start: 42
+              end: 64
+            - source: Float(kind.rawValue)
+              style: secondary
+              start: 43
+              end: 63
+    'let lane = SIMD2<Float>(Float(bitPattern: shape.rawValue), 0)':
+        labels:
+            - source: 'Float(bitPattern: shape.rawValue)'
+              style: primary
+              start: 24
+              end: 57
+            - source: shape.rawValue
+              style: secondary
+              start: 42
+              end: 56
+            - source: 'bitPattern: shape.rawValue'
+              style: secondary
+              start: 30
+              end: 56
+            - source: '(bitPattern: shape.rawValue)'
+              style: secondary
+              start: 29
+              end: 57
+            - source: '(bitPattern: shape.rawValue)'
+              style: secondary
+              start: 29
+              end: 57
+            - source: 'SIMD2<Float>(Float(bitPattern: shape.rawValue), 0)'
+              style: secondary
+              start: 11
+              end: 61
+            - source: '(Float(bitPattern: shape.rawValue), 0)'
+              style: secondary
+              start: 23
+              end: 61
+            - source: '(Float(bitPattern: shape.rawValue), 0)'
+              style: secondary
+              start: 23
+              end: 61
+            - source: 'Float(bitPattern: shape.rawValue)'
+              style: secondary
+              start: 24
+              end: 57
+    'let lane = SIMD4(width, Float(cap.rawValue), 0, 0)':
+        labels:
+            - source: Float(cap.rawValue)
+              style: primary
+              start: 24
+              end: 43
+            - source: cap.rawValue
+              style: secondary
+              start: 30
+              end: 42
+            - source: cap.rawValue
+              style: secondary
+              start: 30
+              end: 42
+            - source: (cap.rawValue)
+              style: secondary
+              start: 29
+              end: 43
+            - source: (cap.rawValue)
+              style: secondary
+              start: 29
+              end: 43
+            - source: SIMD4(width, Float(cap.rawValue), 0, 0)
+              style: secondary
+              start: 11
+              end: 50
+            - source: (width, Float(cap.rawValue), 0, 0)
+              style: secondary
+              start: 16
+              end: 50
+            - source: (width, Float(cap.rawValue), 0, 0)
+              style: secondary
+              start: 16
+              end: 50
+            - source: Float(cap.rawValue)
+              style: secondary
+              start: 24
+              end: 43

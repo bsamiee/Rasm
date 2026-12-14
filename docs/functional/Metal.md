@@ -22,6 +22,7 @@ static inline auto signed_distance(const Shape shape, const float2 p) -> float {
 - Declared types hold an invariant, a case consumers match, operations they own, or a layout a host shares, and other groups of floats are one vector
 - `const auto [mean, spread] = measured(p)` names a returned vector's lanes or a struct's fields, and a lambda captures one as `[mean = mean]` alone
 - One C header both sides compile, tags as `typedef enum Mode : uint32_t`, replaces a mirrored struct, and fields typed per side keep `static_assert`
+- Uniforms are one named record there, taken as `constant T&`, as entries of a `constant float4*` and fields like `params0` hold meaning by position
 - Cases sharing no formula keep a `uint` tag beside their fields, as Metal refuses derived classes and virtual functions
 - Records pass by value, as fields nothing reads never load, and by `const device T&` where a test rejects most, as a value loads before its test
 - Value parameters and a template `const T&` take `constant`, plain `const float4&` refuses it, and a `const constant` member runs on `constant` alone
@@ -62,7 +63,7 @@ static inline auto composite(const float4 source, const float4 destination, cons
 - `select(a, b, mask)` takes `bool` vectors, which `?:` refuses, and runs both arms with their reads in every lane, so both arms stay total
 - Scalar `?:` skips a costly arm or a read in SIMD-groups failing its test, `any(mask) ? select(a, lit(), mask) : a`, its costly arm in closure `lit`
 - Run-time picks index a lane, `float4(a, b, c, d)[i]`, and nest `select` among vectors, as an indexed matrix takes a stack slot
-- Open tag sets nest `?:` over a shared enum's cases, its last arm covering a bad tag, or call `table[tag](p)` on a `visible_function_table`
+- Open tag sets return from each case of a `switch` without `default`, which fails to compile with a case missing, or call `table[tag](p)` on a table
 
 Divergent lanes of a SIMD-group run both arms, so the time a tag becomes known picks its encoding:
 
@@ -72,7 +73,7 @@ Divergent lanes of a SIMD-group run both arms, so the time a tag becomes known p
 |  [02]   | Pipeline creation  | `[[function_constant]]` value passed as an argument | Specialization deletes arms     |
 |  [03]   | Dispatch           | `flag ? f(a) : f(b)` over one closure `f`           | One arm runs, all arms compile  |
 |  [04]   | Thread, same shape | Bits of one `uint` decoded into coefficients        | No branch                       |
-|  [05]   | Thread, open set   | `?:` chain or `visible_function_table` call         | Every arm with a live lane runs |
+|  [05]   | Thread, open set   | Closed `switch` or `visible_function_table` call    | Every arm with a live lane runs |
 
 ## [04]-[ITERATION]
 
@@ -91,8 +92,8 @@ static inline auto strongest(const array<float3, 9> window, constant float3x3* c
 - Self calls loop as the last act of a `?:` chain in their own lambda, beside scalar, vector, or call arms
 - `: state` of a struct or 3+ columns recurses where `: done(state)` loops, as can a self call in a second lambda or beside a closure called twice
 - Best-candidate folds hold candidate and score in one vector, `float4(select(held.rgb, c, d < held.a), min(held.a, d))`, so `: state` loops
-- Recursion past the stack `maxCallStackDepth` reserves returns wrong values or hangs the GPU, and shader validation alone names a stack overflow
-- AIR from `metal -S -emit-llvm` shows recursion as a function calling itself, and `-O0` and `-O1` keep every one, so debug libraries keep the default
+- Recursion past the stack `maxCallStackDepth` reserves returns wrong values or hangs the GPU, and `hk` step `metal` reports each one left in AIR
+- `-O0` and `-O1` keep every recursion, so debug libraries keep the default level
 - Closures called twice at any depth below a step take `__attribute__((always_inline))` after their parameters, or arguments in place of captures
 - Window folds step `at` to `select(at + int2(by.x, 0), int2(first.x, at.y + by.y), bool2(at.x + by.x > last.x))`, `by` 1 or a tile load's group size
 
@@ -122,13 +123,15 @@ static inline auto hit(const float3 origin, const float3 direction, const float4
 |  [01]   | `powr`, `exp`, `log`, `sqrt`, `length` | `fast::` on pixel and unit values, `exp2`, `log2`      | Precise slow path, none in base 2     |
 |  [02]   | `normalize(v)`                         | `v * fast::rsqrt(length_squared(v) + FLT_MIN)`         | `fast::` of 0 is NaN, `max` drops NaN |
 |  [03]   | `sin(M_PI_F * t)`, `cos(x)`            | `sinpi(t)`, `fast::cos(x)`                             | Exact quarter turns, slow `cos`       |
-|  [04]   | `atan2(y, x)`, `tanh(x)`               | `precise::` at `(0, 0)` and past 43                    | `fast::` gives NaN, `tanh` 0 too      |
+|  [04]   | `atan2(y, x)`, `tanh(x)`               | `precise::`, `fast::tanh(clamp(x, -8.0F, 8.0F))`       | NaN at `(0, 0)` and past 43, 0 before |
 |  [05]   | `fmod(i, n)`, `i - n * floor(i / n)`   | `%`, `p - n * floor(p / n)` at `p = floor(i) + 0.5F`   | Relaxed `/` gives `n`, `fmod` a sign  |
 |  [06]   | `sqrt(a * a - b * b)`, `1.0F - a / b`  | `sqrt((a - b) * (a + b))`, `1.0F - min(a / b, 1.0F)`   | Relaxed falls below 0 at `a == b`     |
 |  [07]   | `x != x`, `(a - b) - error`            | `isnan(x)`, body of `math_mode(safe)`, `contract(off)` | Relaxed math can fold both            |
 
 - `#pragma METAL fp math_mode(safe)` opens a body or follows every include, reaches lambdas but no called function, and fuses without `contract(off)`
 - `precise::` names a call deciding a sign, a hash, or an error term, as a library's fast function flag reaches calls inside `math_mode(safe)`
+- Unqualified and `metal::` names follow that flag, so a shared header names `fast::` or `precise::` at each call with values its range excludes
+- Transforms over `half` textures scale each pass by a power of 2, as values below 6.1e-5 flush to 0 and the result is one flat color
 
 ## [06]-[EFFECTS]
 
@@ -178,6 +181,7 @@ template [[host_name("inverted")]] [[kernel]] decltype(pass<inverted>) pass<inve
 - `[[host_name]]` names every instantiation, `[[stitchable]]` included, as a second one without it collides with the first's name
 - Template arguments are `inline` functions, even in headers, as kernels over a `static` one or an unnamed-namespace type never reach the library
 - Function constants pick an algorithm, as a uniform tag compiles every arm, and sliders stay uniforms, as each constant value compiles a pipeline
+- SwiftUI sets no function constant, so a `[[stitchable]]` function takes one `[[host_name]]` instance per mode in place of a mode parameter
 - Tags a function constant picks leave their record and enter headers as arguments, as kernels reading one need `newFunctionWithName:constantValues:`
 - `masked` folds at pipeline creation, so a false one deletes the mask's binding with its read and one body serves both variants
 - `constexpr constant` matrices derive from others through products, `transpose`, and `determinant`, and no math function is constant, `min` included

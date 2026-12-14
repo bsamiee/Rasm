@@ -1,0 +1,23 @@
+language: swiftlang
+severity: error
+rule:
+    kind: call_expression
+    all:
+        - has: { kind: navigation_expression, nthChild: 1, has: { field: suffix, has: { field: suffix, regex: '^measurement$' } } }
+        - has:
+              kind: call_suffix
+              has:
+                  kind: value_arguments
+                  all:
+                      - has: { kind: value_argument, nthChild: 1, regex: '(?i:gpu_?(?:ns|nanoseconds|seconds|time|duration))\W*$' }
+                      - has:
+                            kind: value_argument
+                            nthChild: 2
+                            any:
+                                - has: { stopBy: end, kind: navigation_expression, regex: &clock 'Clock(?:\(\))?\.now$|^(?:mach_absolute_time|clock_gettime_nsec_np|CACurrentMediaTime)$' }
+                                - has: { stopBy: end, kind: simple_identifier, pattern: $ELAPSED }
+                                  inside:
+                                      stopBy: end
+                                      kind: 'statements, function_body, lambda_literal'
+                                      has: { kind: property_declaration, all: [{ has: { field: name, pattern: $ELAPSED } }, { has: { field: value, has: { stopBy: end, kind: navigation_expression, regex: *clock } } }] }
+message: 'Time of a host clock is recorded as GPU time and holds encoding, queueing and wake-up, record `gpuEndTime - gpuStartTime` of the commit feedback, or name the metric after wall time'

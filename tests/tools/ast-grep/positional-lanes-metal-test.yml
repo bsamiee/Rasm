@@ -1,0 +1,10 @@
+id: positional-lanes-metal
+valid:
+    - 'struct Sweep { float4 origin; float4 tint; float2 params; };'
+    - 'float4 f(constant float4* stops [[buffer(0)]], uint index) { return stops[index]; }'
+    - 'float3 f(const device float4* corners [[buffer(0)]]) { return corners[0].xyz + corners[1].xyz; }'
+    - 'float f(constant Sweep& sweep [[buffer(0)]]) { return sweep.origin[0] + sweep.origin[1]; }'
+invalid:
+    - 'typedef struct Sweep { simd_float4 params0; } Sweep;'
+    - '[[kernel]] void f(constant float4* words [[buffer(0)]], device float4* out [[buffer(1)]]) { out[0] = words[0] + words[1]; }'
+    - 'static inline float4 f(const constant float4* const words) { return words[0] * words[2].x; }'

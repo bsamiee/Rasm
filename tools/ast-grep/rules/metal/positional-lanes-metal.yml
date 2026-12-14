@@ -1,0 +1,20 @@
+language: cpp
+severity: error
+files: ['**/*.{metal,h}']
+rule:
+    any:
+        - kind: field_declaration
+          all:
+              - has: { field: type, regex: '^(?:metal::|simd::)?(?:simd_|packed_)?(?:float|half|u?int|u?short)[234]$' }
+              - has: { field: declarator, kind: field_identifier, pattern: $LANES, regex: '^(?:args?|data|extras?|params?|parameters?|values?|words?)_?[0-9]+$' }
+        - kind: parameter_declaration
+          regex: '\bconstant\b[^;]*\b(?:packed_)?(?:float|half)[234]\b|\b(?:packed_)?(?:float|half)[234]\s+constant\b'
+          all:
+              - has: { stopBy: { kind: attribute_declaration }, kind: identifier, pattern: $LANES, inside: { stopBy: { kind: parameter_declaration }, kind: pointer_declarator } }
+              - inside:
+                    stopBy: { kind: function_definition }
+                    kind: function_definition
+                    all:
+                        - has: { field: body, has: { stopBy: end, kind: subscript_expression, all: [{ has: { field: argument, pattern: $LANES } }, { has: { field: indices, has: { kind: number_literal, regex: '^0' } } }] } }
+                        - has: { field: body, has: { stopBy: end, kind: subscript_expression, all: [{ has: { field: argument, pattern: $LANES } }, { has: { field: indices, has: { kind: number_literal, regex: '^[1-9]' } } }] } }
+message: '`$LANES` holds values that mean something by position alone, so one moved on either side compiles and draws wrong, declare one record with a named field per value in a header host and shader include'
