@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using Wacton.Unicolour;
 
@@ -32,7 +33,7 @@ public static class StandardObserver {
 
         public Unicolour Emission(Gamut gamut)
             => new Unicolour(gamut.Configuration, temperature).RgbLinear switch {
-                var rgb => double.Max(double.Abs(rgb.R), double.Max(double.Abs(rgb.G), double.Abs(rgb.B))) switch {
+                var rgb => double.Abs(TensorPrimitives.MaxMagnitude([rgb.R, rgb.G, rgb.B])) switch {
                     var peak => new(gamut.Configuration, new Unicolour(gamut.Configuration, ColourSpace.RgbLinear, rgb.R / peak, rgb.G / peak, rgb.B / peak).MapToRgbGamut().Chromaticity),
                 },
             };

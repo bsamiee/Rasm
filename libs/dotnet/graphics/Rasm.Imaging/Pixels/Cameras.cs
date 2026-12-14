@@ -45,7 +45,7 @@ public sealed partial class LensDistortion {
 
     public double Fold
         => 1d / FindRoots.Polynomial([7d * K3, 5d * K2, 3d * K1, 1d])
-            .Where(static root => root.Real > 0d && double.Abs(root.Imaginary) <= Precision.PositiveSinglePrecision * root.Real)
+            .Where(static root => root.Real > Precision.PositiveSinglePrecision && double.Abs(root.Imaginary) <= Precision.PositiveSinglePrecision * root.Real)
             .Select(static root => root.Real).Append(0d).Max();
 
     public static Fin<LensDistortion> Validated(double k1, double k2, double p1, double p2, double k3)

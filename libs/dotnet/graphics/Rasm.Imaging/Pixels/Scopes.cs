@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
 using Rasm.Imaging.Tone;
@@ -36,8 +37,11 @@ public abstract partial record Scope {
 
         public float LowerBound(int bin) => bin < BinsPerStop ? (float)bin / BinsPerStop : float.Exp2((float)(bin - BinsPerStop) / BinsPerStop);
 
-        public static Option<double> Cumulative(ReadOnlySpan<float> plane, int bin)
-            => TensorPrimitives.Sum(plane) is > 0f and var covered ? Some((double)TensorPrimitives.Sum(plane[..(bin + 1)]) / covered) : None;
+        public static Option<double> Cumulative(ReadOnlySpan<float> plane, int bin) {
+            using SpanOwner<double> bins = SpanOwner<double>.Allocate(plane.Length);
+            TensorPrimitives.ConvertTruncating(plane, bins.Span);
+            return TensorPrimitives.Sum<double>(bins.Span) is > 0d and var covered ? Some(TensorPrimitives.Sum<double>(bins.Span[..(bin + 1)]) / covered) : None;
+        }
     }
 
     public sealed record Waveform(PixelExtent Plot, Gamut Working) : Scope(planes: 4);

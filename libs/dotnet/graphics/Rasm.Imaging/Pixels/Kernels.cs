@@ -23,9 +23,6 @@ internal static class Kernels {
         }
     }
 
-    public static void Lane<TAlpha>(ReadOnlySpan<Vector4> pixels, int component, Span<float> samples) where TAlpha : struct, IKernel<Vector4, Vector4>
-        => pixels.Into(samples, new Component<TAlpha>(component));
-
     public static IO<Unit> Banded<TItem, TResource>(TItem[] items, IO<TResource> opened, Func<TResource, TItem, Fin<Unit>> step)
         => IO.liftAsync(environment => Task.WhenAll(items.Chunk(1 + (items.Length / Environment.ProcessorCount)).Select(band => Task.Run(() =>
                 opened.Bind(held => IO.lift(Fin<Unit> (running) => band
@@ -48,10 +45,6 @@ internal static class Kernels {
                 .FirstOrDefaultAsync(static outcome => outcome.IsFail, unit, environment.Token))
             from committed in IO.lift(outcome)
             select committed).Bracket();
-
-    private readonly struct Component<TAlpha>(int component) : IKernel<Vector4, float> where TAlpha : struct, IKernel<Vector4, Vector4> {
-        public float Invoke(Vector4 source) => default(TAlpha).Invoke(source)[component];
-    }
 
     private readonly unsafe struct Pass<TSource, TResult, TKernel>(TSource* source, TResult* destination, TKernel kernel) : IAction
         where TSource : unmanaged where TResult : unmanaged where TKernel : struct, IKernel<TSource, TResult> {

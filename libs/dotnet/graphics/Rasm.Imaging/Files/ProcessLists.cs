@@ -1,12 +1,9 @@
 using System.Globalization;
 using System.Numerics;
-using System.Numerics.Tensors;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Quantization;
 using TinyEXR;
@@ -36,7 +33,7 @@ public sealed partial class LutFormat {
     }
 
     private sealed record Tokens<T>(Seq<(string Token, T Value)> Rows) where T : notnull {
-        public string Of(T value) => Rows.Find(row => EqualityComparer<T>.Default.Equals(row.Value, value)).Map(static row => row.Token).IfNone("");
+        public string Of(T value) => Rows.Find(row => row.Value.Equals(value)).Map(static row => row.Token).IfNone("");
 
         public Option<T> Read(string token) => Rows.Find(row => string.Equals(row.Token, token, StringComparison.OrdinalIgnoreCase)).Map(static row => row.Value);
     }
@@ -184,7 +181,7 @@ public sealed partial class LutFormat {
             Some: low => range.Maximum.Match(Some: high => high.In > low.In && high.Out >= low.Out, None: () => range.Clamps && Close(low.In, low.Out)),
             None: () => range.Maximum.Match(Some: high => range.Clamps && Close(high.In, high.Out), None: static () => false));
 
-    private static bool Close(float left, float right) => float.Abs(left - right) <= 1e-6f * float.Max(1f, float.Max(float.Abs(left), float.Abs(right)));
+    private static bool Close(float left, float right) => float.Abs(left - right) <= 1e-6f * float.Max(1f, float.Abs(float.MaxMagnitude(left, right)));
 
     private static Fin<ColorTransform> ReadLog(XElement node)
         => from style in Attribute(node, Style).Bind(s_logs.Read).ToFin(Malformed(node))

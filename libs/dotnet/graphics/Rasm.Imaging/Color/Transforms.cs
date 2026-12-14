@@ -31,8 +31,6 @@ public sealed class Lut1D {
          halfDomain ? unit : Luts.Checked(rows.Span, domainMinimum, domainMaximum))
             .Apply((_, _) => new Lut1D(rows.Span, domainMinimum, domainMaximum, halfDomain)).As();
 
-    internal ReadOnlyMemory<float> Rows => _data;
-
     internal ReadOnlyRefEnumerable<float> Channel(int channel) => new ReadOnlySpan2D<float>(_data, Length, 3).GetColumn(channel);
 }
 

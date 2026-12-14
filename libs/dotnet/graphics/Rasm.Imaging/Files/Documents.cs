@@ -9,7 +9,6 @@ using System.Text;
 using BitMiracle.LibTiff.Classic;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
-using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
@@ -99,126 +98,77 @@ public abstract partial record ImageFile {
 
         private Fin<byte[]> SourceData(CancellationToken token) {
             Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> records = Records(_layers, Channels(token)).Strict();
-            long info = records.Fold((long)sizeof(short), static (sum, record) => record.Data.Fold(sum + record.Fields.Length, static (total, data) => total + data.Length));
+            Seq<ReadOnlyMemory<byte>> parts = records.Map(static record => new ReadOnlyMemory<byte>(record.Fields)) + records.Bind(static record => record.Data);
+            long info = sizeof(short) + parts.Sum(static part => (long)part.Length);
             long layered = info + (info & 1);
             long size = (DataBlock.Length + (6 * sizeof(uint)) + layered + 3) & ~3L;
-            return token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(size <= System.Array.MaxLength, ImagingReason.Oversize, size).Map(_ => {
+            return token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(size <= System.Array.MaxLength, ImagingReason.Oversize, size).Map(_ => Assembled());
+
+            byte[] Assembled() {
                 byte[] block = new byte[size];
-                using BinaryWriter writer = new(new MemoryStream(block));
-                writer.Write(DataBlock);
-                Tag(writer, _format.Transparency, 0);
-                Tag(writer, _format.Layers, layered);
-                writer.Write((short)-records.Count);
-                records.Map(static record => record.Fields).Iter(writer.Write);
-                records.Bind(static record => record.Data).Iter(channel => writer.Write(channel.Span));
+                using MemoryStream stream = new(block);
+                stream.Write([.. DataBlock, .. Words(s_signature, _format.Transparency, 0u, s_signature, _format.Layers, (uint)layered), .. Words((short)-records.Count)]);
+                _ = parts.Iter(void (ReadOnlyMemory<byte> part) => stream.Write(part.Span));
                 return block;
-            });
+            }
         }
 
-        private Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> Records(Seq<DocumentLayer> held, Dictionary<DocumentLayer, Seq<(short Id, ReadOnlyMemory<byte> Data)>> channels)
+        private Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> Records(Seq<DocumentLayer> held, ILookup<DocumentLayer, (short Id, ReadOnlyMemory<byte> Data)> channels)
             => held.Bind(layer => layer.Switch(
                 (Document: this, Channels: channels),
                 raster: static (state, raster) => Seq(Record(
-                    state.Document._canvas.Window, state.Channels[raster], raster.Mode.BlendModeKey, raster.Opacity, raster.Visible, group: false, raster.Name, [],
+                    state.Document._canvas.Window, toSeq(state.Channels[raster]).Strict(), raster.Mode.BlendModeKey, raster.Opacity, raster.Visible, raster.Name, [],
                     raster.Mask.Map(_ => state.Document._canvas.Window))),
                 folder: static (state, folder) => [
-                    Record(Rectangle.Empty, s_groupChannels, BlendingMode.Normal.BlendModeKey, 1f, visible: true, group: true, "</Layer group>", [3], None),
+                    Record(Rectangle.Empty, s_groupChannels, BlendingMode.Normal.BlendModeKey, 1f, visible: true, "</Layer group>", [3u], None),
                     .. state.Document.Records(folder.Children, state.Channels),
                     Record(
-                        Rectangle.Empty, s_groupChannels, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(BlendingMode.Normal.BlendModeKey), folder.Opacity, folder.Visible, group: true,
+                        Rectangle.Empty, s_groupChannels, folder.Mode.IfNone(BlendingMode.Normal).BlendModeKey, folder.Opacity, folder.Visible,
                         folder.Name, [folder.Open ? 1u : 2u, s_signature, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(BinaryPrimitives.ReadUInt32BigEndian("pass"u8))], None),
                 ]));
 
-        private Dictionary<DocumentLayer, Seq<(short Id, ReadOnlyMemory<byte> Data)>> Channels(CancellationToken token) {
-            (DocumentLayer Layer, PixelFrame Frame, short Id, int Component)[] sources = [
-                .. Rasters(_layers).AsEnumerable().Distinct<DocumentLayer.Raster>(ReferenceEqualityComparer.Instance).SelectMany(static raster =>
-                    s_colorChannels.Map(channel => (raster.Frame, channel.Id, channel.Component)).Concat(raster.Mask.Map(static mask => (Frame: mask, Id: (short)-2, Component: 3)).ToSeq())
-                        .Map(plane => ((DocumentLayer)raster, plane.Frame, plane.Id, plane.Component))),
-            ];
-            byte[][] planes = new byte[sources.Length][];
-            ParallelHelper.For(0, sources.Length, new ChannelAction(_format.Depth, sources, planes, token));
-            return sources.Zip(planes).GroupBy(static coded => coded.First.Layer, ReferenceEqualityComparer.Instance)
-                .ToDictionary(
-                    static layer => layer.First().First.Layer,
-                    static layer => toSeq(layer.Select(static coded => (coded.First.Id, new ReadOnlyMemory<byte>(coded.Second)))).Strict(),
-                    (IEqualityComparer<DocumentLayer>)ReferenceEqualityComparer.Instance);
-        }
+        private ILookup<DocumentLayer, (short Id, ReadOnlyMemory<byte> Data)> Channels(CancellationToken token)
+            => Rasters(_layers).AsEnumerable().Distinct<DocumentLayer>(ReferenceEqualityComparer.Instance).Cast<DocumentLayer.Raster>()
+                .SelectMany(static raster => s_colorChannels.Map(channel => (Layer: raster, raster.Frame, channel.Id, channel.Component)) + raster.Mask.Map(mask => (Layer: raster, Frame: mask, Id: (short)-2, Component: 3)).ToSeq())
+                .AsParallel().AsOrdered().Select(plane => (plane.Layer, plane.Id, Data: Encoded(plane.Frame, plane.Component, token))).AsSequential()
+                .ToLookup(static coded => (DocumentLayer)coded.Layer, static coded => (coded.Id, coded.Data), (IEqualityComparer<DocumentLayer>)ReferenceEqualityComparer.Instance);
 
         private static (byte[] Fields, Seq<ReadOnlyMemory<byte>> Data) Record(
-            Rectangle bounds, Seq<(short Id, ReadOnlyMemory<byte> Data)> channels, uint mode, float opacity, bool visible, bool group, string name, Seq<uint> section, Option<Rectangle> mask) {
-            static void Edges(BinaryWriter into, Rectangle rectangle) => Seq(rectangle.Top, rectangle.Left, rectangle.Bottom, rectangle.Right).Iter(into.Write);
-            byte[] pascal = s_macRoman.GetBytes(name);
-            int named = int.Min(pascal.Length, byte.MaxValue);
-            int unicode = (sizeof(uint) + (sizeof(char) * name.Length) + 3) & ~3;
-            byte[] extra = Written(fields => {
-                fields.Write(mask.IsSome ? 20u : 0u);
-                mask.Iter(window => {
-                    Edges(fields, window);
-                    fields.Write(0u);
+            Rectangle bounds, Seq<(short Id, ReadOnlyMemory<byte> Data)> channels, uint mode, float opacity, bool visible, string name, Seq<uint> section, Option<Rectangle> mask) {
+            static byte[] Edges(Rectangle rectangle) => Words(rectangle.Top, rectangle.Left, rectangle.Bottom, rectangle.Right);
+            ReadOnlySpan<byte> pascal = s_macRoman.GetBytes(name) switch { var bytes => bytes.AsSpan(0, int.Min(bytes.Length, byte.MaxValue)) };
+            ReadOnlySpan<byte> unicode = MemoryMarshal.AsBytes(name.AsSpan());
+            byte[] extra = [
+                .. mask.Match<byte[]>(Some: static window => [.. Words(20u), .. Edges(window), .. Words(0u)], None: static () => Words(0u)), .. Words(0u),
+                (byte)pascal.Length, .. pascal, .. new byte[~pascal.Length & 3],
+                .. Words(s_signature, BinaryPrimitives.ReadUInt32BigEndian("luni"u8), (uint)((sizeof(uint) + unicode.Length + 3) & ~3), (uint)name.Length), .. unicode, .. new byte[-unicode.Length & 3],
+                .. section.IsEmpty ? [] : Words<uint>([s_signature, BinaryPrimitives.ReadUInt32BigEndian("lsct"u8), (uint)(sizeof(uint) * section.Count), .. section]),
+            ];
+            return ([
+                .. Edges(bounds), .. Words((ushort)channels.Count), .. channels.Bind(static channel => toSeq((byte[])[.. Words(channel.Id), .. Words((uint)channel.Data.Length)])),
+                .. Words(s_signature, mode), byte.CreateSaturating(float.Round(opacity * byte.MaxValue, MidpointRounding.ToEven)), 0, (byte)((visible ? 8 : 10) + (section.IsEmpty ? 0 : 16)), 0,
+                .. Words((uint)extra.Length), .. extra,
+            ], channels.Map(static channel => channel.Data));
+        }
+
+        private static byte[] Words<T>(params ReadOnlySpan<T> words) where T : unmanaged => MemoryMarshal.AsBytes(words).ToArray();
+
+        private ReadOnlyMemory<byte> Encoded(PixelFrame frame, int component, CancellationToken token) {
+            (int count, int band) = (frame.Size.Width * frame.Size.Height, 1 << 16);
+            using MemoryStream output = new();
+            using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(band);
+            using MemoryOwner<byte> encoded = MemoryOwner<byte>.Allocate(band * _format.Depth.SampleBytes);
+            output.Write([2, 0]);
+            using (ZLibStream zlib = new(output, CompressionLevel.Optimal, leaveOpen: true))
+                toSeq(Enumerable.Sequence(0, count - 1, band)).TakeWhile(_ => !token.IsCancellationRequested).Iter(first => {
+                    Span<float> lane = samples.Span[..int.Min(band, count - first)];
+                    Span<byte> bytes = encoded.Span[..(lane.Length * _format.Depth.SampleBytes)];
+                    frame.Block.Slice(4 * first, 4 * lane.Length).AsSpan2D(lane.Length, 4).GetColumn(component).CopyTo(lane);
+                    _format.Depth.Encode(lane, bytes);
+                    _format.Depth.ToBigEndian(bytes);
+                    zlib.Write(bytes);
                 });
-                fields.Write(0u);
-                fields.Write((byte)named);
-                fields.Write(pascal, 0, named);
-                fields.Write(new byte[(4 - ((1 + named) & 3)) & 3]);
-                Tag(fields, BinaryPrimitives.ReadUInt32BigEndian("luni"u8), unicode);
-                fields.Write((uint)name.Length);
-                fields.Write(Encoding.Unicode.GetBytes(name));
-                fields.Write(new byte[unicode - sizeof(uint) - (sizeof(char) * name.Length)]);
-                (section.IsEmpty ? section : Seq(s_signature, BinaryPrimitives.ReadUInt32BigEndian("lsct"u8), (uint)(sizeof(uint) * section.Count)).Concat(in section))
-                    .Iter(fields.Write);
-            });
-            return (Written(writer => {
-                Edges(writer, bounds);
-                writer.Write((ushort)channels.Count);
-                channels.Iter(channel => {
-                    writer.Write(channel.Id);
-                    writer.Write((uint)channel.Data.Length);
-                });
-                writer.Write(s_signature);
-                writer.Write(mode);
-                writer.Write([byte.CreateSaturating(float.Round(opacity * byte.MaxValue, MidpointRounding.ToEven)), 0, (byte)((visible ? 8 : 10) + (group ? 16 : 0)), 0]);
-                writer.Write((uint)extra.Length);
-                writer.Write(extra);
-            }), channels.Map(static channel => channel.Data));
-        }
-
-        private static byte[] Written(Action<BinaryWriter> write) {
-            using MemoryStream bytes = new();
-            using (BinaryWriter writer = new(bytes, Encoding.UTF8, leaveOpen: true))
-                write(writer);
-            return bytes.ToArray();
-        }
-
-        private static void Tag(BinaryWriter writer, uint key, long length) {
-            writer.Write(s_signature);
-            writer.Write(key);
-            writer.Write((uint)length);
-        }
-
-        private readonly struct ChannelAction(OutputDepth depth, (DocumentLayer Layer, PixelFrame Frame, short Id, int Component)[] sources, byte[][] planes, CancellationToken token) : IAction {
-            private const int BandSamples = 1 << 16;
-
-            public void Invoke(int i) {
-                (_, PixelFrame frame, _, int component) = sources[i];
-                (OutputDepth encoding, CancellationToken cancelled, int band) = (depth, token, int.Max(frame.Size.Width, BandSamples));
-                int count = frame.Size.Width * frame.Size.Height;
-                using MemoryStream output = new();
-                using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(band);
-                using MemoryOwner<byte> encoded = MemoryOwner<byte>.Allocate(band * depth.SampleBytes);
-                output.Write([2, 0]);
-                using (ZLibStream zlib = new(output, CompressionLevel.Optimal, leaveOpen: true)) {
-                    toSeq(Enumerable.Sequence(0, count - 1, band)).TakeWhile(_ => !cancelled.IsCancellationRequested).Iter(first => {
-                        Span<float> lane = samples.Span[..int.Min(band, count - first)];
-                        Span<byte> bytes = encoded.Span[..(lane.Length * encoding.SampleBytes)];
-                        Kernels.Lane<Straight>(MemoryMarshal.Cast<float, Vector4>(frame.Block).Slice(first, lane.Length), component, lane);
-                        encoding.Encode(lane, bytes);
-                        encoding.ToBigEndian(bytes);
-                        zlib.Write(bytes);
-                    });
-                }
-
-                planes[i] = output.ToArray();
-            }
+            return output.GetBuffer().AsMemory(0, (int)output.Length);
         }
     }
 }

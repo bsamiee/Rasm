@@ -46,16 +46,7 @@ public abstract partial record DistanceField {
             => Fault.Unless(sides >= 3, ImagingReason.Degenerate, sides).Map(_ => new Polygon(half, sides, inset, roundness));
     }
 
-    public sealed record Ring : DistanceField {
-        private Ring(Vector2 half, float exponent, float inset) => (Half, Exponent, Inset) = (half, exponent, inset);
-
-        public Vector2 Half { get; }
-        public float Exponent { get; }
-        public float Inset { get; }
-
-        public static Fin<Ring> Validated(Vector2 half, float exponent, float inset)
-            => Fault.Unless(Positive(half.X) && Positive(half.Y) && Positive(exponent), ImagingReason.Degenerate, (half, exponent)).Map(_ => new Ring(half, exponent, inset));
-    }
+    public sealed record Ring(Ellipse Outline, float Inset) : DistanceField;
 
     public sealed record Cross(Vector2 Half, float Inset, float Roundness) : DistanceField;
 

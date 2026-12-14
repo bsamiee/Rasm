@@ -111,11 +111,13 @@ public abstract partial record CoordinateMap {
         => toSeq(Range(0, rule.Order)).Map(step => path(rule.GetAbscissa(step)) switch { var sample => sample with { Gains = sample.Gains * (float)rule.GetWeight(step) } });
 
     public static Fin<Seq<WarpSample>> Dispersed(GaussLegendreRule rule, LensDistortion lens, double dispersion, Func<LensDistortion, CoordinateMap> map)
-        => Seq(new GaussLegendreRule(-1d, 0d, rule.Order), new GaussLegendreRule(0d, 1d, rule.Order))
-            .Bind(static panel => toSeq(Range(0, panel.Order)).Map(step => (Shift: panel.GetAbscissa(step), Weight: panel.GetWeight(step))))
-            .Traverse(node => LensDistortion.Validated(lens.K1 + (node.Shift * dispersion / 4d), lens.K2, lens.P1, lens.P2, lens.K3).Map(shifted => new WarpSample(
-                map(shifted), Vector4.Max(Vector4.Zero, new Vector4((float)-node.Shift, (float)(1d - double.Abs(node.Shift)), (float)node.Shift, 1f)) * (float)node.Weight)))
-            .As();
+        => new GaussLegendreRule(0d, 1d, rule.Order) switch {
+            var panel => Seq(-1d, 0d)
+                .Bind(start => toSeq(Range(0, panel.Order)).Map(step => (Shift: start + panel.GetAbscissa(step), Weight: panel.GetWeight(step))))
+                .Traverse(node => LensDistortion.Validated(lens.K1 + (node.Shift * dispersion / 4d), lens.K2, lens.P1, lens.P2, lens.K3).Map(shifted => new WarpSample(
+                    map(shifted), Vector4.Max(Vector4.Zero, new Vector4((float)-node.Shift, (float)(1d - double.Abs(node.Shift)), (float)node.Shift, 1f)) * (float)node.Weight)))
+                .As(),
+        };
 
     // --- [CASES]
 

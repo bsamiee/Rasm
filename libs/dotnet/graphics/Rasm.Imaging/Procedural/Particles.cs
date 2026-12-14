@@ -52,7 +52,7 @@ public abstract partial record ProceduralField {
         private (Vector4 Window, Vector4 Travel, Vector4 Slice) Stratum(double cell, double low, double span, PixelExtent extent) {
             double side = extent.ShortSide;
             (double nearest, double farthest) = (double.Pow(Depth, -low), double.Pow(Depth, -(low + span)));
-            double support = (Aperture.Reach * (1d + (Cells.Softness / (2d * Aperture.Circumradius))) * ((Cells.Reach * nearest) + (Defocus * double.Max(double.Abs(nearest - Focal), double.Abs(farthest - Focal)))))
+            double support = (Aperture.Reach * (1d + (Cells.Softness / (2d * Aperture.Circumradius))) * ((Cells.Reach * nearest) + (Defocus * double.Abs(double.MaxMagnitude(nearest - Focal, farthest - Focal)))))
                 + (Turbulence * double.Max(nearest, farthest));
             ((double Shift, double Offset, double Low, double High) across, (double Shift, double Offset, double Low, double High) down) = (Travel(Velocity.X), Travel(Velocity.Y));
             double left = double.Floor(((-extent.Width / 2d / side) - support - across.Offset - across.High) / cell) - 1d;

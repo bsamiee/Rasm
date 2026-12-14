@@ -156,11 +156,10 @@ public sealed partial class LutFormat {
             })));
 
     private static Fin<float[]> Placed(float[] rows, int size, Func<int, Option<int>> line) {
-        IEnumerable<int> records = Enumerable.Range(0, rows.Length / 6);
         float[] samples = GC.AllocateUninitializedArray<float>(rows.Length / 2);
         samples.AsSpan().Fill(float.NaN);
         _ = Parallel.For(0, rows.Length / 6, row => Node(row).Iter(node => rows.AsSpan((6 * row) + 3, 3).CopyTo(samples.AsSpan(3 * node))));
-        return !TensorPrimitives.IsNaNAny(samples) ? samples : records.Except(records.Where(row => Node(row).IsSome).DistinctBy(Node)).First() switch {
+        return !TensorPrimitives.IsNaNAny(samples) ? samples : Enumerable.Range(0, rows.Length / 6).GroupBy(Node).SelectMany(static held => held.Skip(held.Key.IsSome ? 1 : 0)).Min() switch {
             var row => Fault.Of(ImagingReason.Malformed, new Vector3(rows.AsSpan(6 * row, 3)), line(row + 2)),
         };
 
@@ -272,8 +271,8 @@ public sealed partial class LutFormat {
                    new Section(string.Create(CultureInfo.InvariantCulture, $"{(channel is 0 ? head : "")}{inputs.Length}\n"), inputs.Length, inputs.Length, at => inputs[at]),
                    new Section("", outputs.Length, outputs.Length, at => outputs[at]));
            })
-           + parts.Lattice.Map(static lattice => new Section(string.Create(CultureInfo.InvariantCulture, $"\n{lattice.Size} {lattice.Size} {lattice.Size}\n"), lattice.Data.Length, 3, at => lattice.Data[at]))
-               .IfNone(() => parts.Curve.Map(static curve => new Section(string.Create(CultureInfo.InvariantCulture, $"\n{curve.Length}\n"), curve.Data.Length, 3, at => curve.Data[at])).ToSeq());
+           + (parts.Lattice.Map(static lattice => new Section(string.Create(CultureInfo.InvariantCulture, $"\n{lattice.Size} {lattice.Size} {lattice.Size}\n"), lattice.Data.Length, 3, at => lattice.Data[at]))
+               | parts.Curve.Map(static curve => new Section(string.Create(CultureInfo.InvariantCulture, $"\n{curve.Length}\n"), curve.Data.Length, 3, at => curve.Data[at]))).ToSeq();
 
     private static Fin<(Seq<(float[] Inputs, float[] Outputs)> Channels, int Next)> Prelut(Scan scan)
         => Seq(0, 1, 2).FoldM((Channels: Seq<(float[] Inputs, float[] Outputs)>(), Next: 0), (held, channel) =>
@@ -450,7 +449,7 @@ public sealed partial class LutFormat {
             }).As();
 
         public Fin<float[]> Table(int first, int width, Int128 count)
-            => Fault.Unless(Rows.Length - first == count, ImagingReason.Miscounted, (count, Rows.Length - first)).Bind(Fin<float[]> (_) => {
+            => Fault.Unless(Rows.Length - first == count, ImagingReason.Miscounted, (count, Rows.Length - first)).Bind(Fin<float[]> (counted) => {
                 float[] values = GC.AllocateUninitializedArray<float>(width * (Rows.Length - first));
                 _ = Parallel.For(first, Rows.Length, row => {
                     Span<System.Range> tokens = stackalloc System.Range[width];

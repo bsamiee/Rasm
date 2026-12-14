@@ -3,7 +3,6 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Helpers;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace Rasm.Imaging.Pixels;
@@ -62,18 +61,11 @@ public abstract partial class PixelLayout {
     internal abstract void Read(nint address, int stride, Memory2D<Vector4> target);
 
     private sealed class Layout<TPixel>(string key) : PixelLayout(key) where TPixel : unmanaged, IPixel<TPixel> {
-        private const int PixelsPerThread = 1 << 16;
-
         public override int Bytes => Unsafe.SizeOf<TPixel>();
 
-        internal override void Read(nint address, int stride, Memory2D<Vector4> target)
-            => ParallelHelper.For(0, target.Height, new Expansion(address, stride, target), 1 + (PixelsPerThread / target.Width));
-
-        private readonly unsafe struct Expansion(nint address, int stride, Memory2D<Vector4> target) : IAction {
-            public void Invoke(int i)
-                => PixelOperations<TPixel>.Instance.ToVector4(
-                    SixLabors.ImageSharp.Configuration.Default, new ReadOnlySpan<TPixel>((void*)(address + ((nint)i * stride)), target.Width), target.Span.GetRowSpan(i));
-        }
+        internal override unsafe void Read(nint address, int stride, Memory2D<Vector4> target)
+            => _ = Parallel.For(0, target.Height, y => PixelOperations<TPixel>.Instance.ToVector4(
+                SixLabors.ImageSharp.Configuration.Default, new ReadOnlySpan<TPixel>((void*)(address + ((nint)y * stride)), target.Width), target.Span.GetRowSpan(y)));
     }
 }
 

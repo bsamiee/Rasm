@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
@@ -227,7 +228,13 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
                 ? Some(unchecked((uint)(int)scaled))
                 : None;
         static Option<Seq<uint>> XyzNumber(Vector3 xyz) => Seq(xyz.X, xyz.Y, xyz.Z).Traverse(static component => S15Fixed16(component)).As();
-        static byte[] BigEndian(Seq<uint> words) => [.. words.AsEnumerable().SelectMany(static word => BitConverter.GetBytes(BinaryPrimitives.ReverseEndianness(word)))];
+        static byte[] BigEndian(Seq<uint> words) {
+            uint[] ordered = [.. words];
+            Span<uint> reversed = BitConverter.IsLittleEndian ? ordered : [];
+            BinaryPrimitives.ReverseEndianness(reversed, reversed);
+            return MemoryMarshal.AsBytes(ordered.AsSpan()).ToArray();
+        }
+
         static byte[] Element(IccTypeSignature type, Seq<uint> words) => BigEndian([(uint)type, 0, .. words]);
         static byte[] MultiLocalizedUnicode(string text) => [
             .. Element(IccTypeSignature.MultiLocalizedUnicode, [1, 12, BinaryPrimitives.ReadUInt32BigEndian("enUS"u8), (uint)(sizeof(char) * text.Length), 28]), .. Encoding.BigEndianUnicode.GetBytes(text),
