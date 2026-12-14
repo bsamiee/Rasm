@@ -1,0 +1,25 @@
+query ($owner: String!, $name: String!, $head: String!) {
+    repository(owner: $owner, name: $name) {
+        object(expression: $head) {
+            ... on Commit {
+                history(first: 100) {
+                    nodes {
+                        oid
+                        checkSuites(first: 10, filterBy: { appId: 15368 }) {
+                            nodes {
+                                workflowRun {
+                                    event
+                                }
+                                checkRuns(first: 100, filterBy: { conclusions: [SUCCESS] }) {
+                                    nodes {
+                                        name
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

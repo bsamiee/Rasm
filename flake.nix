@@ -485,13 +485,11 @@
             legacyPackages = {
               windows-toolchain = {
                 inherit (versions)
-                  cmake
                   llvm
                   node
                   pnpm
                   resvg
                   svg_to_ico
-                  uv
                   ;
                 clangsharp = versions.ClangSharpPInvokeGenerator;
                 dotnet = lib.tail versions.dotnet;

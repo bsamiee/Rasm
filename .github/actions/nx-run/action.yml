@@ -1,43 +1,47 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Nx run
-description: Runs Nx commands under title lines and summarizes their tasks in one table, in place of the report Nx writes per command
+description: Runs Nx commands as log sections with one line per task, and records them for the job summary
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
     runs:
-        description: Shell-quoted command per line after its quoted title. Lines ending in an empty --projects= are skipped
+        description: One quoted title and shell-quoted command per line, skipping lines that end in an empty --projects=
         required: true
-    title:
-        description: Title of the summary table
-        default: Tasks
     keep-going:
-        description: Run the remaining commands after one fails
+        description: Run later commands after one fails
         default: 'false'
 
-# --- [STEPS] ----------------------------------------------------------------------------
+# --- [RUNS] -----------------------------------------------------------------------------
 
 runs:
     using: composite
     steps:
-        # Nx overwrites .nx/cache/run.json on every command
-        - name: Run and summarize tasks
+        # Nx overwrites .nx/cache/run.json on every command, and its live output prints inside the command's fold
+        - name: Run Nx commands
           shell: bash
           env:
-              NX_RUNS: ${{ inputs.runs }}
-              TITLE: ${{ inputs.title }}
               KEEP_GOING: ${{ inputs.keep-going }}
+              NX_RUNS: ${{ inputs.runs }}
+              NX_SKIP_LOG_GROUPING: 'true'
           run: |-
-              code=0 records=''
+              code=0 report="${RUNNER_TEMP}/nx-report.txt" record="${RUNNER_TEMP}/nx-record.json" links="${RUNNER_TEMP}/nx-links.tsv"
+              [[ -f "${links}" ]] || git ls-files -s | awk '$1 == "120000" { print $4 }' | while IFS= read -r path; do target="$(git cat-file -p "HEAD:${path}")" && printf '%s\t%s\n' "${path}" "${target}"; done > "${links}"
               while IFS= read -r line; do
                   [[ -n "${line}" && "${line}" != *--projects= ]] || continue
                   eval "set -- ${line}"
-                  printf '\n\033[1;36m━━━ %s ━━━\033[0m\n\n' "$1"
-                  rm -f .nx/cache/run.json
-                  env -u GITHUB_STEP_SUMMARY "${@:2}" < /dev/null || code=$?
-                  [[ ! -f .nx/cache/run.json ]] || records+="$(< .nx/cache/run.json)"
+                  jq -bnr --arg title "$1" -L .github 'include "ci"; heading($title)' || printf '%s\n' "$1"
+                  printf '::group::%s\n' "${*:2}"
+                  rm -f .nx/cache/run.json && status=0
+                  env -u GITHUB_STEP_SUMMARY "${@:2}" < /dev/null 2>&1 | tee "${report}" || status=$?
+                  printf '::endgroup::\n'
+                  [[ "${status}" == 0 ]] || code="${status}"
+                  files=() && [[ ! -f .nx/cache/run.json ]] || outputs="$(jq -br -L .github 'include "ci"; output_files' .nx/cache/run.json)" && while IFS= read -r file; do [[ ! -f "${file}" ]] || files+=("${file}"); done <<< "${outputs}"
+                  { [[ -f .nx/cache/run.json ]] && jq -bcnR -L .github --slurpfile run .nx/cache/run.json --arg title "$1" --rawfile report "${report}" --rawfile links "${links}" 'include "ci"; record($run[0]; $title; $report; $links)' "${files[@]}" < /dev/null > "${record}" &&
+                      tee -a "${RUNNER_TEMP}/nx-records.jsonl" < "${record}" > /dev/null &&
+                      jq -bnrR -L .github --slurpfile record "${record}" 'include "ci"; $record[0] | command_log' "${files[@]}" < /dev/null; } ||
+                      jq -bnr --arg title "$1" --argjson status "${status}" -L .github 'include "ci"; command_failure($title; $status)'
                   [[ "${code}" == 0 || "${KEEP_GOING}" == true ]] || break
               done <<< "${NX_RUNS}"
-              jq -rs -L .github 'include "ci"; task_summary($ENV.TITLE)' <<< "${records}" >> "${GITHUB_STEP_SUMMARY}"
               exit "${code}"

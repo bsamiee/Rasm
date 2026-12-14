@@ -1,27 +1,27 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
 name: Release
-description: Versions projects with nx release, then packs, publishes, and attests each released project
-run-name: ${{ format('Release{0}{1}{2}{3}', case(inputs.projects != '', format(' {0}', inputs.projects), ''), case(inputs.specifier != '', format(' as {0}', inputs.specifier), ''), case(inputs.preid != '', format(' ({0})', inputs.preid), ''), case(inputs.dry-run, ' (dry run)', '')) }}
+description: Versions, publishes, and attests projects tagged release
+run-name: ${{ format('{0}{1}{2}{3}', case(inputs.dry-run, 'Dry run · Release', 'Release'), case(inputs.projects != '', format(' {0}', inputs.projects), ' all projects'), case(inputs.specifier != '', format(' as {0}', inputs.specifier), ''), case(inputs.preid != '', format(' · {0}', inputs.preid), '')) }}
 
 on:
     workflow_dispatch:
         inputs:
             specifier:
-                description: Exact version or bump (patch, minor, major, prerelease), empty bumps by conventional commits
+                description: Version or bump (patch, minor, major, prerelease), empty to follow conventional commits
                 type: string
             preid:
-                description: Prerelease label a prerelease bump takes (alpha, beta, rc)
+                description: Prerelease label (alpha, beta, rc)
                 type: string
             projects:
-                description: Project names or patterns in nx release --projects form, empty selects every project tagged release
+                description: Projects or patterns, empty for every project tagged release
                 type: string
             first-release:
-                description: Release projects that have no release tag yet
+                description: Release projects with no tag yet
                 type: boolean
                 default: false
             dry-run:
-                description: Show versions and release notes without tagging or publishing
+                description: Preview versions and notes without tagging or publishing
                 type: boolean
                 default: true
 
@@ -46,7 +46,7 @@ defaults:
 jobs:
     # --- [VERSION]
 
-    # Versions, tags ({projectName}@{version}), and creates draft GitHub Releases, then selects the publish jobs from declared targets
+    # Tags take the form {projectName}@{version}, and releases stay drafts until finalize publishes them
     version:
         name: ${{ case(inputs.dry-run, 'Preview versions', 'Version and tag') }}
         if: ${{ github.ref == 'refs/heads/main' }}
@@ -58,20 +58,22 @@ jobs:
         permissions:
             contents: write # pushes the release commit and tags, creates draft GitHub releases
         outputs:
-            commit: ${{ steps.release.outputs.commit }}
             browser: ${{ steps.release.outputs.browser }}
+            commit: ${{ steps.release.outputs.commit }}
             packages: ${{ steps.release.outputs.packages }}
-            unreal: ${{ steps.release.outputs.unreal }}
             releases: ${{ steps.release.outputs.releases }}
+            unreal: ${{ steps.release.outputs.unreal }}
         steps:
-            - name: Check out repository history
-              uses: actions/checkout@v7.0.1
+            # --- [SETUP]
+
+            - name: Check out repository
               timeout-minutes: &net-timeout 5
+              uses: actions/checkout@v7.0.1
               with:
-                  ref: ${{ github.sha }}
                   fetch-depth: 0
                   persist-credentials: false
-            - name: Recover the release commit on retry
+                  ref: ${{ github.sha }}
+            - name: Recover release commit
               if: ${{ !inputs.dry-run && github.run_attempt > 1 }}
               run: |-
                   commit="$(git log --first-parent --grep="^Actions-Run: ${GITHUB_RUN_ID}$" --format=%H -n 1 "origin/${GITHUB_REF_NAME}")"
@@ -82,71 +84,84 @@ jobs:
               background: true
               uses: runs-on/cache/restore@v5.0.7
               env: &bucket
+                  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+                  AWS_REGION: ${{ vars.AWS_REGION }}
+                  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
                   RUNS_ON_S3_BUCKET_CACHE: ${{ vars.RUNS_ON_S3_BUCKET_CACHE }}
                   RUNS_ON_S3_BUCKET_ENDPOINT: ${{ vars.RUNS_ON_S3_BUCKET_ENDPOINT }}
                   RUNS_ON_S3_FORCE_PATH_STYLE: ${{ vars.RUNS_ON_S3_FORCE_PATH_STYLE }}
-                  AWS_REGION: ${{ vars.AWS_REGION }}
-                  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-                  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
               with:
-                  path: .cache/pnpm/store
                   key: pnpm-v5-aarch64-darwin-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  path: .cache/pnpm/store
                   restore-keys: pnpm-v5-aarch64-darwin-
-            - name: Select the newest Xcode
+            - name: Select newest Xcode
               uses: $/.github/actions/apple-toolchain
             - &setup-release
-              name: Set up Nix environment
-              uses: $/.github/actions/nix-env
+              name: Set up Nix
               timeout-minutes: *net-timeout
+              uses: $/.github/actions/nix-env
               with:
                   dev-shell: ci-release
-            - wait: [pnpm]
-            - name: Prepare the release workspace
+            - name: Wait for the pnpm store
+              wait: [pnpm]
+            - name: Install workspace dependencies
               run: dev-setup vcpkg pnpm
             - name: Configure Xcode CMake presets
               uses: $/.github/actions/nx-run
               with: &configure-runs
-                  title: CMake presets
                   runs: "'Configure Xcode presets' nx run-many --targets=configure --configuration=xcode"
+
+            # --- [RELEASE]
+
             - id: release
-              name: ${{ case(inputs.dry-run, 'Preview versions and release notes', 'Version, tag, and select publish jobs') }}
+              name: ${{ case(inputs.dry-run, 'Preview versions and notes', 'Version, tag, and plan publishing') }}
               env:
-                  GH_TOKEN: ${{ github.token }}
-                  GIT_AUTHOR_NAME: &bot-name github-actions[bot]
-                  GIT_AUTHOR_EMAIL: &bot-email 41898282+github-actions[bot]@users.noreply.github.com
-                  GIT_COMMITTER_NAME: *bot-name
-                  GIT_COMMITTER_EMAIL: *bot-email
                   DRY_RUN: ${{ inputs.dry-run }}
-                  SPECIFIER: ${{ inputs.specifier }}
-                  PREID: ${{ inputs.preid }}
                   FIRST_RELEASE: ${{ inputs.first-release }}
+                  GH_TOKEN: ${{ github.token }}
+                  GIT_AUTHOR_EMAIL: &bot-email 41898282+github-actions[bot]@users.noreply.github.com
+                  GIT_AUTHOR_NAME: &bot-name github-actions[bot]
+                  GIT_COMMITTER_EMAIL: *bot-email
+                  GIT_COMMITTER_NAME: *bot-name
+                  PREID: ${{ inputs.preid }}
                   PROJECTS: ${{ inputs.projects }}
+                  SPECIFIER: ${{ inputs.specifier }}
               run: node .github/release.ts
-            - name: Summarize versions
+
+            # --- [REPORTS]
+
+            - name: Write job summary
               env:
                   COMMIT: ${{ steps.release.outputs.commit }}
                   ROWS: ${{ steps.release.outputs.releases || steps.release.outputs.versions || '[]' }}
               run: jq -r -L .github 'include "ci"; version_summary($ENV.COMMIT)' <<< "${ROWS}" >> "${GITHUB_STEP_SUMMARY}"
             - &reports
-              name: Upload failure reports
+              name: Upload reports
               if: ${{ failure() }}
               uses: actions/upload-artifact@v7.0.2
               with:
-                  name: ${{ github.job }}-reports
-                  overwrite: true
                   if-no-files-found: ignore
                   include-hidden-files: true
+                  name: ${{ github.job }}-reports
+                  overwrite: true
                   path: |-
                       .artifacts/cmake/*/*.log
                       .artifacts/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
                       .cache/vcpkg/*/buildtrees/**/*.log
                       .artifacts/swift/**/*.xcresult
                       .artifacts/playwright
+            - name: Write failure summary
+              if: ${{ failure() }}
+              uses: $/.github/actions/job-summary
+              with:
+                  idle: Stopped before versioning
+                  job-id: ${{ job.check_run_id }}
+                  job-status: ${{ job.status }}
 
     # --- [BROWSER]
 
     browser:
-        name: Publish Chrome extensions
+        name: Chrome extensions
         needs: version
         if: ${{ needs.version.outputs.browser != '' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
@@ -159,15 +174,17 @@ jobs:
             ATTACH: ${{ fromJSON(needs.version.outputs.browser).attach }}
             PUBLISH: ${{ fromJSON(needs.version.outputs.browser).publish }}
         steps:
+            # --- [SETUP]
+
             - &checkout
               name: Check out release commit
-              uses: actions/checkout@v7.0.1
               timeout-minutes: *net-timeout
+              uses: actions/checkout@v7.0.1
               with:
-                  ref: ${{ needs.version.outputs.commit }}
                   fetch-tags: true
                   filter: blob:none
                   persist-credentials: false
+                  ref: ${{ needs.version.outputs.commit }}
             - id: pnpm
               name: Restore pnpm store
               if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
@@ -175,8 +192,8 @@ jobs:
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
               with:
-                  path: .cache/pnpm/store
                   key: pnpm-v5-x86_64-linux-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  path: .cache/pnpm/store
                   restore-keys: pnpm-v5-x86_64-linux-
             - id: playwright
               name: Restore Playwright browsers
@@ -185,54 +202,67 @@ jobs:
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
               with:
-                  path: .cache/playwright/browsers
                   key: playwright-v1-x86_64-linux-${{ hashFiles('pnpm-lock.yaml') }}
+                  path: .cache/playwright/browsers
                   restore-keys: playwright-v1-x86_64-linux-
-            - name: Set up Nix environment
-              uses: $/.github/actions/nix-env
+            - name: Set up Nix
               timeout-minutes: *net-timeout
+              uses: $/.github/actions/nix-env
               with:
                   dev-shell: ci-browser
-            - wait: [pnpm, playwright]
-            - name: Prepare browser release dependencies
+            - name: Wait for caches
+              wait: [pnpm, playwright]
+            - name: Install browser dependencies
               run: dev-setup playwright
+
+            # --- [PUBLISH]
+
             - &attach
-              name: Attach packed archives to GitHub releases
+              name: Attach archives
               if: ${{ env.ATTACH != '' }}
+              uses: $/.github/actions/nx-run
               env:
                   GH_TOKEN: ${{ github.token }}
-              uses: $/.github/actions/nx-run
               with:
-                  title: Attached archives
                   runs: "'Attach archives' nx run-many --targets=attach --configuration=release --projects=${{ env.ATTACH }}"
             - id: google
-              name: Exchange OIDC token for Chrome Web Store access
+              name: Get Chrome Web Store token
               if: ${{ env.PUBLISH != '' }}
-              uses: google-github-actions/auth@v3.0.0
               timeout-minutes: *net-timeout
+              uses: google-github-actions/auth@v3.0.0
               with:
-                  workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
-                  service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
-                  token_format: access_token
                   access_token_scopes: https://www.googleapis.com/auth/chromewebstore
                   create_credentials_file: false
                   export_environment_variables: false
-            - name: Publish to the Chrome Web Store
+                  service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
+                  token_format: access_token
+                  workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
+            - name: Publish to Chrome Web Store
               if: ${{ env.PUBLISH != '' }}
-              env:
-                  CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
-                  CHROME_WEB_STORE_PUBLISHER: ${{ vars.CHROME_WEB_STORE_PUBLISHER }}
               uses: $/.github/actions/nx-run
+              env:
+                  CHROME_WEB_STORE_PUBLISHER: ${{ vars.CHROME_WEB_STORE_PUBLISHER }}
+                  CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
               with:
-                  title: Published extensions
                   runs: "'Publish extensions' nx run-many --targets=nx-release-publish --configuration=release --projects=${{ env.PUBLISH }}"
+
+            # --- [REPORTS]
+
             - *reports
+            - &summary
+              name: Write job summary
+              if: ${{ always() }}
+              uses: $/.github/actions/job-summary
+              with:
+                  idle: Nothing to deliver
+                  job-id: ${{ job.check_run_id }}
+                  job-status: ${{ job.status }}
 
     # --- [PACKAGES]
 
     # Retained packages survive a failed attempt, so a rerun publishes the files that attempt built
     packages:
-        name: Publish packages and apps
+        name: Packages and apps
         needs: version
         if: ${{ needs.version.outputs.packages != '' }}
         runs-on: ${{ case(fromJSON(needs.version.outputs.packages).darwin, fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner, fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner) }}
@@ -245,11 +275,13 @@ jobs:
         env:
             ATTACH: ${{ fromJSON(needs.version.outputs.packages).attach }}
             PUBLISH: ${{ fromJSON(needs.version.outputs.packages).publish }}
-            RETAINED_PACK: ${{ fromJSON(needs.version.outputs.packages).retained.projects }}
-            RETAINED_ATTACH: ${{ fromJSON(needs.version.outputs.packages).retained.attach }}
-            RETAINED_PUBLISH: ${{ fromJSON(needs.version.outputs.packages).retained.publish }}
             RETAINED_ARCHIVE: retained-packages-${{ needs.version.outputs.commit }}.tar
+            RETAINED_ATTACH: ${{ fromJSON(needs.version.outputs.packages).retained.attach }}
+            RETAINED_PACK: ${{ fromJSON(needs.version.outputs.packages).retained.projects }}
+            RETAINED_PUBLISH: ${{ fromJSON(needs.version.outputs.packages).retained.publish }}
         steps:
+            # --- [SETUP]
+
             - *checkout
             - &matchers
               name: Annotate compiler errors
@@ -261,15 +293,16 @@ jobs:
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
               with:
-                  path: .cache/pnpm/store
                   key: pnpm-v5-${{ case(fromJSON(needs.version.outputs.packages).darwin, 'aarch64-darwin', 'x86_64-linux') }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  path: .cache/pnpm/store
                   restore-keys: pnpm-v5-${{ case(fromJSON(needs.version.outputs.packages).darwin, 'aarch64-darwin', 'x86_64-linux') }}-
-            - name: Select the newest Xcode
+            - name: Select newest Xcode
               if: ${{ fromJSON(needs.version.outputs.packages).darwin }}
               uses: $/.github/actions/apple-toolchain
             - *setup-release
-            - wait: [pnpm]
-            - name: Prepare the release workspace
+            - name: Wait for the pnpm store
+              wait: [pnpm]
+            - name: Install workspace dependencies
               env:
                   CMAKE: ${{ fromJSON(needs.version.outputs.packages).cmake }}
               run: |-
@@ -281,8 +314,11 @@ jobs:
               if: ${{ fromJSON(needs.version.outputs.packages).cmake }}
               uses: $/.github/actions/nx-run
               with: *configure-runs
+
+            # --- [PACK]
+
             - id: retained
-              name: Find this dispatch's retained packages
+              name: Find retained packages
               if: ${{ env.RETAINED_PACK != '' && github.run_attempt > 1 }}
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -319,13 +355,12 @@ jobs:
                   p12-password: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
             - name: Build retained packages
               if: &build-retained ${{ env.RETAINED_PACK != '' && steps.retained.outputs.status != 'found' }}
-              env:
-                  ASC_API_KEY_P8: &notary-key ${{ case(fromJSON(needs.version.outputs.packages).codesign, secrets.ASC_API_KEY_P8, '') }}
-                  ASC_API_KEY_ID: &notary-id ${{ case(fromJSON(needs.version.outputs.packages).codesign, secrets.ASC_API_KEY_ID, '') }}
-                  ASC_API_ISSUER_ID: &notary-issuer ${{ case(fromJSON(needs.version.outputs.packages).codesign, secrets.ASC_API_ISSUER_ID, '') }}
               uses: $/.github/actions/nx-run
+              env:
+                  ASC_API_ISSUER_ID: &notary-issuer ${{ case(fromJSON(needs.version.outputs.packages).codesign, secrets.ASC_API_ISSUER_ID, '') }}
+                  ASC_API_KEY_ID: &notary-id ${{ case(fromJSON(needs.version.outputs.packages).codesign, secrets.ASC_API_KEY_ID, '') }}
+                  ASC_API_KEY_P8: &notary-key ${{ case(fromJSON(needs.version.outputs.packages).codesign, secrets.ASC_API_KEY_P8, '') }}
               with:
-                  title: Packed projects
                   runs: "'Pack projects' nx run-many --targets=pack --configuration=release --projects=${{ env.RETAINED_PACK }}"
             - name: Archive retained packages
               if: *build-retained
@@ -335,68 +370,73 @@ jobs:
                   shopt -s globstar dotglob failglob
                   # shellcheck disable=SC2086 # each output pattern expands as its own glob
                   tar -cf "${RUNNER_TEMP}/${RETAINED_ARCHIVE}" ${PACK_OUTPUTS}
-            - name: Retain packages before publication
+            - name: Upload retained packages
               if: *build-retained
               uses: actions/upload-artifact@v7.0.2
               with:
-                  path: ${{ runner.temp }}/${{ env.RETAINED_ARCHIVE }}
-                  if-no-files-found: error
                   archive: false
+                  if-no-files-found: error
+                  path: ${{ runner.temp }}/${{ env.RETAINED_ARCHIVE }}
                   retention-days: 30
-            - name: Attach packed archives to GitHub releases
+
+            # --- [PUBLISH]
+
+            - name: Attach archives
               if: ${{ env.ATTACH != '' || env.RETAINED_ATTACH != '' }}
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  ASC_API_KEY_P8: *notary-key
-                  ASC_API_KEY_ID: *notary-id
-                  ASC_API_ISSUER_ID: *notary-issuer
               uses: $/.github/actions/nx-run
+              env:
+                  ASC_API_ISSUER_ID: *notary-issuer
+                  ASC_API_KEY_ID: *notary-id
+                  ASC_API_KEY_P8: *notary-key
+                  GH_TOKEN: ${{ github.token }}
               with:
-                  title: Attached archives
                   runs: |-
                       'Attach archives' nx run-many --targets=attach --configuration=release --projects=${{ env.ATTACH }}
                       'Attach retained archives' nx run-many --targets=attach --configuration=release --excludeTaskDependencies --projects=${{ env.RETAINED_ATTACH }}
             - id: nuget
-              name: Exchange OIDC token for NuGet API key
+              name: Get NuGet API key
               if: ${{ fromJSON(needs.version.outputs.packages).oidc.nuget }}
-              uses: NuGet/login@v1.2.0
               timeout-minutes: *net-timeout
+              uses: NuGet/login@v1.2.0
               with:
                   user: ${{ github.repository_owner }}
             - id: crates
-              name: Exchange OIDC token for crates.io token
+              name: Get crates.io token
               if: ${{ fromJSON(needs.version.outputs.packages).oidc.crates }}
-              uses: rust-lang/crates-io-auth-action@v1.0.6
               timeout-minutes: *net-timeout
+              uses: rust-lang/crates-io-auth-action@v1.0.6
             - name: Publish packages and Sparkle feeds
               if: ${{ env.PUBLISH != '' || env.RETAINED_PUBLISH != '' }}
+              uses: $/.github/actions/nx-run
               env:
-                  ASC_API_KEY_P8: *notary-key
-                  ASC_API_KEY_ID: *notary-id
                   ASC_API_ISSUER_ID: *notary-issuer
-                  NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
-                  CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
-                  YAK_TOKEN: ${{ secrets.YAK_TOKEN }}
+                  ASC_API_KEY_ID: *notary-id
+                  ASC_API_KEY_P8: *notary-key
                   BLENDER_EXTENSIONS_TOKEN: ${{ secrets.BLENDER_EXTENSIONS_TOKEN }}
+                  CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
+                  CREDENTIALS: ${{ toJSON(fromJSON(needs.version.outputs.packages).credentials) }}
+                  NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+                  RCLONE_S3_ACCESS_KEY_ID: ${{ secrets.RCLONE_S3_ACCESS_KEY_ID }}
+                  RCLONE_S3_ENDPOINT: ${{ vars.RCLONE_S3_ENDPOINT }}
+                  RCLONE_S3_SECRET_ACCESS_KEY: ${{ secrets.RCLONE_S3_SECRET_ACCESS_KEY }}
                   SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
                   SPARKLE_FEED_BUCKET: ${{ vars.SPARKLE_FEED_BUCKET }}
-                  RCLONE_S3_ENDPOINT: ${{ vars.RCLONE_S3_ENDPOINT }}
-                  RCLONE_S3_ACCESS_KEY_ID: ${{ secrets.RCLONE_S3_ACCESS_KEY_ID }}
-                  RCLONE_S3_SECRET_ACCESS_KEY: ${{ secrets.RCLONE_S3_SECRET_ACCESS_KEY }}
-                  CREDENTIALS: ${{ toJSON(fromJSON(needs.version.outputs.packages).credentials) }}
-              uses: $/.github/actions/nx-run
+                  YAK_TOKEN: ${{ secrets.YAK_TOKEN }}
               with:
-                  title: Published packages
                   runs: |-
                       'Check registry credentials' jq -n -L .github 'include "ci"; credentials'
                       'Publish packages' nx run-many --targets=nx-release-publish --configuration=release --projects=${{ env.PUBLISH }}
                       'Publish retained packages' nx run-many --targets=nx-release-publish --configuration=release --excludeTaskDependencies --projects=${{ env.RETAINED_PUBLISH }}
+
+            # --- [REPORTS]
+
             - *reports
+            - *summary
 
     # --- [UNREAL]
 
     unreal:
-        name: Publish Unreal Engine ${{ matrix.engine }} plugins
+        name: Unreal ${{ matrix.engine }} plugins
         needs: version
         if: ${{ needs.version.outputs.unreal != '' }}
         strategy:
@@ -427,30 +467,31 @@ jobs:
         steps:
             - *checkout
             - *matchers
-            - name: Set up Nix environment
-              uses: $/.github/actions/nix-env
+            - name: Set up Nix
               timeout-minutes: *net-timeout
+              uses: $/.github/actions/nix-env
               with:
-                  install: skip
                   dev-shell: ci-unreal
-            - name: Prepare Unreal release dependencies
+                  install: skip
+            - name: Install JavaScript packages
               run: dev-setup pnpm
             - *attach
-            - name: Upload Unreal failure reports
+            - name: Upload reports
               if: ${{ failure() }}
               uses: actions/upload-artifact@v7.0.2
               with:
+                  if-no-files-found: ignore
                   name: unreal-${{ matrix.engine }}-reports
                   overwrite: true
-                  if-no-files-found: ignore
                   path: |-
                       .artifacts/unreal/*/report
                       **/Saved/Crashes
+            - *summary
 
     # --- [FINALIZE]
 
     finalize:
-        name: Attest and publish release drafts
+        name: Publish releases
         needs: [version, browser, packages, unreal]
         if: ${{ !cancelled() && !failure() && needs.version.outputs.releases != '' }}
         runs-on: ubuntu-slim
@@ -465,23 +506,27 @@ jobs:
             GH_TOKEN: ${{ github.token }}
             RELEASES: ${{ needs.version.outputs.releases }}
         steps:
-            - name: Check out the jq module
+            - name: Check out .github
               uses: actions/checkout@v7.0.1
               with:
-                  sparse-checkout: .github
                   persist-credentials: false
+                  sparse-checkout: .github
             - id: checksums
-              name: Collect release asset checksums
+              name: Collect asset checksums
               run: |-
                   jq -r '.[].tag' <<< "${RELEASES}" | xargs -I{} gh release view {} --json tagName,assets | jq -s . > "${RUNNER_TEMP}/releases.json"
                   jq -r -L .github 'include "ci"; checksums' "${RUNNER_TEMP}/releases.json" > "${RUNNER_TEMP}/checksums.txt"
-                  [[ ! -s "${RUNNER_TEMP}/checksums.txt" ]] || printf 'has_assets=true\n' >> "${GITHUB_OUTPUT}"
-            - name: Attest release build provenance
-              if: ${{ steps.checksums.outputs.has_assets == 'true' }}
+                  [[ ! -s "${RUNNER_TEMP}/checksums.txt" ]] || printf 'has-assets=true\n' >> "${GITHUB_OUTPUT}"
+            - id: attest
+              name: Attest assets
+              if: ${{ steps.checksums.outputs.has-assets == 'true' }}
               uses: actions/attest@v4.2.2
               with:
+                  show-summary: false
                   subject-checksums: ${{ runner.temp }}/checksums.txt
-            - name: Publish release drafts
+            - name: Publish drafts
+              env:
+                  ATTESTATION: ${{ steps.attest.outputs.attestation-url }}
               run: |-
                   jq -r '.[].tag' <<< "${RELEASES}" | xargs -I{} gh release edit {} --draft=false
-                  jq -r -L .github 'include "ci"; release_summary' "${RUNNER_TEMP}/releases.json" >> "${GITHUB_STEP_SUMMARY}"
+                  jq -r -L .github 'include "ci"; release_summary($ENV.ATTESTATION)' "${RUNNER_TEMP}/releases.json" >> "${GITHUB_STEP_SUMMARY}"

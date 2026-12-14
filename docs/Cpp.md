@@ -60,18 +60,17 @@ Layout rules:
 
 Sources of each tool and variable:
 
-| [INDEX] | [SOURCE]                           | [SUPPLIES]                                                                          |
-| :-----: | :--------------------------------- | :---------------------------------------------------------------------------------- |
-|  [01]   | Selected Xcode (`xcode-select`)    | macOS SDK, Metal compiler, Swift's C-family compiler                                |
-|  [02]   | Flake slice `base`                 | `CACHE_DIR`, `ARTIFACTS_DIR`                                                        |
-|  [03]   | Flake slice `native-build`         | Forge `cpp` row: CMake, Ninja, pkg-config, `SDKROOT`, deployment target             |
-|  [04]   | Flake slice `cpp-llvm`             | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools |
-|  [05]   | Flake slice `cpp`                  | Forge vcpkg and its variables, `CMAKE_SYSTEM_ENVIRONMENT_*`, Rhino C++ SDK on macOS |
-|  [06]   | Flake slice `cpp-format`           | `gersemi`, `clang-format`, `clang-tidy`, `clangd`, `CATCH2_CMAKE`                   |
-|  [07]   | Flake slice `derang`               | `lldb`, CodeLLDB                                                                    |
-|  [08]   | Flake slice `unreal`               | CMake and Ninja of Unreal plug-in builds                                            |
-|  [09]   | Shell `default` `editorTools`      | Every executable of the default shell, `clangd` included, run with its environment  |
-|  [10]   | `legacyPackages.windows-toolchain` | CMake and LLVM releases the Windows SDK action installs where Nix does not run      |
+| [INDEX] | [SOURCE]                        | [SUPPLIES]                                                                          |
+| :-----: | :------------------------------ | :---------------------------------------------------------------------------------- |
+|  [01]   | Selected Xcode (`xcode-select`) | macOS SDK, Metal compiler, Swift's C-family compiler                                |
+|  [02]   | Flake slice `base`              | `CACHE_DIR`, `ARTIFACTS_DIR`                                                        |
+|  [03]   | Flake slice `native-build`      | Forge `cpp` row: CMake, Ninja, pkg-config, `SDKROOT`, deployment target             |
+|  [04]   | Flake slice `cpp-llvm`          | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools |
+|  [05]   | Flake slice `cpp`               | Forge vcpkg and its variables, `CMAKE_SYSTEM_ENVIRONMENT_*`, Rhino C++ SDK on macOS |
+|  [06]   | Flake slice `cpp-format`        | `gersemi`, `clang-format`, `clang-tidy`, `clangd`, `CATCH2_CMAKE`                   |
+|  [07]   | Flake slice `derang`            | `lldb`, CodeLLDB                                                                    |
+|  [08]   | Flake slice `unreal`            | CMake and Ninja of Unreal plug-in builds                                            |
+|  [09]   | Shell `default` `editorTools`   | Every executable of the default shell, `clangd` included, run with its environment  |
 
 Shells and setup steps:
 - Shell `default` composes every C++ slice except `unreal`, which shell `ci-unreal` composes

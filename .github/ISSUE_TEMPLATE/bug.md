@@ -22,8 +22,10 @@ Environment: <!-- Host application or runtime and operating system, with exact v
 
 <!-- Behavior the steps produced, with input documents and crash reports as `.zip`, screenshots, or recordings attached -->
 
-## [04]-[LOG]
+## [04]-[DIAGNOSTICS]
 
-```text
+Run: <!-- Link to the failed job from its summary, or the log of a local command -->
 
-```
+Task: <!-- Task and error line the summary's Failed section names: @rasm/test-varaq:pack -->
+
+Source: <!-- File and line the summary links: tests/products/apps/chrome/varaq/store.media.ts:118 -->

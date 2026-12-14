@@ -1,16 +1,13 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Windows toolchain
-description: Installs the Node, pnpm, uv, MSVC, CMake, and LLVM releases flake.lock pins, and .NET on request, where Nix cannot run
+description: Installs the Node, pnpm, and .NET releases flake.lock pins and the workspace packages where Nix cannot run
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
-    dotnet:
-        description: Install .NET SDKs, the ClangSharp generator, and icon tools
-        default: 'false'
     versions:
-        description: Releases to install, as JSON merged from flake outputs windows-toolchain and windows-ci
+        description: Releases as JSON, merged from flake outputs windows-toolchain and windows-ci
         required: true
 
 # --- [RUNS] -----------------------------------------------------------------------------
@@ -26,25 +23,11 @@ runs:
           uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
           with:
               version: ${{ fromJSON(inputs.versions).pnpm }}
-        - name: Set up uv
-          uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-          with:
-              version: ${{ fromJSON(inputs.versions).uv }}
-              enable-cache: false
-        - name: Set up MSVC and Windows SDK
-          uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4.1.1
-          with:
-              arch: x64
-        - name: Set up .NET SDKs
-          if: ${{ inputs.dotnet == 'true' }}
+        - name: Set up .NET
           uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
           with:
               dotnet-version: ${{ join(fromJSON(inputs.versions).dotnet, fromJSON('"\n"')) }}
-              check-latest: false
               skip-lts-prepass: true
-        - name: Install native tools and workspace packages
+        - name: Install workspace packages
           shell: pwsh
-          env:
-              USE_DOTNET: ${{ inputs.dotnet }}
-              VERSIONS: ${{ inputs.versions }}
-          run: '& "$env:GITHUB_ACTION_PATH/install.ps1" -Dotnet:($env:USE_DOTNET -eq "true") -Versions ($env:VERSIONS | ConvertFrom-Json)'
+          run: pnpm install --frozen-lockfile && Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $env:GITHUB_WORKSPACE 'node_modules/.bin')

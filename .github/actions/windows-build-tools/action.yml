@@ -1,0 +1,22 @@
+# --- [ACTION] ---------------------------------------------------------------------------
+
+name: Windows build tools
+description: Installs the LLVM, ClangSharp, and icon tool releases flake.lock pins where Nix cannot run
+
+# --- [INPUTS] ---------------------------------------------------------------------------
+
+inputs:
+    versions:
+        description: Releases as JSON, merged from flake outputs windows-toolchain and windows-ci
+        required: true
+
+# --- [RUNS] -----------------------------------------------------------------------------
+
+runs:
+    using: composite
+    steps:
+        - name: Install build tools
+          shell: pwsh
+          env:
+              VERSIONS: ${{ inputs.versions }}
+          run: '& "$env:GITHUB_ACTION_PATH/install.ps1" -Versions ($env:VERSIONS | ConvertFrom-Json)'

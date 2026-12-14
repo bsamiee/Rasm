@@ -2,7 +2,7 @@
 
 name: Deploy
 description: Previews or applies cloud stacks from main
-run-name: ${{ case(github.event_name == 'push', '', github.event_name == 'repository_dispatch', 'Apply Doppler secret change', inputs.preview == true, 'Preview cloud stacks', 'Apply cloud stacks') }}
+run-name: ${{ case(github.event_name == 'push', 'Apply affected stacks', github.event_name == 'repository_dispatch', 'Redeploy apps after Doppler change', inputs.preview == true, 'Preview all stacks', 'Apply all stacks') }}
 
 on:
     push:
@@ -12,7 +12,7 @@ on:
     workflow_dispatch:
         inputs:
             preview:
-                description: Show planned cloud changes without applying them
+                description: Preview changes without applying them
                 type: boolean
                 default: true
 
@@ -35,17 +35,18 @@ defaults:
 
 jobs:
     plan:
-        name: Check deployable changes
+        name: Deployable changes
         if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: ubuntu-slim
         timeout-minutes: 5
         permissions:
-            contents: read
-            actions: read # finds the last successful Deploy run on main
+            contents: read # checks out main with its history
+            actions: read # reads the workflow run of each check suite for the comparison base
+            checks: read # finds the last push where the deploy job passed
         outputs:
-            run: ${{ steps.gate.outputs.run }}
             base: ${{ steps.gate.outputs.base }}
             head: ${{ steps.gate.outputs.head }}
+            run: ${{ steps.gate.outputs.run }}
         steps:
             - name: Check out main with its history
               if: ${{ github.event_name == 'push' }}
@@ -54,11 +55,13 @@ jobs:
                   fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
-            - name: Compare with the last successful deploy
+            - name: Find comparison base
               if: ${{ github.event_name == 'push' }}
               uses: $/.github/actions/compare-base
+              with:
+                  job: Apply stacks
             - id: gate
-              name: Decide whether deployable files changed
+              name: Check for deployable files
               run: |-
                   case ${GITHUB_EVENT_NAME} in
                       push)
@@ -81,74 +84,91 @@ jobs:
             name: deploy
             deployment: false
         permissions:
-            contents: read
-            actions: read # finds the last successful Deploy run on main
+            contents: read # checks out main with its history
             id-token: write # authenticates with Google Cloud
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
             INFRA: '@rasm/infra'
             NX_BASE: ${{ needs.plan.outputs.base }}
             NX_HEAD: ${{ needs.plan.outputs.head }}
-            NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN }}
             NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY: 'true'
+            NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
         steps:
+            # --- [SETUP]
+
             - name: Check out main with its history
               uses: actions/checkout@v7.0.1
               with:
                   fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
-            - id: packages
+            - id: pnpm
               name: Restore pnpm store
               if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
               background: true
               uses: runs-on/cache/restore@v5.0.7
               env:
+                  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+                  AWS_REGION: ${{ vars.AWS_REGION }}
+                  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
                   RUNS_ON_S3_BUCKET_CACHE: ${{ vars.RUNS_ON_S3_BUCKET_CACHE }}
                   RUNS_ON_S3_BUCKET_ENDPOINT: ${{ vars.RUNS_ON_S3_BUCKET_ENDPOINT }}
                   RUNS_ON_S3_FORCE_PATH_STYLE: ${{ vars.RUNS_ON_S3_FORCE_PATH_STYLE }}
-                  AWS_REGION: ${{ vars.AWS_REGION }}
-                  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-                  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
               with:
-                  path: .cache/pnpm/store
                   key: pnpm-v5-x86_64-linux-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  path: .cache/pnpm/store
                   restore-keys: pnpm-v5-x86_64-linux-
-            - name: Set up Nix environment
+            - name: Set up Nix
               uses: $/.github/actions/nix-env
               with:
                   dev-shell: ci-deploy
-            - wait: [packages]
+            - name: Wait for the pnpm store
+              wait: [pnpm]
             - name: Install JavaScript packages
               run: dev-setup pnpm
-            - name: Check the Nx remote cache
+
+            # --- [STACKS]
+
+            - name: Check Nx remote cache
               uses: $/.github/actions/nx-remote-cache
             # Applying infrastructure writes the secrets that send repository_dispatch, so that event deploys apps alone
             - id: cloud
-              name: ${{ case(github.event_name == 'push', 'Select affected stacks', 'Select every stack') }}
+              name: ${{ case(github.event_name == 'push', 'Select affected stacks', github.event_name == 'repository_dispatch', 'Select hosted apps', 'Select all stacks') }}
               env:
                   AFFECTED: ${{ github.event_name == 'push' }}
                   EXCLUDE: ${{ case(github.event_name == 'repository_dispatch', env.INFRA, '') }}
+                  OPERATION: ${{ case(inputs.preview == true, 'Preview', github.event_name == 'repository_dispatch', 'Redeploy', 'Apply') }}
               run: |-
                   disabled="$(jq -rn -L .github 'include "ci"; disable_for(["pulumi", "typescript", "vite"])')"
                   printf 'NX_DISABLE_PLUGINS=%s\n' "${disabled}" >> "${GITHUB_ENV}"
                   NX_DISABLE_PLUGINS="${disabled}" nx show projects -t deploy --json --affected="${AFFECTED}" --exclude="${EXCLUDE}" > "${RUNNER_TEMP}/stacks.json"
-                  jq -r -L .github 'include "ci"; stacks($ENV.INFRA)' "${RUNNER_TEMP}/stacks.json" >> "${GITHUB_OUTPUT}"
-                  jq -r -L .github 'include "ci"; deploy_summary($ENV.INFRA)' "${RUNNER_TEMP}/stacks.json" >> "${GITHUB_STEP_SUMMARY}"
+                  jq -r -L .github 'include "ci"; stacks($ENV.INFRA; $ENV.OPERATION)' "${RUNNER_TEMP}/stacks.json" >> "${GITHUB_OUTPUT}"
             - name: Authenticate to Google Cloud
               if: ${{ steps.cloud.outputs.projects != '' }}
               uses: google-github-actions/auth@v3.0.0
               with:
-                  workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
-            - name: ${{ case(inputs.preview == true, 'Preview cloud stacks', 'Apply cloud stacks') }}
+                  workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
+            - name: ${{ steps.cloud.outputs.title }}
               if: ${{ steps.cloud.outputs.projects != '' }}
+              uses: $/.github/actions/nx-run
               env:
                   NX_FORCE_REUSE_CACHED_GRAPH: 'true'
-              uses: $/.github/actions/nx-run
               with:
                   runs: |-
                       'Preview stacks' nx run-many --targets=dry-run --projects=${{ case(inputs.preview == true, steps.cloud.outputs.projects, '') }}
                       'Apply infrastructure' nx run-many --targets=deploy --projects=${{ case(inputs.preview != true && steps.cloud.outputs.infra == 'true', env.INFRA, '') }}
                       'Deploy apps' nx run-many --targets=deploy --projects=${{ case(inputs.preview != true, steps.cloud.outputs.apps, '') }}
+
+            # --- [REPORTS]
+
+            - name: Write job summary
+              if: ${{ always() }}
+              uses: $/.github/actions/job-summary
+              with:
+                  idle: No affected stacks
+                  job-id: ${{ job.check_run_id }}
+                  job-status: ${{ job.status }}
+                  steps: ${{ toJSON(steps) }}
+                  subjects: ${{ steps.cloud.outputs.projects }}

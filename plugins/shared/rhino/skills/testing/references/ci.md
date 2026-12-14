@@ -40,6 +40,7 @@ curl -fsS -o /dev/null -w '%{redirect_url}' --get --data-urlencode 'slug=rhino-f
 ```
 
 - Slugs end in `latest`, `latest/rc`, or `wip` after the major
+- One Windows build installs from `https://files.mcneel.com/dujour/exe/<yyyymmdd>/rhino_<build>.exe`, the folder being the day the build's third field stamps as `yyddd` (`9.2.26342.13001` sits in `20261208`), so a pinned build needs no slug
 
 Linux installs from McNeel's apt repository:
 

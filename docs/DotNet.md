@@ -67,7 +67,7 @@ Sources of each tool and variable:
 |  [07]   | Flake slice `dotnet` on macOS      | `Rhino <major>.app` `bin` on `PATH`, major read from Forge's Rhino C++ SDK release          |
 |  [08]   | Forge Home Manager                 | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches, `TESTINGPLATFORM_PIPE_DIRECTORY` |
 |  [09]   | Forge system environment           | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell     |
-|  [10]   | `legacyPackages.windows-toolchain` | Nixpkgs SDK releases the Windows action installs                                            |
+|  [10]   | `legacyPackages.windows-toolchain` | Node, pnpm, .NET, LLVM, ClangSharp, and icon tool releases the Windows actions install      |
 
 Shell `default` composes every slice above, `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS, and `ci-derang` and `ci-release` compose `dotnet`. On macOS, `dev-setup workloads` installs the macOS workload pinned in `.config/dotnet/workloads.json`. Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`. The first build restores each project from its lock.
 
