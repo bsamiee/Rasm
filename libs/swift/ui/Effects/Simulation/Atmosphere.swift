@@ -15,7 +15,7 @@ public struct BackgroundCamera: Equatable, Sendable {
         self.verticalFieldOfView = verticalFieldOfView
     }
 
-    fileprivate var record: SkyCameraRecord {
+    internal var record: SkyCameraRecord {
         let length = simd_length(direction)
         let forward = length.isFinite && length > 0 ? direction / length : SIMD3(0, 0, 1)
         let radians = simd_clamp(verticalFieldOfView.radians, Double.ulpOfOne, Double.pi.nextDown)
@@ -67,7 +67,7 @@ public struct ClearSky: Equatable, Sendable {
     public func encode(_ table: Lookup, to output: any MTLTexture, into graph: inout PassGraph, visibility: (any MTLTexture)? = nil, colorSpace: PixelColorSpace? = nil) throws(RenderingError) {
         try RenderingError.require(canReuse(table), .parameters)
         try output.validateField(inputs: [table.scattering, visibility].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
-        let record = ClearSkyRecord(camera: camera.record, sun: normalizedSun, exposure: max(exposure, 0), encoding: colorSpace?.displayEncoding ?? .linear)
+        let record = ClearSkyRecord(camera: camera.record, sun: normalizedSun, exposure: max(exposure, 0), encoding: colorSpace?.displayEncoding ?? .linearSRGB)
         let pass = EffectLibrary.pass(visibility == nil ? "clear_sky" : "clear_sky_masked", textures: [output, table.scattering, visibility], buffers: [.value(record)])
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.ClearSky")
     }

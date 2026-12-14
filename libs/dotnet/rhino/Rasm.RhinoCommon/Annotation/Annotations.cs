@@ -52,5 +52,5 @@ public static class Annotations {
     // --- [EDITS]
 
     public static IO<Unit> SaveOverrides(RhinoDoc doc, Guid id)
-        => RhinoObjects.Edit<AnnotationBase>(doc, id, ObjectModes.Respected, [Step.Write<AnnotationBase>(copy => DimensionStyles.Saved(doc, copy))]);
+        => RhinoObjects.Edit(doc, id, ObjectModes.Respected, [Step.Write<AnnotationBase>(copy => DimensionStyles.Saved(doc, copy))]);
 }

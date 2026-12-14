@@ -118,10 +118,10 @@ internal static partial class DarwinKernel {
             _ => Failed("proc_pid_rusage(RUSAGE_INFO_V6)"),
         };
 
-    private static Error Failed(string call)
-        => Marshal.GetLastPInvokeError() switch {
-            var errno => Error.New(errno, $"{call} failed: {Marshal.GetPInvokeErrorMessage(errno)}"),
-        };
+    private static Error Failed(string call) {
+        int errno = Marshal.GetLastPInvokeError();
+        return Error.New(errno, $"{call} failed: {Marshal.GetPInvokeErrorMessage(errno)}");
+    }
 
     [LibraryImport(System, EntryPoint = "proc_pid_rusage", SetLastError = true)]
     private static partial int ProcPidRusage(int pid, int flavor, out RusageInfoV6 buffer);

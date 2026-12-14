@@ -153,7 +153,7 @@ extension BlurEffect {
                 destinationEncoding: final ? context.destination.stored(in: destination.pixelFormat).displayEncoding : working)
             return EffectLibrary.pass(
                 stage.kernel.rawValue, textures: [output, input, radiusField?.texture ?? input, final ? applicationMask?.texture ?? input : input, direct ? texture : final ? path[0] : input],
-                buffers: [.value(frame), .bytes(stage.record)])
+                buffers: [.value(frame), .bytes(stage.record, accesses: [])])
         }
         try EffectLibrary.encode(preparation + filtering, into: &graph, label: "Effects.SurfaceBlur")
     }
@@ -185,12 +185,12 @@ extension BlurEffect {
         case .copy: return ([.copy], [])
         case .single(let stage, _): return ([stage], [])
         case .gaussian(let axes):
-            let intermediate = { () throws(RenderingError) in
+            let intermediates = try axes.dropFirst().prefix(1).map { _ throws(RenderingError) in
                 try session.resources(of: GaussianBlurRecord.self, for: (width, height, format), in: graph) { () throws(RenderingError) in
                     try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Effects.GaussianBlur.Intermediate")
                 }
             }
-            return (axes.map { axis in SurfaceBlurStage(.gaussian, axis) }, axes.count > 1 ? [try intermediate()] : [])
+            return (axes.map { axis in SurfaceBlurStage(.gaussian, axis) }, intermediates)
         case .kawase(let radius, let passes, let karis):
             let count = Int(min(floor(log2(max(1, radius / pixelLength))), Float(min(passes, Self.levelCount(width: width, height: height) - 1))))
             let weighted: UInt32 = karis ? 1 : 0

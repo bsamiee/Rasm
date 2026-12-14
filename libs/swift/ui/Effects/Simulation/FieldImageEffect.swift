@@ -39,7 +39,8 @@ public enum FieldImageEffect: ComputeEffect {
         let baseProbes = SIMD2((scene.width - 1) / spacing + 1, (scene.height - 1) / spacing + 1)
         let atlasLevels = Int.bitWidth - min(baseProbes.x, baseProbes.y).leadingZeroBitCount
         let diagonalSquared = Float(scene.width * scene.width + scene.height * scene.height)
-        let coverageLevels = sequence(first: interval) { $0 * 4 }.prefix(max(0, min(atlasLevels, levelLimit) - 1)).prefix(while: { $0 * $0 < diagonalSquared }).count + 1
+        let reaches = sequence(first: interval) { reach in reach * 4 }.prefix(max(0, min(atlasLevels, levelLimit) - 1))
+        let coverageLevels = reaches.prefix { reach in reach * reach < diagonalSquared }.count + 1
         let cascades = try session.resources(of: Self.self, for: (baseProbes, coverageLevels), in: graph) { () throws(RenderingError) in
             try (0..<coverageLevels).reversed().map { level throws(RenderingError) in
                 let side = 2 << level
@@ -47,9 +48,10 @@ public enum FieldImageEffect: ComputeEffect {
                 return (level: UInt32(level), atlas: try session.makeTexture(width: extent.x, height: extent.y, pixelFormat: .rgba16Float, label: "Radiance.\(level)"))
             }
         }
-        let passes = zip(cascades, [nil] + cascades.map(Optional.some)).map { cascade, upper in
-            EffectLibrary.pass(
-                "field_radiance_trace", textures: [cascade.atlas, scene] + [upper?.atlas].compactMap(\.self), buffers: [.value(cascade.level), .value(interval)], constants: [0: .bool(upper != nil)])
+        let passes = cascades.indices.map { index in
+            let upper = cascades[..<index].last?.atlas
+            return EffectLibrary.pass(
+                "field_radiance_trace", textures: [cascades[index].atlas, scene, upper], buffers: [.value(cascades[index].level), .value(interval)], constants: [0: .bool(upper != nil)])
         }
         try EffectLibrary.encode(passes + [EffectLibrary.pass("field_radiance_resolve", textures: [output, cascades[coverageLevels - 1].atlas])], into: &graph)
     }

@@ -37,8 +37,8 @@ public static class Fault {
         => result.Match<Fault<TReason>?>(Succ: static _ => null, Fail: error =>
             error.Filter<Fault<TReason>>().Head is Fault<TReason> failure && error.Count is 1 ? failure : Of(reason, typeof(T), inner: error));
 
-    public static (Fault<TReason>? Rejection, T? Item) Validate<TReason, T>(string? value, Func<string, Fin<T>> read, TReason reason) where TReason : IFaultReason where T : class
-        => Optional(value).Traverse(read).As() switch {
-            var parsed => (Rejection(parsed, reason), parsed.ToOption().Bind(static held => held).ValueUnsafe()),
-        };
+    public static (Fault<TReason>? Rejection, T? Item) Validate<TReason, T>(string? value, Func<string, Fin<T>> read, TReason reason) where TReason : IFaultReason where T : class {
+        Fin<Option<T>> parsed = Optional(value).Traverse(read).As();
+        return (Rejection(parsed, reason), parsed.ToOption().Bind(static held => held).ValueUnsafe());
+    }
 }

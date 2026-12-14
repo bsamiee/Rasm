@@ -42,8 +42,8 @@ public sealed partial class AgXBase {
 
     public static AgXBase Of(DisplayDevice device)
         => (device.Encoding, device.Peak > DisplayDevice.Srgb.Peak) switch {
-            ({ Transfer: Transfer.Pq or Transfer.Hlg }, true) => Rec2100Hlg,
-            ({ Transfer: Transfer.Pq or Transfer.Hlg }, false) => DisplayP3,
+            ( { Transfer: Transfer.Pq or Transfer.Hlg }, true) => Rec2100Hlg,
+            ( { Transfer: Transfer.Pq or Transfer.Hlg }, false) => DisplayP3,
             var (encoding, _) when encoding.Gamut == Gamut.Rec2020 => Rec2020,
             var (encoding, _) when encoding.Gamut == Gamut.DisplayP3 => DisplayP3,
             _ => Rec1886,

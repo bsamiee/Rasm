@@ -81,7 +81,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
         return Step.Of<Linetype>(row => {
             waist.Match(Some: point => row.SetTaper(startWidth, point, endWidth), None: () => row.SetTaper(startWidth, endWidth));
             return Held(row);
-        }) with { Holds = Some<Func<Linetype, bool>>(Held) };
+        }) with { Holds = Some(Held) };
 
         bool Held(Linetype row) => Taper(row) == points;
     }

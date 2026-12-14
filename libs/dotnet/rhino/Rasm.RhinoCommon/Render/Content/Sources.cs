@@ -22,9 +22,9 @@ public static class Contents {
     // --- [KINDS]
 
     private static readonly Seq<ContentTable> s_tables = [
-        ContentTable.Of<RenderMaterial>(RenderContentKind.Material, static doc => doc.RenderMaterials, static (doc, content) => doc.RenderMaterials.Add(content), static (doc, content) => doc.RenderMaterials.Remove(content)),
-        ContentTable.Of<RenderEnvironment>(RenderContentKind.Environment, static doc => doc.RenderEnvironments, static (doc, content) => doc.RenderEnvironments.Add(content), static (doc, content) => doc.RenderEnvironments.Remove(content)),
-        ContentTable.Of<RenderTexture>(RenderContentKind.Texture, static doc => doc.RenderTextures, static (doc, content) => doc.RenderTextures.Add(content), static (doc, content) => doc.RenderTextures.Remove(content)),
+        ContentTable.Of(RenderContentKind.Material, static doc => doc.RenderMaterials, static (doc, content) => doc.RenderMaterials.Add(content), static (doc, content) => doc.RenderMaterials.Remove(content)),
+        ContentTable.Of(RenderContentKind.Environment, static doc => doc.RenderEnvironments, static (doc, content) => doc.RenderEnvironments.Add(content), static (doc, content) => doc.RenderEnvironments.Remove(content)),
+        ContentTable.Of(RenderContentKind.Texture, static doc => doc.RenderTextures, static (doc, content) => doc.RenderTextures.Add(content), static (doc, content) => doc.RenderTextures.Remove(content)),
     ];
 
     internal static RenderContentKind KindOf(RenderContent content) => Of(content).Kind;

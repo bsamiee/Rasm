@@ -50,7 +50,7 @@ internal static class PngBands {
             ? Chunks(stream).TakeWhile(static chunk => chunk.Name != s_data) switch {
                 var chunks when chunks.Exists(static chunk => chunk.Name == s_standard) => Some(ColorEncoding.Srgb),
                 var chunks => (Stated(stream, chunks, s_primaries, 8).Bind(Primaries), Stated(stream, chunks, s_gamma, 1).Bind(static stated => Decoding(stated[0]))) switch {
-                    ({ IsNone: true }, { IsNone: true }) => None,
+                    ( { IsNone: true }, { IsNone: true }) => None,
                     var (gamut, transfer) => Some(new ColorEncoding(gamut.IfNone(Gamut.StandardRgb), transfer.IfNone(Transfer.Gamma.Srgb))),
                 },
             }

@@ -78,7 +78,7 @@ public sealed class MotionHandle {
     public IO<Unit> Resume()
         => from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
            from moved in Transition(state => state.Phase is Phase.Paused ? state with { Phase = new Phase.Running(scope), Last = None } : state)
-           from started in moved.Prior.Phase.Switch<IO<Unit>>(
+           from started in moved.Prior.Phase.Switch(
                running: _ => IO.lift(scope.Dispose),
                paused: _ => Framed(moved.Next.Viewports).Scoped(scope) | @catch(error => Halt(error) >> IO.fail<Unit>(error)),
                stopped: _ => IO.lift(scope.Dispose) >> IO.fail<Unit>(Errors.Cancelled))

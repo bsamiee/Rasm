@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Text.Json;
 using BenchmarkDotNet.Analysers;
 using BenchmarkDotNet.Diagnosers;
 using BenchmarkDotNet.Engines;
@@ -45,7 +46,8 @@ public abstract class CaseDiagnoser(string id) : IInProcessDiagnoser {
     public abstract InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase);
 
     public void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults)
-        => _ = _readings.AddOrUpdate(benchmarkCase, static (_, launch) => launch, static (_, held, launch) => held.Merged(launch), CaseReading.Decode(serializedResults));
+        => _ = _readings.AddOrUpdate(benchmarkCase, static (_, launch) => launch, static (_, held, launch) => held.Merged(launch),
+            JsonSerializer.Deserialize(serializedResults, ReadingJson.Default.CaseReading) ?? throw new InvalidDataException($"Diagnoser handler sent no reading: '{serializedResults}'."));
 
     private protected virtual IEnumerable<Metric> Metrics(CaseReading reading) => [];
 }

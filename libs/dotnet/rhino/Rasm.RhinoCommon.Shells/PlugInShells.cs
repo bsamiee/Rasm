@@ -259,10 +259,10 @@ public sealed class PlugInShells : IIncrementalGenerator {
             (held, wanted) => parameters.Skip(held.Next).FirstOrDefault(candidate => Accepts(compilation, candidate.Type, wanted.Type)) is { } matched
                 ? (matched.Ordinal + 1, held.Passed.Add(matched.Name))
                 : (held.Next, held.Passed.Add(inherited))).Passed)})";
-        return $"{(member.DeclaredAccessibility is Accessibility.Public ? "public" : "protected")} override {name(member, s_signature)}" + ((invoke?.ReturnType ?? type) switch {
+        return $"{(member.DeclaredAccessibility is Accessibility.Public ? "public" : "protected")} override {name(member, s_signature)}" + (invoke?.ReturnType ?? type) switch {
             { IsTupleType: true } => $" {{ (var returned, {string.Join(", ", parameters.Where(static parameter => parameter.RefKind is RefKind.Ref or RefKind.Out).Select(static parameter => parameter.Name))}) = {call}; return returned; }}",
             var returned when returned.NullableAnnotation is NullableAnnotation.Annotated || returned.OriginalDefinition.SpecialType is SpecialType.System_Nullable_T => $" => {call} ?? {inherited};",
             _ => $" => {call};",
-        });
+        };
     }
 }

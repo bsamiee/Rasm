@@ -99,7 +99,7 @@ static inline auto pair_map(const shader_transition_map map, const float2 uv, co
 }
 
 template <typename Sources>
-static inline auto pair_mix(const Sources sources, const float2 from, const float2 to, const float weight) -> float4 {
+static inline auto pair_mix(const thread Sources& sources, const float2 from, const float2 to, const float weight) -> float4 {
     return metal::mix(weight < 1.0F ? sources.from(from) : float4(0.0F), weight > 0.0F ? sources.to(to) : float4(0.0F), weight);
 }
 

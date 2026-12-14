@@ -67,7 +67,7 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : EventPipeProfi
 
     private void Allocated(AllocationSampledTraceData sample) => _ = _open.Iter(_ => {
         DigestValidator.Require(nameof(sample.ObjectSize), sample.ObjectSize > 0);
-        double weight = -1d / double.ExpM1(-sample.ObjectSize / SamplingMeanBytes);
+        double weight = 0.5d + 0.5d / double.Tanh(sample.ObjectSize / (2d * SamplingMeanBytes));
         Add("alloc_count", weight);
         Add($"alloc_count/{sample.TypeName}", weight);
         Add($"alloc_bytes/{sample.TypeName}", sample.ObjectSize * weight);

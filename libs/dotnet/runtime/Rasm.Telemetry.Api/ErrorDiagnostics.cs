@@ -27,12 +27,12 @@ public static partial class ErrorDiagnostics {
             _ => Seq(error),
         };
 
-    private static (Option<Exception> Thrown, string Stated) Parts(Error error)
-        => Causes(error, static cause => !cause.IsExceptional).Partition(static cause => cause.IsExceptional) switch {
-            var (thrown, stated) => (
-                thrown.Choose(static cause => cause.Exception) switch { [] => None, [var single] => Some(single), var many => Some<Exception>(new AggregateException(many)) },
-                string.Join(Environment.NewLine, stated.Map(static cause => cause.Message))),
-        };
+    private static (Option<Exception> Thrown, string Stated) Parts(Error error) {
+        (Seq<Error> thrown, Seq<Error> stated) = Causes(error, static cause => !cause.IsExceptional).Partition(static cause => cause.IsExceptional);
+        return (
+            thrown.Choose(static cause => cause.Exception) switch { [] => None, [var single] => Some(single), var many => Some<Exception>(new AggregateException(many)) },
+            string.Join(Environment.NewLine, stated.Map(static cause => cause.Message)));
+    }
 
     // --- [SPANS]
 

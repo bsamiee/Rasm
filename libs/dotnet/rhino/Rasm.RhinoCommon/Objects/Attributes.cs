@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
-using Rasm.RhinoCommon.Document.Files;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
@@ -75,7 +74,7 @@ public static class AttributeEdits {
             toSeq(held - wanted).Iter(detail => staged.RemoveHideInDetailOverride(detail));
             toSeq(wanted - held).Iter(detail => staged.AddHideInDetailOverride(detail));
             return Hidden(staged);
-        }) with { Holds = Some<Func<ObjectAttributes, bool>>(Hidden) };
+        }) with { Holds = Some(Hidden) };
     }
 
     public static Step<ObjectAttributes> AddDecal(DecalCreateParams decal)

@@ -222,7 +222,8 @@ internal import simd
                     EffectLibrary.pass("edt_col_pass", textures: [field], buffers: [.value(edges), .buffer(offsets), .buffer(sites)], grid: .threads(MTLSize(width: width, height: 2, depth: 1)))
                 ], into: &graph)
         }
-        expectNoDifference(try await ring.awaitCompletion(ticket).error, nil)
+        let completion = try await ring.awaitCompletion(ticket)
+        expectNoDifference(completion.error, nil)
 
         let components = MetalOracleHarness.readTexels(from: field, as: Float.self)
         let values = foreground.indices.map { index in SIMD4(components[(index * 4)..<(index * 4 + 4)]) }

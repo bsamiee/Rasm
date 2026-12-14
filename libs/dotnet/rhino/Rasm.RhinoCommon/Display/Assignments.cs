@@ -1,7 +1,6 @@
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.Document.Files;
-using Rasm.RhinoCommon.Document.Tables;
 using Rasm.RhinoCommon.Objects;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.Viewport;

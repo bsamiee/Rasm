@@ -23,7 +23,7 @@ internal enum DescendingKeySort: Sendable {
     // --- [ENCODING]
 
     internal static func passes(_ keys: any MTLBuffer, length: Int, runs: Int = 1, encoded: (Self, [Pass.Argument], Pass.Grid) -> Pass) -> [Pass] {
-        let pass = { (kernel: Self, stage: Int, step: Int) in
+        func pass(_ kernel: Self, _ stage: Int, _ step: Int) -> Pass {
             let bits =
                 switch kernel {
                 case .blocks: 1

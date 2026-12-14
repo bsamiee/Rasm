@@ -48,11 +48,7 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
             => Stripped(subject) switch {
                 IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member } when generated.KeyMember(owner, member) && HasSwitch(owner) =>
                     (owner, static test => test is IRelationalPatternOperation || (test is not IPatternOperation && test.ConstantValue is { HasValue: true, Value: not null })),
-                _ when Subject(subject) is (var owner, _) => (owner, test => Case(owner, test switch {
-                    IPatternOperation pattern => pattern.NarrowedType,
-                    IFieldReferenceOperation field => field.Field,
-                    _ => null,
-                }, token)),
+                _ when Subject(subject) is (var owner, _) => (owner, test => Case(owner, test is IPatternOperation pattern ? pattern.NarrowedType : (test as IFieldReferenceOperation)?.Field, token)),
                 _ => null,
             };
         (IOperation Test, IOperation Value, INamedTypeSymbol Owner, ITypeSymbol Case)? Choice(IOperation operation, CancellationToken token)

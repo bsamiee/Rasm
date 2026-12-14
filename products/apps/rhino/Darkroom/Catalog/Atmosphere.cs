@@ -57,9 +57,9 @@ internal sealed record Starfield(
     NoiseSource Nebula, float NebulaDensity, Seq<RampStop> NebulaColors, float NebulaExposure, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<Starfield> {
     public static Starfield Default { get; } = new(
         FieldPlacement.Default, new NoiseBasis.Voronoi(VoronoiNoise.Create(NoiseDimensions.Three, Octaves.Create(2.56f, 0.165441f, 2.6f), VoronoiFeature.F1, 0.4f, 1f, 1f)),
-        ShortSideLength.Create(0.1f), ShortSideLength.Create(0.1f), Presets.Grayscale, 0f, 0f, 0f,
+        ShortSideLength.Create(0.1f), ShortSideLength.Create(0.1f), RampStop.Grayscale, 0f, 0f, 0f,
         NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(6f, 0.56f, 2f), 0.1f, Fractal.Fbm, 0f, 1f)) },
-        0.5f, Presets.Grayscale, 0f, GeneratedLayer.Added, 0, Timing.Default);
+        0.5f, RampStop.Grayscale, 0f, GeneratedLayer.Added, 0, Timing.Default);
 
     public static Fin<Option<PixelPass>> Pass(Starfield state, PixelPass input, PassContext context)
         => from stars in RampTables.Of(state.StarColors, context.Working)

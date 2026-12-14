@@ -177,7 +177,7 @@ private struct ImageCopy: ComputeEffect {
             }
         }
         let working = context.withTime(context.time, destination: context.destination.stored(in: destination.pixelFormat))
-        try effects.enumerated().forEach { index, effect throws(RenderingError) in
+        _ = try effects.enumerated().map { index, effect throws(RenderingError) in
             try effect.encode(
                 source: index == 0 ? source : links[(index - 1) % 2], destination: index == effects.count - 1 ? destination : links[index % 2], context: working, budget: budget,
                 session: session.instance(index), into: &graph)

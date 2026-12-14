@@ -51,7 +51,7 @@ public sealed record ConduitChannel {
 
     public static ConduitChannel PreDrawTransparentObjects(Action<DrawEventArgs> draw)
         => new() {
-            Attach = (_, shows) => Event<DrawEventArgs>(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h,
+            Attach = (_, shows) => Event(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h,
                 shows is null ? draw : args => Conversions.Present(shows(args.Viewport), args).Iter(draw)),
         };
 

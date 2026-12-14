@@ -1,5 +1,6 @@
 using System.Numerics;
 using Darkroom.Chain;
+using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using UnitsNet;
@@ -10,7 +11,7 @@ namespace Darkroom.Catalog;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record GradientFill(GradientKind Kind, FieldPlacement Placement, ShortSideLength Width, ShortSideLength Height, Seq<RampStop> Colors, GeneratedLayer Layer) : IPixelStage<GradientFill> {
-    public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(1f / 2f), Presets.Grayscale, GeneratedLayer.Default);
+    public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(1f / 2f), RampStop.Grayscale, GeneratedLayer.Default);
 
     public static Fin<Option<PixelPass>> Pass(GradientFill state, PixelPass input, PassContext context)
         => RampTables.Integral(state.Colors, context.Working).Map(colors => Some(state.Layer.Over(input, new PixelPass.Generated(
@@ -55,7 +56,7 @@ internal sealed record Grid(
 internal sealed record Stripes(
     WaveProfile Profile, FieldPlacement Placement, ShortSideLength Wavelength, Angle Bend, float Phase, float Speed, Seq<RampStop> Colors, GeneratedLayer Layer, Timing Timing)
     : IPixelStage<Stripes> {
-    public static Stripes Default { get; } = new(WaveProfile.Sine, FieldPlacement.Default, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, Presets.Grayscale, GeneratedLayer.Default, Timing.Default);
+    public static Stripes Default { get; } = new(WaveProfile.Sine, FieldPlacement.Default, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, RampStop.Grayscale, GeneratedLayer.Default, Timing.Default);
 
     public static Fin<Option<PixelPass>> Pass(Stripes state, PixelPass input, PassContext context)
         => from colors in RampTables.Levels(state.Colors, context.Working)

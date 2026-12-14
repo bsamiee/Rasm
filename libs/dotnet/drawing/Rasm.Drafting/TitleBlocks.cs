@@ -31,7 +31,7 @@ public sealed partial class RevisionIndex {
     public static Fin<RevisionIndex> FromLetters(RevisionAlphabet alphabet, string text)
         => text.ToUpperInvariant() switch {
             var letters when letters.Length < 1 || letters.Length > alphabet.MaxLetters || letters.AsSpan().ContainsAnyExcept(alphabet.Letters) => Fault.Of(DraftingReason.RevisionLetters, letters),
-            var letters => new RevisionIndex(alphabet, letters.Aggregate(0, (ordinal, letter) => (ordinal * alphabet.Symbols.Length) + alphabet.Symbols.IndexOf(letter, StringComparison.Ordinal) + 1)),
+            var letters => new RevisionIndex(alphabet, letters.Aggregate(0, (ordinal, letter) => ordinal * alphabet.Symbols.Length + alphabet.Symbols.IndexOf(letter, StringComparison.Ordinal) + 1)),
         };
 
     public Fin<RevisionIndex> Next() => Validated(Alphabet, Ordinal + 1);

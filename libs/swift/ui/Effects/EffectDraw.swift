@@ -104,7 +104,7 @@ public struct EffectDraw: Sendable {
         try RenderingError.require(image == nil || texture != nil, .requiredInput)
         let frame = EffectFrameRecord(pixel: Float(context.pixelLength), encoding: context.destination.stored(in: destination.pixelFormat).displayEncoding, size: Int32(record.count))
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: context, for: destination.pixelFormat)) }
-        let pass = EffectLibrary.pass(function.kernel, textures: [destination, source] + (function.kernelReadsImage ? [texture] : []), buffers: [.value(frame), .bytes(Array(record)), .array(palette)])
+        let pass = EffectLibrary.pass(function.kernel, textures: [destination, source] + (function.kernelReadsImage ? [texture] : []), buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette)])
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(function.name)")
     }
 }

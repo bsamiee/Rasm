@@ -33,6 +33,8 @@ internal enum WarpFunction: String, EffectFunction {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
+    internal static let rippleCapacity = Int(shader_ripple_capacity)
+
     public struct RippleWave: Hashable, Sendable {
         fileprivate let origin: SIMD2<Float>
         fileprivate let start: Double
@@ -155,8 +157,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
     private static func liquify(center: UnitPoint, radius: CGFloat, strength: CGFloat, mode: BrushMode, scale: Float, pointer: SurfaceInteraction) -> EffectDraw {
         let location = pointer.isActive ? pointer.normalizedLocation : CGPoint(x: center.x, y: center.y)
         let velocity = SIMD2(Float(pointer.velocity.dx), Float(pointer.velocity.dy))
-        let record = LiquifyRecord(
-            center: SIMD2(Float(location.x), Float(location.y)), motion: velocity * 0.03, radius: Float(max(1, radius)), strength: Float(strength) * scale)
+        let record = LiquifyRecord(center: SIMD2(Float(location.x), Float(location.y)), motion: velocity * 0.03, radius: Float(max(1, radius)), strength: Float(strength) * scale)
         let gain = abs(record.strength)
         let (function, reach): (WarpFunction, SIMD2<Float>) =
             switch mode {
@@ -169,7 +170,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
 
     private static func active(_ waves: [RippleWave], scale: Float, time: Double) -> [RippleWaveRecord] {
         let live = waves.filter { $0.lifetime?.contains(time) == true }
-        return live.max(count: RippleRecord.capacity) { lhs, rhs in lhs.start < rhs.start }.map { wave in
+        return live.max(count: Self.rippleCapacity) { lhs, rhs in lhs.start < rhs.start }.map { wave in
             let elapsed = time - wave.start
             let attenuation = Float(exp(-elapsed * wave.damping))
             let crest = wave.crest ?? min(1, abs(wave.amplitude) * scale / 32)
@@ -181,8 +182,6 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
 }
 
 extension RippleRecord {
-    fileprivate static let capacity = Int(shader_ripple_capacity)
-
     fileprivate init(_ waves: [RippleWaveRecord]) {
         let still = RippleWaveRecord()
         let held: (Int) -> RippleWaveRecord = { index in index < waves.count ? waves[index] : still }

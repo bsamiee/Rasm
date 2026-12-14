@@ -160,7 +160,7 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
         Attributes = {
             new JsonAttribute("timestamp", "${date:universalTime=true:format=yyyy-MM-ddTHH\\:mm\\:ss.ffffffZ}"),
             new JsonAttribute("severity_text", "${level:uppercase=true}"),
-            new JsonAttribute("severity_number", Layout<string>.FromMethod(static entry => ((entry.Level.Ordinal * 4) + 1).ToString(CultureInfo.InvariantCulture)), encode: false),
+            new JsonAttribute("severity_number", Layout<string>.FromMethod(static entry => (entry.Level.Ordinal * 4 + 1).ToString(CultureInfo.InvariantCulture)), encode: false),
             new JsonAttribute("body", "${message:raw=true}"),
             new JsonAttribute("scope", "${logger}"),
             Span("trace_id", static activity => activity.TraceId.ToHexString()),

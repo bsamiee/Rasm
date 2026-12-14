@@ -63,10 +63,10 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
            select replace;
 
     private static Fin<Func<ReplayHistoryResult, Fin<Unit>>> Replacement(GeometryBase geometry, int index)
-        => ((geometry.ObjectType is ObjectType.MorphControl or ObjectType.Cage || geometry is Centermark or OrdinateDimension
+        => (geometry.ObjectType is ObjectType.MorphControl or ObjectType.Cage || geometry is Centermark or OrdinateDimension
                 ? Native.Available ? Some<Func<ReplayHistoryResult, Fin<Unit>>>(result => NativeUpdate(result, geometry)) : None
                 : Optional(HostUpdate(geometry)).Map<Func<ReplayHistoryResult, Fin<Unit>>>(update => result => Fault.Unless(update(result), RhinoReason.Declined, geometry.ObjectType, index)))
-            .ToFin(Fault.Of(RhinoReason.Unsupported, geometry.ObjectType, index)));
+            .ToFin(Fault.Of(RhinoReason.Unsupported, geometry.ObjectType, index));
 
     private static Func<ReplayHistoryResult, bool>? HostUpdate(GeometryBase geometry)
         => geometry switch {

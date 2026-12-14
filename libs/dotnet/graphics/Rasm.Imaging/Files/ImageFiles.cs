@@ -89,8 +89,8 @@ public abstract partial record ImageFile {
         private IO<Unit> Portable<TPixel>(OutputDepth depth, PngBitDepth bits, PngColorType color, FileMetadata metadata, Stream stream) where TPixel : unmanaged, IPixel<TPixel>
             => (from tagged in IO.lift(Frame.Content.Encoding.Traverse(encoding => (Icc: encoding.Icc(metadata.Created), encoding.Cicp) switch {
                     { Icc.IsNone: true, Cicp.IsNone: true } => Fault.Of(ImagingReason.Unsupported, encoding),
-                    var forms => Fin.Succ(forms),
-                }).As())
+                var forms => Fin.Succ(forms),
+            }).As())
                 from image in use(() => new SixLabors.ImageSharp.Image<TPixel>(1, 1))
                 from header in use(static () => new MemoryStream())
                 from described in IO.lift(() => {
@@ -165,7 +165,7 @@ public abstract partial record ImageFile {
 
     private static IO<Option<PixelFrame>> Preserved<TPixel>(Stream stream, Option<ColorEncoding> chunked) where TPixel : unmanaged, IPixel<TPixel>
         => Pixels<TPixel>(stream, Preserving, metadata => (metadata.CicpProfile, metadata.IccProfile) switch {
-            ({ } cicp, _) => ColorEncoding.Of(cicp).Map(Some),
+            ( { } cicp, _) => ColorEncoding.Of(cicp).Map(Some),
             (null, { } icc) => ColorEncoding.Of(icc),
             (null, null) => Some(chunked.IfNone(ColorEncoding.Srgb)),
         });

@@ -1,3 +1,4 @@
+internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -91,8 +92,8 @@ public struct OceanSurface: Equatable, Sendable {
         try output.validateWrite(inputs: [sky?.scattering].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         try RenderingError.require(workspace.waveMaps.device === output.device, .sameDevice)
         let parameters = Pass.Argument.array([
-            SIMD4(sea.sizes, min(max(waterRoughness, 0.015), 1)), SIMD4(observer.x, observer.y, max(observer.z, 0.01), min(max(foam, 0), 1)), SIMD4(sun, max(sunlight, 0)), camera.parameters,
-            context.resolveRGBA(waterColor), context.resolveRGBA(foamColor)
+            SIMD4(sea.sizes, min(max(waterRoughness, 0.015), 1)), SIMD4(observer.x, observer.y, max(observer.z, 0.01), min(max(foam, 0), 1)), SIMD4(sun, max(sunlight, 0)),
+            SIMD4(camera.record.direction, camera.record.spread), context.resolveRGBA(waterColor), context.resolveRGBA(foamColor)
         ])
         let function = sky == nil ? "render_ocean" : "render_ocean_with_sky"
         let pass = EffectLibrary.pass(function, textures: [output, workspace.waveMaps] + [sky?.scattering].compactMap(\.self), buffers: [parameters])

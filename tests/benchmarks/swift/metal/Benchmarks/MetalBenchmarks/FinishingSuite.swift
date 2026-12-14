@@ -1,6 +1,7 @@
 internal import Effects
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 internal import simd
 
@@ -30,7 +31,7 @@ private func inkPlates() throws(RenderingError) -> [FinishingInkPlate] {
 
 internal enum FinishingSuite {
     internal static func register() {
-        registerEffect("edgeAntialias") { _ in FinishingAntialiasing(threshold: 0.05, searchLength: 24) }
+        registerEffect("edgeAntialias") { _ in FinishingEffect.edgeAntialias(FinishingAntialiasing(threshold: 0.05, searchLength: 24)) }
 
         [2, 8].forEach { count in
             registerEffect("depthRelight.\(count)") { surfaces throws(RenderingError) in

@@ -1,6 +1,8 @@
 using System.Numerics;
 using Darkroom.Chain;
 using MathNet.Numerics;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using UnitsNet;
@@ -22,7 +24,7 @@ internal sealed record NoiseTexture(
     public static NoiseTexture Default { get; } = new(
         NoiseSource.Default with { ScaleX = ShortSideLength.Create(1f / 5f), ScaleY = ShortSideLength.Create(1f / 5f) }, FieldPlacement.Default, 0f,
         new NoiseBasis.Wave(WaveNoise.Create(NoiseDimensions.Three, Octaves.Create(2f, 0.186957f, 2f), 14.9f, WaveType.Bands, WaveProfile.Sine, Angle.FromRadians(-3), 1.3f)),
-        Presets.Grayscale, GeneratedLayer.Default, 0, Timing.Default);
+        RampStop.Grayscale, GeneratedLayer.Default, 0, Timing.Default);
 
     public static NoiseTexture TurbulentNoise { get; } = Default with { Noise = Default.Noise with { Evolution = 0.3f } };
 
@@ -93,7 +95,7 @@ internal sealed record NoiseTexture(
             DriftY = 5f,
         },
         Placement = FieldPlacement.Default with { Center = new(0.5f, 1f) },
-        Colors = Presets.Threshold(Vector3.One, 0.17f, 1f),
+        Colors = RampStop.Threshold(Vector3.One, Gamut.StandardRgb, 0.17f, 1f),
         Envelope = FieldEnvelope.Default,
         Incandescence = Blackbody.Default,
         Layer = GeneratedLayer.Added,
@@ -107,7 +109,7 @@ internal sealed record NoiseTexture(
             DriftY = 0.05f * ReferenceFrame.GreaterSide,
             Evolution = 0.3f,
         },
-        Colors = Presets.Threshold(new Vector3(0.04f), 0.4f, 0.8f, eased: true),
+        Colors = RampStop.Threshold(new Vector3(0.04f), Gamut.StandardRgb, 0.4f, 0.8f, eased: true),
         Extinction = 2f,
     };
 
@@ -119,7 +121,7 @@ internal sealed record NoiseTexture(
             DriftX = 0.02f * ReferenceFrame.GreaterSide,
             Evolution = 0.1f,
         },
-        Colors = Presets.Threshold(new Vector3(0.7f), 0.3f, 0.9f, eased: true),
+        Colors = RampStop.Threshold(new Vector3(0.7f), Gamut.StandardRgb, 0.3f, 0.9f, eased: true),
         Extinction = 0.6f,
     };
 

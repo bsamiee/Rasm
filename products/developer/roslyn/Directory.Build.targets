@@ -35,7 +35,7 @@
 
     <ItemGroup Label="Templates"> <!-- Analyzer and code fix parse the rows and bind them in the consumer's compilation -->
         <Compile Remove="Templates/**/*.cs" />
-        <EmbeddedResource Include="$(RuleProject)/Templates/**/*.cs;$(MSBuildThisFileDirectory)Analysis/Templates/*.cs" LogicalName="%(Filename)%(Extension)" />
+        <EmbeddedResource Include="$(RuleProject)/Templates/**/*.cs;$(MSBuildThisFileDirectory)Analysis/Templates/*.cs" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 
     <ItemGroup Label="Rule Pages">

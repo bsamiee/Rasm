@@ -1,6 +1,7 @@
 using Darkroom.Chain;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -87,7 +88,7 @@ internal sealed record ContourStroke(ShortSideLength Width, Unicolour Color) {
 internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStroke Outer, float Alignment, ContourStroke Inner, Seq<RampStop> TaperRamp, BlendingMode Mode)
     : IPixelStage<GeometryOutline> {
     public static GeometryOutline Default { get; } = new(
-        0.05f, Angle.FromDegrees(45.6m), ContourStroke.Default, 0f, ContourStroke.Default with { Width = ShortSideLength.Create(1.5f / ReferenceFrame.Height) }, Presets.Grayscale,
+        0.05f, Angle.FromDegrees(45.6m), ContourStroke.Default, 0f, ContourStroke.Default with { Width = ShortSideLength.Create(1.5f / ReferenceFrame.Height) }, RampStop.Grayscale,
         BlendingMode.Normal) {
         Silhouette = LineClass.Outer,
         Crease = LineClass.Inner,

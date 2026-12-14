@@ -47,7 +47,7 @@ public static class ClippingPlanes {
 
     public static IO<Seq<Guid>> Detach(RhinoDoc doc, Seq<RhinoViewport> viewports)
         => IO.lift(() => toSeq(viewports.Bind(viewport => Conversions.Rows(doc.Objects.FindClippingPlanesForViewport(viewport, includeHidden: true))).DistinctBy(static plane => plane.Id)).Strict())
-            .Bind(planes => RhinoObjects.Edit<ClippingPlaneObject, ClippingPlaneSurface>(doc, planes, ObjectModes.Ignored, plane => viewports.Map(static viewport => viewport.Id)
+            .Bind(planes => RhinoObjects.Edit(doc, planes, ObjectModes.Ignored, plane => viewports.Map(static viewport => viewport.Id)
                 .Filter(toHashSet(plane.ClippingPlaneGeometry.ViewportIds()).Contains).Map(static id => Step.Of<ClippingPlaneSurface>(surface => surface.RemoveClipViewportId(id)))));
 
     // --- [STEPS]

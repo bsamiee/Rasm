@@ -65,10 +65,10 @@ public static class ProceduralFixtures {
             (float jitter, DeterministicLcg next) = rng.NextSingle();
             float specular = (x % 37 is 0 && y % 29 is 0) ? 4.5f : 0f;
             return (new Vector4(
-                (fx * 1.4f) + (jitter * 0.08f) + specular,
-                (fy * 1.1f) + (float.Sin((fx + fy) * float.Pi) * 0.35f) + (jitter * 0.06f),
-                ((1f - fx) * 0.9f) + (fy * 0.5f) + (jitter * 0.05f),
-                0.25f + (0.75f * ((x + y) % 8 / 7f))), next);
+                fx * 1.4f + jitter * 0.08f + specular,
+                fy * 1.1f + float.Sin((fx + fy) * float.Pi) * 0.35f + jitter * 0.06f,
+                (1f - fx) * 0.9f + fy * 0.5f + jitter * 0.05f,
+                0.25f + 0.75f * ((x + y) % 8 / 7f)), next);
         }).Items];
     }
 
@@ -102,9 +102,9 @@ public static class ProceduralFixtures {
                                    let fg = g * scale
                                    from r in Enumerable.Range(0, edge)
                                    let fr = r * scale
-                                   let outR = float.Clamp((fr * 0.92f) + (fg * 0.06f) + (fb * 0.02f), 0f, 1f)
-                                   let outG = float.Clamp((fr * 0.03f) + (fg * 0.94f) + (fb * 0.03f), 0f, 1f)
-                                   let outB = float.Clamp((fr * 0.02f) + (fg * 0.05f) + (fb * 0.93f), 0f, 1f)
+                                   let outR = float.Clamp(fr * 0.92f + fg * 0.06f + fb * 0.02f, 0f, 1f)
+                                   let outG = float.Clamp(fr * 0.03f + fg * 0.94f + fb * 0.03f, 0f, 1f)
+                                   let outB = float.Clamp(fr * 0.02f + fg * 0.05f + fb * 0.93f, 0f, 1f)
                                    select string.Create(CultureInfo.InvariantCulture, $"{outR:F6} {outG:F6} {outB:F6}\n");
         _ = builder.AppendJoin("", rows);
         return Encoding.UTF8.GetBytes(builder.ToString());

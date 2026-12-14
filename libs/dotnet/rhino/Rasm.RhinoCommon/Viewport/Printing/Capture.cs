@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using Rasm.Drafting;
-using Rasm.RhinoCommon.Document.Tables;
 using Rasm.RhinoCommon.Objects;
 using Rasm.Traversals;
 using Rhino;

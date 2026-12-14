@@ -116,11 +116,11 @@ public sealed class CatalogStageTests {
     }
 
     private static Vector4 Light(Seq<RampStop> ramp, float position)
-        => RampStop.At(ramp, Gamut.StandardRgb).IfNone(static () => throw new InvalidOperationException("A nonempty ramp must have a color"))(position);
+        => RampStop.Across(ramp, Gamut.StandardRgb).IfNone(static () => throw new InvalidOperationException("A nonempty ramp must have a color"))(position);
 
     [Fact]
     public void EmptyRampHasNoColorAndCannotBuildATable() {
-        Assert.True(RampStop.At([], Gamut.StandardRgb).IsNone);
+        Assert.True(RampStop.Across([], Gamut.StandardRgb).IsNone);
         ImagingFault(RampTables.Of([], Gamut.StandardRgb), ImagingReason.NoSamples);
     }
 
@@ -266,7 +266,7 @@ public sealed class CatalogStageTests {
 
         (LightAnchor anchor, Option<PixelPass> depth) = source.Located(Context()).ThrowIfFail().IfNone(static () => throw new InvalidOperationException("Screen anchor missing"));
 
-        Assert.Empty(source.Guides);
+        Assert.Empty(source.Needs.Guides);
         Assert.Equal(new Vector2(80f, 135f), Assert.IsType<LightAnchor.Screen>(anchor).Position);
         Assert.True(depth.IsNone);
     }

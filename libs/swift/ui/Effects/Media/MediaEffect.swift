@@ -1,5 +1,7 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import ImagingLayout
+internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -123,7 +125,8 @@ public enum MediaEffect: DrawnEffect {
             }
         switch self {
         case .jpegDegrade(let quality) where encoded:
-            let blocks = SIMD2(UInt32(max(1, CGFloat(source.width) * context.pixelLength)), UInt32(max(1, CGFloat(source.height) * context.pixelLength)))
+            let points: (Int) -> CGFloat = { pixels in CGFloat(pixels) * context.pixelLength }
+            let blocks = SIMD2(UInt32(max(points(source.width), 1)), UInt32(max(points(source.height), 1)))
             let pass = try ImageFinish.jpeg(quality: Self.percent(quality), color: .yCbCr420, codedSize: blocks).pass(from: source, into: destination)
             try EffectLibrary.encode([pass], into: &graph, label: "Effects.Jpeg")
         case .grain, .damage, .crtRaster, .vhsStatic, .blockGlitch, .jpegDegrade, .dither, .halftone, .mosaic, .asciiMosaic:
@@ -131,5 +134,8 @@ public enum MediaEffect: DrawnEffect {
         }
     }
 
-    private static func percent(_ quality: CGFloat) -> Int32 { Int32((min(max(quality, 0.05), 1) * 100).rounded()) }
+    private static func percent(_ quality: CGFloat) -> Int32 {
+        let held = min(max(quality, 0.05), 1)
+        return Int32((held * 100).rounded())
+    }
 }

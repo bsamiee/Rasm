@@ -62,7 +62,7 @@ Sources of each tool and variable:
 
 | [INDEX] | [SOURCE]                           | [SUPPLIES]                                                                          |
 | :-----: | :--------------------------------- | :---------------------------------------------------------------------------------- |
-|  [01]   | Xcode `xcode-select` selects       | macOS SDK, Metal compiler, Swift's C-family compiler                                |
+|  [01]   | Selected Xcode (`xcode-select`)    | macOS SDK, Metal compiler, Swift's C-family compiler                                |
 |  [02]   | Flake slice `base`                 | `CACHE_DIR`, `ARTIFACTS_DIR`                                                        |
 |  [03]   | Flake slice `native-build`         | Forge `cpp` row: CMake, Ninja, pkg-config, `SDKROOT`, deployment target             |
 |  [04]   | Flake slice `cpp-llvm`             | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools |
@@ -224,7 +224,8 @@ Clang tooling:
 - `Checks` omits `custom-*`, which preset `tidy` adds through `--checks`
 - `clangd` reads root `.clang-tidy` and loads no custom check, and `nx check` alone runs `custom-*`
 - `.clangd` reads `.artifacts/cmake/xcode-lint` for `graphics`, `rhino`, test support, and benchmarks, and `.artifacts/cmake/lint` for `data`
-- `.clangd` routes Swift package C sources to `/usr/bin/clang`, Swift's own compiler, without a database, and `libs/typescript/macos/darwin` to `.artifacts/darwin`
+- `.clangd` routes Swift package C sources to `/usr/bin/clang`, Swift's own compiler, without a database
+- `.clangd` reads `.artifacts/darwin` for `libs/typescript/macos/darwin`
 - `.clangd` suppresses diagnostics of every file no route covers, and skips background indexing of `.hpp` files
 - `gersemi` reads vcpkg's, Catch2's, `.config/cmake`, and `tests/support/cpp` command definitions, and formats their keyword arguments
 

@@ -189,7 +189,7 @@ public static class Lights {
             from index in Products.Accepted(() => doc.Lights.Add(written, attributes.ValueUnsafe()) switch { var added => (added >= 0, added) })
             select doc.Lights[index].Id).Bracket();
 
-    private static IO<Unit> Modified(RhinoDoc doc, Guid id, LightSpec spec, float gamma) => RhinoObjects.Edit<Light>(doc, id, ObjectModes.Respected, [Written(spec, gamma)]);
+    private static IO<Unit> Modified(RhinoDoc doc, Guid id, LightSpec spec, float gamma) => RhinoObjects.Edit(doc, id, ObjectModes.Respected, [Written(spec, gamma)]);
 
     public static IO<LightObject> Found(RhinoDoc doc, Guid id)
         => Products.Accepted(() => doc.Lights.Find(id, ignoreDeleted: true) switch { var index => (index >= 0, index) }).Map(index => doc.Lights[index]);

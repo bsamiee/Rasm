@@ -276,7 +276,7 @@ public struct MaterialEffect: DrawnEffect {
         let frame = EffectFrameRecord(pixel: Float(context.pixelLength), encoding: context.destination.stored(in: output.pixelFormat).displayEncoding, size: Int32(record.count))
         let tiles = Pass.Grid.threads(MTLSize(width: output.width, height: output.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         let pass = EffectLibrary.pass(
-            MaterialFunction(pattern: pattern.function, masked: false).kernel(placement), textures: [output, source, image, positions], buffers: [.value(frame), .bytes(Array(record))],
+            MaterialFunction(pattern: pattern.function, masked: false).kernel(placement), textures: [output, source, image, positions], buffers: [.value(frame), .bytes(Array(record), accesses: [])],
             constants: [0: .uint32(channels.channels.rawValue)], grid: tiles)
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(pattern.function.rawValue)")
     }

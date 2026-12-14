@@ -187,8 +187,8 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let time = clock.time(at: CACurrentMediaTime())
         switch (clock.isRunning, ripple) {
         case (true, let ripple?):
-            let wave = ripple.wave(location, time)
-            waves = wave.lifetime?.contains(time) == true ? Array(waves.lazy.filter { $0.lifetime?.contains(time) == true }.suffix(WarpEffect.rippleCapacity - 1)) + [wave] : waves
+            let live = (waves + [ripple.wave(location, time)]).filter { wave in wave.lifetime?.contains(time) == true }
+            waves = Array(live.suffix(WarpEffect.rippleCapacity))
         default: ()
         }
     }

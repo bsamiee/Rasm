@@ -12,32 +12,32 @@ public readonly record struct DeterministicLcg(uint State) {
     private const uint Increment = 1_013_904_223u;
     private const double Scale = 1d / 4_294_967_296d;
 
-    public (uint Value, DeterministicLcg Next) NextUInt32()
-        => unchecked((State * Multiplier) + Increment) switch {
-            var next => (next, new DeterministicLcg(next)),
-        };
+    public (uint Value, DeterministicLcg Next) NextUInt32() {
+        uint next = unchecked(State * Multiplier + Increment);
+        return (next, new DeterministicLcg(next));
+    }
 
-    public (double Value, DeterministicLcg Next) NextUnit()
-        => NextUInt32() switch {
-            var (raw, next) => (raw * Scale, next),
-        };
+    public (double Value, DeterministicLcg Next) NextUnit() {
+        (uint raw, DeterministicLcg next) = NextUInt32();
+        return (raw * Scale, next);
+    }
 
-    public (float Value, DeterministicLcg Next) NextSingle()
-        => NextUnit() switch {
-            var (value, next) => ((float)value, next),
-        };
+    public (float Value, DeterministicLcg Next) NextSingle() {
+        (double value, DeterministicLcg next) = NextUnit();
+        return ((float)value, next);
+    }
 
     public (double Value, DeterministicLcg Next) NextSigned() => NextRange(-1d, 1d);
 
-    public (double Value, DeterministicLcg Next) NextRange(double min, double max)
-        => NextUnit() switch {
-            var (unitValue, next) => (min + ((max - min) * unitValue), next),
-        };
+    public (double Value, DeterministicLcg Next) NextRange(double min, double max) {
+        (double value, DeterministicLcg next) = NextUnit();
+        return (min + (max - min) * value, next);
+    }
 
     public (int Value, DeterministicLcg Next) NextInt(int minInclusive, int maxExclusive) {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxExclusive, minInclusive);
         (uint raw, DeterministicLcg next) = NextUInt32();
-        return ((int)(minInclusive + (raw % ((long)maxExclusive - minInclusive))), next);
+        return ((int)(minInclusive + raw % ((long)maxExclusive - minInclusive)), next);
     }
 
     // --- [COLLECTIONS]

@@ -59,7 +59,7 @@ public abstract class Table<T> where T : ModelComponent {
     protected virtual bool Delete(RhinoDoc doc, T row) => Host(doc).Delete(row);
 
     private Fin<Func<RhinoDoc, T, bool>> Removal(Prune prune)
-        => prune.Map<Fin<Func<RhinoDoc, T, bool>>>(delete: fun<RhinoDoc, T, bool>(Delete), purge: Purge.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(T)))));
+        => prune.Map(delete: fun<RhinoDoc, T, bool>(Delete), purge: Purge.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(T)))));
 
     // --- [EDITS]
 

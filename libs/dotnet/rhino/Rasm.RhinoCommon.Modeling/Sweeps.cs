@@ -130,8 +130,8 @@ public abstract partial record SweepDefinition {
 
     private IO<Seq<Brep>> Swept(Tolerances tolerances, Curve rail, Option<Vector3d> up, SweepBlend blend, SweepMiter miter, Seq<(Curve Shape, double At)> stations)
         => from sweeper in IO.lift(() => new SweepOneRail {
-               SweepTolerance = tolerances.Absolute, AngleToleranceRadians = tolerances.Angle, ClosedSweep = Closed, GlobalShapeBlending = blend is SweepBlend.Global, MiterType = (int)miter,
-           })
+            SweepTolerance = tolerances.Absolute, AngleToleranceRadians = tolerances.Angle, ClosedSweep = Closed, GlobalShapeBlending = blend is SweepBlend.Global, MiterType = (int)miter,
+        })
            from aligned in IO.lift(() => up.Iter(sweeper.SetRoadlikeUpDirection))
            let ordered = toSeq(stations.OrderBy(static row => row.At))
            let shapes = ordered.Map(static row => row.Shape)

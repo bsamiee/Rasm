@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using UnitsNet;
@@ -47,7 +46,7 @@ public sealed record DraftingConvention {
             .Apply((_, _, _) => new DraftingConvention(binding, border, rowsFromTop, columnsFromRight, lettering, terminator, revisions, zoneLetters, divisions, topRightZonesUpTo, centering)).As();
 
     private static Seq<UnitsNet.Length> Stepped(UnitsNet.Length origin, UnitsNet.Length pitch, int first, int last)
-        => toSeq(Enumerable.Range(first, int.Max(0, last - first + 1))).Map(step => origin + (pitch * step));
+        => toSeq(Enumerable.Range(first, int.Max(0, last - first + 1))).Map(step => origin + pitch * step);
 
     internal static bool Measured(UnitsNet.Length length) => QuantityValue.IsFinite(length.Value) && !QuantityValue.IsNegative(length.Value);
 }
