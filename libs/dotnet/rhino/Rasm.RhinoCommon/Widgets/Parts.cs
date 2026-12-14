@@ -21,20 +21,22 @@ public abstract partial record ReadoutRun {
     public sealed record Displacement : ReadoutRun;
 }
 
-[InterpolatedStringHandler]
-public sealed class Readout {
-    private static readonly ValueFormat s_plain = new ValueFormat.Number();
-    private static readonly ReadoutRun s_comma = new ReadoutRun.Text(", ");
-
-    public Readout(int _, int __) => Runs = [];
-
-    public Readout(params Seq<ReadoutRun> runs) => Runs = runs;
-
-    public Seq<ReadoutRun> Runs { get; private set; }
+public sealed record Readout(params Seq<ReadoutRun> Runs) {
+    public static Readout Of(ReadoutText text) => new(text.Runs);
 
     public static implicit operator Readout(string text) => new(new ReadoutRun.Text(text));
 
-    public static implicit operator Readout(Property value) => $"{value}";
+    public static implicit operator Readout(Property value) => Of($"{value}");
+}
+
+[InterpolatedStringHandler]
+public ref struct ReadoutText {
+    private static readonly ValueFormat s_plain = new ValueFormat.Number();
+    private static readonly ReadoutRun s_comma = new ReadoutRun.Text(", ");
+
+    public ReadoutText(int _, int __) => Runs = [];
+
+    internal Seq<ReadoutRun> Runs { readonly get; private set; }
 
     public void AppendLiteral(string text) => Runs = Runs.Add(new ReadoutRun.Text(text));
 
@@ -44,13 +46,10 @@ public sealed class Readout {
     public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(s_plain)));
 
     private static Option<ValueFormat> FormatOf(Scalar scalar)
-        => scalar.Switch(
-            constant: static _ => None,
+        => scalar.SwitchPartially(
+            @default: static _ => None,
             read: static held => Some(held.Of.Measure.Components[held.At].Format),
-            placed: static _ => None,
-            state: static _ => None,
-            applied: static held => FormatOf(held.Left) || FormatOf(held.Right),
-            uniform: static _ => None);
+            applied: static held => FormatOf(held.Left) || FormatOf(held.Right));
 }
 
 // --- [MOTIONS]

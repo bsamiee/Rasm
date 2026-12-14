@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Document.Files;
@@ -72,7 +73,7 @@ public static class Fields {
     private static Widget Gauge(Property value, CellSize cell, Scalar from, Scalar to, PartInput input)
         => new([
             new Part(cell.Outline(from, to)) { Role = WidgetRole.Track, Input = input },
-            new Part(cell.Outline(from, from + ((to - from) * Fraction(value)))) { Role = WidgetRole.Indicator },
+            new Part(cell.Outline(from, from + (to - from) * Fraction(value))) { Role = WidgetRole.Indicator },
             new Part(new Primitive.Label(value, Middle(cell, from, to))) { Role = WidgetRole.Caption, Style = s_inked },
         ]);
 
@@ -99,16 +100,17 @@ public static class Fields {
 
     // --- [CHOICES]
 
+    private static Seq<TPart> Slotted<TItem, TPart>(Seq<TItem> items, Scalar whole, Func<TItem, Scalar, Scalar, TPart> part)
+        => items.Map((item, index) => part(item, whole * ((double)index / items.Count), whole * ((index + 1d) / items.Count))).Strict();
+
     public static PanelField Segments(Property choice) {
         Seq<(double Value, Readout Label)> items = Choices(choice);
-        return new PanelField.Drawn(cell => {
-            Scalar width = cell.Width / items.Count;
-            return new(items.Map((item, index) => Labeled(cell, width * index, width * (index + 1), item.Label, WidgetRole.Segment, new PartInput.Choose(choice, item.Value))));
-        });
+        return new PanelField.Drawn(cell =>
+            new(Slotted(items, cell.Width, (item, from, to) => Labeled(cell, from, to, item.Label, WidgetRole.Segment, new PartInput.Choose(choice, item.Value)))));
     }
 
     public static PanelField Check(Property flag)
-        => Cycled(flag, static (cell, index, count) => Box(cell, index, count), static index => index is 0 ? WidgetRole.Field : WidgetRole.Span);
+        => Cycled(flag, Box, static index => index is 0 ? WidgetRole.Field : WidgetRole.Span);
 
     private static PanelField.Drawn Cycled(Property choice, Func<CellSize, int, int, Seq<Primitive>> drawn, Func<int, WidgetRole> role) {
         Seq<(double Value, Readout Label)> states = Choices(choice);
@@ -122,24 +124,21 @@ public static class Fields {
 
     public static PanelField Radio(Property choice) {
         Seq<(double Value, Readout Label)> items = Choices(choice);
-        return new PanelField.Drawn(cell => {
-            Scalar width = cell.Width / items.Count;
-            return new(items.Map((item, index) => {
-                Place at = new((width * index) + (cell.Height * 0.5d), cell.Height * 0.5d, 0d);
-                Part dot = new(new Primitive.Path(at)) { Role = WidgetRole.Handle, Style = Handles.Dot, Input = new PartInput.Choose(choice, item.Value) };
-                return Seq(dot, new Part(new Primitive.Label(item.Label, at with { X = at.X + (cell.Height * 0.5d) }) { Horizontal = TextHorizontalAlignment.Left }) {
-                    Role = WidgetRole.Caption, Input = dot.Input, Group = Some(dot),
-                });
-            }).Flatten());
-        });
+        return new PanelField.Drawn(cell => new(Slotted(items, cell.Width, (item, from, _) => {
+            Place at = new(from + cell.Height * 0.5d, cell.Height * 0.5d, 0d);
+            Part dot = new(new Primitive.Path(at)) { Role = WidgetRole.Handle, Style = Handles.Dot, Input = new PartInput.Choose(choice, item.Value) };
+            return Seq(dot, new Part(new Primitive.Label(item.Label, at with { X = at.X + cell.Height * 0.5d }) { Horizontal = TextHorizontalAlignment.Left }) {
+                Role = WidgetRole.Caption, Input = dot.Input, Group = Some(dot),
+            });
+        }).Flatten()));
     }
 
     public static Widget Radial(Property choice, Place at, Scalar radius, Scalar shown) {
         Seq<(double Value, Readout Label)> items = Choices(choice);
-        (Scalar inner, double sweep) = (radius * 0.37d, Math.Tau / items.Count);
-        return new(items.Map((item, index) => new Part(
-            new Primitive.Sector(s_screen, inner, radius, (index - 0.5d) * sweep, (index + 0.5d) * sweep),
-            new Primitive.Label(item.Label, Place.Polar(s_screen, (inner + radius) * 0.5d, index * sweep))) {
+        (Scalar inner, double half) = (radius * 0.37d, Math.PI / items.Count);
+        return new(Slotted(items, Math.Tau, (item, from, to) => new Part(
+            new Primitive.Sector(s_screen, inner, radius, from - half, to - half),
+            new Primitive.Label(item.Label, Place.Polar(s_screen, (inner + radius) * 0.5d, from))) {
             Role = WidgetRole.Segment, Frame = new PartFrame.Facing(at), Input = new PartInput.Choose(choice, item.Value), Shown = Some(shown),
         }));
     }
@@ -153,20 +152,7 @@ public static class Fields {
                 static held => held,
                 static (_, held) => held)));
 
-    private static Seq<(double Value, Readout Label)> Choices(Property choice) {
-        MeasureComponent component = choice.Measure.Components[0];
-        return component.Format is ValueFormat.Item { Labels: var labels }
-            ? labels.Map(static (label, index) => ((double)index, (Readout)label)).Strict()
-            : component.Range.Step.Map(step => Stepped(component.Range, step)).IfNone([])
-                .Map(value => (value, new Readout(new ReadoutRun.Value(value, component.Format)))).Strict();
-    }
-
-    private static Seq<double> Stepped(NumberRange range, double step) {
-        double origin = range.Origin.IfNone(range.Low);
-        double first = origin + (Math.Ceiling((range.Low - origin) / step) * step);
-        double count = Math.Floor((range.High - first) / step) + 1d;
-        return count is > 0d and <= int.MaxValue ? toSeq(Enumerable.Range(0, (int)count).Select(at => first + (at * step)).ToArray()) : [];
-    }
+    private static Seq<(double Value, Readout Label)> Choices(Property choice) => choice.Measure.Components[0].Choices;
 
     private static Seq<Primitive> Box(CellSize cell, int state, int count)
         => cell.Outline(0d, cell.Height).Cons(
@@ -210,10 +196,10 @@ public static class Fields {
     }
 
     public static Seq<PanelRow> Table<TRow>(
-        WidgetState<Seq<TRow>> rows, WidgetState<int> sorted, string caption, Seq<(string Caption, Func<TRow, IComparable> Key, Func<WidgetState<TRow>, PanelField> Cell)> columns) {
+        WidgetState<Seq<TRow>> rows, WidgetState<int> sorted, string caption, Seq<(string Caption, IComparer<TRow> Order, Func<WidgetState<TRow>, PanelField> Cell)> columns) {
         Seq<(WidgetState<TRow> State, TRow Row)> paired = rows.Items(static held => held, static (_, held) => held).Zip(rows.Value, static (state, row) => (State: state, Row: row));
         return new PanelRow(Segments(sorted.Property(caption, Measure.Choice(columns.Map(static (_, index) => index), index => columns[index].Caption), static held => held, static (_, held) => held)))
-            .Cons(columns.At(sorted.Value).Map(column => toSeq(paired.OrderBy(row => column.Key(row.Row)).ToArray())).IfNone(paired)
+            .Cons(columns.At(sorted.Value).Map(column => toSeq(paired.OrderBy(static row => row.Row, column.Order).ToArray())).IfNone(paired)
                 .Map(row => new PanelRow(columns.Map(column => column.Cell(row.State)))));
     }
 
@@ -323,15 +309,11 @@ public static class Fields {
 
     public static PanelField Histogram(Seq<double> counts) {
         double peak = counts.Max(0d);
-        Seq<double> tops = counts.Map(count => peak is 0d ? 1d : 1d - (count / peak)).Strict();
-        return new PanelField.Drawn(cell => {
-            Scalar width = cell.Width / counts.Count;
-            return counts.IsEmpty ? Widget.Empty : new Part(tops.Map<Primitive>((share, index) => {
-                Scalar top = cell.Height * share;
-                return new Primitive.Path(
-                    new Place(width * index, cell.Height, 0d), new Place(width * (index + 1), cell.Height, 0d), new Place(width * (index + 1), top, 0d), new Place(width * index, top, 0d)) { Closed = true };
-            })) { Role = WidgetRole.Indicator };
-        });
+        Seq<double> tops = counts.Map(count => peak is 0d ? 1d : 1d - count / peak).Strict();
+        return new PanelField.Drawn(cell => counts.IsEmpty ? Widget.Empty : new Part(Slotted<double, Primitive>(tops, cell.Width, (share, from, to) => {
+            Scalar top = cell.Height * share;
+            return new Primitive.Path(new Place(from, cell.Height, 0d), new Place(to, cell.Height, 0d), new Place(to, top, 0d), new Place(from, top, 0d)) { Closed = true };
+        })) { Role = WidgetRole.Indicator });
     }
 
     public static PanelField Plot(Seq<double> values, MeasureComponent across, MeasureComponent along) {
@@ -355,15 +337,11 @@ public static class Fields {
             Edge(new Primitive.Path(corner, corner with { Y = Inset }), along, RulerSide.Right));
     }
 
-    private static NumberRange Shown(MeasureComponent component) => component.Range with { Low = component.Visible.T0, High = component.Visible.T1 };
+    private static NumberRange Shown(MeasureComponent component) => component.Range.Within(component.Visible.T0, component.Visible.T1);
 
     private static Part Edge(Primitive.Path along, MeasureComponent component, RulerSide side) {
         NumberRange shown = Shown(component);
-        return new(new Primitive.Ruler(new Rail(along, shown.Low, shown.High) { Scale = shown.Scale }, component.Format is ValueFormat.Angle { Display: var display }
-            ? Graduation.Angular(display)
-            : Graduation.Number(
-                shown.Decimals.IfNone(() => shown.Stepped(shown.Low, 1d) - shown.Low is > 0d and var step ? int.Max(0, int.CreateSaturating(Math.Ceiling(-Math.Log10(step)))) : 0),
-                shown.High - shown.Low,
-                component.Format)) { Spacing = 40d, Major = 5d, Medium = 4d, Minor = 3d, Side = side }) { Role = WidgetRole.Tick };
+        return new(new Primitive.Ruler(new Rail(along, shown.Low, shown.High) { Scale = shown.Scale },
+            component.Format.Turned.Map(Graduation.Angular).IfNone(() => Graduation.Number(shown.Precision, shown.High - shown.Low, component.Format))) { Spacing = 40d, Major = 5d, Medium = 4d, Minor = 3d, Side = side }) { Role = WidgetRole.Tick };
     }
 }

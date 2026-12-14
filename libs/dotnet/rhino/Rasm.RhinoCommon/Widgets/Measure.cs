@@ -23,6 +23,8 @@ public abstract partial record ValueFormat {
     public sealed record Split(params Seq<(double Radix, string Separator, int Padding)> Pieces) : ValueFormat;
 
     public sealed record Item(Seq<string> Labels) : ValueFormat;
+
+    internal Option<DimensionStyle.AngleDisplayFormat> Turned => SwitchPartially(@default: static _ => None, angle: static held => Some(held.Display));
 }
 
 public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
@@ -32,7 +34,7 @@ public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
     public Interval Visible => Soft.IfNone(new Interval(Range.Low, Range.High));
 
     private (double Factor, Option<string> Suffix) Unit
-        => Format.SwitchPartially<(double Factor, Option<string> Suffix)>(
+        => Format.SwitchPartially(
             @default: static _ => (1d, None),
             angle: static held => held.Display switch {
                 DimensionStyle.AngleDisplayFormat.Radians => (1d, None),
@@ -41,22 +43,35 @@ public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
             },
             number: static held => (held.Factor, held.Suffix));
 
-    public NumberRange Displayed
-        => Range with {
-            Low = Shown(Range.Low),
-            High = Shown(Range.High),
-            Step = Range.Step.Map(Shown),
-            Origin = Range.Origin.Map(Shown),
-            Rest = Range.Rest.Map(Shown),
-            Suffix = Unit.Suffix | Range.Suffix,
-        };
+    public NumberRange Displayed {
+        get {
+            (double factor, Option<string> suffix) = Unit;
+            return Range.Within(Scaled(Range.Low, factor), Scaled(Range.High, factor)) with {
+                Step = Range.Step.Map(step => Scaled(step, factor)),
+                Origin = Range.Origin.Map(origin => Scaled(origin, factor)),
+                Rest = Range.Rest.Map(rest => Scaled(rest, factor)),
+                Suffix = suffix | Range.Suffix,
+            };
+        }
+    }
 
-    public double Shown(double value) => double.Clamp(value * Unit.Factor, double.MinValue, double.MaxValue);
+    private static double Scaled(double value, double factor) => double.Clamp(value * factor, double.MinValue, double.MaxValue);
+
+    public double Shown(double value) => Scaled(value, Unit.Factor);
 
     public double Held(double shown) => shown / Unit.Factor;
 
+    internal bool Discrete => Format.SwitchPartially(Range, @default: static (range, _) => range.Decimals == Some(0), item: static (_, _) => true);
+
+    internal Seq<(double Value, Readout Label)> Choices
+        => Format.SwitchPartially(
+            this,
+            @default: static (component, _) => component.Range.Stops.Map(value => (value, new Readout(new ReadoutRun.Value(value, component.Format)))).Strict(),
+            item: static (_, held) => held.Labels.Map(static (label, index) => ((double)index, (Readout)label)).Strict());
+
     internal Scalar Fraction(Scalar value, Interval across)
-        => Range.Scale == NumberScale.Logarithmic ? (value / across.T0).Logarithm(across.T1 / across.T0) : (value - across.T0) / across.Length;
+        => across.IsSingleton ? 0d
+        : Range.Scale == NumberScale.Logarithmic ? (value / across.T0).Logarithm(across.T1 / across.T0) : (value - across.T0) / across.Length;
 }
 
 public abstract record Measure(Seq<MeasureComponent> Components) {
@@ -76,8 +91,11 @@ public abstract record Measure(Seq<MeasureComponent> Components) {
     // --- [CHOICES]
 
     public static Measure<T> Choice<T>(Seq<T> items, Func<T, string> label) where T : notnull
-        => Number(new NumberRange(0d, items.Count - 1d) { Step = 1d, Decimals = 0 }, new ValueFormat.Item(items.Map(label).Strict()))
-            .Map(value => items[(int)Math.Round(value, MidpointRounding.ToEven)], item => items.AsSpan().IndexOf(item, EqualityComparer<T>.Default));
+        => new([new MeasureComponent(new NumberRange(0d, double.Max(0d, items.Count - 1d)) { Step = 1d, Decimals = 0 }, new ValueFormat.Item(items.Map(label).Strict()))],
+            values => Chosen(items, (int)Math.Round(values[0], MidpointRounding.ToEven)),
+            (item, values) => values[0] = Conversions.Unset(Conversions.Present(items.AsSpan().IndexOf(item, EqualityComparer<T>.Default)).Map(static index => (double)index)));
+
+    private static Fin<T> Chosen<T>(Seq<T> items, int index) => Conversions.Within(index, items.Count).Map(_ => items[index]);
 
     public static Measure<bool> Flag(string off, string on) => Choice([false, true], held => held ? on : off);
 
@@ -108,13 +126,13 @@ public abstract record Measure(Seq<MeasureComponent> Components) {
             static (color, values) => (values[0], values[1], values[2], values[3]) = (double.DegreesToRadians(color.Hsb.H), color.Hsb.S, color.Hsb.B, color.Alpha.A));
 }
 
-public sealed record Measure<T>(Seq<MeasureComponent> Components, Func<ReadOnlySpan<double>, T> Read, Action<T, Span<double>> Write) : Measure(Components) {
+public sealed record Measure<T>(Seq<MeasureComponent> Components, Func<ReadOnlySpan<double>, Fin<T>> Read, Action<T, Span<double>> Write) : Measure(Components) {
     public Measure<TResult> Map<TResult>(Func<T, TResult> to, Func<TResult, T> from)
-        => new(Components, values => to(Read(values)), (value, values) => Write(from(value), values));
+        => new(Components, values => Read(values).Map(to), (value, values) => Write(from(value), values));
 
     public Measure<(T First, TOther Second)> Zip<TOther>(Measure<TOther> other)
         => new(Components + other.Components,
-            values => (Read(values[..Components.Count]), other.Read(values[Components.Count..])),
+            values => (Read(values[..Components.Count]), other.Read(values[Components.Count..])).Apply(static (first, second) => (first, second)).As(),
             (pair, values) => {
                 Write(pair.First, values[..Components.Count]);
                 other.Write(pair.Second, values[Components.Count..]);

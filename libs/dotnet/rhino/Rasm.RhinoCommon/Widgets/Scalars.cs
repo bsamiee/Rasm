@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Widgets;
@@ -19,11 +18,11 @@ public sealed record Property<T>(Measure<T> Of, uint First, string Caption) : Pr
     public Scalar Is(T item) {
         double[] values = new double[Of.Components.Count];
         Of.Write(item, values);
-        return Of.Components.Map((_, component) => this[component].Is(values[component])).Fold((Scalar)1d, static (all, next) => all * next);
+        return values.Select((value, at) => this[at].Is(value)).Aggregate((Scalar)1d, static (all, next) => all * next);
     }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Scalar {
 
     // --- [CASES]
@@ -69,7 +68,7 @@ public abstract partial record Scalar {
 
     public static implicit operator Scalar(double value)
         => value switch {
-            0d => s_zero,
+            0d when double.IsPositive(value) => s_zero,
             1d => s_one,
             _ => new Constant(value),
         };
@@ -84,17 +83,30 @@ public abstract partial record Scalar {
 
     private static Scalar Folded(rasm_rhino_operation_kind operation, Scalar left, Scalar right)
         => (operation, Stated(left), Stated(right)) switch {
-            (rasm_rhino_operation_kind.add, { } first, { } second) => first + second,
-            (rasm_rhino_operation_kind.subtract, { } first, { } second) => first - second,
-            (rasm_rhino_operation_kind.multiply, { } first, { } second) => first * second,
-            (rasm_rhino_operation_kind.divide, { } first, { } second) => first / second,
-            (rasm_rhino_operation_kind.minimum, { } first, { } second) => double.MinNumber(first, second),
-            (rasm_rhino_operation_kind.maximum, { } first, { } second) => double.MaxNumber(first, second),
+            (_, { } first, { } second) when Evaluated(operation, first, second) is { } value && double.IsFinite(value) => value,
             (rasm_rhino_operation_kind.add, 0d, _) or (rasm_rhino_operation_kind.multiply, 1d, _) => right,
             (rasm_rhino_operation_kind.add or rasm_rhino_operation_kind.subtract, _, 0d) => left,
             (rasm_rhino_operation_kind.multiply or rasm_rhino_operation_kind.divide or rasm_rhino_operation_kind.power, _, 1d) => left,
             (rasm_rhino_operation_kind.multiply, 0d, _) or (rasm_rhino_operation_kind.multiply, _, 0d) => s_zero,
             _ => new Applied(operation, left, right),
+        };
+
+    private static double? Evaluated(rasm_rhino_operation_kind operation, double left, double right)
+        => operation switch {
+            rasm_rhino_operation_kind.add => left + right,
+            rasm_rhino_operation_kind.subtract => left - right,
+            rasm_rhino_operation_kind.multiply => left * right,
+            rasm_rhino_operation_kind.divide => left / right,
+            rasm_rhino_operation_kind.minimum => double.MinNumber(left, right),
+            rasm_rhino_operation_kind.maximum => double.MaxNumber(left, right),
+            rasm_rhino_operation_kind.less => left < right ? 1d : 0d,
+            rasm_rhino_operation_kind.equal when left.Equals(right) => 1d,
+            rasm_rhino_operation_kind.power => Math.Pow(left, right),
+            rasm_rhino_operation_kind.logarithm => Math.Log(left) / Math.Log(right),
+            rasm_rhino_operation_kind.cosine => left * Math.Cos(right),
+            rasm_rhino_operation_kind.sine => left * Math.Sin(right),
+            rasm_rhino_operation_kind.arctangent => Math.Atan2(left, right),
+            _ => null,
         };
 
     private static double? Stated(Scalar scalar) => scalar is Constant(var value) ? value : null;
@@ -127,7 +139,7 @@ public abstract partial record Scalar {
 
     public Scalar Is(Scalar other) => Folded(rasm_rhino_operation_kind.equal, this, other);
 
-    public Scalar Choose(Scalar then, Scalar otherwise) => (this * then) + ((1d - this) * otherwise);
+    public Scalar Choose(Scalar then, Scalar otherwise) => this * then + (1d - this) * otherwise;
 
     public Scalar Cosine(Scalar angle) => Folded(rasm_rhino_operation_kind.cosine, this, angle);
 
@@ -157,13 +169,13 @@ public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
 
     public Place Offset(Plane axes, Scalar x, Scalar y, Scalar z)
         => new(
-            X + (axes.XAxis.X * x) + (axes.YAxis.X * y) + (axes.ZAxis.X * z),
-            Y + (axes.XAxis.Y * x) + (axes.YAxis.Y * y) + (axes.ZAxis.Y * z),
-            Z + (axes.XAxis.Z * x) + (axes.YAxis.Z * y) + (axes.ZAxis.Z * z));
+            X + axes.XAxis.X * x + axes.YAxis.X * y + axes.ZAxis.X * z,
+            Y + axes.XAxis.Y * x + axes.YAxis.Y * y + axes.ZAxis.Y * z,
+            Z + axes.XAxis.Z * x + axes.YAxis.Z * y + axes.ZAxis.Z * z);
 
     public Place Around(Plane axes, Scalar radius, Scalar angle) => Offset(axes, radius.Cosine(angle), radius.Sine(angle));
 
-    public Place Toward(Place to, Scalar at) => new(X + ((to.X - X) * at), Y + ((to.Y - Y) * at), Z + ((to.Z - Z) * at));
+    public Place Toward(Place to, Scalar at) => new(X + (to.X - X) * at, Y + (to.Y - Y) * at, Z + (to.Z - Z) * at);
 
     public Scalar Distance(Place other) => ((other.X - X).Power(2d) + (other.Y - Y).Power(2d) + (other.Z - Z).Power(2d)).Power(0.5d);
 }
@@ -172,34 +184,40 @@ public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
 
 public static class Scalars {
     extension<T>(Property<T>) where T : System.Numerics.INumberBase<T> {
-        [OverloadResolutionPriority(1)]
+        public static Scalar operator -(Property<T> value) => -value[0];
+
+        public static Scalar operator +(Property<T> left, Property<T> right) => left[0] + right[0];
+
         public static Scalar operator +(Property<T> left, Scalar right) => left[0] + right;
 
         public static Scalar operator +(Scalar left, Property<T> right) => left + right[0];
 
-        [OverloadResolutionPriority(1)]
+        public static Scalar operator -(Property<T> left, Property<T> right) => left[0] - right[0];
+
         public static Scalar operator -(Property<T> left, Scalar right) => left[0] - right;
 
         public static Scalar operator -(Scalar left, Property<T> right) => left - right[0];
 
-        public static Scalar operator -(Property<T> value) => -value[0];
+        public static Scalar operator *(Property<T> left, Property<T> right) => left[0] * right[0];
 
-        [OverloadResolutionPriority(1)]
         public static Scalar operator *(Property<T> left, Scalar right) => left[0] * right;
 
         public static Scalar operator *(Scalar left, Property<T> right) => left * right[0];
 
-        [OverloadResolutionPriority(1)]
+        public static Scalar operator /(Property<T> left, Property<T> right) => left[0] / right[0];
+
         public static Scalar operator /(Property<T> left, Scalar right) => left[0] / right;
 
         public static Scalar operator /(Scalar left, Property<T> right) => left / right[0];
 
-        [OverloadResolutionPriority(1)]
+        public static Scalar operator <(Property<T> left, Property<T> right) => left[0] < right[0];
+
         public static Scalar operator <(Property<T> left, Scalar right) => left[0] < right;
 
         public static Scalar operator <(Scalar left, Property<T> right) => left < right[0];
 
-        [OverloadResolutionPriority(1)]
+        public static Scalar operator >(Property<T> left, Property<T> right) => left[0] > right[0];
+
         public static Scalar operator >(Property<T> left, Scalar right) => left[0] > right;
 
         public static Scalar operator >(Scalar left, Property<T> right) => left > right[0];

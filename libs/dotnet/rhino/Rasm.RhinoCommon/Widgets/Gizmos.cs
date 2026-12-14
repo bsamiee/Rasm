@@ -60,12 +60,19 @@ public enum GumballMenu {
     AlignView = (int)rasm_rhino_gumball_menu.align_view,
 }
 
-public sealed record GumballSnap(Option<UnitsNet.Length> Step, Option<Angle> Turn);
+public sealed record GumballSnap {
+    public Option<UnitsNet.Length> Step { get; init => field = Positive(value, static step => step.Value); }
+
+    public Option<Angle> Turn { get; init => field = Positive(value, static step => step.Value); }
+
+    private static Option<T> Positive<T>(Option<T> stated, Func<T, QuantityValue> size) where T : struct
+        => stated.Traverse(step => Fault.Unless(QuantityValue.IsFinite(size(step)) && QuantityValue.IsPositive(size(step)), RhinoReason.OutOfRange, step).Map(_ => step)).As().ThrowIfFail();
+}
 
 public sealed record GumballDrag(GumballFrame Frame, Seq<Guid> Objects) {
     public GumballAppearance Appearance { get; init; } = new();
     public Option<GumballDirections> Directions { get; init; }
-    public GumballSnap Snap { get; init; } = new(None, None);
+    public GumballSnap Snap { get; init; } = new();
     public GumballMenu Menu { get; init; } = GumballMenu.Relocate | GumballMenu.Reset;
 }
 
@@ -105,26 +112,28 @@ public sealed record GumballAppearance {
             z_axis_color = Argb(Settings.ColorZ),
             menu_ball_color = Argb(Settings.ColorMenuButton),
             controls = (rasm_rhino_gumball_control_flags)(Masked(Extrude) * (uint)rasm_rhino_gumball_control_flags.extrude_x)
-                | Held(Settings.RelocateEnabled, rasm_rhino_gumball_control_flags.relocate)
-                | Held(Settings.MenuEnabled, rasm_rhino_gumball_control_flags.menu)
-                | Held(Settings.TranslateXEnabled, rasm_rhino_gumball_control_flags.translate_x)
-                | Held(Settings.TranslateYEnabled, rasm_rhino_gumball_control_flags.translate_y)
-                | Held(Settings.TranslateZEnabled, rasm_rhino_gumball_control_flags.translate_z)
-                | Held(Settings.TranslateXYEnabled, rasm_rhino_gumball_control_flags.translate_xy)
-                | Held(Settings.TranslateYZEnabled, rasm_rhino_gumball_control_flags.translate_yz)
-                | Held(Settings.TranslateZXEnabled, rasm_rhino_gumball_control_flags.translate_zx)
-                | Held(Settings.RotateXEnabled, rasm_rhino_gumball_control_flags.rotate_x)
-                | Held(Settings.RotateYEnabled, rasm_rhino_gumball_control_flags.rotate_y)
-                | Held(Settings.RotateZEnabled, rasm_rhino_gumball_control_flags.rotate_z)
-                | Held(Settings.ScaleXEnabled, rasm_rhino_gumball_control_flags.scale_x)
-                | Held(Settings.ScaleYEnabled, rasm_rhino_gumball_control_flags.scale_y)
-                | Held(Settings.ScaleZEnabled, rasm_rhino_gumball_control_flags.scale_z),
+                | s_controls.Aggregate((Settings, Flags: default(rasm_rhino_gumball_control_flags)), static (state, row) => row.Enabled(state.Settings) ? (state.Settings, state.Flags | row.Flag) : state).Flags,
             free_translate = Settings.FreeTranslate,
             cut_axes = Masked(Cut),
             extend_axes = Masked(Extend),
         };
 
-    private static rasm_rhino_gumball_control_flags Held(bool enabled, rasm_rhino_gumball_control_flags flag) => enabled ? flag : default;
+    private static readonly ImmutableArray<(Func<GumballAppearanceSettings, bool> Enabled, rasm_rhino_gumball_control_flags Flag)> s_controls = [
+        (static settings => settings.RelocateEnabled, rasm_rhino_gumball_control_flags.relocate),
+        (static settings => settings.MenuEnabled, rasm_rhino_gumball_control_flags.menu),
+        (static settings => settings.TranslateXEnabled, rasm_rhino_gumball_control_flags.translate_x),
+        (static settings => settings.TranslateYEnabled, rasm_rhino_gumball_control_flags.translate_y),
+        (static settings => settings.TranslateZEnabled, rasm_rhino_gumball_control_flags.translate_z),
+        (static settings => settings.TranslateXYEnabled, rasm_rhino_gumball_control_flags.translate_xy),
+        (static settings => settings.TranslateYZEnabled, rasm_rhino_gumball_control_flags.translate_yz),
+        (static settings => settings.TranslateZXEnabled, rasm_rhino_gumball_control_flags.translate_zx),
+        (static settings => settings.RotateXEnabled, rasm_rhino_gumball_control_flags.rotate_x),
+        (static settings => settings.RotateYEnabled, rasm_rhino_gumball_control_flags.rotate_y),
+        (static settings => settings.RotateZEnabled, rasm_rhino_gumball_control_flags.rotate_z),
+        (static settings => settings.ScaleXEnabled, rasm_rhino_gumball_control_flags.scale_x),
+        (static settings => settings.ScaleYEnabled, rasm_rhino_gumball_control_flags.scale_y),
+        (static settings => settings.ScaleZEnabled, rasm_rhino_gumball_control_flags.scale_z),
+    ];
 
     private static uint Masked(Option<Axes> axes) => axes.Map(static held => held.Mask).IfNone(0u);
 
@@ -145,7 +154,7 @@ public static class Gizmos {
 
     public static Widget Stops<T>(Property<T> choice, Curve curve) {
         ValueFormat format = choice.Measure.Components[0].Format;
-        int last = format is ValueFormat.Item { Labels.Count: var count } ? count - 1 : 0;
+        int last = format.SwitchPartially(@default: static _ => 0, item: static held => held.Labels.Count - 1);
         Rail rail = new(curve, 0d, last);
         return last > 0 ? new Part(new Primitive.Ruler(rail, [new Graduation(1d, 1, format)])) { Role = WidgetRole.Tick } + Handles.Ring(new Motion.Along(choice, rail)) : Widget.Empty;
     }
@@ -154,7 +163,7 @@ public static class Gizmos {
 
     public static Widget Polar(Property<double> angle, Property<double> radius, Plane plane, UnitsAndTolerances units) {
         double most = radius.Measure.Components[0].Range.High;
-        Part grip = Handles.Grip(new Drag(new Motion.Rotate(angle, plane), new Motion.Translate(radius, plane, Axes.X))) with { Readout = Some<Readout>($"{radius}<{angle}") };
+        Part grip = Handles.Grip(new Drag(new Motion.Rotate(angle, plane), new Motion.Translate(radius, plane, Axes.X))) with { Readout = Some(Readout.Of($"{radius}<{angle}")) };
         return new Part(new Primitive.Ruler(Turn(plane, most), Graduation.Angular(DisplayOf(angle)))) { Role = WidgetRole.Tick }
             + new Part(new Primitive.Ruler(new Rail(new Primitive.Path(plane.Origin, Place.Polar(plane, most, angle)), 0d, most), Graduation.Linear(units, most))) {
                 Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(Handles.Engaged(grip)),
@@ -179,14 +188,14 @@ public static class Gizmos {
     private static Rail Turn(Plane plane, double radius) => new(new ArcCurve(new Circle(plane, radius)), 0d, Math.Tau);
 
     private static DimensionStyle.AngleDisplayFormat DisplayOf(Property<double> angle)
-        => angle.Measure.Components[0].Format is ValueFormat.Angle { Display: var display } ? display : DimensionStyle.AngleDisplayFormat.DecimalDegrees;
+        => angle.Measure.Components[0].Format.Turned.IfNone(DimensionStyle.AngleDisplayFormat.DecimalDegrees);
 
     // --- [FIELDS_OF_INFLUENCE]
 
     public static Widget Falloff(Property<double> inner, Property<double> outer, Plane plane)
         => new Part(new Primitive.Sector(plane, 0d, outer, 0d, Math.Tau) {
             Fill = new Gradient(plane.Origin, Place.Polar(plane, outer, 0d), GradientType.Radial, [
-                new GradientStop(inner / outer, WidgetStyleSheet.Falloff),
+                new GradientStop(inner / outer[0].Max(RhinoMath.ZeroTolerance), WidgetStyleSheet.Falloff),
                 new GradientStop(1d, WidgetStyleSheet.Falloff.With(new ColorModifier.Adjust(ColorChannel.Alpha, 0d))),
             ]),
         }) { Role = WidgetRole.Falloff }
@@ -225,7 +234,7 @@ public static class Gizmos {
     private static Widget Corner(Property x, Property y, Plane plane, (Scalar Low, Scalar High) alongX, (Scalar Low, Scalar High) alongY)
         => Handles.Ring(Handles.Grip(new Drag(new Motion.Translate(x, plane, Axes.X), new Motion.Translate(y, plane, Axes.Y)) { Limits = [alongX, alongY] }) with {
             Style = Handles.Square,
-            Readout = Some<Readout>($"{x} × {y}"),
+            Readout = Some(Readout.Of($"{x} × {y}")),
         });
 
     // --- [MEASURES]
@@ -233,7 +242,7 @@ public static class Gizmos {
     public static Widget Tape(Property<Point3d> from, Property<Point3d> to, Seq<Graduation> graduations) {
         (Place start, Place end) = (from, to);
         Scalar length = start.Distance(end);
-        return new Part(new Primitive.Ruler(new Rail(new Primitive.Path(start, end), 0d, length), graduations)) { Role = WidgetRole.Tick, Readout = Some<Readout>($"{length}") }
+        return new Part(new Primitive.Ruler(new Rail(new Primitive.Path(start, end), 0d, length), graduations)) { Role = WidgetRole.Tick, Readout = Some(Readout.Of($"{length}")) }
             + Handles.Free(from)
             + Handles.Free(to);
     }
@@ -252,7 +261,7 @@ public static class Gizmos {
 
     public static Widget Array(Property<int> count, Property<double> spacing, Guid source, Plane plane) {
         Motion step = new Motion.Translate(spacing, plane, Axes.X);
-        return Handles.Ring(Handles.Grip(step) with { Step = Some<Property>(count), Readout = Some<Readout>($"{count} × {spacing}") })
+        return Handles.Ring(Handles.Grip(step) with { Step = Some<Property>(count), Readout = Some(Readout.Of($"{count} × {spacing}")) })
             + new Part(new Primitive.Object(source)) {
                 Role = WidgetRole.Preview,
                 Repeat = Some<(Scalar Count, Place Offset, Scalar Rotation)>((count - 1d, Place.Origin.Offset(plane, spacing, 0d), 0d)),
@@ -318,20 +327,29 @@ public static class Gizmos {
         double gap = Math.Clamp(GumballSettings.TipLength / (2d * radius), 1d / 32d, 1d / 4d) * radius;
         Drag free = new(new Motion.Translate(frame, Plane.WorldXY, Axes.XYZ));
         Option<Readout> moved = Some(new Readout(new ReadoutRun.Displacement()));
+        Part axis = new Part() { Role = WidgetRole.Axis, Frame = s_sized, Motions = free.Motions, Readout = moved };
         return new([
             Handles.Grip(free) with { Readout = moved },
             .. s_arms.Map((arm, index) => {
                 Plane normal = Handles.Across(Plane.WorldXY, arm.Axis);
+                Part along = axis with { Series = (uint)index };
                 return Seq(
-                    Reach(new Primitive.Path(normal.Origin + (normal.Normal * gap), normal.Origin + (normal.Normal * radius)) { End = DimensionStyle.ArrowType.SolidTriangle },
-                        new Motion.Translate(frame, Plane.WorldXY, arm.Axis), s_lined),
-                    Reach(new Primitive.Sector(normal, radius, Math.PI, 1.5d * Math.PI), new Motion.Rotate(frame, Plane.WorldXY) { Axes = arm.Axis }, s_lined),
-                    Reach(new Primitive.Path(
-                        normal.PointAt(corner, corner), normal.PointAt(corner + side, corner), normal.PointAt(corner + side, corner + side), normal.PointAt(corner, corner + side)) { Closed = true },
-                        new Motion.Translate(frame, Plane.WorldXY, arm.Across), s_planar));
-
-                Part Reach(Primitive shape, Motion by, WidgetStyle style)
-                    => new(shape) { Role = WidgetRole.Axis, Series = (uint)index, Style = style, Frame = s_sized, Motions = free.Motions, Input = new PartInput.Hold(by), Readout = moved };
+                    along with {
+                        Primitives = [new Primitive.Path(normal.Origin + normal.Normal * gap, normal.Origin + normal.Normal * radius) { End = DimensionStyle.ArrowType.SolidTriangle }],
+                        Style = s_lined,
+                        Input = new PartInput.Hold(new Motion.Translate(frame, Plane.WorldXY, arm.Axis)),
+                    },
+                    along with {
+                        Primitives = [new Primitive.Sector(normal, radius, Math.PI, 1.5d * Math.PI)],
+                        Style = s_lined,
+                        Input = new PartInput.Hold(new Motion.Rotate(frame, Plane.WorldXY) { Axes = arm.Axis }),
+                    },
+                    along with {
+                        Primitives = [new Primitive.Path(
+                            normal.PointAt(corner, corner), normal.PointAt(corner + side, corner), normal.PointAt(corner + side, corner + side), normal.PointAt(corner, corner + side)) { Closed = true }],
+                        Style = s_planar,
+                        Input = new PartInput.Hold(new Motion.Translate(frame, Plane.WorldXY, arm.Across)),
+                    });
             }).Flatten(),
         ]);
     }
@@ -343,23 +361,21 @@ public static class Gizmos {
            let directions = along.Map(Conversions.Unset).Strict()
            let move = drag.Snap.Step.Map(step => Quantities.As(step, units.LengthUnit))
            let turn = drag.Snap.Turn.Map(static step => step.Radians.ToDouble())
-           from result in move.Exists(static step => step <= 0d) || turn.Exists(static step => step <= 0d)
-               ? IO.fail<rasm_rhino_gumball_drag>(Fault.Of(RhinoReason.OutOfRange, drag.Snap))
-               : Native.Call<rasm_rhino_gumball_drag>((doc.RuntimeSerialNumber, drag.Objects), (_, output) => {
-                   fixed (Guid* ids = drag.Objects.AsSpan())
-                   fixed (Vector3d* vectors = directions.AsSpan()) {
-                       rasm_rhino_gumball spec = new() {
-                           frame = new() { plane = drag.Frame.Plane, scale_grip_distance = drag.Frame.ScaleGripDistance, scale_mode = drag.Frame.ScaleMode },
-                           appearance = drag.Appearance.Lowered,
-                           objects = ids, object_count = (nuint)drag.Objects.Count,
-                           directions = vectors, direction_count = (nuint)directions.Count,
-                           move_step = move.IfNone(0d), turn_step = turn.IfNone(0d),
-                           document = doc.RuntimeSerialNumber,
-                           menu = (rasm_rhino_gumball_menu)drag.Menu,
-                       };
-                       return NativeMethods.rasm_rhino_gumball_drag_run(&spec, output);
-                   }
-               })
+           from result in Native.Call<rasm_rhino_gumball_drag>((doc.RuntimeSerialNumber, drag.Objects), (_, output) => {
+               fixed (Guid* ids = drag.Objects.AsSpan())
+               fixed (Vector3d* vectors = directions.AsSpan()) {
+                   rasm_rhino_gumball spec = new() {
+                       frame = new() { plane = drag.Frame.Plane, scale_grip_distance = drag.Frame.ScaleGripDistance, scale_mode = drag.Frame.ScaleMode },
+                       appearance = drag.Appearance.Lowered,
+                       objects = ids, object_count = (nuint)drag.Objects.Count,
+                       directions = vectors, direction_count = (nuint)directions.Count,
+                       move_step = move.IfNone(0d), turn_step = turn.IfNone(0d),
+                       document = doc.RuntimeSerialNumber,
+                       menu = (rasm_rhino_gumball_menu)drag.Menu,
+                   };
+                   return NativeMethods.rasm_rhino_gumball_drag_run(&spec, output);
+               }
+           })
            select new GumballMove(result.xform, Raised(result.frame), Conversions.Present(result.direction).Bind(index => along.At(index)).Flatten().ToEither(result.mode));
 
     [SupportedOSPlatform("macos")]

@@ -27,7 +27,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
                     Guid id = Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id;
                     Assert.True(doc.Objects.Delete(id, quiet: true));
                 })).As().Map(unit)) {
-                Changed = Some(new HostEvent<Unit>(nameof(released), _ => use(() => released, static completion => ignore(completion.TrySetResult())).Map(unit))),
+                Changed = Some(new HostEvent<Unit>(nameof(released), (_, _) => use(() => released, static completion => ignore(completion.TrySetResult())).Map(unit))),
                 Transformed = Some<Func<Point3d, Transform, Fin<Point3d>>>(static (point, transform) => transform * point),
             }
             from shown in Hosts.Show(binding, static _ => new Part(new Primitive.Path(Point3d.Origin, new Point3d(2, 0, 0))), new WidgetHost.ObjectHost(doc, "Test widget", "Test widgets"))

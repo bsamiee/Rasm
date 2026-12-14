@@ -15,81 +15,6 @@ namespace Rasm.RhinoCommon.Widgets;
 
 internal sealed record WidgetResources(Ref<HashMap<DisplayImage.Pixels, Owned<rasm_rhino_handle>>> Images, Atom<Option<StyleEnvironment>> Environment);
 
-internal abstract class Pool(rasm_rhino_display_pool kind) {
-    public rasm_rhino_display_pool Kind { get; } = kind;
-
-    public abstract rasm_rhino_span Native { get; }
-
-    public abstract void Clear();
-
-    public abstract bool Same(Pool other);
-
-    public static bool Equal<T>(in T left, in T right) where T : unmanaged
-        => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in left)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in right)));
-}
-
-internal sealed class Pool<T>(rasm_rhino_display_pool kind) : Pool(kind) where T : unmanaged {
-
-    // --- [STORAGE]
-
-    private T[] _rows = [];
-    private int _count;
-
-    public ReadOnlySpan<T> Rows => _rows.AsSpan(0, _count);
-
-    public override unsafe rasm_rhino_span Native => new() { data = _count is 0 ? null : (void*)Marshal.UnsafeAddrOfPinnedArrayElement(_rows, 0), count = (nuint)_count };
-
-    private Span<T> Free(int count) {
-        _rows = checked(_count + count) <= _rows.Length ? _rows : Grown(_count + count);
-        return _rows.AsSpan(_count, count);
-    }
-
-    private T[] Grown(int needed) {
-        T[] grown = GC.AllocateUninitializedArray<T>((int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)needed), pinned: true);
-        Rows.CopyTo(grown);
-        return grown;
-    }
-
-    public override void Clear() => _count = 0;
-
-    public override bool Same(Pool other) => other is Pool<T> held && MemoryMarshal.AsBytes(Rows).SequenceEqual(MemoryMarshal.AsBytes(held.Rows));
-
-    // --- [ROWS]
-
-    public uint Add(T row) {
-        Free(1)[0] = row;
-        return (uint)_count++;
-    }
-
-    public rasm_rhino_range Add(ReadOnlySpan<T> added) {
-        added.CopyTo(Free(added.Length));
-        _count += added.Length;
-        return new() { first = (uint)(_count - added.Length), count = (uint)added.Length };
-    }
-
-    public rasm_rhino_range Rewritten(ReadOnlySpan<T> rows) {
-        Clear();
-        return Add(rows);
-    }
-
-    public rasm_rhino_range Add<TSource>(Seq<TSource> sources, Func<TSource, T> row) => Each(sources, source => Add(row(source)));
-
-    public rasm_rhino_range Each<TSource>(Seq<TSource> sources, Action<TSource> add) {
-        uint first = (uint)_count;
-        sources.AsEnumerable().ForEach(add);
-        return new() { first = first, count = (uint)_count - first };
-    }
-
-    public void Add<TState>(int count, Action<TState, Span<T>> write, TState state) {
-        Span<T> target = Free(count);
-        target.Clear();
-        write(state, target);
-        _count += count;
-    }
-
-    public void Reserve(int count) => Add(count, static (_, _) => { }, unit);
-}
-
 [SupportedOSPlatform("macos")]
 internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposable {
 
@@ -136,17 +61,16 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
     public rasm_rhino_transition Transition { get; private set; }
 
     private sealed class Lowering {
-        private static readonly EqualityComparer<(WidgetStyleSheet Sheet, WidgetRole Role, Option<uint> Series, bool Panel)> s_roles =
-            EqualityComparer<(WidgetStyleSheet Sheet, WidgetRole Role, Option<uint> Series, bool Panel)>.Create(
-                static (left, right) => ReferenceEquals(left.Sheet, right.Sheet) && (left.Role, left.Series, left.Panel) == (right.Role, right.Series, right.Panel),
-                static key => HashCode.Combine(RuntimeHelpers.GetHashCode(key.Sheet), key.Role, key.Series, key.Panel));
+        private static readonly EqualityComparer<(WidgetStyleSheet Sheet, WidgetStyle Own, WidgetRole Role, Option<uint> Series, bool Panel)> s_requested =
+            EqualityComparer<(WidgetStyleSheet Sheet, WidgetStyle Own, WidgetRole Role, Option<uint> Series, bool Panel)>.Create(
+                static (left, right) => ReferenceEquals(left.Sheet, right.Sheet) && (left.Role, left.Series, left.Panel) == (right.Role, right.Series, right.Panel) && left.Own == right.Own,
+                static key => HashCode.Combine(RuntimeHelpers.GetHashCode(key.Sheet), key.Role, key.Series, key.Panel, key.Own.Fill, key.Own.Stroke));
 
         public List<Declaration> Declarations { get; } = [];
         public List<LaidPart> Parts { get; } = [];
         public Dictionary<Part, uint> Indices { get; } = [with(ReferenceEqualityComparer.Instance)];
         public List<LaidPanel> Panels { get; } = [];
-        public Dictionary<(WidgetStyleSheet Sheet, WidgetRole Role, Option<uint> Series, bool Panel), uint> Roles { get; } = [with(s_roles)];
-        public OrderedDictionary<(WidgetStyle Style, bool Panel), Unit> Requests { get; } = [];
+        public OrderedDictionary<(WidgetStyleSheet Sheet, WidgetStyle Own, WidgetRole Role, Option<uint> Series, bool Panel), WidgetStyle> Requests { get; } = [with(s_requested)];
         public Dictionary<Primitive.Built, GeometryBase> Built { get; } = [];
         public Dictionary<DisplayImage.Pixels, rasm_rhino_handle> Images { get; } = [];
         public OrderedDictionary<CommonObject, Crossing> Crossings { get; } = [with(ReferenceEqualityComparer.Instance)];
@@ -161,7 +85,6 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
             Parts.Clear();
             Indices.Clear();
             Panels.Clear();
-            Roles.Clear();
             Requests.Clear();
             Built.Clear();
             Images.Clear();
@@ -174,7 +97,7 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
         }
     }
 
-    private sealed record Declaration(Measure Measure, uint First);
+    private sealed record Declaration(Measure Measure, uint First, bool Locked);
 
     private sealed record LaidPart(Part Part, bool Panel, uint Style, uint Readout, uint Label, uint Candidate);
 
@@ -188,9 +111,9 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
 
     // --- [LOWERING]
 
-    public uint Declared(Measure measure) {
+    public uint Declared(Measure measure, bool locked = false) {
         uint first = _lowering.Declarations is [.., var last] ? last.First + (uint)last.Measure.Components.Count : 0u;
-        _lowering.Declarations.Add(new Declaration(measure, first));
+        _lowering.Declarations.Add(new Declaration(measure, first, locked));
         return first;
     }
 
@@ -199,14 +122,14 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
             Lay(widget, WidgetStyleSheet.Base.Combine(widget.StyleSheet), presence.StyleSheet, panel: false);
             return toSeq(_lowering.Parts.SelectMany(static laid => laid.Part.Primitives.Where(static primitive => primitive is Primitive.Built or Primitive.Image)).ToArray());
         })
-           from built in toSeq(sourced.OfType<Primitive.Built>().Distinct())
-               .TraverseM(held => held.Build.Bind(geometry => IO.lift(() => _lowering.Built[held] = geometry))).As()
-           from acquired in toSeq(sourced.OfType<Primitive.Image>().Select(static image => image.Of).OfType<DisplayImage.Pixels>().Distinct())
-               .TraverseM(pixels => resources.Images.Value.Find(pixels)
+           from built in Products.Each(toSeq(sourced.OfType<Primitive.Built>().Distinct())
+               .Map(held => held.Build.Bind(geometry => IO.lift(() => _lowering.Built.Add(held, geometry)))))
+           from acquired in Products.Each(toSeq(sourced.OfType<Primitive.Image>().Select(static image => image.Of).OfType<DisplayImage.Pixels>().Distinct())
+               .Map(pixels => resources.Images.Value.Find(pixels)
                    .Match(Some: static owned => IO.pure(owned.Value), None: () => Products.Replace(resources.Images, pixels, pixels.Acquire()))
-                   .Bind(handle => IO.lift(() => _lowering.Images[pixels] = handle))).As()
-           from environments in Styles.Environments(resources.Environment, toSeq(_lowering.Requests.Keys).Map(static request => request.Style))
-           from written in IO.lift(() => Write(widget.Frame, presence, host, stated, environments.First, environments.Alternate))
+                   .Bind(handle => IO.lift(() => _lowering.Images.Add(pixels, handle)))))
+           from environment in Styles.Environment(resources.Environment, toSeq(_lowering.Requests.Values))
+           from written in IO.lift(() => Write(widget.Frame, presence, host, stated, environment))
            from verified in _lowering.Faults.Count is 0 ? IO.pure(written) : IO.fail<Unit>(Error.Many(toSeq(_lowering.Faults)))
            select verified;
 
@@ -280,7 +203,7 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
         WidgetStyleSheet sheet = chain.Combine(over);
         widget.Parts.AsEnumerable().ForEach(part => {
             uint at = (uint)_lowering.Parts.Count;
-            uint style = ReferenceEquals(part.Style, WidgetStyle.Empty) ? Requested(sheet, part.Role, part.Series, panel) : Requested(sheet[part.Role, part.Series].Combine(part.Style), panel);
+            uint style = Requested(sheet, part.Role, part.Series, panel, part.Style);
             _lowering.Indices.TryAdd(part, at);
             _lowering.Indices.TryAdd(part.Origin, at);
             _lowering.Parts.Add(new LaidPart(
@@ -334,28 +257,24 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
 
     // --- [STYLES]
 
-    private uint Requested(WidgetStyleSheet sheet, WidgetRole role, Option<uint> series, bool panel)
-        => _lowering.Roles.TryGetValue((sheet, role, series, panel), out uint at) ? at : _lowering.Roles[(sheet, role, series, panel)] = Requested(sheet[role, series], panel);
+    private uint Requested(WidgetStyleSheet sheet, WidgetRole role, Option<uint> series, bool panel) => Requested(sheet, role, series, panel, WidgetStyle.Empty);
 
-    private uint Requested(WidgetStyle style, bool panel) {
-        _ = _lowering.Requests.TryAdd((style, panel), unit, out int at);
-        return (uint)at;
+    private uint Requested(WidgetStyleSheet sheet, WidgetRole role, Option<uint> series, bool panel, WidgetStyle own) {
+        int at = _lowering.Requests.IndexOf((sheet, own, role, series, panel));
+        _ = at >= 0 || _lowering.Requests.TryAdd((sheet, own, role, series, panel), sheet[role, series].Combine(own));
+        return (uint)(at >= 0 ? at : _lowering.Requests.Count - 1);
     }
-
-    private rasm_rhino_style[] Resolved(StyleEnvironment environment)
-        => [.. _lowering.Requests.Keys.Select(request => this.Style(request.Style, environment, Ground(environment, request.Panel)))];
-
-    private static Unicolour Ground(StyleEnvironment environment, bool panel) => panel ? environment.Panel : environment.View;
 
     // --- [ROWS]
 
-    private Unit Write(Option<Property<Plane>> frame, WidgetPresence presence, WidgetHost host, rasm_rhino_presence_flags stated, StyleEnvironment first, StyleEnvironment alternate) {
-        _lowering.Declarations.ForEach((declaration, position) =>
-            _components.Add(declaration.Measure.Components, component => Lowered(component, presence.Locked.Contains(position) ? rasm_rhino_component_flags.locked : default)));
-        (rasm_rhino_style[] styles, rasm_rhino_style[] alternates) = (Resolved(first), Resolved(alternate));
-        _styles.Add(styles);
-        uint alternated = MemoryMarshal.AsBytes<rasm_rhino_style>(styles).SequenceEqual(MemoryMarshal.AsBytes<rasm_rhino_style>(alternates)) ? 0u : _styles.Add(alternates).first;
-        _parts.Add(toSeq(_lowering.Parts), laid => Lowered(laid, Ground(first, laid.Panel), first));
+    private Unit Write(Option<Property<Plane>> frame, WidgetPresence presence, WidgetHost host, rasm_rhino_presence_flags stated, StyleEnvironment environment) {
+        _lowering.Declarations.ForEach(declaration =>
+            _components.Add(declaration.Measure.Components, component => Lowered(component, declaration.Locked ? rasm_rhino_component_flags.locked : default)));
+        (rasm_rhino_style Shown, rasm_rhino_style Alternate)[] styles = [.. _lowering.Requests.Select(request => this.Style(request.Value, environment, environment.Grounds(request.Key.Panel)))];
+        _styles.Add(System.Array.ConvertAll(styles, static style => style.Shown));
+        uint alternated = System.Array.TrueForAll(styles, static style => Pool.Equal(in style.Shown, in style.Alternate)) ? 0u
+            : _styles.Add(System.Array.ConvertAll(styles, static style => style.Alternate)).first;
+        _parts.Add(toSeq(_lowering.Parts), laid => Lowered(laid, environment.Grounds(laid.Panel).Shown, environment));
         _lowering.Panels.ForEach(Lowered);
         (string singular, string plural) = host.Switch(
             overlay: static _ => ("", ""),
@@ -367,10 +286,10 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
             singular = Lowered(singular),
             plural = Lowered(plural),
             frame = frame.Map(static held => Run(held)).IfNone(default(rasm_rhino_range)),
-            presence = stated | (presence.Visible ? default : rasm_rhino_presence_flags.hidden) | (presence.Enabled ? default : rasm_rhino_presence_flags.disabled) | (first.Dark ? rasm_rhino_presence_flags.dark : default),
+            presence = stated | (presence.Visible ? default : rasm_rhino_presence_flags.hidden) | (presence.Enabled ? default : rasm_rhino_presence_flags.disabled) | (environment.Dark ? rasm_rhino_presence_flags.dark : default),
             alternate = alternated,
         };
-        Transition = Styles.Transition(WidgetStyleSheet.ValueTransition, first);
+        Transition = Styles.Transition(WidgetStyleSheet.ValueTransition, environment);
         _retired.ExceptWith(_lowering.Built.Values);
         _retired.ForEach(static geometry => geometry.Dispose());
         _retired.Clear();
@@ -381,10 +300,8 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
         => new() {
             range = new Interval(component.Range.Low, component.Range.High),
             soft = component.Visible,
-            increment = component.Range.Scale == NumberScale.Logarithmic
-                ? component.Range.Stepped(component.Range.Low, 1d) / component.Range.Low
-                : component.Range.Step.IfNone(() => component.Range.Stepped(component.Range.Low, 1d) - component.Range.Low),
-            origin = component.Range.Origin.IfNone(component.Range.Low),
+            increment = component.Range.Increment.IfNone(0d),
+            origin = component.Range.Anchor,
             rest = Indexed(component.Range.Rest, rest => Scalars.Add(new rasm_rhino_scalar { constant = rest })),
             format = Lowered(component.Format, component.Range.Decimals.IfNone(-1)),
             flags = (component.Range.Scale == NumberScale.Logarithmic ? rasm_rhino_component_flags.logarithmic : default)
@@ -466,7 +383,7 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
             carry: static (state, held) => new rasm_rhino_input { kind = rasm_rhino_input_kind.carry, edit = held.Drop.Index, onto = held.Onto, candidate_style = state.Candidate });
 
     private static Option<Property> Held(PartInput input)
-        => input.SwitchPartially<Option<Property>>(
+        => input.SwitchPartially(
             @default: static _ => None,
             choose: static held => Some(held.Of),
             hold: static held => held.Drag.Motions.Last.Map(static motion => motion.By));
@@ -524,7 +441,7 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
             construction_points = Lowered(drag.ConstructionPoints, At),
             previews = _objects.Add(drag.Previews.AsSpan()),
             pressure = Indexed(drag.Pressure, static held => held.First),
-            elevator = drag.Guide.Permits.Elevator,
+            elevator = drag.Guide.Elevator,
             flags = drag.Guide.Flags,
             excluded = drag.Guide.ExcludedObject,
         };
@@ -717,12 +634,11 @@ internal sealed unsafe class DisplayList(WidgetResources resources) : IDisposabl
         return status;
     }
 
-    public rasm_rhino_status Define(rasm_rhino_session* session, rasm_rhino_handle list, DisplayList prior, Option<int> animate)
-        => Shaped(prior)
-            ? (Values.Same(prior.Values) ? Some(0) : animate).Match(
-                Some: width => SetValues(session, list, Values.Rows[..width], width is 0 ? default : Transition),
-                None: () => Define(session, list, prior))
-            : Define(session, list, prior);
+    public rasm_rhino_status Define(rasm_rhino_session* session, rasm_rhino_handle list, DisplayList prior, ReadOnlySpan<double> accepted, int width, bool animate)
+        => !Shaped(prior) ? Define(session, list, prior)
+        : Values.Rows[..width].SequenceEqual(accepted[..width]) ? SetValues(session, list, [], default)
+        : animate ? SetValues(session, list, Values.Rows[..width], Transition)
+        : Define(session, list, prior);
 
     private rasm_rhino_status Define(rasm_rhino_session* session, rasm_rhino_handle list, DisplayList prior) {
         rasm_rhino_display_list rows = Headed(prior._lowering.Crossings.Values);

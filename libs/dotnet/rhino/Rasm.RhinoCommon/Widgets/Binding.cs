@@ -7,8 +7,6 @@ namespace Rasm.RhinoCommon.Widgets;
 
 public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, WidgetStyleSheet StyleSheet) {
     public static readonly WidgetPresence Shown = new(Visible: true, Enabled: true, Scale: 1d, WidgetStyleSheet.Empty);
-
-    public HashSet<int> Locked { get; init; }
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -25,6 +23,7 @@ public sealed record WidgetBinding<T>(IO<T> Read, Func<Edit<Func<T, Fin<T>>>, IO
     public Option<Func<WidgetResidence, IO<Unit>>> ResidenceChanged { get; init; }
     public bool Follows { get; init; }
     public IO<WidgetPresence> Presence { get; init; } = IO.pure(WidgetPresence.Shown);
+    public IO<Option<Func<T, T, bool>>> Locks { get; init; } = IO.pure(Option<Func<T, T, bool>>.None);
 
     public WidgetBinding(Preference<T> held) : this(held.Write, held.Read) => Changed = Some(held.Signal);
 
