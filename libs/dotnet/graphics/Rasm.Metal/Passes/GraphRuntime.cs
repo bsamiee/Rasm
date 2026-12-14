@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Foundation;

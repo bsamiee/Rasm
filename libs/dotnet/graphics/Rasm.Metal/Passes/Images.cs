@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Drawing;
-using BitFaster.Caching;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;

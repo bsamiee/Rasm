@@ -63,6 +63,10 @@
         <Using Include="Thinktecture" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Thinktecture.Runtime.Extensions'))" />
     </ItemGroup>
 
+    <ItemGroup Label="Closed Types" Condition="'$(ClosedTypes)' == 'true' and !$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net11.0'))"> <!-- net10.0 lacks the attributes and interface `closed` and `union` declarations compile to -->
+        <Compile Include="$(RepositoryRoot).config/dotnet/ClosedTypes.cs" />
+    </ItemGroup>
+
     <ItemGroup Label="Workspace Usings">
         <Using Include="Rasm.Telemetry.Api" Condition="@(ProjectReference->AnyHaveMetadataValue('Filename', 'Rasm.Telemetry.Api'))" />
     </ItemGroup>
@@ -71,12 +75,15 @@
         <InternalsVisibleTo Include="$(TestAssemblyName)" Condition="!$(AssemblyName.EndsWith('.Tests'))" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Analyzers" Condition="'$(IsRoslynComponent)' != 'true' and '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.Analyzers'))' != 'true'"> <!-- Taraz.Analyzers from source until its first NuGet release, which README Delivery switches to a GlobalPackageReference; its suite references it as a library -->
+    <ItemGroup Label="Banned Members" Condition="'$(IsRoslynComponent)' != 'true' and '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.Analyzers'))' != 'true'">
+        <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Analyzers" Condition="'$(RunAnalyzers)' != 'false' and '$(IsRoslynComponent)' != 'true' and '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.Analyzers'))' != 'true'"> <!-- Taraz.Analyzers from source until its first NuGet release, which README Delivery switches to a GlobalPackageReference; its suite references it as a library -->
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers/Taraz.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.CodeFixes/Taraz.Analyzers.CodeFixes.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" Condition="'$(DesignTimeBuild)' == 'true' or '$(BuildingInsideVisualStudio)' == 'true'" />
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino/Taraz.Analyzers.Rhino.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" Condition="'$(RhinoHost)' == 'true' or @(PackageReference->AnyHaveMetadataValue('Identity', 'RhinoCommon')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Eto.Forms'))" />
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino.CodeFixes/Taraz.Analyzers.Rhino.CodeFixes.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" Condition="('$(DesignTimeBuild)' == 'true' or '$(BuildingInsideVisualStudio)' == 'true') and @(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.Analyzers.Rhino'))" />
-        <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">

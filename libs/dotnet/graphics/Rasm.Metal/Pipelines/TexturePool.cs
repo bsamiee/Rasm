@@ -8,7 +8,9 @@ using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using TinyEXR;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -239,9 +241,9 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
     internal Fin<IMTLTexture> Uploaded(PixelTable table)
         => PixelExtent.Validated(table.Width, table.Texels.Length / table.Width).Bind(extent => Written(table.Texels.AsSpan(), extent));
 
-    internal Fin<IMTLTexture> Uploaded(TextureBinding.Lattice table) => Uploaded(table.Values, static lattice => lattice.Data);
+    internal Fin<IMTLTexture> Uploaded(Lut3D table) => Uploaded(table, static lattice => lattice.Data);
 
-    internal Fin<IMTLTexture> Uploaded(TextureBinding.Curve table) => Uploaded(table.Values, static curve => curve.Data);
+    internal Fin<IMTLTexture> Uploaded(Lut1D table) => Uploaded(table, static curve => curve.Data);
 
     private Fin<IMTLTexture> Uploaded<T>(T table, Func<T, ReadOnlySpan<float>> colors)
         => Folded(colors(table).Length / 3).Bind(extent => {
@@ -277,11 +279,11 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     internal static UInt128 Digest(PixelTable table) => new XxHash128().Integer(table.Width).Bytes(MemoryMarshal.AsBytes(table.Texels.AsSpan())).GetCurrentHashAsUInt128();
 
-    internal static UInt128 Digest(TextureBinding.Lattice table)
-        => Memoized(table.Values, static held => new XxHash128().Integer(held.Size).Floats(held.DomainMinimum).Floats(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
+    internal static UInt128 Digest(Lut3D table)
+        => Memoized(table, static held => new XxHash128().Integer(held.Size).Floats(held.DomainMinimum).Floats(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
 
-    internal static UInt128 Digest(TextureBinding.Curve table)
-        => Memoized(table.Values, static held => new XxHash128().Integer(held.Length).Flag(held.HalfDomain).Floats(held.DomainMinimum).Floats(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
+    internal static UInt128 Digest(Lut1D table)
+        => Memoized(table, static held => new XxHash128().Integer(held.Length).Flag(held.HalfDomain).Floats(held.DomainMinimum).Floats(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
 
     private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_memo = [];
 

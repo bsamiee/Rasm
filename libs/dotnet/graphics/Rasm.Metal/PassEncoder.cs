@@ -7,7 +7,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
 using CoreImage;
 using Foundation;
 using Metal;
@@ -26,11 +25,11 @@ namespace Rasm.Metal;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record FrameTextures(IMTLTexture Read, IMTLTexture Write, FrozenDictionary<GuideRole, IMTLTexture> Guides) {
-    internal Option<IMTLTexture> Bound(Work work)
-        => work.SwitchPartially(this,
-            @default: static (_, _) => None,
-            frame: static (textures, _) => Some(textures.Read),
-            guide: static (textures, guide) => Optional(textures.Guides.GetValueOrDefault(guide.Role)));
+    internal Option<IMTLTexture> Bound(Work.Supplied work)
+        => work switch {
+            Work.Frame => Some(Read),
+            Work.Guide guide => Optional(Guides.GetValueOrDefault(guide.Role)),
+        };
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -171,7 +170,7 @@ public sealed class PassEncoder : IDisposable {
             file: static file => TexturePool.Digest(file, new FileInfo(file.Path)));
 
     private IO<HashMap<UInt128, UInt128>> Identified(Seq<Node> nodes, FrameTextures frame)
-        => nodes.Choose(node => frame.Bound(node.Work).Map(texture => (node.Digest, Texture: texture))).Strict() switch {
+        => nodes.Choose(node => Optional(node.Work as Work.Supplied).Bind(frame.Bound).Map(texture => (node.Digest, Texture: texture))).Strict() switch {
             [] => IO.pure(HashMap<UInt128, UInt128>()),
             var bound => (from pipeline in Pipelines.Kernel(typeof(PassEncoder).Assembly, "texture_digest")
                           from sums in use(IO.lift(() => Optional(Device.CreateBuffer((nuint)(bound.Count * Unsafe.SizeOf<UInt128>()), MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bound.Count))))
@@ -613,48 +612,35 @@ internal sealed class CommandScope {
            select placed;
 
     private IO<MPSImage> Encoded(Node node)
-        => node.Work.Switch((Scope: this, Node: node),
-            frame: static (state, frame) => state.Scope.Bound(frame, nameof(Work.Frame)),
-            guide: static (state, guide) => state.Scope.Bound(guide, guide.Role),
-            data: static (state, data) => state.Scope.Uploaded(state.Node.Digest, data.Source).Bind(static texture => texture.Wrap()),
-            cached: static (_, cached) => cached.Texture.Wrap(),
-            fusedChain: static (state, chain) =>
-                from source in state.Scope.Image(chain.Source)
-                from extent in Extent(source)
-                from destination in state.Scope.Destination(state.Node, extent)
-                from dispatched in state.Scope.Stitched(chain.Steps, source, destination)
-                select destination,
-            kernel: static (state, kernel) =>
-                from textures in kernel.Textures.TraverseM(pass => state.Scope.Image(pass)).As()
-                from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Extent(textures[0]))
-                from destination in state.Scope.Destination(state.Node, extent)
-                from dispatched in kernel.Tables.TraverseM(state.Scope.Table).As().Bind(tables => state.Scope.EncodeKernel(kernel, extent, destination, textures + tables)).Bracket()
-                select destination,
-            filtered: static (state, filtered) => state.Scope.Transform(
-                state.Node, filtered.Pass.Input, extent => Filters.Extent(filtered.Pass.Filter, extent),
-                (source, destination) => Filters.Encode(state.Scope, filtered.Pass.Filter, source, destination)),
-            measured: static (state, measured) => state.Scope.Transform(
-                state.Node, measured.Input, extent => Statistics.Extent(measured.Measurement, extent),
-                (source, destination) => Statistics.Encode(state.Scope, measured.Measurement, source, destination)),
-            convolved: static (state, convolved) => state.Scope.Transform(
-                state.Node, convolved.Pass.Input,
-                (source, destination) => state.Scope.Image(convolved.Pass.Spread).Bind(spread => Fourier.Convolved(state.Scope, source, spread, convolved.Pass, destination))),
-            speckled: static (state, speckled) => state.Scope.Generated(
-                state.Node, new TensorImage(speckled.Extent, 4), destination => Fourier.Speckled(state.Scope, speckled, destination)),
-            veiled: static (state, veiled) => state.Scope.Generated(
-                state.Node, Fourier.Layout(veiled.Extent), destination => Fourier.Veiled(state.Scope, veiled, destination)),
-            diffracted: static (state, diffracted) => state.Scope.Generated(
-                state.Node, Fourier.Layout(diffracted.Extent), destination => Fourier.Diffracted(state.Scope, diffracted, destination)),
-            sorted: static (state, sorted) => state.Scope.Transform(
-                state.Node, sorted.Pass.Input, (source, destination) => Sorting.Sorted(state.Scope, sorted.Pass.Order, source, destination)),
-            palettized: static (state, palettized) => state.Scope.Transform(
-                state.Node, palettized.Input, (source, destination) => CoreImagePasses.Palettized(state.Scope, palettized.Palette, palettized.Dither, source, destination)),
-            glyphs: static (state, glyphs) => state.Scope.Generated(
-                state.Node, new TensorImage(glyphs.Field.Extent, 4), destination => CoreImagePasses.Glyphs(state.Scope, glyphs.Field, destination)),
-            denoised: static (state, denoised) => state.Scope.Transform(
-                state.Node, denoised.Pass.Input, (source, destination) => Denoiser.Denoised(state.Scope, denoised.Pass, source, destination)),
-            upscaled: static (state, upscaled) => state.Scope.Transform(
-                state.Node, upscaled.Pass.Input, _ => upscaled.Pass.Extent, (source, destination) => Upscaling.Encode(state.Scope, upscaled.Pass, source, destination)));
+        => node.Work switch {
+            Work.Frame frame => Bound(frame, nameof(Work.Frame)),
+            Work.Guide guide => Bound(guide, guide.Role),
+            Work.Data data => Uploaded(node.Digest, data.Source).Bind(static texture => texture.Wrap()),
+            Work.Cached cached => cached.Texture.Wrap(),
+            Work.FusedChain chain => Transform(node, chain.Source, (source, destination) => Stitched(chain.Steps, source, destination)),
+            Work.Kernel kernel => Encoded(node, kernel),
+            Work.Filtered { Pass: var pass } => Transform(node, pass.Input, extent => Filters.Extent(pass.Filter, extent), (source, destination) => Filters.Encode(this, pass.Filter, source, destination)),
+            Work.Measured measured => Transform(
+                node, measured.Input, extent => Statistics.Extent(measured.Measurement, extent), (source, destination) => Statistics.Encode(this, measured.Measurement, source, destination)),
+            Work.Convolved { Pass: var pass } => Transform(
+                node, pass.Input, (source, destination) => Image(pass.Spread).Bind(spread => Fourier.Convolved(this, source, spread, pass, destination))),
+            Work.Speckled speckled => Generated(node, new TensorImage(speckled.Extent, 4), destination => Fourier.Speckled(this, speckled, destination)),
+            Work.Veiled veiled => Generated(node, Fourier.Layout(veiled.Extent), destination => Fourier.Veiled(this, veiled, destination)),
+            Work.Diffracted diffracted => Generated(node, Fourier.Layout(diffracted.Extent), destination => Fourier.Diffracted(this, diffracted, destination)),
+            Work.Sorted { Pass: var pass } => Transform(node, pass.Input, (source, destination) => Sorting.Sorted(this, pass.Order, source, destination)),
+            Work.Palettized palettized => Transform(
+                node, palettized.Input, (source, destination) => CoreImagePasses.Palettized(this, palettized.Palette, palettized.Dither, source, destination)),
+            Work.Glyphs { Field: var field } => Generated(node, new TensorImage(field.Extent, 4), destination => CoreImagePasses.Glyphs(this, field, destination)),
+            Work.Denoised { Pass: var pass } => Transform(node, pass.Input, (source, destination) => Denoiser.Denoised(this, pass, source, destination)),
+            Work.Upscaled { Pass: var pass } => Transform(node, pass.Input, _ => pass.Extent, (source, destination) => Upscaling.Encode(this, pass, source, destination)),
+        };
+
+    private IO<MPSImage> Encoded(Node node, Work.Kernel kernel)
+        => from textures in kernel.Textures.TraverseM(Image).As()
+           from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Extent(textures[0]))
+           from destination in Destination(node, extent)
+           from dispatched in kernel.Tables.TraverseM(Table).As().Bind(tables => EncodeKernel(kernel, extent, destination, textures + tables)).Bracket()
+           select destination;
 
     private IO<MPSImage> Generated(Node node, TensorImage shape, Func<MPSImage, IO<Unit>> encode)
         => Destination(node, shape).Bind(destination => encode(destination).Map(_ => destination));
@@ -712,7 +698,7 @@ internal sealed class CommandScope {
             : IO.lift(() => node.Key.IsSome ? Encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => _lease.Made(node.Key, texture)) : _lease.Texture(shape.Extent, shape.Channels))
                 .Bind(static texture => texture.Wrap());
 
-    private IO<MPSImage> Bound(Work work, object subject)
+    private IO<MPSImage> Bound(Work.Supplied work, object subject)
         => IO.lift(_frame.Bind(textures => textures.Bound(work)).ToFin(Fault.Of(MetalReason.Missing, subject))).Bind(static found => found.Wrap());
 
     private static IO<PixelExtent> Extent(MPSImage image) => IO.lift(PixelExtent.Validated((int)image.Width, (int)image.Height));
@@ -727,17 +713,20 @@ internal sealed class CommandScope {
             frame: static (textures, held) => IO.lift(() => textures.Uploaded(held.Data)),
             file: static (textures, file) => ImageDecoding.Read(file.Path, file.Layer).Bind(decoded => IO.lift(textures.Uploaded(decoded)))));
 
-    internal IO<MPSImage> Table(PixelTable table)
-        => Content(new TextureKey(typeof(PixelTable), TexturePool.Digest(table)), IO.lift(() => Encoder.Textures.Uploaded(table))).Bind(static texture => texture.Wrap());
+    internal IO<MPSImage> Table(PixelTable table) => Table(table, TexturePool.Digest(table), Encoder.Textures.Uploaded);
+
+    private IO<MPSImage> Table<T>(T table, UInt128 digest, Func<T, Fin<IMTLTexture>> uploaded)
+        => Content(new TextureKey(typeof(T), digest), IO.lift(() => uploaded(table))).Bind(static texture => texture.Wrap());
 
     private IO<Seq<(int Offset, MPSImage Image)>> Handles(Seq<Binding> bindings) => bindings.TraverseM(binding => Handle(binding.Source).Map(image => (binding.Offset, image))).As();
 
     private IO<MPSImage> Handle(TextureBinding source)
-        => source.Switch(this,
-            pass: static (scope, held) => scope.Image(held.Source),
-            texels: static (scope, texels) => scope.Content(new TextureKey(typeof(TextureBinding.Texels), TexturePool.Digest(texels)), IO.lift(() => scope.Encoder.Textures.Uploaded(texels))).Bind(static texture => texture.Wrap()),
-            lattice: static (scope, lattice) => scope.Content(new TextureKey(typeof(TextureBinding.Lattice), TexturePool.Digest(lattice)), IO.lift(() => scope.Encoder.Textures.Uploaded(lattice))).Bind(static texture => texture.Wrap()),
-            curve: static (scope, curve) => scope.Content(new TextureKey(typeof(TextureBinding.Curve), TexturePool.Digest(curve)), IO.lift(() => scope.Encoder.Textures.Uploaded(curve))).Bind(static texture => texture.Wrap()));
+        => source switch {
+            PixelPass pass => Image(pass),
+            TextureBinding.Texels texels => Table(texels, TexturePool.Digest(texels), Encoder.Textures.Uploaded),
+            Lut3D lattice => Table(lattice, TexturePool.Digest(lattice), Encoder.Textures.Uploaded),
+            Lut1D curve => Table(curve, TexturePool.Digest(curve), Encoder.Textures.Uploaded),
+        };
 
     // --- [ENCODING]
 

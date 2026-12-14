@@ -42,8 +42,7 @@ internal sealed record ArchFrame(Plane Plane, double Length) {
     public Arc Placed(ArchArc arc) => new(At(arc.Start), At(arc.At(0.5)), At(arc.End));
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-internal abstract partial record Intrados {
+internal closed record Intrados {
     public abstract IO<Curve> Soffit(ArchFrame frame);
 
     public virtual IO<Curve> Bedding(ArchFrame frame) => Soffit(frame);

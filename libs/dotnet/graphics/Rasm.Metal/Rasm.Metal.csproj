@@ -8,6 +8,7 @@
 
     <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <ClosedTypes>true</ClosedTypes>
     </PropertyGroup>
 
     <PropertyGroup Label="Metal">

@@ -9,8 +9,7 @@ namespace Arches;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion]
-internal abstract partial record ArchStage {
+internal closed record ArchStage {
     public sealed record Starting(ArchChoice Choice, bool BothSides) : ArchStage;
 
     public sealed record Ending(ArchChoice Choice, bool BothSides, Point3d Start, Vector3d Normal, bool Flip) : ArchStage {
@@ -38,39 +37,40 @@ internal static class ArchCommand {
     // --- [STAGES]
 
     private static IO<StageStep<ArchStage, Unit>> Prompt(RhinoDoc doc, Tolerances tolerances, ArchStage stage, StageTransitions<ArchStage, Unit> transitions)
-        => stage.Switch((Doc: doc, Tolerances: tolerances, Transitions: transitions),
-            starting: static (at, start) => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>(start.BothSides ? "Middle of span" : "Start of span") {
-                Accept = at.Transitions.Accept,
+        => stage switch {
+            ArchStage.Starting start => Getters.Point(doc, new PointRequest<StageStep<ArchStage, Unit>>(start.BothSides ? "Middle of span" : "Start of span") {
+                Accept = transitions.Accept,
                 Options = Seq(
-                    OptionSpec.Of(nameof(ArchChoice.Type), OptionType.List(toSeq(Arch.Items), static type => type.Key), start.Choice.Type, type => at.Transitions.Replace(start with { Choice = ArchChoice.First(type) })),
-                    Toggle(at.Transitions, nameof(ArchStage.Starting.BothSides), start.BothSides, both => start with { BothSides = both })),
+                    OptionSpec.Of(nameof(ArchChoice.Type), OptionType.List(toSeq(Arch.Items), static type => type.Key), start.Choice.Type, type => transitions.Replace(start with { Choice = ArchChoice.First(type) })),
+                    Toggle(transitions, nameof(ArchStage.Starting.BothSides), start.BothSides, both => start with { BothSides = both })),
             }, pick => Conversions.Required(pick.Pick.View).Match(
-                Succ: view => at.Transitions.Advance(new ArchStage.Ending(start.Choice, start.BothSides, pick.Pick.Point, view.ConstructionPlane.Normal, Flip: false)),
-                Fail: at.Transitions.Retry)),
-            ending: static (at, end) => Hosts.Preview(at.Doc, end.Start, cursor => Preview(at.Tolerances, end.Baseline(cursor), end.Spanned(cursor).ToOption().Filter(_ => end.Choice.Construction.RiseRatios.IsSingleton)),
-                handlers => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>("End of span") {
-                    Accept = at.Transitions.Accept,
+                Succ: view => transitions.Advance(new ArchStage.Ending(start.Choice, start.BothSides, pick.Pick.Point, view.ConstructionPlane.Normal, Flip: false)),
+                Fail: transitions.Retry)),
+            ArchStage.Ending end => Hosts.Preview(doc, end.Start, cursor => Preview(tolerances, end.Baseline(cursor), end.Spanned(cursor).ToOption().Filter(_ => end.Choice.Construction.RiseRatios.IsSingleton)),
+                handlers => Getters.Point(doc, new PointRequest<StageStep<ArchStage, Unit>>("End of span") {
+                    Accept = transitions.Accept,
                     Base = end.Start,
                     Options = Seq(
-                            Toggle(at.Transitions, nameof(ArchStage.Ending.BothSides), end.BothSides, both => end with { BothSides = both }),
-                            Toggle(at.Transitions, nameof(ArchStage.Ending.Flip), end.Flip, flip => end with { Flip = flip }))
-                        + Varied(at.Transitions, end, ArchChoice.Crowns, static crowns => OptionType.List(crowns, static crown => crown.Key))
-                        + Varied(at.Transitions, end, ArchChoice.LobeCounts, static counts => OptionType.Integer(counts.Head, counts.Last)),
+                            Toggle(transitions, nameof(ArchStage.Ending.BothSides), end.BothSides, both => end with { BothSides = both }),
+                            Toggle(transitions, nameof(ArchStage.Ending.Flip), end.Flip, flip => end with { Flip = flip }))
+                        + Varied(transitions, end, ArchChoice.Crowns, static crowns => OptionType.List(crowns, static crown => crown.Key))
+                        + Varied(transitions, end, ArchChoice.LobeCounts, static counts => OptionType.Integer(counts.Head, counts.Last)),
                     Handlers = handlers,
                 }, pick => end.Spanned(pick.Pick.Point).Match(
-                    Succ: arch => end.Choice.Construction.RiseRatios.IsSingleton ? Finished(at.Doc, at.Transitions, arch) : at.Transitions.Advance(new ArchStage.Rising(arch)),
-                    Fail: at.Transitions.Retry))),
-            rising: static (at, rise) => Hosts.Preview(at.Doc, rise.Arch.Span.Frame.Origin, cursor => Preview(at.Tolerances, rise.Arch.Span.Baseline, Some(rise.Arch with { Rise = rise.Arch.Span.Rise(cursor) })),
-                handlers => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>("Crown of arch or rise") {
-                    Accept = at.Transitions.Accept with {
-                        Number = new NumberEntry<StageStep<ArchStage, Unit>>.Plain(Zero: false, height => rise.Arch.Risen(at.Tolerances, height).Match(
-                            Succ: arch => Finished(at.Doc, at.Transitions, arch),
-                            Fail: at.Transitions.Retry)),
+                    Succ: arch => end.Choice.Construction.RiseRatios.IsSingleton ? Finished(doc, transitions, arch) : transitions.Advance(new ArchStage.Rising(arch)),
+                    Fail: transitions.Retry))),
+            ArchStage.Rising rise => Hosts.Preview(doc, rise.Arch.Span.Frame.Origin, cursor => Preview(tolerances, rise.Arch.Span.Baseline, Some(rise.Arch with { Rise = rise.Arch.Span.Rise(cursor) })),
+                handlers => Getters.Point(doc, new PointRequest<StageStep<ArchStage, Unit>>("Crown of arch or rise") {
+                    Accept = transitions.Accept with {
+                        Number = new NumberEntry<StageStep<ArchStage, Unit>>.Plain(Zero: false, height => rise.Arch.Risen(tolerances, height).Match(
+                            Succ: arch => Finished(doc, transitions, arch),
+                            Fail: transitions.Retry)),
                     },
                     Configure = [getter => IO.lift(() => getter.DrawLineFromPoint(rise.Arch.Span.Frame.Origin, showDistanceInStatusBar: true))
                         >> Products.Accepted(() => getter.Constrain(new Line(rise.Arch.Span.Frame.Origin, rise.Arch.Span.Frame.YAxis, 1d)))],
                     Handlers = handlers,
-                }, pick => Finished(at.Doc, at.Transitions, rise.Arch with { Rise = rise.Arch.Span.Rise(pick.Pick.Point) }))));
+                }, pick => Finished(doc, transitions, rise.Arch with { Rise = rise.Arch.Span.Rise(pick.Pick.Point) }))),
+        };
 
     // --- [TRANSITIONS]
 
