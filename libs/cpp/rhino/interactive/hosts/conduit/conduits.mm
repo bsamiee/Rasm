@@ -206,12 +206,12 @@ private:
 
     auto execute_frame(CRhinoDisplayPipeline& pipeline, UINT channel, Clock::time_point now) -> bool {
         static constexpr Correspondence handlers{
-            Row{CSupportChannels::SC_POSTDRAWOBJECTS, &Conduit::draw<Depth::tested>},
-            Row{CSupportChannels::SC_DRAWFOREGROUND, &Conduit::draw<Depth::front>},
-            Row{CSupportChannels::SC_CALCBOUNDINGBOX, &Conduit::include_bounds},
-            Row{CSupportChannels::SC_VIEWEXTENTS, &Conduit::include_extents},
-            Row{CSupportChannels::SC_SETUPLIGHTING, &Conduit::light},
-            Row{CSupportChannels::SC_CALCCLIPPINGPLANES, &Conduit::clip},
+            Row{.encoded = CSupportChannels::SC_POSTDRAWOBJECTS, .decoded = &Conduit::draw<Depth::tested>},
+            Row{.encoded = CSupportChannels::SC_DRAWFOREGROUND, .decoded = &Conduit::draw<Depth::front>},
+            Row{.encoded = CSupportChannels::SC_CALCBOUNDINGBOX, .decoded = &Conduit::include_bounds},
+            Row{.encoded = CSupportChannels::SC_VIEWEXTENTS, .decoded = &Conduit::include_extents},
+            Row{.encoded = CSupportChannels::SC_SETUPLIGHTING, .decoded = &Conduit::light},
+            Row{.encoded = CSupportChannels::SC_CALCCLIPPINGPLANES, .decoded = &Conduit::clip},
         };
         contain([&] {
             std::ranges::for_each(borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& viewport) { return shows(viewport); }), [&](const CRhinoViewport& viewport) {

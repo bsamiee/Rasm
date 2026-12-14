@@ -133,14 +133,12 @@ struct Running {};
 
 struct Solving {
     std::unique_ptr<input::Resolver> solver;
-    input::Hold held;
-    rasm_rhino_handle list;
+    Committing edit;
     bool moved{};
 };
 
 struct Stepping {
-    rasm_rhino_handle list;
-    input::Hold held;
+    Committing edit;
     CRhinoMouseEventArgs mouse;
     double steps{};
 };
@@ -238,21 +236,13 @@ auto next_of(Stops stops, std::type_identity_t<std::optional<Stop>> current, Dir
     return next == last ? std::nullopt : std::optional{*next};
 }
 
-template <std::invocable<scene::Interaction&> Change>
-auto update_interaction(scene::List& list, scene::Clock::time_point now, Change&& change) -> void {
-    scene::Interaction next = list.interaction;
-    std::invoke(std::forward<Change>(change), next);
-    std::ranges::for_each(next == list.interaction ? std::nullopt : std::optional{next}, [&](const scene::Interaction& changed) {
-        scene::enter(list, changed, now);
-        scene::redraw(list);
-    });
-}
-
 // --- [KEYS]
 
 auto center_of(const CRhinoViewport& viewport) -> std::optional<ON_2iPoint>;
 
 auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int flags, NSEvent* _Nullable event) -> std::optional<Key_stroke>;
+
+auto shortcuts_of(std::weak_ptr<Overlay> overlay) -> boost::scope::unique_resource<id, input::Remove_monitor>;
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> std::optional<Scroll_phase>;
 

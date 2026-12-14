@@ -1,5 +1,7 @@
 #pragma once
 
+#include <boost/scope/unique_resource.hpp>
+
 #include <algorithm>
 #include <concepts>
 #include <cstdint>
@@ -152,20 +154,9 @@ extern template class Defined_user_interface_object<CRhinoUserInterfaceLabel>;
 
 // --- [OVERLAYS]
 
-class Shortcuts {
-public:
-    explicit Shortcuts(std::weak_ptr<Overlay> overlay);
-    Shortcuts(Shortcuts&&) = delete("one event monitor serves one focus");
-    auto operator=(Shortcuts&&) -> Shortcuts& = delete("one event monitor serves one focus");
-    ~Shortcuts();
-
-private:
-    id _Nullable monitor_;
-};
-
 class Overlay : public std::enable_shared_from_this<Overlay> {
 public:
-    Overlay(std::weak_ptr<scene::State> state, const Binding& bound, scene::Clock::time_point now, scene::Clock::time_point boot) noexcept;
+    Overlay(std::weak_ptr<scene::State> state, const Binding& bound, scene::Clock::time_point now) noexcept;
     Overlay(Overlay&&) = delete("UI objects reach their overlay through a weak pointer");
     auto operator=(Overlay&&) -> Overlay& = delete("UI objects reach their overlay through a weak pointer");
     ~Overlay() noexcept;
@@ -198,11 +189,10 @@ public:
     Gesture gesture;
     std::optional<Focus> focus;
     std::optional<Pointer_position> pointer;
-    std::unique_ptr<Shortcuts> shortcuts;
+    boost::scope::unique_resource<id, input::Remove_monitor> shortcuts;
     __weak NSEvent* _Nullable consumed_key{};
     unsigned int focus_document{};
     scene::Clock::time_point last_at{};
-    scene::Clock::time_point boot_epoch;
 };
 
 // --- [HOSTS]
@@ -231,8 +221,7 @@ auto adopt(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObje
 
 auto retire(CRhinoUserInterfaceObject& object) -> void;
 
-auto add_ui_object(scene::State& scene_state, State& state, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now, scene::Clock::time_point boot)
-    -> std::expected<rasm_rhino_handle, Refusal>;
+auto add_ui_object(scene::State& scene_state, State& state, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, Refusal>;
 
 auto focus_ui_object(scene::State& scene_state, State& state, std::uint32_t document, scene::Clock::time_point now) -> std::expected<void, Refusal>;
 

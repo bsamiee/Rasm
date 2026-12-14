@@ -46,28 +46,26 @@ constexpr std::uint32_t uvn_controls = rasm_rhino_gumball_control_flags_relocate
                                        | rasm_rhino_gumball_control_flags_translate_zx;
 
 constexpr std::array controls{
-    &CRhinoGumballAppearance::m_bEnableRelocate,
-    &CRhinoGumballAppearance::m_bEnableMenu,
-    &CRhinoGumballAppearance::m_bEnableXTranslate,
-    &CRhinoGumballAppearance::m_bEnableYTranslate,
-    &CRhinoGumballAppearance::m_bEnableZTranslate,
-    &CRhinoGumballAppearance::m_bEnableXYTranslate,
-    &CRhinoGumballAppearance::m_bEnableYZTranslate,
-    &CRhinoGumballAppearance::m_bEnableZXTranslate,
-    &CRhinoGumballAppearance::m_bEnableXRotate,
-    &CRhinoGumballAppearance::m_bEnableYRotate,
-    &CRhinoGumballAppearance::m_bEnableZRotate,
-    &CRhinoGumballAppearance::m_bEnableXScale,
-    &CRhinoGumballAppearance::m_bEnableYScale,
-    &CRhinoGumballAppearance::m_bEnableZScale,
-    &CRhinoGumballAppearance::m_bEnableXExtrude,
-    &CRhinoGumballAppearance::m_bEnableYExtrude,
-    &CRhinoGumballAppearance::m_bEnableZExtrude,
+    Row{rasm_rhino_gumball_control_flags_relocate, &CRhinoGumballAppearance::m_bEnableRelocate},
+    Row{rasm_rhino_gumball_control_flags_menu, &CRhinoGumballAppearance::m_bEnableMenu},
+    Row{rasm_rhino_gumball_control_flags_translate_x, &CRhinoGumballAppearance::m_bEnableXTranslate},
+    Row{rasm_rhino_gumball_control_flags_translate_y, &CRhinoGumballAppearance::m_bEnableYTranslate},
+    Row{rasm_rhino_gumball_control_flags_translate_z, &CRhinoGumballAppearance::m_bEnableZTranslate},
+    Row{rasm_rhino_gumball_control_flags_translate_xy, &CRhinoGumballAppearance::m_bEnableXYTranslate},
+    Row{rasm_rhino_gumball_control_flags_translate_yz, &CRhinoGumballAppearance::m_bEnableYZTranslate},
+    Row{rasm_rhino_gumball_control_flags_translate_zx, &CRhinoGumballAppearance::m_bEnableZXTranslate},
+    Row{rasm_rhino_gumball_control_flags_rotate_x, &CRhinoGumballAppearance::m_bEnableXRotate},
+    Row{rasm_rhino_gumball_control_flags_rotate_y, &CRhinoGumballAppearance::m_bEnableYRotate},
+    Row{rasm_rhino_gumball_control_flags_rotate_z, &CRhinoGumballAppearance::m_bEnableZRotate},
+    Row{rasm_rhino_gumball_control_flags_scale_x, &CRhinoGumballAppearance::m_bEnableXScale},
+    Row{rasm_rhino_gumball_control_flags_scale_y, &CRhinoGumballAppearance::m_bEnableYScale},
+    Row{rasm_rhino_gumball_control_flags_scale_z, &CRhinoGumballAppearance::m_bEnableZScale},
+    Row{rasm_rhino_gumball_control_flags_extrude_x, &CRhinoGumballAppearance::m_bEnableXExtrude},
+    Row{rasm_rhino_gumball_control_flags_extrude_y, &CRhinoGumballAppearance::m_bEnableYExtrude},
+    Row{rasm_rhino_gumball_control_flags_extrude_z, &CRhinoGumballAppearance::m_bEnableZExtrude},
 };
 
-constexpr auto control_flags = magic_enum::enum_values<rasm_rhino_gumball_control_flags, magic_enum::as_flags<>>() | std::views::drop(1);
-
-static_assert(controls.size() == control_flags.size());
+static_assert(controls.size() + 1U == magic_enum::enum_count<rasm_rhino_gumball_control_flags, magic_enum::as_flags<>>());
 
 constexpr std::tuple scales{
     &CRhinoGumballFrame::SetScaleFromLight,
@@ -100,41 +98,20 @@ struct Pick_origin {
     unsigned int viewport;
 };
 
-struct Translate_plane {
-    int first;
-    int second;
-};
-
-struct Translate_free {};
-
-struct Rotate_axis {
+struct Turn {
     int axis;
 };
 
-struct Scale_axis {
+struct Scale {
     int axis;
 };
 
-struct Translate_axis {
-    int axis;
+struct Slide {
+    std::vector<ON_3dVector> along;
 };
 
-struct Translate_uvn {
-    GUMBALL_MODE mode;
-};
-
-struct Translate_extraordinary {
-    int index;
-};
-
-struct Action : std::variant<Rotate_axis, Scale_axis, Translate_axis, Translate_plane, Translate_free, Translate_uvn, Translate_extraordinary> {
+struct Action : std::variant<Turn, Scale, Slide> {
     using variant::variant;
-};
-
-struct Action_range {
-    Action (*make)(GUMBALL_MODE, int);
-    GUMBALL_MODE first;
-    GUMBALL_MODE last;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -149,68 +126,39 @@ static_assert(axis_of(gb_mode_scaley) == 1 && axis_of(gb_mode_rotatez) == 2 && a
 
 // --- [ACTIONS]
 
-constexpr auto action_of(GUMBALL_MODE mode, int index) noexcept -> std::optional<Action> {
-    constexpr std::array ranges{
-        Action_range{.make = [](GUMBALL_MODE value, int) static -> Action { return Rotate_axis{axis_of(value)}; }, .first = gb_mode_rotatex, .last = gb_mode_rotatez},
-        Action_range{.make = [](GUMBALL_MODE value, int) static -> Action { return Scale_axis{axis_of(value)}; }, .first = gb_mode_scalex, .last = gb_mode_scalez},
-        Action_range{.make = [](GUMBALL_MODE value, int) static -> Action { return Translate_axis{axis_of(value)}; }, .first = gb_mode_translatex, .last = gb_mode_translatez},
-        Action_range{
-            .make = [](GUMBALL_MODE value, int) static -> Action {
-                const int first = value - gb_mode_translatexy;
-                return Translate_plane{.first = first, .second = (first + 1) % axes};
-            },
-            .first = gb_mode_translatexy,
-            .last = gb_mode_translatezx,
-        },
-        Action_range{.make = [](GUMBALL_MODE, int) static -> Action { return Translate_free{}; }, .first = gb_mode_translatefree, .last = gb_mode_translatefree},
-        Action_range{.make = [](GUMBALL_MODE value, int) static -> Action { return Translate_axis{axis_of(value)}; }, .first = gb_mode_extrudex, .last = gb_mode_cutz},
-        Action_range{.make = [](GUMBALL_MODE value, int) static -> Action { return Translate_uvn{value}; }, .first = gb_mode_uvn_east, .last = gb_mode_uvn_normal},
-        Action_range{
-            .make = [](GUMBALL_MODE, int extraordinary) static -> Action { return Translate_extraordinary{extraordinary}; },
-            .first = gb_mode_uvn_extraordinary,
-            .last = gb_mode_uvn_extraordinary,
-        },
+auto action_of(const CRhinoGumballFrame& frame, const CRhinoGumballPickResult& picked) -> std::optional<Action> {
+    const GUMBALL_MODE mode = picked.m_gumball_mode;
+    const int axis = axis_of(mode);
+    const auto along = [&frame](std::same_as<int> auto... held) { return std::optional<Action>{Slide{{ON_3dVector{frame.Axis(held)}...}}}; };
+    const auto arrow = [&] {
+        ON_Line line;
+        return std::optional<Action>{Slide{{frame.TryGetUvnLine(mode, line) ? line.Direction() : ON_3dVector::ZeroVector}}};
     };
-    const auto found = std::ranges::find_if(ranges, [mode](const Action_range& range) { return within(mode, range.first, range.last); });
-    return found == ranges.end() ? std::nullopt : std::optional{found->make(mode, index)};
-}
-
-auto direction_of(const CRhinoGumballFrame& frame, Translate_uvn uvn) -> std::optional<ON_3dVector> {
-    ON_Line arrow;
-    return frame.TryGetUvnLine(uvn.mode, arrow) ? std::optional{arrow.Direction()} : std::nullopt;
-}
-
-auto direction_of(const CRhinoGumballFrame& frame, Translate_extraordinary extraordinary) -> std::optional<ON_3dVector> {
-    ON_3dVector spoke = ON_3dVector::ZeroVector;
-    return frame.TryGetUvnExtraordinaryDirection(extraordinary.index, spoke) ? std::optional{spoke} : std::nullopt;
+    const auto spoke = [&] {
+        ON_3dVector direction = ON_3dVector::ZeroVector;
+        return std::optional<Action>{Slide{{frame.TryGetUvnExtraordinaryDirection(picked.m_uvn_extraordinary_index, direction) ? direction : ON_3dVector::ZeroVector}}};
+    };
+    return within(mode, gb_mode_rotatex, gb_mode_rotatez)                                                         ? std::optional<Action>{Turn{axis}}
+           : within(mode, gb_mode_scalex, gb_mode_scalez)                                                         ? std::optional<Action>{Scale{axis}}
+           : within(mode, gb_mode_translatex, gb_mode_translatez) || within(mode, gb_mode_extrudex, gb_mode_cutz) ? along(axis)
+           : within(mode, gb_mode_translatexy, gb_mode_translatezx)                                               ? along(axis, (axis + 1) % axes)
+           : mode == gb_mode_translatefree                                                                        ? along(0, 1, 2)
+           : within(mode, gb_mode_uvn_east, gb_mode_uvn_normal)                                                   ? arrow()
+           : mode == gb_mode_uvn_extraordinary                                                                    ? spoke()
+                                                                                                                  : std::nullopt;
 }
 
 constexpr auto step_for(const Action& action, Steps steps) noexcept -> double {
     return action.visit<double>(Overloaded{
-        [](Scale_axis) static { return 0.0; },
-        [steps](Rotate_axis) { return steps.turn; },
-        [steps](const One_of<Translate_axis, Translate_plane, Translate_free, Translate_uvn, Translate_extraordinary> auto&) { return steps.move; },
+        [](Scale) static { return 0.0; },
+        [steps](Turn) { return steps.turn; },
+        [steps](const Slide&) { return steps.move; },
     });
 }
 
 auto quantize(const CRhinoGumballFrame& base, const CRhinoGumballFrame& moved, const Action& action, double step) -> std::optional<CRhinoGumballFrame> {
-    const auto displacement = moved.Center() - base.Center();
-    auto slide = [&](std::span<const ON_3dVector> axes_to_snap) -> std::optional<CRhinoGumballFrame> {
-        const auto delta = std::ranges::fold_left(axes_to_snap, std::optional{displacement}, [&](std::optional<ON_3dVector> result, ON_3dVector axis) {
-            return result.and_then([&](ON_3dVector accepted) -> std::optional<ON_3dVector> {
-                const bool usable = axis.Unitize();
-                const double along = displacement * axis;
-                return usable ? std::optional{accepted + (input::stepped(along, step) - along) * axis} : std::nullopt;
-            });
-        });
-        return delta.and_then([&](const ON_3dVector& snapped) -> std::optional<CRhinoGumballFrame> {
-            const ON_3dVector adjustment = snapped - displacement;
-            CRhinoGumballFrame frame = moved;
-            return (adjustment.IsZero() || frame.Translate(adjustment)) && frame.IsValid() ? std::optional{std::move(frame)} : std::nullopt;
-        });
-    };
     return action.visit(Overloaded{
-        [&](Rotate_axis turn) -> std::optional<CRhinoGumballFrame> {
+        [&](Turn turn) -> std::optional<CRhinoGumballFrame> {
             const auto axis = ON_3dVector{base.Axis(turn.axis)};
             const auto prior = ON_3dVector{base.Axis((turn.axis + 1) % axes)};
             const auto next = ON_3dVector{moved.Axis((turn.axis + 1) % axes)};
@@ -219,12 +167,21 @@ auto quantize(const CRhinoGumballFrame& base, const CRhinoGumballFrame& moved, c
             frame.m_plane = base.m_plane;
             return frame.m_plane.Rotate(input::stepped(angle, step), axis, base.Center()) && frame.IsValid() ? std::optional{std::move(frame)} : std::nullopt;
         },
-        [](Scale_axis) -> std::optional<CRhinoGumballFrame> { return std::nullopt; },
-        [&](Translate_axis axis) { return slide(std::array{ON_3dVector{base.Axis(axis.axis)}}); },
-        [&](Translate_plane plane) { return slide(std::array{ON_3dVector{base.Axis(plane.first)}, ON_3dVector{base.Axis(plane.second)}}); },
-        [&](Translate_free) { return slide(std::array{base.m_plane.xaxis, base.m_plane.yaxis, base.m_plane.zaxis}); },
-        [&](Translate_uvn uvn) { return direction_of(base, uvn).and_then([&](ON_3dVector direction) { return slide(std::array{direction}); }); },
-        [&](Translate_extraordinary spoke) { return direction_of(base, spoke).and_then([&](ON_3dVector direction) { return slide(std::array{direction}); }); },
+        [](Scale) -> std::optional<CRhinoGumballFrame> { return std::nullopt; },
+        [&](const Slide& slide) {
+            const ON_3dVector displacement = moved.Center() - base.Center();
+            const auto adjust = [&](std::optional<ON_3dVector> adjusted, ON_3dVector axis) {
+                return adjusted.and_then([&](const ON_3dVector& accepted) -> std::optional<ON_3dVector> {
+                    const bool usable = axis.Unitize();
+                    const double along = displacement * axis;
+                    return usable ? std::optional{accepted + (input::stepped(along, step) - along) * axis} : std::nullopt;
+                });
+            };
+            return std::ranges::fold_left(slide.along, std::optional{ON_3dVector::ZeroVector}, adjust).and_then([&](const ON_3dVector& adjustment) -> std::optional<CRhinoGumballFrame> {
+                CRhinoGumballFrame frame = moved;
+                return (adjustment.IsZero() || frame.Translate(adjustment)) && frame.IsValid() ? std::optional{std::move(frame)} : std::nullopt;
+            });
+        },
     });
 }
 
@@ -301,22 +258,14 @@ public:
 
     auto place(double number) -> bool {
         CRhinoGumballFrame frame = BaseGumball().m_frame;
-        const auto slide = [&frame, number](ON_3dVector along) { return along.Unitize() && frame.Translate(number * along); };
-        return ON_IsValid(number)
-               && action_of(m_pick_result.m_gumball_mode, m_pick_result.m_uvn_extraordinary_index)
-                      .transform([&](const Action& action) {
-                          return action.visit(Overloaded{
-                              [&](Rotate_axis axis) { return frame.m_plane.Rotate(ON_RadiansFromDegrees(number), ON_3dVector{frame.Axis(axis.axis)}, frame.Center()); },
-                              [&](Scale_axis axis) { return frame.SetScaleGripDistance(axis.axis, number * frame.ScaleGripDistance(axis.axis)); },
-                              [&](Translate_axis axis) { return slide(frame.Axis(axis.axis)); },
-                              [&](Translate_plane) { return false; },
-                              [&](Translate_free) { return false; },
-                              [&](Translate_uvn uvn) { return direction_of(frame, uvn).transform(slide).value_or(false); },
-                              [&](Translate_extraordinary spoke) { return direction_of(frame, spoke).transform(slide).value_or(false); },
-                          });
-                      })
-                      .value_or(false)
-               && UpdateGumball(frame);
+        const auto placed = [&](const Action& action) {
+            return action.visit(Overloaded{
+                [&](Turn turn) { return frame.m_plane.Rotate(ON_RadiansFromDegrees(number), ON_3dVector{frame.Axis(turn.axis)}, frame.Center()); },
+                [&](Scale scale) { return frame.SetScaleGripDistance(scale.axis, number * frame.ScaleGripDistance(scale.axis)); },
+                [&](Slide slide) { return slide.along.size() == 1U && slide.along.front().Unitize() && frame.Translate(number * slide.along.front()); },
+            });
+        };
+        return ON_IsValid(number) && action_of(frame, m_pick_result).transform(placed).value_or(false) && UpdateGumball(frame);
     }
 
     auto repick() -> std::expected<void, Refusal> {
@@ -361,7 +310,7 @@ public:
 
 private:
     auto update(const input::Pointer& pointer) -> std::expected<void, Refusal> {
-        const auto action = action_of(m_pick_result.m_gumball_mode, m_pick_result.m_uvn_extraordinary_index);
+        const auto action = action_of(BaseGumball().m_frame, m_pick_result);
         const double step = action.transform([&](const Action& active) { return step_for(active, steps_); }).value_or(0.0);
         const auto drag = [&] { return require(UpdateGumball(pointer.point, pointer.ray), Refusal::declined); };
         const auto snapped = [&] {
@@ -521,10 +470,7 @@ auto appearance_of(const rasm_rhino_gumball_appearance& requested, std::span<con
             const bool uvn = !directions.empty();
             const std::uint32_t shown = uvn ? stated & uvn_controls : stated;
             CRhinoGumballAppearance appearance;
-            std::ranges::for_each(std::views::zip(control_flags, controls), [&](const auto& row) {
-                const auto [flag, control] = row;
-                appearance.*control = (shown & flag) != 0U;
-            });
+            std::ranges::for_each(controls, [&](const auto& row) { appearance.*row.decoded = (shown & row.encoded) != 0U; });
             appearance.m_iCutAxis = static_cast<std::int8_t>(uvn ? 0U : requested.cut_axes);
             appearance.m_iExtendAxis = static_cast<std::int8_t>(std::bit_width(uvn ? 0U : requested.extend_axes) - 1);
             appearance.m_nEnableFreeTranslate = requested.free_translate;

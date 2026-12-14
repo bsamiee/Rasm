@@ -333,7 +333,7 @@ auto focus_changed(Overlay& overlay, Focusable& self, CRhinoDoc& document, std::
     std::ranges::for_each(entry, [&](Part part) { take_focus(overlay, self, document, part, CRhinoUserInterfaceObject::KeyboardFocusReason(), now); });
     std::ranges::for_each(!focused ? inside : std::nullopt, [&](Part part) {
         overlay.focus.reset();
-        overlay.with_list(part.list, [now](scene::List& shown) { update_interaction(shown, now, [](scene::Interaction& next) { next.focused.reset(); }); });
+        overlay.with_list(part.list, [now](scene::List& shown) { input::interact(shown, now, [](scene::Interaction& next) { next.focused.reset(); }); });
     });
 }
 
@@ -348,7 +348,7 @@ auto Defined_user_interface_object<Base>::OnKeyboardFocusChanged(bool focused) -
         const auto serial = this->DocumentRuntimeSerialNumber();
         const std::shared_ptr<Overlay> owner = overlay_.lock();
         std::ranges::for_each(borrowed(owner.get()), [&](Overlay& overlay) {
-            overlay.shortcuts = !focused ? nullptr : overlay.shortcuts != nullptr ? std::move(overlay.shortcuts) : std::make_unique<Shortcuts>(overlay_);
+            overlay.shortcuts = focused ? shortcuts_of(overlay_) : boost::scope::unique_resource<id, input::Remove_monitor>{};
             std::ranges::for_each(borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial == 0U ? overlay.focus_document : serial)),
                 [&](CRhinoDoc& document) { focus_changed(overlay, *this, document, targets(), focused, now); });
         });
@@ -390,8 +390,8 @@ public:
 
 // --- [OVERLAYS]
 
-Overlay::Overlay(std::weak_ptr<scene::State> state, const Binding& bound, scene::Clock::time_point now, scene::Clock::time_point boot) noexcept
-    : display{std::move(state)}, binding{bound}, last_at{now}, boot_epoch{boot} {}
+Overlay::Overlay(std::weak_ptr<scene::State> state, const Binding& bound, scene::Clock::time_point now) noexcept
+    : display{std::move(state)}, binding{bound}, last_at{now} {}
 
 Overlay::~Overlay() noexcept {
     contain([this] {
@@ -424,7 +424,7 @@ auto Overlay::detach(rasm_rhino_handle list, std::optional<scene::Clock::time_po
     const bool concerned = gesture.visit(Overloaded{
         [](const One_of<std::monostate, Running> auto&) { return false; },
         [list](const Pressing& pressing) { return pressing.part.list == list; },
-        [list](const One_of<Solving, Stepping> auto& held) { return held.list == list; },
+        [list](const One_of<Solving, Stepping> auto& held) { return held.edit.list == list; },
         [list](const Waiting& waiting) {
             return waiting.visit(Overloaded{
                 [](const Raising&) { return false; },
@@ -435,7 +435,7 @@ auto Overlay::detach(rasm_rhino_handle list, std::optional<scene::Clock::time_po
     revert(*this, concerned ? std::exchange(gesture, std::monostate{}) : Gesture{}, timestamp);
     const bool focused = focus && focus->part.list == list;
     focus = focused ? std::nullopt : focus;
-    shortcuts = focused ? nullptr : std::move(shortcuts);
+    shortcuts = focused ? boost::scope::unique_resource<id, input::Remove_monitor>{} : std::move(shortcuts);
     std::ranges::for_each(borrowed(typed.get()) | std::views::filter([list](const Typed_entry& entry) { return entry.target.list == list; }), [this](const Typed_entry& entry) { end_typed(entry); });
     std::erase(lists, list);
     layout(*this);
@@ -536,7 +536,7 @@ auto binding_of(const rasm_rhino_overlay& overlay) -> std::expected<Binding, Ref
                                : present(CRhinoViewport::FromViewportId(viewport), Refusal::missing).transform([](const CRhinoViewport& found) { return found.RuntimeSerialNumber(); }));
 }
 
-auto attach_overlay(scene::State& state, std::vector<std::weak_ptr<Overlay>>& overlays, const Binding& binding, rasm_rhino_handle list, scene::Clock::time_point now, scene::Clock::time_point boot)
+auto attach_overlay(scene::State& state, std::vector<std::weak_ptr<Overlay>>& overlays, const Binding& binding, rasm_rhino_handle list, scene::Clock::time_point now)
     -> std::expected<rasm_rhino_handle, Refusal> {
     std::erase_if(overlays, [](const std::weak_ptr<Overlay>& held) { return held.expired(); });
     auto matching = overlays
@@ -550,7 +550,7 @@ auto attach_overlay(scene::State& state, std::vector<std::weak_ptr<Overlay>>& ov
     const bool created = found == matching.end();
     const auto shared = [&] {
         ensure_slot(overlays);
-        return std::make_shared<Overlay>(state.weak_from_this(), binding, now, boot);
+        return std::make_shared<Overlay>(state.weak_from_this(), binding, now);
     };
     const std::shared_ptr<Overlay> current = created ? shared() : *found;
     current->last_at = now;
@@ -566,10 +566,9 @@ auto attach_overlay(scene::State& state, std::vector<std::weak_ptr<Overlay>>& ov
 
 }
 
-auto add_ui_object(scene::State& scene_state, State& state, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now, scene::Clock::time_point boot)
-    -> std::expected<rasm_rhino_handle, Refusal> {
+auto add_ui_object(scene::State& scene_state, State& state, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, Refusal> {
     return scene_state.lists.find(list).and_then([&overlay](const std::shared_ptr<scene::List>&) { return binding_of(overlay); }).and_then([&](const Binding& binding) {
-        return attach_overlay(scene_state, state.overlays, binding, list, now, boot);
+        return attach_overlay(scene_state, state.overlays, binding, list, now);
     });
 }
 

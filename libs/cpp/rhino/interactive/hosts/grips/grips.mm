@@ -1,3 +1,5 @@
+#include <ankerl/unordered_dense.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -157,7 +159,7 @@ private:
     std::optional<std::uint32_t> inputs_;
     std::function<std::unique_ptr<CRhinoObject>(scene::List&, input::Hold, scene::Clock::time_point)> drop_;
     std::deque<Defined_grip> grips_;
-    std::vector<input::Hold> held_;
+    ankerl::unordered_dense::map<std::uint32_t, input::Hold> held_;
     std::optional<unsigned int> drag_viewport_;
     std::uint64_t revision_{};
     std::weak_ptr<State> registration_;
@@ -305,7 +307,7 @@ public:
                         const CRhinoObject* const excluded = settings.excluded.transform([](const CRhinoObjRef& reference) { return reference.Object(); }).value_or(grip.Owner());
                         std::ranges::for_each(borrowed(excluded), [&getter](const CRhinoObject& object) { getter.ProhibitObjectSnap(&object); });
                         drag_viewport_ = viewport->RuntimeSerialNumber();
-                        held_.push_back(std::move(pressed));
+                        held_.try_emplace(grip.part(), std::move(pressed));
                     })
                     .or_else([&](Refusal refusal) -> std::expected<void, Refusal> {
                         input::cancel(*shown->list, std::move(pressed), now);
@@ -393,9 +395,9 @@ private:
             .transform([this, now](const scene::List_access& shown) -> std::unique_ptr<CRhinoObject> {
                 std::ranges::for_each(m_bNewLocation ? std::optional{shown.list} : std::nullopt, [&](const std::shared_ptr<scene::List>& moved) { follow(moved, now); });
                 drag_viewport_.reset();
-                std::vector<input::Hold> ended = std::exchange(held_, {});
-                std::ranges::for_each(ended | std::views::drop(1), [](input::Hold& hold) { hold.lowering.stop(); });
-                return ended.empty() ? nullptr : drop_(*shown.list, std::move(ended.front()), now);
+                auto ended = std::exchange(held_, {});
+                std::ranges::for_each(ended | std::views::values | std::views::drop(1), [](input::Hold& hold) { hold.lowering.stop(); });
+                return ended.empty() ? nullptr : drop_(*shown.list, std::move(ended.begin()->second), now);
             })
             .value_or(nullptr);
     }
@@ -416,35 +418,29 @@ private:
         const auto viewport = viewport_of(getter).and_then([&](const CRhinoViewport& candidate) { return drag_viewport_ == candidate.RuntimeSerialNumber() ? borrowed(&candidate) : std::nullopt; });
         m_bNewLocation = false;
         auto moved = live(list->rows) | std::views::filter(&Defined_grip::GripMoved);
-        const auto find = [&](const Defined_grip& grip) {
-            const auto found = std::ranges::find(held_, std::optional{grip.part()}, &input::Hold::part);
-            return found == held_.end() ? std::nullopt : std::optional<input::Hold&>{*found};
-        };
-        auto unheld = moved | std::views::filter([&](const Defined_grip& grip) { return !find(grip); });
-        std::ranges::for_each(unheld, [&](const Defined_grip& grip) {
+        const auto held = [this](const Defined_grip& grip) { return held_.contains(grip.part()); };
+        std::ranges::for_each(moved | std::views::filter(std::not_fn(held)), [&](const Defined_grip& grip) {
             auto point = viewport ? input::pointer_at(*viewport, grip.GripBasePoint(), getter, now).and_then([&](const input::Pointer& at) {
                 return input::press(list, grip.part(), *viewport, at, viewport->DocumentRuntimeSerialNumber());
             })
                          : doc    ? input::press(list, grip.part(), grip.GripBasePoint(), doc->RuntimeSerialNumber(), now)
                                   : std::expected<input::Hold, Refusal>{std::unexpected{Refusal::missing}};
-            const auto _ = std::move(point).transform([&](input::Hold pressed) { held_.push_back(std::move(pressed)); });
+            const auto _ = std::move(point).transform([&](input::Hold pressed) { held_.try_emplace(grip.part(), std::move(pressed)); });
         });
-        std::ranges::for_each(moved, [&](const Defined_grip& grip) {
-            std::ranges::for_each(find(grip), [&](input::Hold& active) {
-                const ON_Xform motion = grip.xform();
-                const auto _ =
-                    viewport && motion.IsTranslation()
-                        ? input::pointer_at(*viewport, grip.GripLocation(), getter, now).and_then([&](const input::Pointer& pointer) { return input::move(*list, active, *viewport, pointer); })
-                        : input::apply_move(*list, active, motion, now);
-            });
+        std::ranges::for_each(moved | std::views::filter(held), [&](const Defined_grip& grip) {
+            input::Hold& active = held_.at(grip.part());
+            const ON_Xform motion = grip.xform();
+            const auto _ = viewport && motion.IsTranslation()
+                               ? input::pointer_at(*viewport, grip.GripLocation(), getter, now).and_then([&](const input::Pointer& pointer) { return input::move(*list, active, *viewport, pointer); })
+                               : input::apply_move(*list, active, motion, now);
         });
     }
 
     auto cancel(scene::Clock::time_point now) -> void {
         drag_viewport_.reset();
-        std::vector<input::Hold> ended = std::exchange(held_, {});
-        std::ranges::for_each(ended, [](input::Hold& hold) { hold.lowering.stop(); });
-        std::ranges::for_each(ended.empty() ? std::nullopt : access(), [&](const scene::List_access& shown) { input::cancel(*shown.list, std::move(ended.front()), now); });
+        auto ended = std::exchange(held_, {});
+        std::ranges::for_each(ended | std::views::values, [](input::Hold& hold) { hold.lowering.stop(); });
+        std::ranges::for_each(ended.empty() ? std::nullopt : access(), [&](const scene::List_access& shown) { input::cancel(*shown.list, std::move(ended.begin()->second), now); });
     }
 };
 

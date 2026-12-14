@@ -21,6 +21,7 @@
 #include "rhino/core/decoding.hpp"
 #include "rhino/core/main_thread.hpp"
 #include "rhino/core/runtime.h"
+#include "rhino/interactive/gestures/drags.hpp"
 #include "rhino/interactive/hosts/overlay/interactions.hpp"
 #include "rhino/interactive/hosts/overlay/overlay.hpp"
 #include "rhino/interactive/lists.h"
@@ -50,14 +51,6 @@ struct Field_style {
     std::shared_ptr<scene::List> list;
     std::uint32_t style;
     bool refused{};
-};
-
-struct Caption {
-    std::shared_ptr<const scene::Rows> rows;
-    std::reference_wrapper<const rasm_rhino_style> style;
-    double size;
-    double dpi;
-    scene::Run run;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -208,8 +201,9 @@ public:
                     });
                     const auto width = [&](const ON_wString& text) {
                         const scene::Look look = scene::style_look_of(*found.list, evaluation, row.style, rasm_rhino_style_state_idle);
-                        const Caption& caption = caption_of(found.rows, text, look, caption_ ? caption_->dpi : 1.0);
-                        return static_cast<float>(((caption.run.max.x - caption.run.min.x) / caption.dpi) + (2.0 * look.row.get().inset.x));
+                        const double dpi = caption_ ? caption_->key.measures[1] : 1.0;
+                        const scene::Run& run = run_of(found.rows, text, look, dpi);
+                        return static_cast<float>(((run.max.x - run.min.x) / dpi) + (2.0 * look.row.get().inset.x));
                     };
                     return paired ? caption_text_of(found).transform(width).value_or(1.0F) : 1.0F;
                 });
@@ -232,24 +226,18 @@ private:
         const auto _ = sized.transform([&] { draw(pipeline, now); });
         std::ranges::for_each(caption_text_of(found), [&](const ON_wString& text) {
             const scene::Look look = scene::style_look_of(list, scene::evaluation_of(list, pipeline, now), row.style, state_of(list, false));
-            const scene::Run& run = caption_of(found.rows, text, look, dpi).run;
+            const scene::Run& run = run_of(found.rows, text, look, dpi);
             scene::write(pipeline, run, ON_2dPoint{port.left + (look.row.get().inset.x * dpi), (0.5 * (port.top + port.bottom)) + std::midpoint(run.min.y, run.max.y)}, 0.0, look);
         });
     }
 
-    auto caption_of(const std::shared_ptr<const scene::Rows>& rows, const ON_wString& text, const scene::Look& look, double dpi) const -> const Caption& {
-        const bool held =
-            caption_ && caption_->rows == rows && &caption_->style.get() == &look.row.get() && scene::identical(std::array{caption_->size, caption_->dpi}, std::array{look.font_size, dpi});
-        const auto measured = [&] {
-            return std::optional{Caption{.rows = rows, .style = look.row, .size = look.font_size, .dpi = dpi, .run = scene::measure(text, *rows, look.row, look.font_size, dpi)}};
-        };
-        caption_ = held ? std::move(caption_) : measured();
-        return *caption_;
+    auto run_of(const std::shared_ptr<const scene::Rows>& rows, const ON_wString& text, const scene::Look& look, double dpi) const -> const scene::Run& {
+        return input::measured(caption_, {.text = text, .rows = rows, .style = &look.row.get(), .measures = {look.font_size, dpi}});
     }
 
     Cell cell_;
     std::array<Target, 1U> target_{};
-    mutable std::optional<Caption> caption_{};
+    mutable std::optional<input::Keyed<input::Caption_key, scene::Run>> caption_{};
 };
 
 class Cell_entry final : public Cell_field<CRhinoUserInterfaceTextBox> {

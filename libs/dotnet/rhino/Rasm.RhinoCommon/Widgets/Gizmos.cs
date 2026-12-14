@@ -266,8 +266,7 @@ public static class Gizmos {
         Rail rail = new(path, 0d, duration);
         Seq<(Scalar When, Property Of)> joins = keys.Map(static key => ((Scalar)key.Chosen, (Property)key.Key)).Strict();
         Seq<Scalar> snaps = keys.Map(static key => (Scalar)key.Key).Strict();
-        Seq<Part> marks = keys.Map((key, index) =>
-            Handles.Grip(new Drag(new Motion.Along(key.Key, rail)) { Joins = joins, Snaps = snaps.Take(index) + snaps.Skip(index + 1) }) with { Style = Handles.Diamond }).Strict();
+        Seq<Part> marks = keys.Map(key => Handles.Grip(new Drag(new Motion.Along(key.Key, rail)) { Joins = joins, Snaps = snaps }) with { Style = Handles.Diamond }).Strict();
         return new([
             new Part(new Primitive.Ruler(rail, Graduation.Time)) {
                 Role = WidgetRole.Tick, Input = new PartInput.Enclose(marks.Zip(keys, static (mark, key) => (Place.Of(mark), (Property)key.Chosen)).Strict()),

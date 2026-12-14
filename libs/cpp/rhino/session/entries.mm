@@ -131,11 +131,7 @@ extern "C" rasm_rhino_status rasm_rhino_host_add(rasm_rhino_session* session, ra
     return entry(
         session_key_of(session),
         borrowed(host),
-        [list](rasm_rhino_session& held, const rasm_rhino_host& description) {
-            const auto now = scene::Clock::now();
-            const std::chrono::nanoseconds uptime{static_cast<std::chrono::nanoseconds::rep>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))};
-            return hosts::add(*held.scene, *held.ui, *held.widgets, *held.grips, list, description, now, now - std::chrono::duration_cast<scene::Clock::duration>(uptime));
-        },
+        [list](rasm_rhino_session& held, const rasm_rhino_host& description) { return hosts::add(*held.scene, *held.ui, *held.widgets, *held.grips, list, description, scene::Clock::now()); },
         borrowed(spec));
 }
 

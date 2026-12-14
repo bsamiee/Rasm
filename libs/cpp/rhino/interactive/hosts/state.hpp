@@ -16,8 +16,7 @@ auto add_conduit(State& state, rasm_rhino_handle list, const rasm_rhino_conduit&
 
 namespace rasm::rhino::hosts {
 
-auto add(
-    scene::State& scene, ui::State& ui, widgets::State& widgets, grips::State& grips, rasm_rhino_handle list, const rasm_rhino_host& spec, scene::Clock::time_point now, scene::Clock::time_point boot)
+auto add(scene::State& scene, ui::State& ui, widgets::State& widgets, grips::State& grips, rasm_rhino_handle list, const rasm_rhino_host& spec, scene::Clock::time_point now)
     -> std::expected<rasm_rhino_handle, Refusal>;
 
 }

@@ -1,8 +1,12 @@
 #pragma once
 
+#import <AppKit/NSEvent.h>
 #include <ankerl/unordered_dense.h>
+#include <boost/scope/unique_resource.hpp>
+#include <dispatch/dispatch.h>
 #include <magic_enum/magic_enum_flags.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <concepts>
@@ -15,6 +19,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -36,15 +41,10 @@ inline constexpr std::uint32_t hold_inputs = 1U << std::to_underlying(rasm_rhino
 // --- [CONSTRAINTS]
 
 struct Geometric {
-    std::variant<std::reference_wrapper<const ON_Geometry>, std::shared_ptr<const ON_Geometry>> shape;
+    std::shared_ptr<const ON_Geometry> shape;
     double offset{};
     int wire_density{-1};
     int face{-1};
-
-    auto geometry() const -> const ON_Geometry& {
-        return shape.visit<const ON_Geometry&>(Overloaded{[](std::reference_wrapper<const ON_Geometry> held) -> const ON_Geometry& { return held.get(); },
-            [](const std::shared_ptr<const ON_Geometry>& held) -> const ON_Geometry& { return *held; }});
-    }
 };
 
 struct Construction_plane {};
@@ -57,10 +57,6 @@ struct Virtual_plane {
 
 struct Constraint final : std::variant<std::monostate, ON_Line, ON_Arc, ON_Circle, ON_Plane, ON_Sphere, ON_Cylinder, Geometric, Construction_plane, Target_plane, Virtual_plane> {
     using variant::variant;
-
-    auto directs() const noexcept -> bool {
-        return visit(Overloaded{[](std::monostate) { return false; }, [](const auto&) { return true; }});
-    }
 };
 
 struct Settings {
@@ -173,12 +169,13 @@ struct Event {
 
 // --- [LOWERING]
 
+struct Cancel_source {
+    auto operator()(dispatch_source_t source) const noexcept -> void { dispatch_source_cancel(source); }
+};
+
 class Lowering {
 public:
     Lowering(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part);
-    Lowering(Lowering&&) noexcept = default;
-    auto operator=(Lowering&&) noexcept -> Lowering& = default;
-    ~Lowering() = default;
 
     auto components() const noexcept -> const auto& { return edit_->components; }
 
@@ -189,6 +186,7 @@ public:
 private:
     struct Loop;
     std::shared_ptr<Loop> loop_;
+    boost::scope::unique_resource<dispatch_source_t, Cancel_source> source_;
     std::shared_ptr<scene::Active_edit> edit_;
 };
 
@@ -203,9 +201,19 @@ struct Anchor_key {
     auto operator==(const Anchor_key&) const -> bool = default;
 };
 
-struct Anchors {
-    Anchor_key key;
-    std::vector<ON_2dPoint> points;
+struct Caption_key {
+    ON_wString text;
+    std::shared_ptr<const scene::Rows> rows;
+    const rasm_rhino_style* style;
+    std::array<double, 2> measures;
+
+    auto operator==(const Caption_key&) const -> bool = default;
+};
+
+template <std::equality_comparable Key, typename Value>
+struct Keyed {
+    Key key;
+    Value value;
 };
 
 struct Drag {
@@ -218,7 +226,7 @@ struct Drag {
     std::vector<rasm_rhino_range> frames;
     std::vector<std::uint32_t> order;
     std::vector<rasm_rhino_join> joins;
-    std::optional<Anchors> anchors{};
+    std::optional<Keyed<Anchor_key, std::vector<ON_2dPoint>>> anchors{};
     std::optional<Capture> capture{};
     ON_Xform inverse;
     ON_3dPoint start;
@@ -242,6 +250,10 @@ struct Hold {
 
 // --- [GESTURES]
 
+struct Remove_monitor {
+    auto operator()(id monitor) const noexcept -> void { [NSEvent removeMonitor:monitor]; }
+};
+
 struct Gesture;
 
 class Gestures {
@@ -256,6 +268,7 @@ public:
 
 private:
     std::shared_ptr<Gesture> gesture_;
+    boost::scope::unique_resource<id, Remove_monitor> monitor_;
 };
 
 // --- [GETTERS]
@@ -334,6 +347,29 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+template <typename Key, std::invocable<const Key&> Make, typename Value = std::invoke_result_t<Make&, const Key&>>
+auto keyed(std::optional<Keyed<Key, Value>> held, std::type_identity_t<Key> key, Make make) -> Keyed<Key, Value> {
+    return held && held->key == key ? *std::move(held) : [&] {
+        Value value = std::invoke(make, key);
+        return Keyed<Key, Value>{.key = std::move(key), .value = std::move(value)};
+    }();
+}
+
+auto measured(std::optional<Keyed<Caption_key, scene::Run>>& held [[clang::lifetimebound]], Caption_key caption) -> const scene::Run&;
+
+template <std::invocable<scene::Interaction&> Change>
+auto interact(scene::List& list, scene::Clock::time_point now, Change change) -> void {
+    const auto changed = [&] -> std::optional<scene::Interaction> {
+        scene::Interaction next = list.interaction;
+        std::invoke(change, next);
+        return next == list.interaction ? std::nullopt : std::optional{next};
+    };
+    std::ranges::for_each(changed(), [&](const scene::Interaction& next) {
+        scene::enter(list, next, now);
+        scene::redraw(list);
+    });
+}
+
 // --- [CONSTRAINTS]
 
 auto frame_of(const scene::Reader& reader, const rasm_rhino_motion& motion) -> Frame;
@@ -402,6 +438,10 @@ auto rest_of(const scene::List_snapshot& list, std::uint32_t component) -> std::
 auto gear_of(std::uint32_t modifiers) -> double;
 
 // --- [POINTERS]
+
+auto monitor_of(NSEventMask mask, std::function<bool(NSEvent* event)> consumes) -> boost::scope::unique_resource<id, Remove_monitor>;
+
+auto time_of(NSEvent* event) -> scene::Clock::time_point;
 
 auto modifiers() -> std::uint32_t;
 

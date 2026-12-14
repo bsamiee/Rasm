@@ -101,7 +101,6 @@ auto Key_stroke::edit_in(const scene::Rows& rows) const -> std::optional<std::ui
 
 namespace {
 
-// Rhino handles bare keys and Shift, so shortcuts consume bound chords in the focused viewport alone
 auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
     const Protected_region region;
     const auto list = overlay.focus ? overlay.list_of(overlay.focus->part.list) : nullptr;
@@ -117,7 +116,7 @@ auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
     const auto edit = routed ? key_stroke_of(Key_delivery::key_down, 0U, 0U, event).and_then([&](const Key_stroke& stroke) { return stroke.edit_in(*list->rows); }) : std::nullopt;
     std::ranges::for_each(edit, [&](std::uint32_t bound) {
         overlay.consumed_key = event;
-        overlay.last_at = std::max(overlay.last_at, scene::Clock::after(overlay.boot_epoch, event.timestamp));
+        overlay.last_at = std::max(overlay.last_at, input::time_of(event));
         raise(overlay, *mouse, overlay.focus->part.list, bound, {}, overlay.last_at);
     });
     return edit.has_value();
@@ -125,18 +124,13 @@ auto shortcut(Overlay& overlay, NSEvent* event) -> bool {
 
 }
 
-Shortcuts::Shortcuts(std::weak_ptr<Overlay> overlay)
-    : monitor_{[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
-                                                     handler:^NSEvent* _Nullable(NSEvent* event) {
-                                                         const auto shown = (event.modifierFlags & chord_modifiers) == 0U ? nullptr : overlay.lock();
-                                                         return shown && contain(false, [&] { return shortcut(*shown, event); }) ? nil : event;
-                                                     }]} {}
-
-Shortcuts::~Shortcuts() {
-    std::ranges::for_each(monitor_ == nil ? std::nullopt : std::optional{monitor_}, [](id opened) { [NSEvent removeMonitor:opened]; });
+auto shortcuts_of(std::weak_ptr<Overlay> overlay) -> boost::scope::unique_resource<id, input::Remove_monitor> {
+    return input::monitor_of(NSEventMaskKeyDown, [held = std::move(overlay)](NSEvent* event) {
+        const auto shown = (event.modifierFlags & chord_modifiers) == 0U ? nullptr : held.lock();
+        return shown && shortcut(*shown, event);
+    });
 }
 
-// Momentum events coast after the gesture and move nothing
 auto scroll_phase_of(NSEvent* _Nullable event) -> std::optional<Scroll_phase> {
     const bool wheel = event != nil && event.type == NSEventTypeScrollWheel;
     const NSEventPhase phase = wheel ? event.phase : NSEventPhaseNone;

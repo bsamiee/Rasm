@@ -489,13 +489,6 @@ public:
     Defined_widget(std::shared_ptr<Object_binding> binding, const ON_ClassId& identity, const ON_ClassId& geometry)
         : Defined_object{std::move(binding), identity}, geometry_{geometry} {}
 
-    Defined_widget(const Defined_widget& other) = default;
-
-    Defined_widget(Defined_widget&&) = delete("Rhino duplicates widgets through Internal_DeepCopy alone");
-    auto operator=(const Defined_widget&) -> Defined_widget& = delete("widgets copy through CopyFrom, which tests the class identity first");
-    auto operator=(Defined_widget&&) -> Defined_widget& = delete("widgets copy through CopyFrom, which tests the class identity first");
-    ~Defined_widget() override = default;
-
     // --- [DOCUMENT]
 
     static auto insert(CRhinoDoc& document, const std::shared_ptr<Object_binding>& binding, const State& widgets, std::optional<const ON_3dmObjectAttributes&> attributes)
@@ -588,12 +581,6 @@ private:
 class Defined_phantom_object final : public Defined_object<CRhinoPhantomObject> {
 public:
     using Defined_object::Defined_object;
-
-    Defined_phantom_object(const Defined_phantom_object& other) = default;
-    Defined_phantom_object(Defined_phantom_object&&) = delete("Rhino duplicates phantoms through Internal_DeepCopy alone");
-    auto operator=(const Defined_phantom_object&) -> Defined_phantom_object& = delete("phantoms copy through CopyFrom, which tests the class identity first");
-    auto operator=(Defined_phantom_object&&) -> Defined_phantom_object& = delete("phantoms copy through CopyFrom, which tests the class identity first");
-    ~Defined_phantom_object() override = default;
 
     // --- [DOCUMENT]
 
