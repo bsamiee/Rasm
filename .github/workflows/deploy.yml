@@ -86,29 +86,30 @@ jobs:
               run: dev-setup pnpm
             - name: Check the Nx remote cache
               uses: $/.github/actions/nx-remote-cache
+            # Applying infrastructure writes the secrets that send repository_dispatch, so that event deploys apps alone
             - id: cloud
               name: ${{ case(github.event_name == 'push', 'Select affected stacks', 'Select every stack') }}
               env:
                   AFFECTED: ${{ github.event_name == 'push' }}
+                  EXCLUDE: ${{ case(github.event_name == 'repository_dispatch', env.INFRA, '') }}
               run: |-
-                  disabled="$(jq -rn -L .github 'include "ci"; deploy_disable_plugins')"
+                  disabled="$(jq -rn -L .github 'include "ci"; disable_for(["pulumi", "typescript", "vite"])')"
                   printf 'NX_DISABLE_PLUGINS=%s\n' "${disabled}" >> "${GITHUB_ENV}"
-                  NX_DISABLE_PLUGINS="${disabled}" nx show projects -t deploy --json --affected="${AFFECTED}" > "${RUNNER_TEMP}/stacks.json"
+                  NX_DISABLE_PLUGINS="${disabled}" nx show projects -t deploy --json --affected="${AFFECTED}" --exclude="${EXCLUDE}" > "${RUNNER_TEMP}/stacks.json"
                   jq -r -L .github 'include "ci"; stacks($ENV.INFRA)' "${RUNNER_TEMP}/stacks.json" >> "${GITHUB_OUTPUT}"
-                  jq -r -L .github --argjson affected "${AFFECTED}" 'include "ci"; deploy_summary($affected)' "${RUNNER_TEMP}/stacks.json" >> "${GITHUB_STEP_SUMMARY}"
+                  jq -r -L .github 'include "ci"; deploy_summary($ENV.INFRA)' "${RUNNER_TEMP}/stacks.json" >> "${GITHUB_STEP_SUMMARY}"
             - name: Authenticate to Google Cloud
               if: ${{ steps.cloud.outputs.projects != '' }}
               uses: google-github-actions/auth@v3.0.0
               with:
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
-            # Infrastructure applies first on push/dispatch; Doppler repository_dispatch redeploys hosted apps alone to prevent secret-write loops
             - name: ${{ case(inputs.preview == true, 'Preview cloud stacks', 'Apply cloud stacks') }}
               if: ${{ steps.cloud.outputs.projects != '' }}
               env:
                   NX_FORCE_REUSE_CACHED_GRAPH: 'true'
                   PREVIEW: ${{ inputs.preview == true }}
-                  APPLY_INFRA: ${{ !inputs.preview && github.event_name != 'repository_dispatch' && steps.cloud.outputs.infra == 'true' }}
+                  APPLY_INFRA: ${{ !inputs.preview && steps.cloud.outputs.infra == 'true' }}
                   APPS: ${{ steps.cloud.outputs.apps }}
                   PROJECTS: ${{ steps.cloud.outputs.projects }}
               run: |-

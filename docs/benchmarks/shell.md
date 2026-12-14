@@ -193,7 +193,7 @@ Scan rows hold a generated input per size from `--setup`, the program's real cal
 hyperfine -N --warmup 3 --runs 10 --export-json=- --metrics time_wall_clock,time_cpu,memory_peak_resident,instructions,cpu_cycles \
     -L copies 1,4,16 \
     --setup "jq -c --argjson k {copies} -f inputs/scale.jq inputs/graph.json >graph-{copies}.json && jq -c -f inputs/affected.jq graph-{copies}.json >affected-{copies}.json" \
-    --env "NX_PLAN='$(<inputs/<plan>.json)' RUNNER_OS=Linux RUNNER_TEMP=<scratch>" \
+    --env "NX_PLAN='$(<inputs/<plan>.json)' JOB_PLATFORM=linux RUNNER_TEMP=<scratch>" \
     --command-name 'ci/runs/plan=<plan>/copies={copies}' \
     "jq -r -L <rasm>/.github --slurpfile affected affected-{copies}.json 'include \"ci\"; runs(\$ENV.NX_PLAN | fromjson; \$affected[0].affected | keys_unsorted)' graph-{copies}.json"
 ```

@@ -6,10 +6,9 @@
             "system": "x86_64-linux",
             "env": "ci-browser",
             "deps": ["playwright"],
-            "batch": false,
             "nx_plugins": ["chrome", "typescript", "vite", "vitest", "playwright", "docker"],
             "save_caches": ["pnpm", "plugins"],
-            "restore_caches": { "pnpm": true, "uv": false, "plugins": true }
+            "restore_caches": ["pnpm", "plugins"]
         },
         {
             "id": "blender-linux",
@@ -17,10 +16,9 @@
             "system": "x86_64-linux",
             "env": "ci-blender",
             "deps": ["pnpm", "uv"],
-            "batch": false,
             "nx_plugins": ["python", "blender"],
             "save_caches": ["uv", "plugins"],
-            "restore_caches": { "pnpm": true, "uv": true, "plugins": true }
+            "restore_caches": ["pnpm", "uv", "plugins"]
         }
     ],
     "windows": [
@@ -38,6 +36,7 @@
             "id": "unreal",
             "name": "Unreal Engine",
             "system": "x86_64-linux",
+            "runner": ["self-hosted", "unreal"],
             "env": "ci-unreal",
             "nx_plugins": ["unreal"]
         }

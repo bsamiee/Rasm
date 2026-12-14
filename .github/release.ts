@@ -13,7 +13,7 @@ import { isGlobPattern } from 'nx/src/utils/globs';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const NoteSchema = Schema.Struct({ project: Schema.NonEmptyString, tag: Schema.NonEmptyString, prerelease: Schema.Boolean, contents: Schema.String });
-const DispatchSchema = Schema.Struct(Struct.Record(['GITHUB_SHA', 'GITHUB_REF', 'GITHUB_RUN_ID', 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY'], Schema.NonEmptyString));
+const DispatchSchema = Schema.Struct(Struct.Record(['GITHUB_SHA', 'GITHUB_REF', 'GITHUB_RUN_ID', 'GITHUB_OUTPUT'], Schema.NonEmptyString));
 
 type Note = typeof NoteSchema.Type;
 type Dispatch = typeof DispatchSchema.Type;
@@ -33,7 +33,16 @@ const readDraft = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ data: 
 
 const command = (program: 'git' | 'gh', args: readonly string[], input?: string) => run([program, ...args], { stdin: Stream.fromIterable(Array.fromNullishOr(input)).pipe(Stream.encodeText), stderr: 'inherit' }).pipe(Effect.map(({ stdout }) => stdout.trimEnd()));
 const git = (...args: readonly string[]) => command('git', args);
-const append = (file: string, contents: string) => FileSystem.FileSystem.use((fs) => fs.writeFileString(file, contents, { flag: 'a' }));
+const output = (file: string, values: Readonly<Record<string, unknown>>) =>
+    FileSystem.FileSystem.use((fs) =>
+        fs.writeFileString(
+            file,
+            Record.toEntries(values)
+                .map(([name, value]) => `${name}=${Predicate.isString(value) ? value : writeJson(value)}\n`)
+                .join(''),
+            { flag: 'a' },
+        ),
+    );
 
 const { PROJECTS, SPECIFIER, PREID, FIRST_RELEASE, DRY_RUN } = env;
 const selection = {
@@ -166,7 +175,7 @@ const selectJobs = (graph: ProjectGraph, notes: readonly Note[]) => {
         unreal.flatMap(({ metadata, project }) => readNames(metadata?.['engines']).map((engine) => ({ engine, project }))),
         Struct.get('engine'),
     );
-    const jobs = {
+    return {
         ...(browser.length > 0 && { browser: projectsByTarget(browser) }),
         ...(scheduled.length > 0 && {
             packages: {
@@ -179,9 +188,8 @@ const selectJobs = (graph: ProjectGraph, notes: readonly Note[]) => {
             },
         }),
         ...(unreal.length > 0 && { unreal: Record.toEntries(engines).map(([engine, members = []]) => ({ engine, projects: members.map(Struct.get('project')).join(',') })) }),
-        ...(rows.length > 0 && { tags: rows.map(Struct.get('tag')) }),
+        ...(rows.length > 0 && { releases: rows.map(({ project, tag, job, attach, publish, retain }) => ({ project, tag, job, attach: attach !== undefined, publish: publish !== undefined, retained: retain })) }),
     };
-    return { rows, jobs };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -191,31 +199,21 @@ const prepare = Effect.fnUntraced(function* (notes: Array.NonEmptyReadonlyArray<
     const graph = yield* resumed.pipe(Option.match({ onSome: loadGraph, onNone: () => Result.try(readCachedProjectGraph).pipe(Result.match({ onSuccess: Effect.succeed, onFailure: loadGraph })) }));
     const commit = yield* resumed.pipe(Option.match({ onSome: Effect.succeed, onNone: () => Effect.sync(() => selectJobs(graph, notes)).pipe(Effect.andThen(tagRelease(notes, dispatch))) }));
     const pending = yield* Effect.filter(notes, ensureDraft, { concurrency: 4 });
-    const { rows, jobs } = selectJobs(graph, pending);
-    const outputs = [`commit=${commit}`, ...Record.toEntries<string, unknown>(jobs).map(([job, plan]) => `${job}=${writeJson(plan)}`), ''].join('\n');
-    const summary = [
-        `### Release \`${commit.slice(0, 12)}\``,
-        '',
-        ...(rows.length > 0
-            ? [
-                  '| Project | Tag | Job | Attach | Publish | Retained |',
-                  '| :--- | :--- | :---: | :---: | :---: | :---: |',
-                  ...rows.map(({ project, tag, job, attach, publish, retain }) => `| \`${project}\` | \`${tag}\` | \`${job}\` | ${attach === undefined ? '—' : 'yes'} | ${publish === undefined ? '—' : 'yes'} | ${retain ? 'yes' : '—'} |`),
-              ]
-            : ['- All release drafts already published.']),
-        '',
-    ].join('\n');
-    yield* Effect.all([append(dispatch.GITHUB_OUTPUT, outputs), append(dispatch.GITHUB_STEP_SUMMARY, summary)], {
-        concurrency: 'unbounded',
-        discard: true,
-    });
+    yield* output(dispatch.GITHUB_OUTPUT, { commit, ...selectJobs(graph, pending) });
 });
 
-const dispatch = Effect.gen(function* () {
-    const inputs = readDispatch(env);
+const preview = Effect.fnUntraced(function* ({ GITHUB_OUTPUT }: Dispatch) {
+    const { projectsVersionData } = yield* Effect.promise(() => release({ ...selection, dryRun: true, skipPublish: true }));
+    const versions = Record.toEntries(projectsVersionData)
+        .map(([project, { currentVersion, newVersion, dockerVersion }]) => ({ project, current: currentVersion, next: newVersion ?? dockerVersion }))
+        .filter(({ next }) => Predicate.isNotNullish(next));
+    yield* output(GITHUB_OUTPUT, { versions });
+});
+
+const dispatch = Effect.fnUntraced(function* (inputs: Dispatch) {
     const resumed = Option.liftPredicate(yield* git('rev-parse', 'HEAD'), (head) => head !== inputs.GITHUB_SHA);
     const notes = yield* resumed.pipe(Option.match({ onNone: () => version(), onSome: (commit) => recover(commit, inputs) }));
-    yield* Array.match(notes, { onEmpty: () => append(inputs.GITHUB_STEP_SUMMARY, 'Nx selected no project version changes.\n'), onNonEmpty: (changed) => prepare(changed, inputs, resumed) });
+    yield* Array.match(notes, { onEmpty: () => Effect.void, onNonEmpty: (changed) => prepare(changed, inputs, resumed) });
 });
 
-runMain((DRY_RUN === 'false' ? dispatch : Effect.promise(() => release({ ...selection, dryRun: true, skipPublish: true }))).pipe(Effect.provide(layer)));
+runMain((DRY_RUN === 'false' ? dispatch : preview)(readDispatch(env)).pipe(Effect.provide(layer)));

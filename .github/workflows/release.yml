@@ -62,7 +62,7 @@ jobs:
             browser: ${{ steps.release.outputs.browser }}
             packages: ${{ steps.release.outputs.packages }}
             unreal: ${{ steps.release.outputs.unreal }}
-            tags: ${{ steps.release.outputs.tags }}
+            releases: ${{ steps.release.outputs.releases }}
         steps:
             - name: Check out repository history
               uses: actions/checkout@v7.0.1
@@ -103,6 +103,11 @@ jobs:
                   FIRST_RELEASE: ${{ inputs.first-release }}
                   PROJECTS: ${{ inputs.projects }}
               run: node .github/release.ts
+            - name: Summarize versions
+              env:
+                  COMMIT: ${{ steps.release.outputs.commit }}
+                  ROWS: ${{ steps.release.outputs.releases || steps.release.outputs.versions || '[]' }}
+              run: jq -r -L .github 'include "ci"; version_summary($ENV.COMMIT)' <<< "${ROWS}" >> "${GITHUB_STEP_SUMMARY}"
             - &reports
               name: Upload failure reports
               if: ${{ failure() }}
@@ -369,7 +374,7 @@ jobs:
     finalize:
         name: Attest and publish release drafts
         needs: [version, browser, packages, unreal]
-        if: ${{ !cancelled() && !failure() && needs.version.outputs.tags != '' }}
+        if: ${{ !cancelled() && !failure() && needs.version.outputs.releases != '' }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
         environment: *release
@@ -380,14 +385,18 @@ jobs:
         env:
             GH_REPO: ${{ github.repository }}
             GH_TOKEN: ${{ github.token }}
-            TAGS: ${{ needs.version.outputs.tags }}
+            RELEASES: ${{ needs.version.outputs.releases }}
         steps:
+            - name: Check out the jq module
+              uses: actions/checkout@v7.0.1
+              with:
+                  sparse-checkout: .github
+                  persist-credentials: false
             - id: checksums
               name: Collect release asset checksums
               run: |-
-                  jq -r '.[]' <<< "${TAGS}" | xargs -r -I{} gh release view {} --json assets --jq '
-                      .assets[] | select(.digest | strings | startswith("sha256:")) | "\(.digest | ltrimstr("sha256:"))  \(.name)"
-                  ' > "${RUNNER_TEMP}/checksums.txt"
+                  jq -r '.[].tag' <<< "${RELEASES}" | xargs -I{} gh release view {} --json tagName,assets | jq -s . > "${RUNNER_TEMP}/releases.json"
+                  jq -r -L .github 'include "ci"; checksums' "${RUNNER_TEMP}/releases.json" > "${RUNNER_TEMP}/checksums.txt"
                   [[ ! -s "${RUNNER_TEMP}/checksums.txt" ]] || printf 'has_assets=true\n' >> "${GITHUB_OUTPUT}"
             - name: Attest release build provenance
               if: ${{ steps.checksums.outputs.has_assets == 'true' }}
@@ -396,8 +405,5 @@ jobs:
                   subject-checksums: ${{ runner.temp }}/checksums.txt
             - name: Publish release drafts
               run: |-
-                  jq -r '.[]' <<< "${TAGS}" | xargs -r -I{} gh release edit {} --draft=false
-                  assets=$(wc -l < "${RUNNER_TEMP}/checksums.txt")
-                  jq -nr --arg assets "${assets// /}" --argjson tags "${TAGS}" '
-                      "### Published releases", "", "- Attested assets: `\($assets)`", ($tags[] | "- `\(.)`")
-                  ' >> "${GITHUB_STEP_SUMMARY}"
+                  jq -r '.[].tag' <<< "${RELEASES}" | xargs -I{} gh release edit {} --draft=false
+                  jq -r -L .github 'include "ci"; release_summary' "${RUNNER_TEMP}/releases.json" >> "${GITHUB_STEP_SUMMARY}"

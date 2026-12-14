@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { platform } from 'node:process';
+import type { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
 import { CommandSession } from '@rasm/testing/bench/command';
@@ -177,10 +178,10 @@ const suites = {
                 },
                 ...plans.map(([plan, text]) => ({
                     name: `ci/runs/plan=${plan}/copies={copies}`,
-                    argv: ['jq', '-r', '-L', join(context.workspace, '.github'), '--arg', 'platform', platform, '--slurpfile', 'affected', 'affected-{copies}.json', 'include "ci"; runs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted)', 'graph-{copies}.json'] as const,
+                    argv: ['jq', '-r', '-L', join(context.workspace, '.github'), '--slurpfile', 'affected', 'affected-{copies}.json', 'include "ci"; runs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted)', 'graph-{copies}.json'] as const,
                     parameters: SCAN,
                     setup,
-                    variables: { NX_PLAN: text, RUNNER_TEMP: session.scratch },
+                    variables: { JOB_PLATFORM: platform, NX_PLAN: text, RUNNER_TEMP: session.scratch },
                     runs: RUNS.long,
                     oracle: (expansions: Expansions, name: string) =>
                         Effect.forEach(expansions, ({ values, output }) =>
@@ -209,7 +210,7 @@ const suites = {
             'ci',
         );
     }, Effect.scoped),
-};
+} satisfies Readonly<Record<string, (context: Context) => Effect.Effect<(typeof Suite.Encoded)['benchmarks'], unknown, unknown>>>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

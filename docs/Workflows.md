@@ -3,7 +3,7 @@
 GitHub Actions workflows, runner setup, and cache boundaries.
 
 - Use [CI matrix](../.github/ci-matrix.json) for the runner, shell, caches, and Nx plugins of each CI job
-- Use [CI selection](../.github/ci.jq) for job and task selection
+- Use [jq module](../.github/ci.jq) for job selection, task selection, and run summaries
 - Use [Release planning](../.github/release.ts) for tag routing, retries, and asset selection
 
 ## [01]-[CI]
@@ -61,6 +61,8 @@ Release versions and delivers projects tagged `release`.
 
 ## [07]-[REPORTS]
 
-- CI summarizes planned jobs, affected tasks, and cache sizes in `$GITHUB_STEP_SUMMARY`
+- Every run writes its tables to `$GITHUB_STEP_SUMMARY` through def `table` in `.github/ci.jq`
+- CI lists jobs with the changed files that start them, then each job's tasks, projects, and cache states and sizes
+- Deploy lists its stacks, and Release lists next versions on a dry run, released tags, and published assets
 - Failed or profiled CI jobs upload reports with available test results, crash diagnostics, project graph, and Nx task database
 - Use DuckDB `ATTACH '<file>' (TYPE sqlite)` to inspect the Nx task database
