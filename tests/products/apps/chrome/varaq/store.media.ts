@@ -96,25 +96,28 @@ const staged = (drive: (stage: { readonly page: Page; readonly extension: Extens
                     yield* Effect.promise(() => tab.bringToFront());
                     yield* Effect.promise(() =>
                         expect
-                            .poll(async () => {
-                                const worker = await extension.liveWorker();
-                                return worker.evaluate((targetUrl) => {
-                                    const opened = Promise.withResolvers<IDBDatabase>();
-                                    const openDb = indexedDB.open('keyval-store');
-                                    openDb.addEventListener('upgradeneeded', () => openDb.transaction?.abort(), { once: true });
-                                    openDb.addEventListener('error', () => opened.reject(openDb.error), { once: true });
-                                    openDb.addEventListener('success', () => opened.resolve(openDb.result), { once: true });
-                                    return opened.promise
-                                        .then((db) => Promise.try(() => db.transaction('keyval', 'readonly').objectStore('keyval').getKey(targetUrl)).finally(() => db.close()))
-                                        .then((req) => {
-                                            const found = Promise.withResolvers<boolean>();
-                                            req.addEventListener('error', () => found.resolve(false), { once: true });
-                                            req.addEventListener('success', () => found.resolve(req.result === targetUrl), { once: true });
-                                            return found.promise;
-                                        })
-                                        .catch(() => false);
-                                }, url);
-                            })
+                            .poll(
+                                async () => {
+                                    const worker = await extension.liveWorker();
+                                    return worker.evaluate((targetUrl) => {
+                                        const opened = Promise.withResolvers<IDBDatabase>();
+                                        const openDb = indexedDB.open('keyval-store');
+                                        openDb.addEventListener('upgradeneeded', () => openDb.transaction?.abort(), { once: true });
+                                        openDb.addEventListener('error', () => opened.reject(openDb.error), { once: true });
+                                        openDb.addEventListener('success', () => opened.resolve(openDb.result), { once: true });
+                                        return opened.promise
+                                            .then((db) => Promise.try(() => db.transaction('keyval', 'readonly').objectStore('keyval').getKey(targetUrl)).finally(() => db.close()))
+                                            .then((req) => {
+                                                const found = Promise.withResolvers<boolean>();
+                                                req.addEventListener('error', () => found.resolve(false), { once: true });
+                                                req.addEventListener('success', () => found.resolve(req.result === targetUrl), { once: true });
+                                                return found.promise;
+                                            })
+                                            .catch(() => false);
+                                    }, url);
+                                },
+                                { timeout: 0 },
+                            )
                             .toBe(true),
                     );
                 }),

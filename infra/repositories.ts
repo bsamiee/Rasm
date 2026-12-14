@@ -72,7 +72,7 @@ const createRepositories = Effect.fnUntraced(function* ({
             dopplerProject,
             project,
             environments,
-            assets: isCurrent ? new github.Repository(`${key}-Assets`, { name: `${key}-Assets`, description: `Binary assets ${key} holds as a private submodule`, visibility: 'private', ...mergeSettings }, { protect: true }).fullName : undefined,
+            assets: isCurrent ? new github.Repository(`${key}-Assets`, { name: `${key}-Assets`, description: `Binary assets ${key} reads from its ignored assets folder`, visibility: 'private', ...mergeSettings }, { protect: true }).fullName : undefined,
             ciSecretsSync: key === inventory.flakeRepository ? [] : [doppler.createSecretsSync(`${project}-ci`, { project: dopplerProject, config: configs.ci, repoName: repository.name })],
             branchConfigs: Record.map(
                 Record.filter(configs, (_, slug) => config.startsWith(`${slug}_`)),

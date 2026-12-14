@@ -27,7 +27,7 @@ def face() -> Face:
 
 @pytest.fixture(scope="session")
 def naskh(pytestconfig: pytest.Config) -> tuple[bytes, Corpus]:
-    """Returns the original of the first Text Naskh face the `assets` submodule's font set declares, with the set's shaping corpus, the curves, marks, joins, and text shaping and outline cases read."""
+    """Returns the original of the first Text Naskh face the `assets` repository's font set declares, with the set's shaping corpus, the curves, marks, joins, and text shaping and outline cases read."""
     folder = pytestconfig.rootpath / "assets/fonts/perso-arabic"
     return (folder / "naskh/Bawwab/Bawwab-Regular.ttf").read_bytes(), settled(RecordFile(path=folder / "corpus.toml", decoder=msgspec.json.Decoder(Corpus)).read())
 

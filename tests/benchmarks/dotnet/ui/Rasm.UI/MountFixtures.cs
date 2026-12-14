@@ -42,7 +42,7 @@ internal static class MountFixtures {
 
     private static SKTypeface LoadTypeface() {
         string path = FindFont(new DirectoryInfo(AppContext.BaseDirectory)) ?? FindFont(new DirectoryInfo(Environment.CurrentDirectory))
-            ?? throw new FileNotFoundException("Running the UI benchmark requires the font from the assets submodule.", Font);
+            ?? throw new FileNotFoundException("Running the UI benchmark requires the font from the assets repository.", Font);
         using FileStream font = File.OpenRead(path);
         return SKTypeface.FromStream(font) ?? throw new InvalidDataException($"Benchmark font '{path}' is unreadable.");
     }

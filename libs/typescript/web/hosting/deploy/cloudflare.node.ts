@@ -259,7 +259,8 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
     const internal = new Set(configs.map(Struct.get('name')));
     const qualifyInternal = (target: string) => (internal.has(target) ? qualify(target) : target);
     const entries = Record.map(buildOutput.workers, (entry) => {
-        const workersDev = (!isProduction && (entry.config.domains?.length ?? 0) > 0 && entry.config.workersDev === false) || entry.config.workersDev;
+        const hasDomains = (entry.config.domains?.length ?? 0) > 0;
+        const workersDev = isProduction ? (entry.config.workersDev ?? !hasDomains) : hasDomains || entry.config.workersDev !== false;
         return {
             ...entry,
             workersDev,
@@ -367,7 +368,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                 );
                 const domains = (isProduction ? (config.domains ?? []) : []).map((domain) => (Predicate.isString(domain) ? { hostname: domain, production: true, previews: undefined } : domain)).filter((domain) => domain.production || domain.previews === true);
                 const staticHosts = domains.flatMap(({ hostname, production, previews }) => [...(production ? [hostname] : []), ...(previews === true ? [`*.${hostname}`] : [])]);
-                yield* directory === DEFAULT_WORKER_DIRECTORY_NAME && app.access !== undefined && workersDev === false && config.previewUrls !== true && staticHosts.length === 0 ? HostingError.of({ _tag: 'Invalid' }, `${workerName}.access`) : Effect.void;
+                yield* directory === DEFAULT_WORKER_DIRECTORY_NAME && app.access !== undefined && !workersDev && config.previewUrls !== true && staticHosts.length === 0 ? HostingError.of({ _tag: 'Invalid' }, `${workerName}.access`) : Effect.void;
                 const address = script.subdomain.apply(({ enabled, url }) => (enabled && String.isNonEmpty(url) ? url : undefined));
                 const managed: Record.ReadonlyRecord<string, BindingSpec> =
                     directory === DEFAULT_WORKER_DIRECTORY_NAME
