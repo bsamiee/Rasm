@@ -1,5 +1,4 @@
 import { Buffer } from 'node:buffer';
-import { hash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
@@ -10,11 +9,8 @@ import { Usage } from '#/programs/usage';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const RawExports = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const encodeKey = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 const encodeUsage = Schema.encodeEffect(Schema.fromJsonString(Usage));
-const decodeRawExports = Schema.decodeEffect(RawExports);
-const encodeRawExports = Schema.encodeEffect(RawExports);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,28 +21,10 @@ const divider = (label: string) => `// --- [${label}] `.padEnd(90, '-');
 const main = Effect.gen(function* () {
     const [fs, path, { version, groups, completers }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.flatMap(Carapace.release, (installed) => Effect.fromOption(installed, () => ShellError.of({ _tag: 'Host' }, 'carapace')))]);
     const names = Array.sort(Record.keys(Record.filter(completers, (entries) => entries.some(({ group }) => group !== 'bridge'))), Order.String);
-    const cacheDir = path.join('.cache', 'carapace');
-    const cacheFile = path.join(cacheDir, `${hash('sha256', `${version}\0${names.join('\0')}`)}.json`);
-    const buildExports = Effect.forEach(names, (name) => Effect.map(Carapace.export(name), (raw) => [name, raw] as const), { concurrency: availableParallelism() * 2 }).pipe(
-        Effect.map(Record.fromEntries),
-        Effect.tap((fresh) =>
-            Effect.gen(function* () {
-                yield* fs.makeDirectory(cacheDir, { recursive: true });
-                const staged = yield* fs.makeTempFileScoped({ directory: cacheDir, prefix: '.carapace-' });
-                yield* fs.writeFileString(staged, yield* Effect.orDie(encodeRawExports(fresh)));
-                yield* fs.rename(staged, cacheFile);
-            }).pipe(Effect.scoped),
-        ),
-    );
-    const exported = yield* fs.readFileString(cacheFile).pipe(
-        Effect.flatMap(decodeRawExports),
-        Effect.catchReason('PlatformError', 'NotFound', () => buildExports),
-        Effect.catchTag('SchemaError', () => buildExports),
-    );
     const rows = yield* Effect.filterMapEffect(
         names,
         Effect.fnUntraced(function* (name) {
-            return yield* Option.match(yield* Carapace.decode(exported[name] ?? ''), {
+            return yield* Option.match(yield* Carapace.describe(name), {
                 onNone: () => Effect.succeed(Result.failVoid),
                 onSome: Effect.fnUntraced(function* (usage) {
                     const [key, value] = yield* Effect.orDie(Effect.all([encodeKey(name), encodeUsage(usage)]));
@@ -55,6 +33,7 @@ const main = Effect.gen(function* () {
                 }),
             });
         }),
+        { concurrency: availableParallelism() * 2 },
     );
     const limit = ByteSize.kibibytes(512);
     const overhead = ByteSize.bytes(2);
